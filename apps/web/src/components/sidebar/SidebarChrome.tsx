@@ -30,7 +30,6 @@ import {
   EyeOffIcon,
   MonitorIcon,
   PinIcon,
-  PinOffIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
 import type { ComponentProps, ReactNode } from "react";
@@ -550,12 +549,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       ) : null}
       <Menu>
         <SharedTooltipTrigger
-          label={t("Sidebar shortcuts")}
+          label={gt`More sidebar shortcuts`}
           render={
             <MenuTrigger
               render={
                 <SidebarMenuButton
-                  aria-label={t("Sidebar shortcuts")}
+                  aria-label={gt`More sidebar shortcuts`}
                   ref={shortcutsMenuButtonRef}
                   size="icon"
                 />
@@ -635,7 +634,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                     />
                   }
                 >
-                  {pinned ? <PinOffIcon /> : <PinIcon />}
+                  <PinIcon
+                    aria-hidden
+                    className={
+                      pinned ? "text-primary opacity-100" : "text-muted-foreground opacity-45"
+                    }
+                  />
                 </SharedTooltipTrigger>
               </div>
             );

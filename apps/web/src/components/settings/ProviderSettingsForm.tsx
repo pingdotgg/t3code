@@ -219,15 +219,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
       "Replacement text for matches of Model name regex (supports $1, $2 capture groups). Leave empty to strip matched text.",
     ),
   ],
-  [
-    "Path to the fx binary. All fx instances on this machine share its fx login.",
-    msg("Path to the fx binary. All fx instances on this machine share its fx login."),
-  ],
-  ["Path to the Kiro CLI binary.", msg("Path to the Kiro CLI binary.")],
-  [
-    "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
-    msg("Path to the Muse Code binary on this environment. Sign in with muse login on that host."),
-  ],
   ["Path to the OpenCode binary.", msg("Path to the OpenCode binary.")],
   [
     "Leave blank to let T3 Code spawn the server when needed.",

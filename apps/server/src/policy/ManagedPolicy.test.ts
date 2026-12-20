@@ -489,6 +489,33 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("keeps loading policies that name retired drivers in allowlists or pins", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: {
+            providers: {
+              allowedDrivers: ["codex", "grok", "fx", "kiro", "muse"],
+              instances: {
+                grok: { locked: true },
+                fx: { locked: true },
+                kiro: { locked: true },
+                muse: { locked: true },
+              },
+            },
+          },
+        }),
+      );
+      assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
+      assert.equal(
+        disallowedDriverReason(policy.summary, ProviderDriverKind.make("claudeAgent")),
+        "Example Corp's policy does not allow the Claude provider.",
+      );
+    }),
+  );
+
   it.effect(
     "tells clients how updates are managed and refuses an update feed it cannot trust",
     () =>

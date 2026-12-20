@@ -50,7 +50,8 @@ it("says what each agent's access reads and saves only the agents left on", asyn
   await expect.element(screen.getByText("Session history", { exact: true })).toBeVisible();
 
   await screen.getByRole("switch", { name: /Codex/ }).click();
-  await screen.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Decline all" })).toBeVisible();
+  await screen.getByRole("button", { name: "Save & allow (1/2)", exact: true }).click();
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
 
   const saved = state.mutateProviderInstance.mock.calls.map(

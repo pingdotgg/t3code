@@ -40,20 +40,6 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     source: require("../../assets/context-chip-icons/provider-cursor.png"),
     tintsIcon: true,
   },
-  fx: {
-    source: require("../../assets/context-chip-icons/provider-fx.png"),
-    tintsIcon: true,
-  },
-  kiro: {
-    source: require("../../assets/context-chip-icons/provider-kiro.png"),
-    tintsIcon: false,
-    accent: "#9046FF",
-  },
-  muse: {
-    source: require("../../assets/context-chip-icons/provider-muse.png"),
-    tintsIcon: false,
-    accent: "#0081fb",
-  },
   opencode: {
     source: require("../../assets/context-chip-icons/provider-opencode.png"),
     tintsIcon: true,

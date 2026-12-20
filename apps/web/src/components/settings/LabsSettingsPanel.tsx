@@ -14,10 +14,9 @@ import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
-import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
-import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SettingsNumberStepper } from "./SettingsNumberStepper";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -39,7 +38,7 @@ export function LabsSettingsPanel() {
   const gt = useGT();
   return (
     <SettingsPageContainer>
-      <SettingsSection id="beta" title={gt`Beta`}>
+      <SettingsSection id="beta" title={gt`Labs`}>
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
@@ -252,8 +251,6 @@ function WorkflowsRow() {
   );
 }
 
-const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
-
 function WorkflowSkippedRunsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -279,27 +276,17 @@ function WorkflowSkippedRunsRow() {
         ) : null
       }
       control={
-        <div className="w-24">
-          <NumberField
-            value={mixed ? null : kept}
-            min={0}
-            max={MAX_WORKFLOW_SKIPPED_RUNS_KEPT}
-            format={NO_GROUPING}
-            size="sm"
-            onValueCommitted={(value) => {
-              if (value === null || !Number.isInteger(value) || (!mixed && value === kept)) return;
-              updateSettings({ workflowSkippedRunsKept: value });
-            }}
-          >
-            <NumberFieldGroup>
-              <NumberFieldInput
-                aria-label={gt`Skipped runs kept`}
-                placeholder={mixed ? gt`Mixed` : undefined}
-                onKeyDown={commitNumberFieldOnEnter}
-              />
-            </NumberFieldGroup>
-          </NumberField>
-        </div>
+        <SettingsNumberStepper
+          value={mixed ? null : kept}
+          min={0}
+          max={MAX_WORKFLOW_SKIPPED_RUNS_KEPT}
+          ariaLabel={gt`Skipped runs kept`}
+          placeholder={mixed ? gt`Mixed` : undefined}
+          onValueCommitted={(value) => {
+            if (value === null || !Number.isInteger(value) || (!mixed && value === kept)) return;
+            updateSettings({ workflowSkippedRunsKept: value });
+          }}
+        />
       }
     />
   );

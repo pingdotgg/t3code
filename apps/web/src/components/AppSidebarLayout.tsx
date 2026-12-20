@@ -483,6 +483,7 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
+        <SidebarControl showSidebar={showSidebar} />
         {showSidebar ? (
           <>
             <SidebarBrandWidthProbe onWidthChange={setBrandWidth} />
@@ -514,7 +515,6 @@ export function AppSidebarLayout({
         {children}
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
-        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

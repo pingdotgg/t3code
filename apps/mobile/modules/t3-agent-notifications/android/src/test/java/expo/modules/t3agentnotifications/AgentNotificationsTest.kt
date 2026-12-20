@@ -948,6 +948,7 @@ class ActivityWakeTest : AgentNotificationsFixture() {
   fun serviceAcceptsLegacyDataAndStillValidatesTheRecipient() {
     val service = Robolectric.buildService(AgentMessagingService::class.java).create().get()
     val legacy = update("legacy", false) + ("t3_kind" to "agent_activity")
+
     fun deliver(data: Map<String, String>) {
       service.onMessageReceived(RemoteMessage.Builder("relay").setData(data).build())
     }
@@ -992,6 +993,7 @@ class ActivityWakeTest : AgentNotificationsFixture() {
   fun scopedActivityClearsOnlyItsHostAndCannotReturnAfterSignOut() {
     val registration =
       requireNotNull(AgentNotifications.wakeRegistration(context, "user", "device"))
+
     fun render(environment: String, card: Map<String, String>) {
       AgentNotifications.displayWake(
         context,

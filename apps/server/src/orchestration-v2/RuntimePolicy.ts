@@ -107,7 +107,7 @@ const requireIsolatedWorkspace = (thread: OrchestrationV2AppThread) =>
         }),
       )
     : Effect.void;
-export function providerRuntimeMode(
+function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
 ): RuntimeMode {

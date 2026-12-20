@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console -- a tiny stdio ACP agent spawned by the server; plain Node keeps it dependency-free.
 /**
- * A scripted stand-in for the `fx` CLI, registered as an Fx provider instance so the
+ * A scripted local ACP agent, registered as an `acpRegistry` provider instance so the
  * server streams deterministic replies with no model. A `[[eval:<script>]]` marker in
  * the prompt picks the reply; see `scriptOf`. `hold` scripts wait for a release file
  * named after the marker's key in `T3_EVAL_FX_CONTROL_DIR`.
@@ -26,24 +26,19 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const update = (sessionId: string, value: object) =>
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value } });
 
-const select = (id: string, category: string, currentValue: string, values: string[]) => ({
-  id,
-  name: id,
+const select = (configId: string, category: string, currentValue: string, values: string[]) => ({
+  configId,
+  name: configId,
   category,
   type: "select",
   currentValue,
   options: values.map((value) => ({ value, name: value })),
 });
-// The Fx adapter needs a mode option and the modes list; it sets mode and effort per session.
 const configOptions = [
   select("model", "model", MODEL, [MODEL]),
   select("mode", "mode", "full-access", ["auto", "ask", "full-access"]),
   select("effort", "thought_level", "auto", ["auto", "low", "medium", "high"]),
 ];
-const modes = {
-  currentModeId: "full-access",
-  availableModes: ["auto", "ask", "full-access"].map((id) => ({ id, name: id })),
-};
 
 let nextOutgoingId = 1_000_000;
 const pendingReplies = new Map<number, (message: Message) => void>();
@@ -117,10 +112,19 @@ async function streamText(sessionId: string, text: string, chunkMs: number, mess
   }
 }
 
-async function runPrompt(sessionId: string, prompt: string, turn: number): Promise<object> {
-  const script = scriptOf(prompt);
+async function runPrompt(
+  sessionId: string,
+  text: string,
+  script: Script,
+  turn: number,
+): Promise<string> {
   const messageId = `${sessionId}-m${turn}`;
-  if (script.kind === "fail") throw new Error("Scripted provider failure.");
+  update(sessionId, {
+    sessionUpdate: "user_message",
+    messageId: `${sessionId}-u${turn}`,
+    content: [{ type: "text", text }],
+  });
+  update(sessionId, { sessionUpdate: "state_update", state: "running" });
   if (script.kind === "hold") await waitForRelease(sessionId, script.key);
   if (script.kind === "question") {
     const reply = await request("elicitation/create", {
@@ -140,43 +144,49 @@ async function runPrompt(sessionId: string, prompt: string, turn: number): Promi
         required: ["choice"],
       },
     });
-    if (reply.error) return { stopReason: "cancelled" };
+    if (reply.error) return "cancelled";
   }
   if (script.kind === "subagents") {
     for (const name of ["one", "two"]) {
-      const toolCallId = `${sessionId}-sub-${name}-${turn}`;
+      const childSessionId = `${sessionId}-sub-${name}-${turn}`;
       update(sessionId, {
-        sessionUpdate: "tool_call",
-        toolCallId,
-        name: "subagent",
+        sessionUpdate: "subagent_update",
+        sessionId: childSessionId,
         title: `Subagent · read ${name}`,
-        kind: "other",
-        status: "pending",
-        rawInput: { request: { action: "run", task: `Read file ${name}` } },
+        state: { state: "running" },
       });
-      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+      update(childSessionId, {
+        sessionUpdate: "session_message",
+        messageId: `deleg-${childSessionId}`,
+        senderSessionId: sessionId,
+        recipientSessionId: childSessionId,
+        content: [{ type: "text", text: `Read file ${name}` }],
+      });
     }
     await waitForRelease(sessionId, script.key);
-    for (const name of ["one", "two"])
+    for (const name of ["one", "two"]) {
+      const childSessionId = `${sessionId}-sub-${name}-${turn}`;
+      // A long reply gives the child thread something to scroll.
+      if (!cancelled.has(sessionId)) {
+        update(childSessionId, {
+          sessionUpdate: "agent_message_chunk",
+          messageId: `${childSessionId}-m1`,
+          content: { type: "text", text: fillerText(1500, turn) },
+        });
+      }
       update(sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: `${sessionId}-sub-${name}-${turn}`,
-        status: "completed",
-        content: [
-          {
-            type: "content",
-            // A long reply gives the child thread something to scroll.
-            content: {
-              type: "text",
-              text: JSON.stringify({ ok: true, result: fillerText(1500, turn) }),
-            },
-          },
-        ],
+        sessionUpdate: "subagent_update",
+        sessionId: childSessionId,
+        state: {
+          state: "idle",
+          stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn",
+        },
       });
+    }
   }
-  if (cancelled.has(sessionId)) return { stopReason: "cancelled" };
+  if (cancelled.has(sessionId)) return "cancelled";
   await streamText(sessionId, fillerText(script.words, turn), script.chunkMs, messageId);
-  return { stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" };
+  return cancelled.has(sessionId) ? "cancelled" : "end_turn";
 }
 
 const turns = new Map<string, number>();
@@ -192,24 +202,29 @@ async function handle(message: Message) {
   switch (message.method) {
     case "initialize":
       return reply({
-        protocolVersion: 1,
-        agentCapabilities: {
-          loadSession: true,
-          promptCapabilities: { image: true, audio: false, embeddedContext: true },
-          mcpCapabilities: { http: true, sse: true, acp: true },
-          sessionCapabilities: { list: {}, resume: {}, close: {}, systemPrompt: {} },
+        protocolVersion: 2,
+        info: { name: "evalbot", title: "Eval Bot", version: "0.0.14" },
+        capabilities: {
+          session: {
+            prompt: { image: {}, embeddedContext: {} },
+            mcp: { http: {}, acp: {} },
+          },
         },
-        agentInfo: { name: "fx", title: "fx", version: "0.0.14" },
         authMethods: [],
       });
     case "session/new": {
       sessionCount += 1;
-      const sessionId = `eval-session-${process.pid}-${sessionCount}`;
-      return reply({ sessionId, configOptions, modes });
+      const newSessionId = `eval-session-${process.pid}-${sessionCount}`;
+      reply({ sessionId: newSessionId, configOptions });
+      update(newSessionId, {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "$eval-notes", description: "Takes notes for the eval." }],
+      });
+      return;
     }
     case "session/load":
     case "session/resume":
-      return reply({ configOptions, modes });
+      return reply({ configOptions });
     case "session/set_config_option":
       return reply({ configOptions });
     case "session/cancel":
@@ -226,15 +241,18 @@ async function handle(message: Message) {
         )
         .filter((value) => typeof value === "string")
         .join("\n");
-      try {
-        return reply(await runPrompt(sessionId, text, turn));
-      } catch (error) {
+      const script = scriptOf(text);
+      if (script.kind === "fail") {
         return send({
           jsonrpc: "2.0",
           id: message.id,
-          error: { code: -32603, message: error instanceof Error ? error.message : String(error) },
+          error: { code: -32603, message: "Scripted provider failure." },
         });
       }
+      reply({});
+      const stopReason = await runPrompt(sessionId, text, script, turn);
+      update(sessionId, { sessionUpdate: "state_update", state: "idle", stopReason });
+      return;
     }
     default:
       if (message.id !== undefined) return reply({});

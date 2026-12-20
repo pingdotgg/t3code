@@ -286,6 +286,33 @@ describe("chat header panel shortcuts", () => {
       .not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Browser" })).not.toBeInTheDocument();
   });
+
+  it("marks active pinned shortcuts as pressed and keeps pin icon highlighted only while pinned", async () => {
+    using _prepare = prepareTest();
+    const shortcuts = defaultShortcuts().map((item) =>
+      item.id === "browser" ? { ...item, active: true } : item,
+    );
+    await using screen = await render(
+      <PanelLayoutControls {...baseProps({ shortcuts })} showTerminalControl={false} />,
+      { container: chatHeaderContainer("40rem") },
+    );
+
+    await expect
+      .element(screen.getByRole("button", { name: "Browser" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Terminal" }))
+      .toHaveAttribute("aria-pressed", "false");
+
+    await screen.getByRole("button", { name: "More panel tools" }).click();
+    const unpinIcon = page
+      .getByRole("button", { name: "Unpin Browser" })
+      .element()
+      .querySelector("svg");
+    const pinIcon = page.getByRole("button", { name: "Pin Files" }).element().querySelector("svg");
+    expect(unpinIcon?.getAttribute("class")).toContain("text-primary");
+    expect(pinIcon?.getAttribute("class")).not.toContain("text-primary");
+  });
 });
 
 function Workspace() {

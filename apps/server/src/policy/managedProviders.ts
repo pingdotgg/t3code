@@ -4,6 +4,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
+  isRetiredProviderDriver,
   type ManagedProviderInstance,
   type ManagedProviderLimits,
   type ManagedPolicySummary,
@@ -18,9 +19,6 @@ import {
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { resolveVirtualModel } from "@t3tools/shared/virtualModels";
 import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
@@ -44,9 +42,6 @@ const known = (
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   cursorClient,
-  fxClient,
-  kiroClient,
-  museClient,
   openCodeClient,
   piClient,
   acpRegistryClient,
@@ -308,14 +303,14 @@ export function makeManagedProviders(
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const variableKey = (name: string) => name;
   for (const driver of limits.allowedDrivers ?? []) {
-    if (driver !== "grok" && !KNOWN_DRIVERS.has(driver)) {
+    if (!isRetiredProviderDriver(driver) && !KNOWN_DRIVERS.has(driver)) {
       return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
     }
   }
   const pins = new Map<ProviderDriverKind, ManagedProviderInstance>();
   for (const [rawDriver, pin] of Object.entries(limits.instances ?? {})) {
-    // A policy from before the ACP driver was retired must still enforce its allowlist.
-    if (rawDriver === "grok") continue;
+    // A policy from before a driver was retired must still enforce its allowlist.
+    if (isRetiredProviderDriver(rawDriver)) continue;
     const driver = ProviderDriverKind.make(rawDriver);
     const known = KNOWN_DRIVERS.get(driver);
     if (known === undefined) {

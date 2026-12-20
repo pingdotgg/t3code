@@ -2535,6 +2535,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}
+            onCancelDownload={() => void speechInput.setup.cancelDownload()}
             onSkipPostProcessing={() => speechInput.skipPostProcessing()}
           />
         ) : null}
@@ -4387,17 +4388,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const inlineDetails = document.querySelector<HTMLElement>(
           '[data-thread-details-panel="inline"]',
         );
-        const trigger = Array.from([
-          ...(shell?.querySelectorAll<HTMLButtonElement>(
-            `button[data-composer-shortcut~="${command}"]:not(:disabled)`,
-          ) ?? []),
-          ...(inlineDetails?.querySelectorAll<HTMLButtonElement>(
-            `button[data-composer-shortcut~="${command}"]:not(:disabled)`,
-          ) ?? []),
-        ]).find(
-          (element) =>
-            !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true }),
-        );
+        const trigger =
+          (command === "composer.mode" && props.permissionsShownInStrip
+            ? (Array.from(
+                shell?.querySelectorAll<HTMLButtonElement>(
+                  '[data-branch-toolbar-trailing="true"] button[data-composer-context-control][aria-haspopup="menu"]:not(:disabled)',
+                ) ?? [],
+              ).find(
+                (element) =>
+                  !element.closest("[inert]") &&
+                  element.checkVisibility({ visibilityProperty: true }),
+              ) ?? null)
+            : null) ??
+          Array.from([
+            ...(shell?.querySelectorAll<HTMLButtonElement>(
+              `button[data-composer-shortcut~="${command}"]:not(:disabled)`,
+            ) ?? []),
+            ...(inlineDetails?.querySelectorAll<HTMLButtonElement>(
+              `button[data-composer-shortcut~="${command}"]:not(:disabled)`,
+            ) ?? []),
+          ]).find(
+            (element) =>
+              !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true }),
+          );
         if (!trigger) return;
         if (trigger.getAttribute("aria-expanded") !== "true") closeOpenPopups();
         trigger.focus({ preventScroll: true });
@@ -4672,6 +4685,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : shortcutLabelForCommand(keybindings, "thread.stop", {
         context: { composerEmpty: true, turnRunning: true },
       });
+  const isCollapsedFooterHidden =
+    isComposerCollapsedMobile &&
+    speechInput.state.phase === "idle" &&
+    // A model download reports in this footer, and its failure opens the setup dialog from it.
+    speechDownload === null &&
+    !speechInput.setup.open;
+  const hideBotBadgeForDockContent =
+    pendingUserInputs.length > 0 ||
+    shelfItems.length > 0 ||
+    composerSuggestionsVisible ||
+    isStashMenuOpen;
   const composerForm = (
     <form
       ref={composerFormRef}
@@ -4782,6 +4806,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <BotComposerBadge
             hasLeadingShoulder={stashQueue.length > 0}
             environmentId={environmentId}
+            hidden={hideBotBadgeForDockContent}
           />
         )}
       </ComposerBanner.Dock>
@@ -4812,7 +4837,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             )}
           >
             {showCollapsedMobilePromptRow ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <div className="flex items-center justify-between gap-1.5 px-3 py-2">
+                {isCollapsedFooterHidden && composerAttachButton ? (
+                  <div
+                    data-chat-composer-collapsed-controls="true"
+                    className="-ms-1 flex shrink-0 items-center"
+                  >
+                    {composerAttachButton}
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   data-chat-composer-transition-prompt="true"
@@ -4846,56 +4879,62 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
-                <CollapsedComposerStopAction
-                  key={`${environmentId}:${activeThreadId ?? "new"}`}
-                  canOperateThread={canOperateThread}
-                  canInterrupt={canInterrupt}
-                  stopShortcutLabel={stopShortcutLabel}
-                  runId={activeThread?.runtime?.activeRunId ?? null}
-                  hasSendableContent={hasMessageToSend}
-                  isEditingQueuedMessage={isEditingQueuedMessage}
-                  onInterrupt={handleInterruptPrimaryActionStable}
-                  stopRef={collapsedStopRef}
+                <div
+                  data-chat-composer-collapsed-controls="true"
+                  className="flex shrink-0 items-center gap-1"
                 >
-                  <button
-                    type="button"
-                    data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
-                    disabled={collapsedComposerPrimaryActionDisabled}
-                    aria-label={collapsedComposerPrimaryActionLabel}
-                    aria-busy={composerSendHeld || isSendBusy || undefined}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (showResumeAction) onResume();
-                      else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
-                        expandMobileComposer();
-                      else submitComposer();
-                    }}
+                  {isCollapsedFooterHidden && speechControls ? speechControls : null}
+                  <CollapsedComposerStopAction
+                    key={`${environmentId}:${activeThreadId ?? "new"}`}
+                    canOperateThread={canOperateThread}
+                    canInterrupt={canInterrupt}
+                    stopShortcutLabel={stopShortcutLabel}
+                    runId={activeThread?.runtime?.activeRunId ?? null}
+                    hasSendableContent={hasMessageToSend}
+                    isEditingQueuedMessage={isEditingQueuedMessage}
+                    onInterrupt={handleInterruptPrimaryActionStable}
+                    stopRef={collapsedStopRef}
                   >
-                    {composerSendHeld || isSendBusy ? (
-                      <Spinner size="sm" aria-hidden="true" />
-                    ) : showResumeAction ? (
-                      <PlayIcon className="size-4 fill-current" aria-hidden="true" />
-                    ) : (
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M8 3L8 13M8 3L4 7M8 3L12 7"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    )}
-                  </button>
-                </CollapsedComposerStopAction>
+                    <button
+                      type="button"
+                      data-chat-composer-transition-actions="true"
+                      className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
+                      disabled={collapsedComposerPrimaryActionDisabled}
+                      aria-label={collapsedComposerPrimaryActionLabel}
+                      aria-busy={composerSendHeld || isSendBusy || undefined}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (showResumeAction) onResume();
+                        else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
+                          expandMobileComposer();
+                        else submitComposer();
+                      }}
+                    >
+                      {composerSendHeld || isSendBusy ? (
+                        <Spinner size="sm" aria-hidden="true" />
+                      ) : showResumeAction ? (
+                        <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                      ) : (
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M8 3L8 13M8 3L4 7M8 3L12 7"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </button>
+                  </CollapsedComposerStopAction>
+                </div>
               </div>
             ) : null}
 
@@ -5124,11 +5163,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
-            {isComposerCollapsedMobile &&
-            speechInput.state.phase === "idle" &&
-            // A model download reports in this footer, and its failure opens the setup dialog from it.
-            speechDownload === null &&
-            !speechInput.setup.open ? null : (
+            {isCollapsedFooterHidden ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(

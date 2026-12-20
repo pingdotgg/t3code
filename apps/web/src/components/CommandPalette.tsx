@@ -1309,6 +1309,9 @@ function OpenCommandPaletteDialog(props: {
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     clearTypedHighlight();
+    if (resultListRef.current?.getState().isAtStart === false) {
+      scrollCommandPaletteRowIntoView(resultListRef.current, 0, true);
+    }
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
@@ -3199,6 +3202,11 @@ function OpenCommandPaletteDialog(props: {
   );
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+  const firstItemValue = autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null;
+  const effectiveHighlightedValue =
+    highlightedItemValue !== null && resultRows.itemValues.includes(highlightedItemValue)
+      ? highlightedItemValue
+      : firstItemValue;
 
   const inputPlaceholder =
     workspaceFolder !== null
@@ -3208,7 +3216,7 @@ function OpenCommandPaletteDialog(props: {
         : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
           getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
-  const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
+  const hasHighlightedBrowseItem = effectiveHighlightedValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
     AuthSourceControlWriteScope,
@@ -3247,7 +3255,8 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Create & Add`
           : gt`Add`;
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
-  const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
+  const hasHighlightedNewProjectItem =
+    newProjectFlow !== null && effectiveHighlightedValue !== null;
   const createShortcutLabel = hasHighlightedNewProjectItem
     ? `${submitModifierLabel} Enter`
     : "Enter";
@@ -3309,8 +3318,7 @@ function OpenCommandPaletteDialog(props: {
     if (command === "thread.pin") {
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+        effectiveHighlightedValue,
       );
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
@@ -3413,9 +3421,7 @@ function OpenCommandPaletteDialog(props: {
         !event.altKey &&
         !event.metaKey
       ) {
-        const candidateValue =
-          highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null);
+        const candidateValue = effectiveHighlightedValue;
         if (
           candidateValue?.startsWith("new-thread-in:") &&
           candidateValue !== NEW_THREAD_NO_PROJECT_VALUE
@@ -3470,13 +3476,13 @@ function OpenCommandPaletteDialog(props: {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
       };
-      if (highlightedItemValue === "browse:up") {
+      if (effectiveHighlightedValue === "browse:up") {
         claimTab();
         void browseUp();
         return;
       }
       const highlightedEntry = visibleBrowseEntries.find(
-        (entry) => `browse:${entry.fullPath}` === highlightedItemValue,
+        (entry) => `browse:${entry.fullPath}` === effectiveHighlightedValue,
       );
       const completion = highlightedEntry
         ? { name: highlightedEntry.name, isComplete: true }
@@ -3495,33 +3501,11 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
-    if (
-      event.key === "ArrowDown" &&
-      highlightClearedRef.current &&
-      firstItemValue &&
-      !event.nativeEvent.isComposing
-    ) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-      event.preventDefault();
-      highlightClearedRef.current = false;
-      setHighlightedItemValue(firstItemValue);
-      if (threadSearchQuery.length > 0) {
-        setInteractedSearchQuery(threadSearchQuery);
-      }
-      scrollCommandPaletteRowIntoView(
-        resultListRef.current,
-        resultRows.rowIndexByItemIndex[0] ?? 0,
-        true,
-      );
-      return;
-    }
-
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
-        highlightedItemValue ?? firstItemValue ?? null,
+        effectiveHighlightedValue,
       );
       if (highlightedItem) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
@@ -3682,9 +3666,9 @@ function OpenCommandPaletteDialog(props: {
 
   const footerActionLabel =
     newProjectFlow !== null
-      ? highlightedItemValue === null
+      ? effectiveHighlightedValue === null
         ? gt`Create`
-        : highlightedItemValue === newProjectPublishToggleValue
+        : effectiveHighlightedValue === newProjectPublishToggleValue
           ? gt`Toggle`
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
@@ -3811,7 +3795,7 @@ function OpenCommandPaletteDialog(props: {
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
           listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
+          highlightedItemValue={effectiveHighlightedValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}

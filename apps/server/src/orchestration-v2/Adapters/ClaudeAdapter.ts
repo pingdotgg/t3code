@@ -204,6 +204,12 @@ import {
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import { claudeManagedPaths } from "../../provider/ClaudeInstallation.ts";
 import { CLAUDE_BYOK_PROTOCOL_VARIABLE, claudeByokModelError } from "@t3tools/shared/claudeByok";
+import {
+  buildClaudeByokQuerySettings,
+  openClaudeByokQuery,
+  readClaudeUserInvocableSkills,
+} from "./fork/claudeForkHooks.ts";
+import { readForkSubagentSettings } from "./fork/subagentForkPolicy.ts";
 import { CLAUDE_PROXY_THINKING_DISABLED_HEADER } from "../../provider/ClaudeChatCompletionsProxy.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
@@ -221,7 +227,6 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   customClaudeApiEndpointHost,
-  discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
@@ -237,7 +242,6 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
-  CLAUDE_BYOK_ENVIRONMENT_OVERRIDES,
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
   makeClaudeEnvironment,
@@ -2416,56 +2420,14 @@ export const makeClaudeQueryRunner = (
       ) {
         // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
         // the adapter adopts it from the init message, as it does after /clear.
-        const open = (request: ClaudeAgentSdkQueryOpenInput) => {
-          if (!request.byok) return openQuery(request);
-          return Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const scope = yield* Scope.make();
-              const closeSettings = Scope.close(scope, Exit.void);
-              const { options } = request;
-              const settings = typeof options.settings === "object" ? options.settings : {};
-              const openWithSettings = Effect.gen(function* () {
-                const directory = yield* fileSystem.makeTempDirectoryScoped({
-                  prefix: "t3code-claude-byok-",
-                });
-                const settingsPath = path.join(directory, "settings.json");
-                // Claude's user settings can override the subprocess environment.
-                yield* fileSystem.writeFileString(
-                  settingsPath,
-                  encodeClaudeJson({
-                    ...settings,
-                    apiKeyHelper: "",
-                    env: {
-                      ...settings.env,
-                      ...CLAUDE_BYOK_ENVIRONMENT_OVERRIDES,
-                      ANTHROPIC_BASE_URL: options.env?.ANTHROPIC_BASE_URL ?? "",
-                      ANTHROPIC_API_KEY: options.env?.ANTHROPIC_API_KEY ?? "",
-                      ANTHROPIC_AUTH_TOKEN: options.env?.ANTHROPIC_AUTH_TOKEN ?? "",
-                      ANTHROPIC_CUSTOM_HEADERS: options.env?.ANTHROPIC_CUSTOM_HEADERS ?? "",
-                      CLAUDE_CONFIG_DIR: options.env?.CLAUDE_CONFIG_DIR ?? "",
-                    },
-                  }),
-                  { flag: "wx", mode: 0o600 },
-                );
-                return settingsPath;
-              }).pipe(
-                Scope.provide(scope),
-                Effect.mapError((cause) => queryRunnerError(cause, "settings")),
-                Effect.flatMap((settingsPath) =>
-                  openQuery({ ...request, options: { ...options, settings: settingsPath } }),
-                ),
-              );
-              const session = yield* restore(openWithSettings).pipe(
-                Effect.onError(() => closeSettings),
-              );
-              return {
-                ...session,
-                messages: session.messages.pipe(Stream.ensuring(closeSettings)),
-                close: session.close.pipe(Effect.ensuring(closeSettings)),
-              };
-            }),
-          );
-        };
+        const open = (request: ClaudeAgentSdkQueryOpenInput) =>
+          openClaudeByokQuery({
+            request,
+            openQuery,
+            fileSystem,
+            path,
+            onSettingsError: (cause) => queryRunnerError(cause, "settings"),
+          });
         const reopen = Effect.fnUntraced(function* (retry: ClaudeAgentSdkQueryOpenInput) {
           const { resume, ...options } = retry.options;
           if (resume !== undefined) return yield* open(retry);
@@ -2958,29 +2920,11 @@ export function makeClaudeQueryOptions(input: {
       : undefined;
   // The runner pins BYOK routing in a private settings file to keep credentials out of argv.
   const effectiveQuerySettings = input.settings?.customModelsOnly
-    ? ({
-        ...(typeof toolSearchQuerySettings === "object" ? toolSearchQuerySettings : {}),
-        env: {
-          ...Object.fromEntries(
-            Object.entries(
-              typeof toolSearchQuerySettings === "object"
-                ? (toolSearchQuerySettings?.env ?? {})
-                : {},
-            ).filter(
-              ([name]) =>
-                !name.startsWith("ANTHROPIC_") &&
-                !Object.hasOwn(CLAUDE_BYOK_ENVIRONMENT_OVERRIDES, name) &&
-                name !== "CLAUDE_CONFIG_DIR",
-            ),
-          ),
-          ANTHROPIC_MODEL: compiledSelection.apiModelId,
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: compiledSelection.apiModelId,
-          ANTHROPIC_DEFAULT_SONNET_MODEL: compiledSelection.apiModelId,
-          ANTHROPIC_DEFAULT_OPUS_MODEL: compiledSelection.apiModelId,
-          CLAUDE_CODE_SUBAGENT_MODEL: compiledSelection.apiModelId,
-          ...nativeEnv,
-        },
-      } as ClaudeSdkSettings)
+    ? buildClaudeByokQuerySettings({
+        baseSettings: toolSearchQuerySettings,
+        apiModelId: compiledSelection.apiModelId,
+        nativeEnv,
+      })
     : nativeEnv === undefined || typeof toolSearchQuerySettings === "string"
       ? toolSearchQuerySettings
       : {
@@ -6972,28 +6916,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return "";
   });
 
-  const userInvocableSkills = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string | null) {
-    const disabled = new Set((yield* mcpSessions.read(threadId))?.tools?.disabledSkills);
-    return yield* discoverClaudeSkills(
-      adapterOptions.settings,
-      cwd ?? undefined,
-      adapterOptions.environment,
-    ).pipe(
-      Effect.map(
-        (skills) =>
-          new Map(
-            skills
-              .filter(
-                (skill) =>
-                  skill.enabled && skill.userInvocable !== false && !disabled.has(skill.name),
-              )
-              .map((skill) => [skill.name, skill]),
-          ),
-      ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-  });
+  const userInvocableSkills = (threadId: ThreadId, cwd: string | null) =>
+    readClaudeUserInvocableSkills({
+      threadId,
+      cwd,
+      settings: adapterOptions.settings,
+      environment: adapterOptions.environment,
+      mcpSessions,
+      fileSystem,
+      path,
+    });
 
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
@@ -15603,18 +15535,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const subagentSettings = Option.isSome(serverSettings)
-            ? yield* serverSettings.value.getSettings.pipe(
-                Effect.map((settings) => ({
-                  delegationMode: settings.subagentDelegationMode,
-                  policy: settings.nativeSubagentDefaults[adapterOptions.instanceId],
-                })),
-                Effect.orElseSucceed(() => ({
-                  delegationMode: "native" as const,
-                  policy: undefined,
-                })),
-              )
-            : { delegationMode: "native" as const, policy: undefined };
+          const subagentSettings = yield* readForkSubagentSettings(
+            serverSettings,
+            adapterOptions.instanceId,
+          );
           const disableNativeSubagents =
             subagentSettings.delegationMode === "mcp" &&
             mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined;

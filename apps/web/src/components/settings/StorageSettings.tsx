@@ -32,13 +32,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import {
-  NumberField,
-  NumberFieldDecrement,
-  NumberFieldGroup,
-  NumberFieldIncrement,
-  NumberFieldInput,
-} from "../ui/number-field";
+import { SettingsNumberStepper } from "./SettingsNumberStepper";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
@@ -214,14 +208,24 @@ function RetentionControl({
       }}
     >
       {on ? (
-        <NumberField
+        <SettingsNumberStepper
           key={resetKey}
           value={draft}
           min={minimum}
           max={3650}
           step={1}
-          size="sm"
-          className="w-auto"
+          format={null}
+          ariaLabel={gt`${{ label }} in days`}
+          decrementLabel={gt`Decrease ${{ label }}`}
+          incrementLabel={gt`Increase ${{ label }}`}
+          autoFocus={value === null}
+          unit={gt`${plural({ count: draft ?? 0 }, { one: "day", other: "days" })}`}
+          inputRef={(node) => {
+            if (!node || !refocusInput.current) return;
+            refocusInput.current = false;
+            node.focus();
+            node.select();
+          }}
           onValueChange={(next, { reason }) => {
             setDraft(next);
             if (reason === "input-paste") setEdited(true);
@@ -241,51 +245,30 @@ function RetentionControl({
               setHeld(true);
             } else commit(next);
           }}
-        >
-          <NumberFieldGroup>
-            <NumberFieldDecrement aria-label={gt`Decrease ${{ label }}`} />
-            <NumberFieldInput
-              ref={(node) => {
-                if (!node || !refocusInput.current) return;
-                refocusInput.current = false;
-                node.focus();
-                node.select();
-              }}
-              aria-label={gt`${{ label }} in days`}
-              autoFocus={value === null}
-              size={5}
-              className="w-auto grow-0 text-right"
-              // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
-              // and text it cannot parse yet must not leave the held age to be saved.
-              onChange={() => {
-                setHeld(false);
-                setEdited(true);
-              }}
-              onPaste={() => setHeld(false)}
-              onBlur={() => setEdited(false)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                  // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
-                  if (event.key === "Escape") event.stopPropagation();
-                  return;
-                }
-                if (event.key === "Enter") {
-                  // Blurring lets NumberField parse the visible text and commit it once. It
-                  // skips an unedited value, so an untouched draft is committed here.
-                  const input = event.currentTarget;
-                  const shown =
-                    draft !== null && input.value === new Intl.NumberFormat().format(draft);
-                  if (enabling === "draft" && shown) commit(draft);
-                  commitNumberFieldOnEnter(event);
-                }
-              }}
-            />
-            <span aria-hidden="true" className="self-center pr-2 text-xs">
-              {gt`${plural({ count: draft ?? 0 }, { one: "day", other: "days" })}`}
-            </span>
-            <NumberFieldIncrement aria-label={gt`Increase ${{ label }}`} />
-          </NumberFieldGroup>
-        </NumberField>
+          // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
+          // and text it cannot parse yet must not leave the held age to be saved.
+          onInputChange={() => {
+            setHeld(false);
+            setEdited(true);
+          }}
+          onInputPaste={() => setHeld(false)}
+          onInputBlur={() => setEdited(false)}
+          onInputKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
+              if (event.key === "Escape") event.stopPropagation();
+              return;
+            }
+            if (event.key === "Enter") {
+              // Blurring lets NumberField parse the visible text and commit it once. It
+              // skips an unedited value, so an untouched draft is committed here.
+              const input = event.currentTarget;
+              const shown = draft !== null && input.value === new Intl.NumberFormat().format(draft);
+              if (enabling === "draft" && shown) commit(draft);
+              commitNumberFieldOnEnter(event);
+            }
+          }}
+        />
       ) : (
         <span className="text-xs text-muted-foreground">
           <T>Off</T>

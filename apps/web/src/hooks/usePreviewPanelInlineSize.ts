@@ -5,6 +5,9 @@ import { observeResize } from "../lib/observeResize";
 
 export interface PreviewPanelInlineSize {
   readonly width: number;
+  readonly minWidth: number;
+  readonly maxWidth: number;
+  readonly setWidth: (width: number) => void;
   readonly handlers: ResizableWidthHandlers;
   /** Ref-callback body for the panel host: measures the row the panel shares. */
   readonly observeRow: (host: HTMLElement) => () => void;
@@ -57,7 +60,7 @@ export function usePreviewPanelInlineSize(
   const minWidth = ratioMode
     ? Math.min(maxWidth, PREVIEW_PANEL_MIN_WIDTH)
     : Math.min(maxWidth, Math.max(PREVIEW_PANEL_MIN_WIDTH, Math.floor(viewportWidth / 3)));
-  const { width, handlers, resetWidth } = useResizableWidth({
+  const { width, setWidth, handlers, resetWidth } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth:
       options.defaultWidth ??
@@ -99,7 +102,7 @@ export function usePreviewPanelInlineSize(
       stopObserving?.();
     };
   };
-  return { width, handlers, observeRow, resetWidth };
+  return { width, minWidth, maxWidth, setWidth, handlers, observeRow, resetWidth };
 }
 
 function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {

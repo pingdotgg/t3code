@@ -287,12 +287,15 @@ export function TrackerIssuesView({
     order,
   });
 
+  const localizedProjects = projects.map((project) =>
+    project.isScratch ? { ...project, title: gt`No project` } : project,
+  );
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
-    projects.filter((project) =>
+    localizedProjects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
@@ -380,9 +383,14 @@ export function TrackerIssuesView({
     );
   };
 
+  const scratchProjectKeys = new Set(
+    projects
+      .filter((project) => project.isScratch)
+      .map((project) => pullRequestProjectKey(project)),
+  );
   const chosenHost = host?.toLowerCase();
   const shown =
-    chosenHost || hiddenProjects.size > 0
+    chosenHost || hiddenProjects.size > 0 || scratchProjectKeys.size > 0
       ? new Map(
           [...held].map(([environmentId, page]) => [
             environmentId,
@@ -394,12 +402,20 @@ export function TrackerIssuesView({
                     pullRequestProjectKey({ environmentId, id: entry.projectId }),
                   ),
               ),
-              errors: page.errors.filter(
-                (error) =>
-                  !hiddenProjects.has(
+              errors: page.errors
+                .filter(
+                  (error) =>
+                    !hiddenProjects.has(
+                      pullRequestProjectKey({ environmentId, id: error.projectId }),
+                    ),
+                )
+                .map((error) =>
+                  scratchProjectKeys.has(
                     pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
+                  )
+                    ? { ...error, projectTitle: gt`No project` }
+                    : error,
+                ),
               answer: {
                 ...page.answer,
                 scopes: page.answer.scopes?.filter(
@@ -418,10 +434,10 @@ export function TrackerIssuesView({
           ]),
         )
       : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, order ?? "updated");
+  const groups = groupIssues(shown, debouncedQuery, localizedProjects, order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
-    projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
+    localizedProjects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
   );
 
   const hostOptions = hostOptionsFor(
@@ -572,9 +588,17 @@ export function TrackerIssuesView({
               </p>
             ))}
             {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
-              <p className="px-3 text-sm text-muted-foreground">
-                {debouncedQuery ? t("Nothing matches that.") : t("No issues under these filters.")}
-              </p>
+              <div className="rounded-xl border border-dashed border-border/70 bg-muted/15">
+                <Empty size="compact" className="min-h-32">
+                  <EmptyHeader>
+                    <EmptyTitle>
+                      {debouncedQuery
+                        ? t("Nothing matches that.")
+                        : t("No issues under these filters.")}
+                    </EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              </div>
             ) : null}
             {group.rows.map((row, index) => {
               const key = issueEntryKey(row);

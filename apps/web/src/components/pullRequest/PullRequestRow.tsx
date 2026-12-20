@@ -21,7 +21,6 @@ import { pullRequestPanelReference } from "./usePullRequestDetail";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 import {
-  PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
@@ -108,6 +107,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
           allowStale: false,
         }}
         label={<span className="truncate">{label}</span>}
+        className="relative z-10"
       />
     );
   if (entry.checksState === "failing") return checks(<T>Checks failing</T>);
@@ -224,20 +224,35 @@ function PullRequestRowImpl({
           : "hover:bg-accent/60",
       )}
     >
-      <button
-        type="button"
-        aria-current={selected ? "true" : undefined}
-        onClick={() => onSelect(entry)}
+      <div
         onPointerEnter={() => onIntent?.(entry)}
         onPointerLeave={(event) => {
-          if (event.currentTarget !== document.activeElement) onIntent?.(null);
+          if (!event.currentTarget.contains(document.activeElement)) onIntent?.(null);
         }}
-        onFocus={() => onIntent?.(entry)}
-        onBlur={(event) => {
-          if (!event.currentTarget.matches(":hover")) onIntent?.(null);
-        }}
-        className={cn(PULL_REQUEST_ROW_CLASS, PULL_REQUEST_PAGE_ROW_CLASS)}
+        className={cn(PULL_REQUEST_ROW_CLASS, "relative min-w-0 flex-1 px-3 py-2.5")}
       >
+        <button
+          type="button"
+          aria-current={selected ? "true" : undefined}
+          aria-label={`#${entry.number} ${entry.title}`}
+          onClick={() => onSelect(entry)}
+          onFocus={() => onIntent?.(entry)}
+          onBlur={(event) => {
+            if (!event.currentTarget.parentElement?.matches(":hover")) onIntent?.(null);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void showPullRequestLinkContextMenu({
+              t,
+              url: entry.url,
+              openLabel: openOnHostLabel(sourceControlClients.get(entry.provider), t),
+              position: { x: event.clientX, y: event.clientY },
+              source: contextMenuSourceOf(event),
+            });
+          }}
+          className="absolute inset-0 cursor-pointer rounded-md focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        />
         <PullRequestRowGlyph
           state={entry.state}
           isDraft={entry.isDraft}
@@ -246,24 +261,7 @@ function PullRequestRowImpl({
           className="mt-0.75 self-start"
         />
         <PullRequestRowLines
-          number={
-            <span
-              className={PULL_REQUEST_ROW_NUMBER_CLASS}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                void showPullRequestLinkContextMenu({
-                  t,
-                  url: entry.url,
-                  openLabel: openOnHostLabel(sourceControlClients.get(entry.provider), t),
-                  position: { x: event.clientX, y: event.clientY },
-                  source: contextMenuSourceOf(event),
-                });
-              }}
-            >
-              #{entry.number}
-            </span>
-          }
+          number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>#{entry.number}</span>}
           title={entry.title}
           signals={
             entry.visibility === "private" ? (
@@ -273,25 +271,27 @@ function PullRequestRowImpl({
           status={
             <>
               {entry.stack ? (
-                <PullRequestStackPopover
-                  environmentId={entry.environmentId}
-                  reference={{
-                    projectId: entry.projectId,
-                    host: entry.host,
-                    target: entry.target,
-                    repository: entry.repository,
-                    number: entry.number,
-                  }}
-                  membership={entry.stack}
-                  onSelect={(target) =>
-                    onSelect({
-                      ...target,
+                <span className="relative z-10 inline-flex">
+                  <PullRequestStackPopover
+                    environmentId={entry.environmentId}
+                    reference={{
+                      projectId: entry.projectId,
                       host: entry.host,
                       target: entry.target,
-                      environmentId: entry.environmentId,
-                    })
-                  }
-                />
+                      repository: entry.repository,
+                      number: entry.number,
+                    }}
+                    membership={entry.stack}
+                    onSelect={(target) =>
+                      onSelect({
+                        ...target,
+                        host: entry.host,
+                        target: entry.target,
+                        environmentId: entry.environmentId,
+                      })
+                    }
+                  />
+                </span>
               ) : null}
               <PullRequestChangeBreakdownStat
                 environmentId={entry.environmentId}
@@ -350,7 +350,7 @@ function PullRequestRowImpl({
           updatedAt={entry.updatedAt}
           layout="page"
         />
-      </button>
+      </div>
       {hostActions.size > 0 ? (
         <PullRequestSpeedActions
           entry={entry}

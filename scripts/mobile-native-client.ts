@@ -478,7 +478,7 @@ interface RemoteCache {
   readonly token: string;
 }
 
-/** The shared task-cache login (infra/task-cache/install.sh) also authorizes native clients. */
+/** Optional remote task-cache credentials also authorize native clients when configured. */
 const remoteCache = Effect.fn("nativeClient.remoteCache")(
   function* (home: string) {
     const environment = yield* HostProcess.Environment;
@@ -1099,7 +1099,7 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
         ...(remote
           ? []
           : [
-              "  - Log in with bash infra/task-cache/install.sh, and do not set T3_NATIVE_CLIENT_CACHE=off",
+              "  - Configure ~/.config/t3-task-cache/credentials.json and .task-cache.json, and do not set T3_NATIVE_CLIENT_CACHE=off",
             ]),
         "  - Push HEAD, including its native changes, to GitHub and run this again",
         `  - Check that gh is logged in and may run ${buildWorkflow} on GitHub`,

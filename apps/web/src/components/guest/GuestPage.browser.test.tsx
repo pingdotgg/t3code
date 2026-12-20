@@ -241,7 +241,13 @@ describe("GuestPage", () => {
     using plain = vi.spyOn(window, "fetch");
     using sse = vi.spyOn(window, "EventSource");
     await using screen = await render(<GuestPage />);
-    await expect.element(screen.getByText("This link has ended or is not valid")).toBeVisible();
+    await expect.element(screen.getByRole("main")).toBeVisible();
+    await expect
+      .element(
+        screen.getByRole("heading", { level: 1, name: "This link has ended or is not valid" }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByRole("img", { name: "T3 Code" })).toBeVisible();
     expect(window.location.hash).toBe("");
     expect(window.location.search).toBe("?noise=1");
     expect(plain.mock.calls.some(([url]) => String(url).includes("/api/guest"))).toBe(false);

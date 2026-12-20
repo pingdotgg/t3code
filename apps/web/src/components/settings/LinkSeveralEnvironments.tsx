@@ -50,7 +50,7 @@ export function LinkSeveralEnvironmentsAction({
   return (
     <>
       <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-        <T>Link several…</T>
+        <T>Link multiple machines</T>
       </Button>
       <LinkSeveralEnvironmentsDialog
         environmentId={environmentId}

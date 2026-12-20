@@ -5,6 +5,7 @@ import { Plug2Icon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { isElectron } from "~/env";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -124,6 +125,7 @@ export function PullRequestsColumn({
   const t = useUiTranslation();
   const gt = useGT();
   const resolve = useMessages();
+  const isMobile = useMediaQuery("max-sm");
   const contentArea = workspaceAreaProps("pull-requests", 1, gt`Pull requests`);
   const markerRef = useRef<HTMLDivElement | null>(null);
   const [condensed, setCondensed] = useState(false);
@@ -187,7 +189,7 @@ export function PullRequestsColumn({
       <WorkspacePageHeader
         electron={isElectron}
         reserveNativeControls={!rightPanelOpen}
-        className="relative bg-background"
+        className="relative border-b bg-background"
       >
         {titlebarControls}
         {condensed ? (
@@ -251,25 +253,38 @@ export function PullRequestsColumn({
       >
         <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
           <div className="flex flex-col gap-3">
-            <div ref={inFlowSearchRef} className="flex flex-wrap items-center gap-2">
-              <div className="min-w-0 basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1">
-                {searchInput}
+            <div
+              ref={inFlowSearchRef}
+              className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
+            >
+              <div className="flex min-w-0 items-center gap-2 sm:basis-full @lg/pr-list:basis-0 @lg/pr-list:flex-1">
+                <div className="min-w-0 flex-1">{searchInput}</div>
+                {!condensed ? (
+                  <div className="shrink-0 sm:hidden">
+                    <PullRequestRefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+                  </div>
+                ) : null}
               </div>
-              {sortMenu}
-              {filtersMenu}
-              {savedViewsMenu}
-              <PullRequestCompactFilterMenu
-                label={t("Filter by provider")}
-                outlined
-                iconOnly={host !== undefined}
-                triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
-                triggerLabel={t("All")}
-                value={host ?? ""}
-                options={hostMenuOptions}
-                onChange={(next) => onHost(next === "" ? undefined : next)}
-              />
+              <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto sm:contents">
+                {sortMenu}
+                {filtersMenu}
+                {savedViewsMenu}
+                <PullRequestCompactFilterMenu
+                  label={t("Filter by provider")}
+                  outlined
+                  iconOnly={host !== undefined || isMobile}
+                  triggerIcon={<Plug2Icon aria-hidden className="size-4" />}
+                  triggerLabel={t("All")}
+                  value={host ?? ""}
+                  options={hostMenuOptions}
+                  onChange={(next) => onHost(next === "" ? undefined : next)}
+                  {...(hostMenuOptions.length <= 2 ? { className: "max-sm:hidden" } : {})}
+                />
+              </div>
               {!condensed ? (
-                <PullRequestRefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+                <div className="hidden shrink-0 sm:flex">
+                  <PullRequestRefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+                </div>
               ) : null}
             </div>
             <div ref={markerRef} aria-hidden className="-mt-3 h-px w-full" />

@@ -8,8 +8,9 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT, useMessages, mSource } from "gt-react";
-import { memo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
+import { observeResize } from "~/lib/observeResize";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import type { MessageResolver } from "../../i18n/messages";
@@ -177,6 +178,20 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   });
   const refreshingRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [messageTruncated, setMessageTruncated] = useState(false);
+  const messageRef = useRef<HTMLDivElement>(null);
+  const bannerKey = getProviderStatusBannerKey(status);
+  const isMessageExpanded = bannerKey !== null && expandedKey === bannerKey;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures whether line-clamp-3 clips the error banner message so touch users can expand full text
+  useLayoutEffect(() => {
+    const element = messageRef.current;
+    if (bannerKey === null || !element || isMessageExpanded) return;
+    const measure = () => setMessageTruncated(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    return observeResize(element, measure);
+  }, [bannerKey, isMessageExpanded]);
 
   const refresh = async () => {
     if (!status || !canRefresh || refreshingRef.current) return;
@@ -190,7 +205,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     setIsRefreshing(false);
   };
 
-  if (!status || getProviderStatusBannerKey(status) === null) {
+  if (!status || bannerKey === null) {
     return null;
   }
 
@@ -282,14 +297,41 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <SharedTooltipTrigger
-              render={<div className="line-clamp-3" />}
-              label={message}
-              className="whitespace-pre-wrap"
-            >
-              {message}
-            </SharedTooltipTrigger>
+            {isMessageExpanded ? (
+              <div className="whitespace-pre-wrap wrap-anywhere select-text">{message}</div>
+            ) : (
+              <SharedTooltipTrigger
+                render={
+                  messageTruncated ? (
+                    <button
+                      type="button"
+                      aria-expanded={false}
+                      onClick={() => setExpandedKey(bannerKey)}
+                      className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-ring"
+                    />
+                  ) : (
+                    <div />
+                  )
+                }
+                label={message}
+                className="whitespace-pre-wrap"
+              >
+                <div ref={messageRef} className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">
+                  {message}
+                </div>
+              </SharedTooltipTrigger>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-3">
+              {messageTruncated || isMessageExpanded ? (
+                <InlineButton
+                  tone="muted"
+                  className="me-auto"
+                  aria-expanded={isMessageExpanded}
+                  onClick={() => setExpandedKey(isMessageExpanded ? null : bannerKey)}
+                >
+                  {isMessageExpanded ? gt`Show less` : gt`Show more`}
+                </InlineButton>
+              ) : null}
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   {t("Open provider setup")}

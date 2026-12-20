@@ -134,7 +134,6 @@
   "apps/web/src/components/usage/UsageQuotaLogin.browser.test.tsx": 7,
   "apps/web/src/i18n/runtime.test.ts": 4,
   "apps/web/src/state/sshServerUpdate.test.ts": 2,
-  "infra/relay/src/agentActivity/FcmDeliveries.test.ts": 2,
   "packages/client-runtime/src/connection/driver.test.ts": 33,
   "packages/client-runtime/src/connection/encryptedRelay.test.ts": 6,
   "packages/source-control-github/src/server/GitHubIssues.test.ts": 2,
