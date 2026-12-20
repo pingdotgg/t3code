@@ -221,6 +221,19 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows text in OpenOffice and StarWriter runs that star their character style", () => {
+    // StarWriter writes `\*\csN` inside a text run, not only in the stylesheet.
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Strong;}}\pard\plain Payment due {\loch\i0\b0\*\cs7\cf0 within 14 days}.{\*\csother skipped}\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Payment due within 14 days.<br></p>",
+    );
+  });
+
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
     const macCyrillic = String.raw`\'8f\'f0\'e8 \'a2\'b6\'ff`;
     for (const source of [
