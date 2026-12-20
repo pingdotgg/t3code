@@ -264,7 +264,8 @@ const make = Effect.gen(function* () {
         acknowledgedAggregate = aggregate === null ? null : previousAggregate;
         if (
           aggregate &&
-          !previousAggregate &&
+          // A cleared card synthesizes an empty previous aggregate; only a stored one is a baseline.
+          !target.last_aggregate_json &&
           job.state === null &&
           job.replayBaseline !== undefined
         ) {

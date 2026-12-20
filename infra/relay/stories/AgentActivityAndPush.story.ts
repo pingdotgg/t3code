@@ -392,6 +392,63 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "baselines an Android registration replay after a cleared card so an existing completion does not alert again",
+    () => {
+      const alice = Story.User.ref("user_fcm_cleared");
+      const box = Story.Host.ref("env-fcm-cleared");
+      const pixel = Story.Device.android("android-cleared", {
+        label: "Cleared Pixel",
+        appVersion: "2.4.0",
+        pushToken: "fcm-cleared-v1",
+      });
+      const alertTitles = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
+        requests.flatMap((req) => {
+          const message = (
+            decodeJson(req.bodyText) as {
+              readonly message: { readonly data: Record<string, string> };
+            }
+          ).message;
+          return message.data.alert_title === undefined ? [] : [message.data.alert_title];
+        });
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, pixel),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "thread-a", { phase: "completed", headline: "Finished" }),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.expect("the completion alerts once", ({ ctx }) => {
+          expect(alertTitles(ctx.http.fcmRequests)).toHaveLength(1);
+        }),
+        // A cleared card keeps its delivery timestamp but drops the acknowledged aggregate.
+        Story.do("clear the card", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayLiveActivities)
+              .set({ lastAggregateJson: null })
+              .where(eq(RelaySchema.relayLiveActivities.deviceId, "android-cleared")),
+          ),
+        ),
+        Story.External.clearRecorded("fcm"),
+        Story.advance("5 seconds"),
+        Story.User.registerDevice(alice, pixel),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "thread-b", { phase: "running", headline: "Working" }),
+        Story.ok(),
+        Story.drainFcm(),
+        Story.expect("the existing completion does not alert again", ({ ctx }) => {
+          expect(alertTitles(ctx.http.fcmRequests)).toEqual([]);
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
     () => {
       const daysAgo = (days: number) =>
