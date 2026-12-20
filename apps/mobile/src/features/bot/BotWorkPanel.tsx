@@ -327,6 +327,7 @@ export function BotWorkPanel(props: {
   readonly drawer: BotWorkDrawer;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly hideTabs?: boolean;
   readonly railInset?: number;
   readonly topInset?: number;
   readonly onCloseSheet: () => void;
@@ -349,13 +350,13 @@ export function BotWorkPanel(props: {
   return (
     <GestureDetector gesture={drawer.gestures.close}>
       <View
-        className="absolute inset-y-0 z-20"
+        className="absolute inset-y-0 z-20 overflow-hidden"
         style={{
           left: edge === "left" ? railInset : 0,
           right: edge === "right" ? railInset : 0,
         }}
         pointerEvents={drawer.shown ? "box-none" : "none"}
-        accessibilityViewIsModal={drawer.shown}
+        accessibilityViewIsModal={drawer.shown && railInset === 0}
       >
         <GestureDetector gesture={drawer.gestures.dismiss}>
           <Animated.View
@@ -394,6 +395,7 @@ export function BotWorkPanel(props: {
               environmentId={props.environmentId}
               threadId={props.threadId}
               width={drawer.width}
+              hideTabs={props.hideTabs}
               topInset={props.topInset}
               onCloseDrawer={drawer.close}
               onCloseSheet={props.onCloseSheet}

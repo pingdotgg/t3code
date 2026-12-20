@@ -52,6 +52,8 @@ const PHONE_DRAWER_MAX_WIDTH = 380;
 const CONVERSATION_PEEK = 56;
 const FOLDED_RAIL_CONVERSATION_PEEK = 36;
 const PORTRAIT_OVERLAY_MIN_WIDTH = 600;
+const COMPACT_VERTICAL_RAIL_MIN_WIDTH = 445;
+const COMPACT_VERTICAL_RAIL_MIN_HEIGHT = 500;
 const DOCKED_MIN_WIDTH = 720;
 const DOCKED_MIN_HEIGHT = 500;
 const DOCKED_CHAT_MIN_WIDTH = 320;
@@ -274,6 +276,33 @@ export function deriveBotSheetLayout(input: BotSheetLayoutInput): BotSheetLayout
       chatPaneWidthCollapsed: contentWidth,
       hingeGap: 0,
       overlayRailInset: 0,
+    };
+  }
+
+  const canShowCompactVerticalRail =
+    width >= COMPACT_VERTICAL_RAIL_MIN_WIDTH &&
+    width < PORTRAIT_OVERLAY_MIN_WIDTH &&
+    height >= COMPACT_VERTICAL_RAIL_MIN_HEIGHT;
+
+  if (canShowCompactVerticalRail) {
+    const compactContentWidth = dockedContentWidth;
+    const drawerWidth = Math.max(
+      240,
+      Math.min(compactContentWidth - FOLDED_RAIL_CONVERSATION_PEEK, PORTRAIT_OVERLAY_DRAWER_WIDTH),
+    );
+    return {
+      mode: "vertical-rail-compact",
+      railEdge: "right",
+      railWidth: syntheticRailWidth,
+      usesNativeVerticalBar: false,
+      railTopInset: Math.max(12, Math.ceil(input.safeAreaTop) + 12),
+      fullScreenSheet: true,
+      dockedWorkPanel: false,
+      workPaneWidth: drawerWidth,
+      chatPaneWidth: compactContentWidth,
+      chatPaneWidthCollapsed: compactContentWidth,
+      hingeGap: 0,
+      overlayRailInset: syntheticRailWidth,
     };
   }
 
