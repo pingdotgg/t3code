@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
+import { unified } from "unified";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
-import { markdownForNativeRendering } from "./markdownDocument";
+import { markdownForNativeRendering, markdownWithInlineFileLinks } from "./markdownDocument";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
@@ -51,6 +52,18 @@ describe("bare URLs", () => {
   ])("are left alone in links, code, HTML attributes and math: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
   });
+});
+
+it("reparses only the paragraphs a streaming reply with bare URLs added", () => {
+  const reply = Array.from({ length: 12 }, (_, n) => `See https://a.dev/${n}\n\n`);
+  using parse = vi.spyOn(Object.getPrototypeOf(unified()) as ReturnType<typeof unified>, "parse");
+  for (let end = 1; end <= reply.length; end++) {
+    const text = reply.slice(0, end).join("");
+    render(text);
+    markdownWithInlineFileLinks(text, ENRICHED_INLINE_FILE_LINK_REGEX);
+  }
+  const parsed = parse.mock.calls.reduce((sum, [file]) => sum + String(file).length, 0);
+  expect(parsed, "characters reparsed while streaming").toBeLessThan(reply.join("").length * 2);
 });
 
 describe("ruby annotations", () => {

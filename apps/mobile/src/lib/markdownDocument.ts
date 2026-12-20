@@ -535,7 +535,9 @@ function transformNativeMarkdown(
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
   const linkProseFiles =
     fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
-  if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
+  // URL-only edits go through the shared rewriter, which reparses only what a streaming reply added.
+  if (!linkFiles && !linkProseFiles && !breakTables)
+    return linkUrls ? markdownWithNativeAutolinks(markdown) : markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
