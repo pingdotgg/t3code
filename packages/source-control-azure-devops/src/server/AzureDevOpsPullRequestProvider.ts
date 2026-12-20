@@ -389,18 +389,11 @@ export const make = Effect.gen(function* () {
       return dedupeInFlight(
         pendingChanges,
         key,
-        Effect.suspend(() => {
-          const cached = recall(iterationChanges, key);
-          return cached !== undefined
-            ? Effect.succeed(cached)
-            : cli
-                .listIterationChanges(input)
-                .pipe(
-                  Effect.map((listed) =>
-                    remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed),
-                  ),
-                );
-        }),
+        cli
+          .listIterationChanges(input)
+          .pipe(
+            Effect.map((listed) => remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed)),
+          ),
       );
     });
 
