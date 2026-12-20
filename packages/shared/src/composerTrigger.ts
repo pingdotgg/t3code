@@ -1,5 +1,6 @@
 import {
   collectComposerContextReferences,
+  isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "./composerContextReferences.ts";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
@@ -247,7 +248,22 @@ export function isForkComposerCommand(text: string): boolean {
 
 /** The first `/side` or `/btw` that starts a line of `text`, as the user wrote it. */
 export function sideChatCommandIn(text: string): string | null {
-  return /^[^\S\n]*(\/(?:side|btw))(?=\s|$)/im.exec(text)?.[1] ?? null;
+  return sideChatCommandLine(text)?.command ?? null;
+}
+
+/**
+ * Where the first `/side` or `/btw` line starts, its command, and where the question after it
+ * starts. A line inside code is part of the code, so pasted docs and logs never split.
+ */
+export function sideChatCommandLine(
+  text: string,
+): { start: number; command: string; promptStart: number } | null {
+  for (const match of text.matchAll(/^([^\S\n]*)(\/(?:side|btw))(?=\s|$)[^\S\n]*/gim)) {
+    const commandAt = match.index + (match[1]?.length ?? 0);
+    if (isInsideMarkdownCode(text, commandAt)) continue;
+    return { start: match.index, command: match[2]!, promptStart: match.index + match[0].length };
+  }
+  return null;
 }
 
 /**
@@ -258,12 +274,15 @@ export function sideChatCommandIn(text: string): string | null {
  * moves to the end of `mainText`, and the side chat's question keeps only its label.
  */
 export function parseSideChatCommand(text: string): { prompt: string; mainText: string } | null {
-  const match = /^[^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/im.exec(text);
-  if (!match) return null;
-  const prompt = trimMessageText(match[1] ?? "");
-  const mainText = trimMessageText(text.slice(0, match.index));
+  const line = sideChatCommandLine(text);
+  if (!line) return null;
+  const prompt = trimMessageText(text.slice(line.promptStart));
+  const mainText = trimMessageText(text.slice(0, line.start));
   if (mainText === "") return { prompt, mainText };
-  const moved = collectComposerContextReferences(prompt).map((reference) => reference.source);
+  // A chip already in the thread's text stays there once.
+  const moved = [
+    ...new Set(collectComposerContextReferences(prompt).map((reference) => reference.source)),
+  ].filter((source) => !mainText.includes(source));
   return {
     prompt: trimMessageText(replaceComposerContextReferences(prompt, ({ label }) => label)),
     mainText: moved.length === 0 ? mainText : `${mainText}\n\n${moved.join(" ")}`,

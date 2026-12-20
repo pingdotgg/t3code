@@ -726,7 +726,12 @@ export function useThreadComposerState(input: {
     }
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
-    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    const parsedSideChat = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    // Where side chats are unavailable, a later-line `/side` sends as written, as it did before.
+    const sideChatCommand =
+      parsedSideChat && (parsedSideChat.mainText === "" || sideChatUnavailableReason === null)
+        ? parsedSideChat
+        : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);

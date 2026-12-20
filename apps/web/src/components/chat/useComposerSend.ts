@@ -7,6 +7,7 @@ import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseSideChatCommand,
+  sideChatCommandLine,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -625,8 +626,9 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    // Where side chats are unavailable, `/side` text can still be a literal answer.
-    if (sideChatDisabledReason !== null && parsedSideChat && !answeringQuestion) {
+    // Where side chats are unavailable, `/side` text can still be a literal answer. A later-line
+    // `/side` there sends as written, as it did before it could split.
+    if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -905,7 +907,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // above it then sends here with the attachments and context.
     // A dictation sent after leaving the thread has no draft to split, so its text sends as is.
     const sideChatSplit =
-      parsedSideChat && !detachedOverride ? parseSideChatCommand(promptAtSend) : null;
+      parsedSideChat && !detachedOverride && sideChatDisabledReason === null
+        ? parseSideChatCommand(promptAtSend)
+        : null;
     if (onSideChat && sideChatSplit && sideChatSplit.mainText !== "") {
       // `onSideChat` forks the thread on screen, which may have changed while images prepared.
       if (!isCurrentRouteThread()) return;
@@ -946,11 +950,9 @@ export function useComposerSend(input: ComposerSendInput) {
         const livePrompt = readPrompt();
         // Its chips already moved into the thread's text, so the question keeps only their labels.
         // The question is read after the command, as the parser reads it.
-        const sideMatch = /^([^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*)([\s\S]*)$/im.exec(
-          promptAtSend,
-        );
-        const sidePart = sideMatch
-          ? `${sideMatch[1]}${replaceComposerContextReferences(sideMatch[2] ?? "", ({ label }) => label)}`
+        const sideLine = sideChatCommandLine(promptAtSend);
+        const sidePart = sideLine
+          ? `${promptAtSend.slice(sideLine.start, sideLine.promptStart)}${replaceComposerContextReferences(promptAtSend.slice(sideLine.promptStart), ({ label }) => label)}`
           : promptAtSend;
         if (livePrompt === mainText) showPrompt(promptAtSend);
         else showPrompt(`${livePrompt.trimEnd()}\n\n${sidePart.trimStart()}`.trim());

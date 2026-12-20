@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectComposerTrigger,
   parseSideChatCommand,
+  sideChatCommandIn,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
 
@@ -244,6 +245,23 @@ describe("parseSideChatCommand", () => {
     });
     // A whole-message `/side` keeps its chips, which go to the side chat.
     expect(parseSideChatCommand(`/side what is in ${chip}?`)?.prompt).toBe(`what is in ${chip}?`);
+  });
+
+  it("never splits at a /side line inside fenced code", () => {
+    expect(parseSideChatCommand("Commands:\n```\n/side ask\n/btw alias\n```")).toBeNull();
+    expect(sideChatCommandIn("Commands:\n```\n/side ask\n```")).toBeNull();
+    expect(parseSideChatCommand("Commands:\n```\n/side ask\n```\n/btw real?")).toEqual({
+      prompt: "real?",
+      mainText: "Commands:\n```\n/side ask\n```",
+    });
+  });
+
+  it("moves a chip the thread's text already has only once", () => {
+    const chip = "[notes.md](t3-context://v1/file/ctx_3)";
+    expect(parseSideChatCommand(`see ${chip}\n/side what is in ${chip}?`)).toEqual({
+      prompt: "what is in notes.md?",
+      mainText: `see ${chip}`,
+    });
   });
 
   it("ignores /side inside a line", () => {

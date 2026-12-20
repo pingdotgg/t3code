@@ -1118,6 +1118,8 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     let sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    // Where side chats are unavailable, a later-line `/side` sends as written, as it did before.
+    if (sideChat?.mainText !== "" && local.sideChatUnavailableReason !== null) sideChat = null;
     let splitSideChat: ScopedThreadRef | null = null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
