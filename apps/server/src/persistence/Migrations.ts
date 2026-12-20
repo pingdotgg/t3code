@@ -470,6 +470,7 @@ const migrationEntries = [
   ],
   [156, "RemoteDelegatedTaskIndex", () => import("./Migrations/156_RemoteDelegatedTaskIndex.ts")],
   [157, "LiveWindowReadIndexes", () => import("./Migrations/157_LiveWindowReadIndexes.ts")],
+  [158, "TaskFolderBaseBranch", () => import("./Migrations/158_TaskFolderBaseBranch.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
