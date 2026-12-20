@@ -620,18 +620,31 @@ const make = Effect.gen(function* () {
     return prepared.attachmentId;
   });
 
+  type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
+  // Subagent snapshot commits belong to a particular upload. Repacking can change their ids.
+  interface Recovery {
+    readonly handoffId: string;
+    upload?: {
+      readonly bundle: NonNullable<Departing["sentBundle"]>;
+      readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
+      readonly lfs: boolean;
+    };
+  }
+  const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
-  const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
-    handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
+    handoff: Departing,
   ) {
     const threadId = thread.id;
+    const previous = recovering.get(threadId);
+    const recovery: Recovery =
+      previous?.handoffId === handoff.handoffId ? previous : { handoffId: handoff.handoffId };
     const stopRecovering = () => {
-      if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
+      if (recovering.get(threadId) === recovery) recovering.delete(threadId);
     };
     let uncertain = handoff.confirmingImport === true;
-    if (uncertain) recovering.set(threadId, handoff.handoffId);
+    if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
       const projectId =
@@ -723,8 +736,12 @@ const make = Effect.gen(function* () {
         );
         scratch = yield* upload(scope, handoff.environmentId, archive);
       }
+      // After a restart the persisted bundle lacks the branch list. Only rebuild it if needed.
       const packed =
-        projectId === undefined || cwd === undefined
+        projectId === undefined ||
+        cwd === undefined ||
+        recovery.upload !== undefined ||
+        (handoff.sentBundle !== undefined && requested.length === 0)
           ? undefined
           : yield* git
               .pack({
@@ -741,20 +758,17 @@ const make = Effect.gen(function* () {
                 ),
                 Effect.catch(orSentBundle),
               );
-      const uploaded =
-        packed === undefined
-          ? undefined
-          : yield* upload(scope, handoff.environmentId, packed).pipe(
-              Effect.map((attachmentId) => ({
-                attachmentId,
-                branch: packed.branch,
-                tip: packed.tip,
-                snapshot: packed.snapshot,
-              })),
-              Effect.catch(orSentBundle),
-            );
-      const bundle = uploaded ?? handoff.sentBundle;
-      const extras = packed?.extras ?? [];
+      if (packed !== undefined) {
+        const attachmentId = yield* upload(scope, handoff.environmentId, packed).pipe(
+          Effect.catch(orSentBundle),
+        );
+        if (attachmentId !== undefined) {
+          const { branch, tip, snapshot, extras, lfs } = packed;
+          recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
+        }
+      }
+      const bundle = recovery.upload?.bundle ?? handoff.sentBundle;
+      const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
@@ -763,7 +777,7 @@ const make = Effect.gen(function* () {
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = packed?.lfs
+      const lfsNotice = recovery.upload?.lfs
         ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
@@ -809,7 +823,7 @@ const make = Effect.gen(function* () {
           },
           "confirming-import",
         ).pipe(
-          Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
+          Effect.tap(() => Effect.sync(() => recovering.set(threadId, recovery))),
           Effect.uninterruptible,
         );
       }
@@ -844,6 +858,19 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
+    // Recovery after a restart can rebuild a bundle for subagent branches. Either upload
+    // may have landed before a reply was lost. Only now can we discard whichever is pending.
+    const original = handoff.sentBundle?.attachmentId;
+    const rebuilt = recovery.upload?.bundle.attachmentId;
+    if (original && rebuilt && original !== rebuilt) {
+      for (const attachmentId of result.success.created ? [original] : [original, rebuilt]) {
+        yield* forwarding
+          .call(scope, AttachmentToolkit.tools.t3_attachment_discard, handoff.environmentId, {
+            attachmentId,
+          })
+          .pipe(Effect.ignore, Effect.forkIn(handoffs));
+      }
+    }
     return departed;
   });
 
