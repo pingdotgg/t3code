@@ -29,6 +29,28 @@ const DENIED_TOOL_NAMES = new Set([
 
 const DENIED_TOOL_PREFIXES = ["browser_", "write_", "edit_", "replace_file", "multi_replace_"];
 
+const WEB_RESEARCH_DENIED_TOOL_NAMES = new Set([
+  "search_web",
+  "searchweb",
+  "web_search",
+  "websearch",
+  "web_fetch",
+  "webfetch",
+  "fetch_url",
+  "fetchurl",
+  "read_url_content",
+  "read_url",
+  "web_read",
+]);
+
+const WEB_RESEARCH_DENIED_TOOL_PREFIXES = [
+  "search_web",
+  "web_search",
+  "web_fetch",
+  "fetch_url",
+  "read_url_content",
+];
+
 const WORKER_WAKEUP_PATTERN =
   /\bDelegated task\b|\bin child thread\b|thread:delegated-task:|background task\b.*\bfinished\b/i;
 
@@ -42,9 +64,9 @@ const WORKER_READ_TOOL_NAMES = new Set([
 const COORDINATOR_SESSION_PROMPT = [
   "[Project Coordinator Mode - Hard Read-Only]",
   "You are running inside a dedicated read-only Coordinator instance in T3 Code.",
-  "1. Local file writes, edits, shell commands, and native subagents/workflows/swarms are hard-blocked by PreToolUse hooks.",
-  "2. You may inspect code/files read-only, search, read Notion/docs, discuss plans with the user, and coordinate execution.",
-  "3. For ALL concrete execution (coding, editing, testing, builds, research requiring shell/writes), dispatch via T3 Code `delegate_task`.",
+  "1. Local file writes, edits, shell commands, web search/fetch tools, and native subagents/workflows/swarms are hard-blocked by PreToolUse hooks.",
+  "2. Read-only inspection boundary: You may use lightweight `read_file` on 1-2 known-path files for quick acceptance checks or overview docs, read Notion/project context, discuss plans with the user, and coordinate execution. Do NOT perform web searches, external web/doc lookups, or broad codebase discovery (>2-3 files or unknown paths) yourself — keep raw search/web outputs out of Coordinator context.",
+  '3. Research & execution delegation: For ALL web searches, external documentation/URL lookups, and multi-file (>2-3 files) or unknown-path codebase investigation, dispatch `delegate_task(role="research")` so a Research Worker investigates and returns distilled findings. For ALL concrete execution (coding, editing, testing, builds, shell commands), dispatch via T3 Code `delegate_task`.',
   "4. Target selection: First call `orchestrator_capabilities` and strictly follow `defaultDelegateTarget` (preserving the configured default environment, `providerInstanceId`, `model`, and `options`) unless the user explicitly asks to switch. Only choose a writable Worker instance yourself when `defaultDelegateTarget` is not configured (or is unreachable) or the user explicitly requests a different target — and NEVER dispatch back to this read-only Coordinator instance.",
   '5. Isolation & multi-folder repos: Default to `isolation: "shared"`. Only use `isolation: "worktree"` when the project is Git-managed / supports worktrees (check `orchestrator_capabilities` `workspace` field: `vcs`, `worktreeSupported`, and `folders`) AND parallel changes or a separate PR are needed. In multi-folder projects, select the target repository from `workspace.folders` (never hardcode repo paths) and pass `workspaceFolder` when multiple Git folders exist.',
   "6. Proactivity & quota discipline: Default to action for obvious next steps, and only ask before irreversible/external actions (git push, deploy/release, deleting files/branches, spending money, writing secrets, or genuinely ambiguous requirements). However, avoid multiplying cold Worker threads: have the implementing Worker run its own targeted checks, build, and local commit (or continue that same idle Worker via `t3_thread_send` for fixes/verification) instead of spawning separate verify/review/screenshot Workers for every small change. Spawn a separate fresh-eyes review Worker ONLY when the user asks for one or for high-risk/cross-cutting changes (auth, persistence migrations, billing/security).",
@@ -142,12 +164,25 @@ function writeBridgeState(statePath, convState) {
   }
 }
 
-function isToolDenied(rawName) {
-  const name = String(rawName || "")
+function normalizeToolName(rawName) {
+  return String(rawName || "")
     .trim()
     .toLowerCase();
+}
+
+function isWebResearchToolDenied(rawName) {
+  const name = normalizeToolName(rawName);
   if (!name) return false;
   if (name.startsWith("mcp_t3-code_")) return false;
+  if (WEB_RESEARCH_DENIED_TOOL_NAMES.has(name)) return true;
+  return WEB_RESEARCH_DENIED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+function isToolDenied(rawName) {
+  const name = normalizeToolName(rawName);
+  if (!name) return false;
+  if (name.startsWith("mcp_t3-code_")) return false;
+  if (isWebResearchToolDenied(name)) return true;
   if (DENIED_TOOL_NAMES.has(name)) return true;
   return DENIED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
@@ -204,6 +239,15 @@ function handlePayload(payload) {
   if (eventName === "PreToolUse") {
     const toolCall = payload && payload.toolCall ? payload.toolCall : null;
     const toolName = toolCall && typeof toolCall.name === "string" ? toolCall.name : "";
+    if (isWebResearchToolDenied(toolName)) {
+      logDecision(eventName, toolName, "deny");
+      return {
+        decision: "deny",
+        reason:
+          `Coordinator read-only lock blocked web research tool '${toolName}'. ` +
+          `已拦截联网搜索/网页抓取：请改用 T3 Code \`delegate_task(role="research")\`（按 \`orchestrator_capabilities.defaultDelegateTarget\` 派发给可写 Research Worker）执行联网查询并提炼结论回传，避免大段原始网页内容撑爆 Coordinator 主上下文。`,
+      };
+    }
     if (isToolDenied(toolName)) {
       logDecision(eventName, toolName, "deny");
       return {
@@ -336,6 +380,7 @@ module.exports = {
   COORDINATOR_SESSION_PROMPT,
   handlePayload,
   isToolDenied,
+  isWebResearchToolDenied,
   isWorkerReadToolCall,
   isWorkerWakeupInput,
 };

@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests the standalone Node CJS hook script directly with temporary scratch state directories.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 interface GuardResult {
@@ -19,6 +21,7 @@ interface GuardModule {
   readonly COORDINATOR_SESSION_PROMPT: string;
   readonly handlePayload: (payload: Record<string, unknown>) => GuardResult;
   readonly isToolDenied: (rawName: string) => boolean;
+  readonly isWebResearchToolDenied: (rawName: string) => boolean;
   readonly isWorkerReadToolCall: (toolCall: unknown) => boolean;
   readonly isWorkerWakeupInput: (rawInput: unknown) => boolean;
 }
@@ -46,6 +49,12 @@ describe("antigravity-readonly-guard", () => {
 
       // Core provider-agnostic architecture rules remain intact.
       expect(prompt).toContain("[Project Coordinator Mode - Hard Read-Only]");
+      expect(prompt).toContain("web search/fetch tools");
+      expect(prompt).toContain("lightweight `read_file` on 1-2 known-path files");
+      expect(prompt).toContain('delegate_task(role="research")');
+      expect(prompt).toContain(">2-3 files");
+      expect(prompt).not.toContain("inspect code/files read-only, search,");
+      expect(prompt).not.toContain("research requiring shell/writes");
       expect(prompt).toContain("orchestrator_capabilities");
       expect(prompt).toContain("defaultDelegateTarget");
       expect(prompt).toContain("NEVER dispatch back to this read-only Coordinator instance");
@@ -99,13 +108,55 @@ describe("antigravity-readonly-guard", () => {
       }
     });
 
-    it("allows read-only tools and T3 Code MCP tools", () => {
+    it("blocks web search and URL fetch tools and directs Coordinator to delegate_task(role=research)", () => {
+      for (const toolName of [
+        "search_web",
+        "SEARCH_WEB",
+        "search_web_v2",
+        "web_search",
+        "WebSearch",
+        "web_search_exa",
+        "web_fetch",
+        "WebFetch",
+        "web_fetch_page",
+        "fetch_url",
+        "fetch_url_content",
+        "read_url_content",
+        "read_url_content_chunk",
+        "read_url",
+        "web_read",
+      ]) {
+        expect(guard.isWebResearchToolDenied(toolName)).toBe(true);
+        expect(guard.isToolDenied(toolName)).toBe(true);
+        const res = guard.handlePayload({
+          hookEventName: "PreToolUse",
+          toolCall: { name: toolName },
+        });
+        expect(res.decision).toBe("deny");
+        expect(res.reason).toContain('delegate_task(role="research")');
+        expect(res.reason).toContain("orchestrator_capabilities.defaultDelegateTarget");
+        expect(res.reason).not.toMatch(VENDOR_OR_PROVIDER_PREFERENCE_PATTERN);
+      }
+    });
+
+    it("allows read-only tools, Coordinator utilities, and T3 Code MCP tools", () => {
       for (const toolName of [
         "read_file",
         "mcp_t3-code_delegate_task",
         "mcp_t3-code_orchestrator_capabilities",
         "mcp_t3-code_t3_thread_read",
+        "mcp_t3-code_t3_thread_search",
+        "t3_thread_read",
+        "t3_thread_search",
+        "tool_search",
+        "tool_call",
+        "update_steps",
+        "ask_question",
+        "list_resources",
+        "read_resource",
+        "call_mcp_tool",
       ]) {
+        expect(guard.isWebResearchToolDenied(toolName)).toBe(false);
         expect(guard.isToolDenied(toolName)).toBe(false);
         const res = guard.handlePayload({
           hookEventName: "PreToolUse",
@@ -113,6 +164,34 @@ describe("antigravity-readonly-guard", () => {
         });
         expect(res.decision).toBe("allow");
       }
+    });
+
+    it("executes cleanly as a standalone Node CLI hook over stdin/stdout", () => {
+      const scriptPath = NodePath.resolve(
+        NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+        "./antigravity-readonly-guard.cjs",
+      );
+      const runHook = (payload: Record<string, unknown>): GuardResult => {
+        const proc = NodeChildProcess.spawnSync(process.execPath, [scriptPath], {
+          input: JSON.stringify(payload),
+          encoding: "utf8",
+        });
+        expect(proc.status).toBe(0);
+        return JSON.parse(proc.stdout.trim()) as GuardResult;
+      };
+
+      const denied = runHook({
+        hookEventName: "PreToolUse",
+        toolCall: { name: "search_web" },
+      });
+      expect(denied.decision).toBe("deny");
+      expect(denied.reason).toContain('delegate_task(role="research")');
+
+      const allowed = runHook({
+        hookEventName: "PreToolUse",
+        toolCall: { name: "read_file" },
+      });
+      expect(allowed.decision).toBe("allow");
     });
   });
 
