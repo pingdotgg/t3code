@@ -31,7 +31,11 @@ export interface Binding {
 const TimingJson = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({ type: Schema.Literal("at"), at: Schema.String }),
-    Schema.Struct({ type: Schema.Literal("every"), everyMs: Schema.Int }),
+    Schema.Struct({
+      type: Schema.Literal("every"),
+      everyMs: Schema.Int,
+      startsAt: Schema.optionalKey(Schema.String),
+    }),
     Schema.Struct({ type: Schema.Literal("cron"), expr: Schema.String, timezone: Schema.String }),
   ]),
 );
@@ -40,19 +44,28 @@ const encodeTiming = Schema.encodeEffect(TimingJson);
 const isTaskError = Schema.is(ScheduledTaskError);
 const isInvalidCommand = Schema.is(InvalidCommand);
 
+// The anchor is fixed when the timer is created. Later next-run values stay on its lattice,
+// so only a changed interval replaces the timer.
+const withoutAnchor = (timing: Timing) =>
+  timing.type === "every" ? { type: timing.type, everyMs: timing.everyMs } : timing;
+
 const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 
 export const subjectFor = (owner: string, taskId: string) =>
   `t3code.due.v1.service.${owner}.${hash(taskId)}`;
 
-function timingFor({ schedule }: ScheduledTask): Timing | null {
+function timingFor({ schedule, nextRunAt }: ScheduledTask): Timing | null {
   switch (schedule.type) {
     case "webhook":
       return null;
     case "once":
       return { type: "at", at: schedule.runAt };
     case "interval":
-      return { type: "every", everyMs: Math.max(MIN_SCHEDULED_TASK_INTERVAL_MS, schedule.everyMs) };
+      return {
+        type: "every",
+        everyMs: Math.max(MIN_SCHEDULED_TASK_INTERVAL_MS, schedule.everyMs),
+        ...(nextRunAt === null ? {} : { startsAt: nextRunAt }),
+      };
     case "fixed_time": {
       const time = parseTimeOfDay(schedule.timeOfDay);
       if (time === null) return null;
@@ -171,6 +184,17 @@ export function makeReconciler({
     projected.set(binding.schedule_id, { lastAt: binding.last_at, next: summary.nextRunAt });
   });
 
+  const sameTiming = Effect.fn("TrogonClock.sameTiming")(function* (
+    definition: string,
+    timing: Timing | null | undefined,
+  ) {
+    if (!timing) return false;
+    const stored = yield* decodeTiming(definition);
+    return (
+      (yield* encodeTiming(withoutAnchor(stored))) === (yield* encodeTiming(withoutAnchor(timing)))
+    );
+  });
+
   const reconcile = Effect.fn("TrogonClock.reconcile")(function* (
     task: ScheduledTask | undefined,
     previous: Binding | undefined,
@@ -183,7 +207,7 @@ export function makeReconciler({
       binding &&
       (binding.retired ||
         binding.created_at !== task?.createdAt ||
-        binding.definition !== definition ||
+        !(yield* sameTiming(binding.definition, timing)) ||
         (finished && task.lastRunStatus !== "running"))
     ) {
       yield* change(binding, "remove");

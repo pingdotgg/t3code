@@ -208,3 +208,34 @@ it.effect("isolates a failed timer, keeps webhooks local and retains a recoverin
     assert.equal((yield* sql`SELECT task_id FROM trogon_task_schedules`).length, 1);
   }).pipe(Effect.provide(layer), Effect.provideService(ServerActivation, Effect.never)),
 );
+
+it.effect(
+  "anchors an interval at its next run and keeps that anchor when the task is recreated",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(yield* input);
+      const { wire, creates } = remote();
+      const onLattice = {
+        ...wire,
+        get: () => Promise.resolve({ ...initial, nextRunAt: task.nextRunAt }),
+      };
+      const { sync } = makeReconciler({
+        sql,
+        wire: onLattice,
+        owner: "west",
+        changed: Effect.void,
+      });
+      yield* sync([task]);
+      yield* sql`UPDATE trogon_task_schedules SET created_at = 'earlier'`;
+      yield* sync((yield* service.list()).tasks);
+      assert.equal(creates.length, 2);
+      const startsAt = task.nextRunAt;
+      if (startsAt === null) return assert.fail("Expected an interval task to have a next run.");
+      assert.deepEqual(creates[0]?.timing, { type: "every", everyMs: 60000, startsAt });
+      assert.deepEqual(creates[1]?.timing, creates[0]?.timing);
+      yield* sync((yield* service.list()).tasks);
+      assert.equal(creates.length, 2);
+    }).pipe(Effect.provide(layer), Effect.provideService(ServerActivation, Effect.never)),
+);

@@ -31,7 +31,7 @@ import type { ScheduleSchema } from "../../_generated/proto/trogonai/scheduler/s
 
 export type Timing =
   | { readonly type: "at"; readonly at: string }
-  | { readonly type: "every"; readonly everyMs: number }
+  | { readonly type: "every"; readonly everyMs: number; readonly startsAt?: string }
   | { readonly type: "cron"; readonly expr: string; readonly timezone: string };
 
 type Command = { readonly commandId: string; readonly scheduleId: string };
@@ -57,7 +57,15 @@ function kind(timing: Timing): NonNullable<MessageInitShape<typeof ScheduleSchem
     case "at":
       return { case: "at", value: { at: timestampFromMs(Date.parse(timing.at)) } };
     case "every":
-      return { case: "every", value: { every: durationFromMs(timing.everyMs) } };
+      return {
+        case: "every",
+        value: {
+          every: durationFromMs(timing.everyMs),
+          ...(timing.startsAt === undefined
+            ? {}
+            : { startsAt: timestampFromMs(Date.parse(timing.startsAt)) }),
+        },
+      };
     case "cron":
       return { case: "cron", value: { expr: timing.expr, timezone: { id: timing.timezone } } };
   }
