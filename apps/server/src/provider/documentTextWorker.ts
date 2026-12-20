@@ -1673,10 +1673,11 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
+        const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value))
-          node.children = [scriptNumber(value, parent.pptxScript)];
+        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+          node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {

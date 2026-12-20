@@ -104,7 +104,7 @@ function textSidecars(path: string): [string, ...string[]] {
           `${base}-v25.txt`,
           ...v24,
         ]
-      : [`${base}-v25.txt`, ...v24];
+      : [`${base}-v26.txt`, `${base}-v25.txt`, ...v24];
   }
   return [v2, legacy];
 }
