@@ -2568,7 +2568,7 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("starts bash as a login shell on macOS and Windows", () =>
+  it.effect("starts bash and zsh as login shells on macOS and bash on Windows", () =>
     Effect.gen(function* () {
       for (const [platform, shell, args] of [
         ["darwin", "/bin/bash", ["-l"]],
@@ -2576,7 +2576,7 @@ it.layer(
         ["linux", "/bin/bash", undefined],
         ["win32", "C:\\Program Files\\Git\\bin\\bash.exe", ["--login", "-i"]],
         ["win32", "C:/Program Files/Git/bin/bash.exe", ["--login", "-i"]],
-        ["darwin", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["darwin", "/bin/zsh", ["-l", "-o", "nopromptsp"]],
         ["linux", "/bin/zsh", ["-o", "nopromptsp"]],
         ["linux", "/opt/team\\zsh", undefined],
         ["win32", "pwsh.exe", POWERSHELL_ARGS],

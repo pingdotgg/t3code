@@ -808,7 +808,8 @@ function shellCandidateFromCommand(
     return { shell: command, args: ["--login", "-i"] };
   }
   if (platform !== "win32" && shellName === "zsh") {
-    return { shell: command, args: ["-o", "nopromptsp"] };
+    const args = ["-o", "nopromptsp"];
+    return { shell: command, args: platform === "darwin" ? ["-l", ...args] : args };
   }
   // Login shells load ~/.bash_profile, matching macOS terminal startup.
   if (platform === "darwin" && shellName === "bash") {
