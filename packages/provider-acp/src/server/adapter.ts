@@ -3954,7 +3954,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Map<
           string,
-          "open" | "cancelled" | Deferred.Deferred<false> | Fiber.Fiber<boolean>
+          "open" | "answered" | "cancelled" | Deferred.Deferred<false> | Fiber.Fiber<boolean>
         >();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
@@ -8369,11 +8369,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     runRuntimeCallbackAtGeneration(
                       generation,
                       Effect.gen(function* () {
-                        // Consent requested while idle keeps the session alive across later turns.
+                        // Session consent can predate the first work update or arrive between turns.
                         const token = {
                           holdsTurn:
                             !sessionUrl ||
-                            (followsAgentWorkState && agentWork?.state !== "idle") ||
+                            (followsAgentWorkState &&
+                              agentWork !== null &&
+                              agentWork.state !== "idle") ||
                             (yield* Ref.get(activeTurn)) !== null,
                         };
                         agentRequests.add(token);
@@ -9414,9 +9416,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
-          for (const state of openAgentRequests.values()) {
-            if (Fiber.isFiber(state)) yield* Fiber.interrupt(state);
-          }
+          yield* Fiber.interruptAll(
+            openAgentRequests.values().filter((state) => Fiber.isFiber(state)),
+          );
           const waiting = turnAttached;
           turnAttached = yield* Deferred.make<boolean>();
           yield* Deferred.succeed(waiting, false);
@@ -10168,9 +10170,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (requestId === null) return;
                   const id = EffectAcpProtocol.acpRequestIdentity(requestId);
                   const state = openAgentRequests.get(id);
+                  if (state === "answered") return;
+                  if (Fiber.isFiber(state)) return yield* Fiber.interrupt(state);
                   if (state !== undefined) openAgentRequests.set(id, "cancelled");
                   if (Deferred.isDeferred(state)) yield* Deferred.succeed(state, false);
-                  if (Fiber.isFiber(state)) yield* Fiber.interrupt(state);
                   const request = [...(yield* Ref.get(pendingRuntimeRequests)).values()].find(
                     (entry) =>
                       entry.generation === handlerGeneration && entry.transportRequestId === id,
@@ -10395,6 +10398,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               holdingAgentRequest(handlerGeneration, requestContext.requestId),
             ),
           );
+          // The registry has one consent slot per instance. Queue this chat's URLs off the reader.
+          const urlConsentPermit = yield* Semaphore.make(1);
           yield* targetRuntime.handleElicitation((params, requestContext) =>
             Effect.gen(function* () {
               const transportRequestId = requestContext.requestId;
@@ -10447,12 +10452,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   handlerGeneration,
                   Effect.gen(function* () {
                     if (openAgentRequests.get(transportRequestId) === "cancelled") return null;
-                    const pending = yield* Effect.forkChild(
-                      flavor.onUrlElicitation?.({
-                        elicitationId,
-                        url,
-                        message: params.message,
-                      }) ?? Effect.succeed(false),
+                    // Recheck after waiting in case this runtime was replaced while queued.
+                    const pending = yield* runRuntimeCallbackAtGeneration(
+                      handlerGeneration,
+                      Effect.void,
+                    ).pipe(
+                      Effect.filterOrElse(Option.isSome, () => Effect.interrupt),
+                      Effect.andThen(
+                        flavor.onUrlElicitation?.({
+                          elicitationId,
+                          url,
+                          message: params.message,
+                        }) ?? Effect.succeed(false),
+                      ),
+                      urlConsentPermit.withPermit,
+                      Effect.forkChild,
                     );
                     openAgentRequests.set(transportRequestId, pending);
                     return pending;
@@ -10478,7 +10492,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       transportRequestId,
                       nativeResponseAcknowledgement,
                     );
-                    if (accepted === null) return { action: "cancel" } as const;
+                    if (accepted === null) {
+                      openAgentRequests.set(transportRequestId, "cancelled");
+                      return { action: "cancel" } as const;
+                    }
                     return accepted
                       ? ({ action: "accept" } as const)
                       : ({ action: "decline" } as const);
@@ -14709,6 +14726,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       driver,
                       detail: `ACP runtime request ${requestInput.requestId} was already resolved`,
                     });
+                  }
+                  // The pending entry disappears before the request releases its turn hold.
+                  if (openAgentRequests.has(pending.transportRequestId)) {
+                    openAgentRequests.set(pending.transportRequestId, "answered");
                   }
                   yield* awaitNativeResponseAcknowledgements([
                     [pending.transportRequestId, pending.nativeResponseAcknowledgement],
