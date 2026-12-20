@@ -1,3 +1,4 @@
+import { parseUrl } from "@t3tools/shared/url";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -181,6 +182,23 @@ export async function applyWslEnableSelection(input: {
 
 export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
   return formatDateTimeTimestamp(value, timestampFormat) || value;
+}
+
+// Inspect the typed authority before URL parsing expands e.g. 192.168.1 to 192.168.0.1.
+// Only describe the possible destination. SSH may resolve the original text as an alias.
+export function abbreviatedIpv4(input: string) {
+  const authority = input
+    .trim()
+    .replace(/^(?:[a-z][a-z\d+.-]*:)?\/\//iu, "")
+    .split(/[/?#]/u, 1)[0]!;
+  const host = authority
+    .slice(authority.lastIndexOf("@") + 1)
+    .replace(/:\d+$/u, "")
+    .replace(/^\[(.+)\]$/u, "$1")
+    .trim();
+  if (!/^\d+(?:\.\d+){1,2}\.?$/u.test(host)) return null;
+  const url = parseUrl(`http://${host}`);
+  return url ? { host, address: url.hostname } : null;
 }
 
 function decodeSshUriUsername(value: string): string {

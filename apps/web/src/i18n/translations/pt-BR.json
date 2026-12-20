@@ -15754,6 +15754,7 @@
   "47ccc853f0820a36": "ex.: Pessoal ou Trabalho",
   "512373bedfc9726f": "Adicionando a conta…",
   "dcd0fc3afe1b15d5": "Concluir depois",
+  "e0e2ec9b3c45b2ee": ["Entendo que ", ["host"], " pode ser interpretado como ", ["address"], "."],
   "05c20e07375e8110": "Rota adicionada",
   "ecf6d25bd856417f": "Ambiente conectado",
   "3b10ff2dab001152": [["environment"], " agora pode ser acessado via SSH em ", ["host"], "."],

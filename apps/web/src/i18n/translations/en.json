@@ -15523,6 +15523,7 @@
   "47ccc853f0820a36": "e.g. Personal or Work",
   "512373bedfc9726f": "Adding account…",
   "dcd0fc3afe1b15d5": "Finish later",
+  "e0e2ec9b3c45b2ee": ["I understand that ", ["host"], " may resolve to ", ["address"], "."],
   "05c20e07375e8110": "Route added",
   "ecf6d25bd856417f": "Environment connected",
   "3b10ff2dab001152": [["environment"], " can now be reached over SSH ", ["host"], "."],
