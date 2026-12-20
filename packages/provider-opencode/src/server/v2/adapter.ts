@@ -3415,13 +3415,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* offerWake(state, wake);
     });
 
-    const imageReport = Effect.fn("OpenCode2Adapter.imageReport")(function* (
-      state: ThreadState,
-      payload: {
-        readonly text: string;
-        readonly metadata?: Readonly<Record<string, unknown>> | undefined;
-      },
-    ) {
+    type ImagePayload = {
+      readonly text: string;
+      readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+    };
+
+    const imageTarget = (state: ThreadState, payload: ImagePayload) => {
       const jobID = stringField(payload.metadata, "jobID");
       const job = jobID === undefined ? undefined : state.imageJobs.get(jobID);
       const outcome = stringField(payload.metadata, "state");
@@ -3444,6 +3443,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         )
       )
         return;
+      return { job, outcome, previewPath };
+    };
+
+    // `settle` wraps the state change; recovery passes the event lock so preview I/O runs outside it.
+    const imageReport = Effect.fn("OpenCode2Adapter.imageReport")(function* (
+      state: ThreadState,
+      payload: ImagePayload,
+      settle: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
+        effect,
+    ) {
+      const target = imageTarget(state, payload);
+      if (target === undefined) return;
+      const { outcome, previewPath } = target;
       const files: Array<{ uri: string; mime: string }> = [];
       yield* Effect.gen(function* () {
         if (outcome !== "completed" || previewPath === undefined) return;
@@ -3471,25 +3483,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (Option.isSome(image)) files.push(image.value);
       }).pipe(
         Effect.ensuring(
-          Effect.gen(function* () {
-            // A known outcome must still settle its tool if preview I/O is interrupted.
-            job.status = outcome;
-            job.previewed ||= files.length > 0;
-            job.turn.tools.set(job.toolId, job.tool);
-            yield* emitTool(
-              state,
-              job.turn,
-              job.toolId,
-              outcome === "completed"
-                ? "completed"
-                : outcome === "error"
-                  ? "failed"
-                  : "interrupted",
-              { output: payload.text, metadata: undefined, files },
-            );
-            job.turn.tools.delete(job.toolId);
-            yield* syncRosterAncestors(state);
-          }),
+          settle(
+            Effect.gen(function* () {
+              // A known outcome must still settle its tool if preview I/O is interrupted.
+              const job = imageTarget(state, payload)?.job;
+              if (job === undefined || (job.status !== "running" && files.length === 0)) return;
+              job.status = outcome;
+              job.previewed ||= files.length > 0;
+              job.turn.tools.set(job.toolId, job.tool);
+              yield* emitTool(
+                state,
+                job.turn,
+                job.toolId,
+                outcome === "completed"
+                  ? "completed"
+                  : outcome === "error"
+                    ? "failed"
+                    : "interrupted",
+                { output: payload.text, metadata: undefined, files },
+              );
+              job.turn.tools.delete(job.toolId);
+              yield* syncRosterAncestors(state);
+            }),
+          ),
         ),
       );
     });
@@ -4107,20 +4123,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
     ) {
       if (![...state.imageJobs.values()].some((job) => job.status === "running")) return;
-      // Reads stay outside the event lock so one slow session cannot stall every thread's recovery.
-      const messages = yield* OpenCode2Client.paginate(
+      // Reads and previews stay outside the event lock so one slow session cannot stall other threads.
+      yield* OpenCode2Client.paginate(
         { sessionID: Session.ID.make(state.sessionId), type: "synthetic" as const, limit: 100 },
         client.message.list,
-      ).pipe(Stream.runCollect);
-      yield* lock.withPermit(
-        Effect.forEach(
-          messages,
-          (message) =>
-            message.type === "synthetic" &&
-            stringField(message.metadata, "source") === "experimental_image_generate"
-              ? imageReport(state, message)
-              : Effect.void,
-          { discard: true },
+      ).pipe(
+        Stream.runForEach((message) =>
+          message.type === "synthetic" &&
+          stringField(message.metadata, "source") === "experimental_image_generate"
+            ? imageReport(state, message, lock.withPermit)
+            : Effect.void,
         ),
       );
       if (
@@ -4129,17 +4141,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       )
         return;
       const jobs = yield* connection.imageJobs(state.sessionId);
-      yield* lock.withPermit(
-        Effect.forEach(
-          jobs.filter((job) => job.status !== "running"),
-          (job) =>
-            imageReport(state, {
-              text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
-              metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
-            }),
-          { discard: true },
-        ),
-      );
+      for (const job of jobs) {
+        if (job.status === "running") continue;
+        yield* imageReport(
+          state,
+          {
+            text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
+            metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
+          },
+          lock.withPermit,
+        );
+      }
     });
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
