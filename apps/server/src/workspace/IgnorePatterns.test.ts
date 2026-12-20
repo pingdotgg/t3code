@@ -40,6 +40,7 @@ describe("parseIgnoreFile", () => {
     expect(decide("link-?", "link-ø")).toBeUndefined();
     expect(decide("link-??", "link-ø")).toBe("ignored");
     expect(decide("link-ø", "link-ø")).toBe("ignored");
+    expect(decide("/link-ø*", "link-ø.txt")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "!bang")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "#hash")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();
@@ -47,6 +48,14 @@ describe("parseIgnoreFile", () => {
     expect(decide("dist/", "dist", true)).toBe("ignored");
     expect(decide("dir\\\\/", "dir\\", true)).toBe("ignored");
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
+  });
+
+  it("matches Git's ASCII named classes inside bracket expressions", () => {
+    expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
+    expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
+    expect(decide("[[:digit:]A-Z_].log", "F.log")).toBe("ignored");
+    expect(decide("[[:digit:]A-Z_].log", "f.log")).toBeUndefined();
+    expect(decide("[![:xdigit:]].log", "b.log")).toBeUndefined();
   });
 
   it("matches literal and extension rules at segment boundaries in non-ASCII paths", () => {
@@ -66,5 +75,12 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(200)}c`)).toBeUndefined();
     expect(decide(pattern.repeat(50), `${"a".repeat(1_000)}c`)).toBeUndefined();
     expect(decide(pattern, `${"a".repeat(200)}b`)).toBe("ignored");
+  });
+
+  it("matches patterns with more states than the shared pool holds", () => {
+    const pattern = `${"a*".repeat(2_100)}b`;
+    expect(decide(pattern, `${"a".repeat(2_100)}b`)).toBe("ignored");
+    expect(decide(pattern, `${"a".repeat(2_099)}b`)).toBeUndefined();
+    expect(decide("a*b", "aab")).toBe("ignored");
   });
 });

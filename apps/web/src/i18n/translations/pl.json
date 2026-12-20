@@ -3323,6 +3323,9 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
@@ -3803,6 +3806,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Hub urządzeń",
@@ -6636,6 +6640,7 @@
   "68a6002c522ab033": ["Odczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8106,6 +8111,7 @@
   "f1f3d81d2a97f0ed": "Inicjalizowanie...",
   "463a465f7da99e88": "Zainicjalizuj git",
   "f138b297bd462725": "Opcje działań git",
+  "2f138fe15b316411": "Wczytywanie sum",
   "52a49c91029053f0": "Folder",
   "49ab62abc64e7594": "Domyślna gałąź",
   "105f99a4e5b6c362": "Pliki",
@@ -8722,6 +8728,7 @@
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
   "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Szukaj projektów",
   "c5411f9b4e5753a8": "Szukaj projektów...",
   "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
@@ -8755,6 +8762,7 @@
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
   "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
+  "2c9a9539e606d4fd": "Brak wątków w wybranych środowiskach",
   "84fa7d3765db7e84": "Nie ma jeszcze wątków",
   "5a1318ba39deca58": [
     {
@@ -9904,6 +9912,19 @@
   "3b890173a6021412": "Zaktualizuj serwer tego środowiska, aby zmieniać kolejność aktywnych wątków.",
   "54604e3f4e62f601": ["Odpiąć grupę \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "To przeniesie wątki grupy poza sekcję przypiętych.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odepnąć ", ["count"], " wątki?"],
+        "many": ["Odepnąć ", ["count"], " wątków?"],
+        "one": ["Odepnąć ", ["count"], " wątek?"],
+        "other": ["Odepnąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "To przeniesie te wątki poza sekcję przypiętych.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
@@ -10427,6 +10448,8 @@
   "cd4d7b3556bc9fdf": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
   "3a630343c380cc91": "Wyjścia terminala nie można dodać do odpowiedzi na pytanie.",
   "f18898795b277134": "Najpierw odpowiedz na pytanie albo je odrzuć, a następnie dodaj je do czatu.",
+  "f375755981ab2e2b": "Przed wysłaniem usuń duplikaty nazw kluczy.",
+  "32137d14e14a2f21": "Przed wysłaniem zabezpiecz lub usuń oczekujące klucze.",
   "8178a60ae9696668": "Zaktualizuj ten serwer, aby wysyłać pliki z odpowiedziami na pytania",
   "ed9c6eb7c5321dcf": "Załącz ponownie przerwany plik albo usuń go",
   "9c1fd8d1616cfe23": "Załącz ponownie przerwane pliki albo usuń je",
@@ -10448,6 +10471,8 @@
   "bbe74fb72b580e54": "Nie udało się dodać folderu",
   "3d8f1885a3a44cc6": "Foldery można przywoływać tylko na serwerze działającym na tym komputerze",
   "06b27eebdd3f33be": "Nie udało się otworzyć wyboru folderu",
+  "107939c6a1f8b95e": "Ta odpowiedź wymaga wyboru. Po udzieleniu odpowiedzi sprawdź wklejone klucze w wersji roboczej.",
+  "ceb38970ff933095": "Nie udało się zabezpieczyć wszystkich kluczy. Spróbuj ponownie.",
   "e09777ac514010b6": "Wczytywanie kontekstu wątku…",
   "479375e8d537cea3": [
     [
@@ -10482,6 +10507,8 @@
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
+  "6f4555929091e289": "Zabezpiecz klucz",
+  "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     "Przełącz na",
     " ",
@@ -11027,7 +11054,6 @@
   "1b701d046029f013": "Nie można otworzyć pliku w przeglądarce",
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
-  "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
   "c0da2587fc795ced": "Podejrzyj multimedia",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
@@ -11137,28 +11163,9 @@
   "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokenów"
-  ],
-  "1ef62b9636671aea": [
-    "Skompaktowano kontekst ",
+  "34cd7ecdba15034c": "Kontekst skompaktowany",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -11171,7 +11178,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokenów"
+    " tokenów)"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
   "a060187e70ab99ff": "Nowy model",
@@ -11257,6 +11264,11 @@
   "c49793ad30124210": "Zmaksymalizuj panel",
   "624adfca6a962529": ["Przywróć rozmiar panelu (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maksymalizuj panel (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Nazwa klucza",
+  "0754bbb9be3c7dbc": "Wklej bez zmian",
+  "9b20df3e21a3d401": "Zmień nazwę",
+  "8cbef9d49220e19b": "Powtórzona nazwa klucza",
+  "8322e484448eb9c1": "Zastąp istniejący",
   "6235ffd3f9e6e53e": "Clipboard API jest niedostępne podczas kopiowania planu.",
   "b2087513c8c98673": "Nie udało się skopiować planu do schowka.",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
@@ -11405,6 +11417,7 @@
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
+  "fe7cbb7c366db384": "Cały klucz pojawi się w wersji roboczej, a po wysłaniu również w historii czatu.",
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
@@ -12164,6 +12177,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
   "46119b67f9a0235a": ["Wznawia się ", ["time"]],
   "d476966d0432c477": ["Reset ", ["time"]],
   "48ccf4190b671dc7": ["Reset o ", ["time"]],
@@ -12539,6 +12553,7 @@
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
+  "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
   "cdba0f49a3696806": "Rozpocznij nową sesję; wcześniejsze wiadomości pozostają widoczne",
   "5b64e8bec77304dd": "Uruchom polecenie dostawcy",
   "e9be2b28ba668425": ["umiejętność ", ["scope"]],
@@ -12617,6 +12632,7 @@
   "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
   "6ca648b265e746d8": "Wpis w schowku może wrócić",
   "989a6088ad746efc": "Pamięć przeglądarki odrzuciła usunięcie, więc ten prompt może ponownie się pojawić po odświeżeniu.",
+  "fca93266dde179b4": "Przed odłożeniem szkicu zabezpiecz lub usuń oczekujące klucze.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
   "eb62502ae9bd9efb": "Nadal trwa kompresowanie wklejonego obrazu.",
   "007822d7fd32df98": "Odłóż ponownie, gdy skończy się kompresować.",
@@ -13826,6 +13842,7 @@
   "6040bfe66c32b5d2": "Zapytanie do obszaru roboczego nie powiodło się.",
   "ba30c99f384b47e2": ["'", ["path"], "' nie istnieje."],
   "889dc706634b035f": "Nie udało się wczytać folderu.",
+  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
@@ -13835,6 +13852,7 @@
   "df5572b5037fcc00": "Ten link wygasł",
   "b9c414af6d2a3ed0": "Właściciel zakończył udostępnianie tego wątku.",
   "f6edcb17e2af24fe": "Twoje imię",
+  "04251538afa1eaf4": "Właściciel",
   "f5506b73a24c8877": "Ty",
   "9133aab202ae40be": ["Model: ", ["model"]],
   "d850daf1b6b2ef12": "Załączone pliki",
@@ -15012,6 +15030,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ plików"],
   "f192df1431dc553d": ["przeglągnięto w ", ["app"]],
   "b220feac2662ad6e": "przeglągnięto",
   "5ed25b84783d8069": "Te znaczniki są przechowywane tutaj, a nie na hoście",
@@ -17237,8 +17256,11 @@
   "8945d4f46f6f548f": "Przywróć domyślne wyświetlanie poziomu rozumowania",
   "ed11c79aa6b8865d": "Wyświetlanie poziomu rozumowania",
   "09e3374ce6e149d0": "Słowo (domyślnie)",
+  "45b09710cf223ed7": "Ukryj na ekranie wykryte adresy e-mail, adresy IP i klucze API. Niektóre dane mogą pozostać widoczne. Wysyłany i kopiowany tekst pozostaje bez zmian.",
   "b39959839820cb3f": "Składaj matematykę LaTeX, taką jak $x^2$ albo \\[x^2\\], w wiadomościach i podglądach Markdown. Edytor zachowuje edytowalne źródło TeX.",
   "fbf55f7b88a7ed01": "Przywróć domyślne renderowanie matematyki",
+  "a81738c75c1f0847": "Tryb transmisji",
+  "2b918a120ee107fa": "streaming udostępnianie ekranu prywatność sekrety",
   "742e09370bcf1022": "Renderowanie matematyki",
   "d63c0bde4186681f": "Ustaw, jak szybko panele się otwierają i zamykają.",
   "a7bf434e6b31c8fd": "Czas trwania animacji paneli",
@@ -17665,6 +17687,25 @@
     "Inne t3 w ",
     ["path"],
     " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala w WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ". Otwórz nowy terminal WSL, aby z niego korzystać."
+  ],
+  "b5de56eab5cea1d8": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
   ],
   "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
   "497204e7b2dfae2d": [
@@ -18973,6 +19014,7 @@
   "7654e172ff3b2511": "Nie udało się usunąć skrótu klawiszowego",
   "f8c163a469780599": "Skrót klawiszowy nie został usunięty.",
   "0d1271defa812dae": "Otwórz keybindings.json",
+  "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
   "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
@@ -20428,7 +20470,7 @@
     " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "086f5a6d6476d383": [
     "Usunąć ",
     {
@@ -22688,7 +22730,6 @@
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
-  "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "ef28651b439c7ef2": "Zapisane na tym urządzeniu. Wybierz Wszystkie projekty, aby to zmienić.",
   "4bec371d2bc40155": "Mieszane na wybranych środowiskach",
   "3e5dfaef8d5cc08a": "Nadpisane dla tego projektu",
@@ -23947,6 +23988,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtruj środowiska",
   "05df841368f3c7ec": "Niektóre środowiska nie mogły raportować użycia",
   "d66fb5526257009b": "Skanowanie…",
   "9e0cde6ba449c59f": "Gotowe",
@@ -25395,6 +25437,47 @@
     { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "1774ab1bf4f8947d": "Wspólna szerokość panelu",
+  "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
+  "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",
+  "73002d07c97d5cdf": "Przywróć domyślną wspólną szerokość panelu",
+  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku",
+  "ecc1823f3b7b99dc": ["Konto ", ["label"], " dla ", ["owner"], " na ", ["host"]],
+  "371d90deafc56de4": ["Konto ", ["label"], " dla ", ["repository"], " na ", ["host"]],
+  "54603e12d94d2b7d": ["Konto ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Konto ", ["label"]],
+  "639231705b9eebf8": "Wybrany login nie jest już zalogowany, więc używane jest konto domyślne.",
+  "cdea84304882e4b6": [
+    "Login, jako który odczytywane i zapisywane są pull requesty w ",
+    ["repository"],
+    ". Domyślne podąża za właścicielem ",
+    ["owner"],
+    " w ustawieniach Kontroli wersji."
+  ],
+  "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
+  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "affaa9baf4210546": "Domyślne",
+  "9074ac3bf0bf490a": [
+    "Ten login nie jest już zalogowany, więc ",
+    { "i": 1, "v": "v" },
+    " używa konta domyślnego."
+  ],
+  "4e1b110c75783939": "Usuń nadpisanie",
+  "8c55d525001ecbb6": "Właściciele repozytoriów",
+  "4e15e440ba9dc3f5": "Repozytoria",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " jest ustawione na serwerze, więc zastępuje ten wybór, dopóki nie zostanie usunięte."
+  ],
+  "aaa9c9ba42349d8f": ["Usuń nadpisanie dla ", ["name"]],
+  "a53fb5c2c4ea1862": "Konto domyślne",
+  "db7510b9fd01d062": "Nadpisania",
+  "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
+  "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
 }

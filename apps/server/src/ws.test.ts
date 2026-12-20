@@ -50,6 +50,7 @@ import {
   applyServerSettingsWirePatch,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  serverConfigSnapshotDigest,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
@@ -3073,10 +3074,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:up-to-date-fast-path");
-      let prunedReads = 0;
-      let statsReads = 0;
-      let replayReads = 0;
-
       const items = yield* subscribeOrchestrationV2Thread({
         threadId,
         afterSequence: 42,
@@ -3085,20 +3082,9 @@ it.effect(
         Effect.flatMap((stream) => Stream.take(stream, 1).pipe(Stream.runCollect)),
         provideServiceOverride(OrchestrationEventStore.OrchestrationEventStore, {
           latestAgentSequence: () => Effect.succeed(42),
-          prunedThroughSequence: Effect.sync(() => {
-            prunedReads += 1;
-            return 0;
-          }),
-          getAgentReplayStats: () =>
-            Effect.sync(() => {
-              statsReads += 1;
-              return { eventCount: 0, rawPayloadBytes: 0, hasCreateEvent: false };
-            }),
-          readAgentEvents: () =>
-            Stream.suspend(() => {
-              replayReads += 1;
-              return Stream.empty;
-            }),
+          prunedThroughSequence: Effect.die("up-to-date resume must not read the prune floor"),
+          getAgentReplayStats: () => Effect.die("up-to-date resume must not read replay stats"),
+          readAgentEvents: () => Stream.die("up-to-date resume must not replay events"),
         }),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
@@ -3110,9 +3096,6 @@ it.effect(
         Array.from(items).map((item) => item.kind),
         ["synchronized"],
       );
-      assert.equal(prunedReads, 0);
-      assert.equal(statsReads, 0);
-      assert.equal(replayReads, 0);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -4786,6 +4769,114 @@ it.effect(
         requestId: mismatchedRequestId,
         interruptors: [],
       });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "subscribeServerConfig replies with snapshotUnchanged when knownConfigDigest matches, continues streaming settingsPatched, and resends full snapshot when settings change",
+  () =>
+    Effect.gen(function* () {
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("known-config-digest-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+      );
+      const coldId = RpcMessage.RequestId("config-cold");
+      const unchangedId = RpcMessage.RequestId("config-unchanged");
+      const changedId = RpcMessage.RequestId("config-changed");
+      const makeEvents = () => Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const [coldEvents, unchangedEvents, changedEvents] = yield* Effect.all([
+        makeEvents(),
+        makeEvents(),
+        makeEvents(),
+      ]);
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, CompactConfigRpcSuccess],
+        CompactConfigRpcError
+      >();
+      const streamQueues = new Map([
+        [coldId, coldEvents],
+        [unchangedId, unchangedEvents],
+        [changedId, changedEvents],
+      ]);
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+      }).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("known-config-digest", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const compactOptions = {
+        keybindingsOverridesOnly: true,
+        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+        discoveryDeltas: true,
+      };
+      const subscribe = (id: RpcMessage.RequestId, knownConfigDigest?: string) =>
+        server.write(0, {
+          _tag: "Request",
+          id,
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: knownConfigDigest ? { ...compactOptions, knownConfigDigest } : compactOptions,
+          headers: Headers.empty,
+        });
+
+      yield* subscribe(coldId);
+      const coldBootstrap = yield* Queue.take(coldEvents);
+      assert.equal(coldBootstrap.type, "compactSnapshot");
+      if (coldBootstrap.type !== "compactSnapshot") return;
+      const heldConfig = {
+        ...expandCompactServerConfig(coldBootstrap.config),
+        keybindings: mergeWithDefaultKeybindings(coldBootstrap.config.keybindings),
+      };
+      yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
+
+      const digest = serverConfigSnapshotDigest(heldConfig);
+      yield* subscribe(unchangedId, digest);
+      const unchangedBootstrap = yield* Queue.take(unchangedEvents);
+      assert.equal(unchangedBootstrap.type, "snapshotUnchanged");
+      if (unchangedBootstrap.type !== "snapshotUnchanged") return;
+      yield* server.write(0, { _tag: "Ack", requestId: unchangedId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-after-unchanged"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { defaultAutoPull: true },
+          sparseResult: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+      yield* takeSettingsUpdateReply(unaryReplies);
+      const liveSettingsEvent = yield* Queue.take(unchangedEvents);
+      assert.equal(liveSettingsEvent.type, "settingsPatched");
+      if (liveSettingsEvent.type === "settingsPatched") {
+        assert.isTrue(
+          applyServerSettingsWirePatch(heldConfig.settings, liveSettingsEvent.payload)
+            .defaultAutoPull,
+        );
+      }
+      yield* server.write(0, { _tag: "Interrupt", requestId: unchangedId, interruptors: [] });
+
+      yield* subscribe(changedId, digest);
+      const changedBootstrap = yield* Queue.take(changedEvents);
+      assert.equal(changedBootstrap.type, "compactSnapshot");
+      if (changedBootstrap.type !== "compactSnapshot") return;
+      assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
+      yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

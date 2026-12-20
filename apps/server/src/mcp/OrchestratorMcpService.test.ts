@@ -2899,7 +2899,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               .workspaceStrategy;
             assert.deepInclude(
               workspaceStrategy,
-              { repositories: nested },
+              { repositories: nested, discoveredOptional: true },
               `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
             );
           }).pipe(
@@ -4771,6 +4771,43 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       );
     }).pipe(Effect.provide(paged));
   });
+
+  it.effect(
+    "keeps a page within the result budget when one row's background command is long",
+    () => {
+      const threads = [
+        {
+          ...shell("thread:long-command", "project:long", false),
+          pendingBackgroundTasks: [
+            { taskId: "shell-1", kind: "command" as const, description: "x".repeat(40_000) },
+          ],
+        },
+        shell("thread:after-long-command", "project:long", false),
+      ];
+      const long = layerOrchestratorMcp({
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            listProjectThreads: () => Effect.succeed(threads),
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds ?? [];
+              return Effect.succeed(
+                makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+              );
+            },
+          }),
+      });
+      return Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const page = yield* mcp.listThreads(client, { allProjects: true, limit: 1 });
+        assert.deepStrictEqual(
+          [page.threads.map((thread) => thread.threadId), page.nextCursor],
+          [["thread:long-command"], 1],
+        );
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+      }).pipe(Effect.provide(long));
+    },
+  );
 });
 
 describe("OrchestratorMcpService thread stop", () => {

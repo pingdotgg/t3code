@@ -191,7 +191,8 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         tracksGitRepositories: (project.trackedFolders?.length ?? 0) > 0,
       });
       if (started.failure !== null) return { ok: false, message: started.failure };
-      openAppLink({ kind: "thread", environmentId: request.environmentId, threadId });
+      if (!started.queued)
+        openAppLink({ kind: "thread", environmentId: request.environmentId, threadId });
       return {
         ok: true,
         message: started.queued

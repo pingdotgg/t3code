@@ -172,5 +172,6 @@ export function planCodeFenceOpenAfterLine(markdown: string, line: number): stri
     }
     return null;
   };
-  return find(planParser.parse(markdown));
+  // Block structure through `line` is settled by the next line, so later lines cannot change it.
+  return find(planParser.parse(lines.slice(0, line + 2).join("\n")));
 }
