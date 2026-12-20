@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   createCsvPreviewDetector,
   filePreviewDelimiter,
@@ -156,5 +156,54 @@ describe("delimited file previews", () => {
         maxCellLength: 4096,
       }).rows[0]?.[0],
     ).toHaveLength(3000);
+  });
+  it("jumps across quoted delimiters and preserves quote state for truncated or over-limit columns", () => {
+    const execSpy = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      const quoted = `h\n"${"a,b\n".repeat(200)}end"`;
+      const parsed = parseDelimitedPreview(quoted, ",", { detectCsv: false, maxRows: 2 });
+      expect(parsed).toEqual({
+        rows: [["h"], [`${"a,b\n".repeat(200)}end`]],
+        truncated: false,
+      });
+      expect(execSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      execSpy.mockRestore();
+    }
+    expect(
+      parseDelimitedPreview('a,b,12","x,""y""\nz",d\ne,f,g', ",", {
+        maxColumns: 2,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [
+        ["a", "b"],
+        ["e", "f"],
+      ],
+      truncated: true,
+    });
+    expect(
+      parseDelimitedPreview('a,"x,y""z",12"w', ",", {
+        maxCellLength: 4,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [["a", 'x,y"', '12"w']],
+      truncated: true,
+    });
+    expect(
+      parseDelimitedPreview('""x"y,"a,b",c', ",", {
+        maxCellLength: 0,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [["", "", ""]],
+      truncated: true,
+    });
+    const detector = createCsvPreviewDetector();
+    expect(detector.push('a,b;"x,y;')).toBeUndefined();
+    expect(detector.push('z\nstill ""quoted""')).toBeUndefined();
+    expect(detector.push('";tail')).toBeUndefined();
+    expect(detector.finish(false)).toBe(";");
   });
 });
