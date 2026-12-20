@@ -302,6 +302,8 @@ export interface RpcSession {
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
+  /** Whether the host accepted the WebSocket upgrade, even if the socket has closed since. */
+  readonly socketOpened: Effect.Effect<boolean>;
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
@@ -1115,6 +1117,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
+      socketOpened: Deferred.isDone(connected),
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,

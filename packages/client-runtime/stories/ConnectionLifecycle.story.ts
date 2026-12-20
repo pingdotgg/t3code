@@ -96,6 +96,44 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "authenticates a paired DPoP socket on the upgrade, and uses tickets once a header upgrade is refused",
+    () => {
+      const paired = Story.Host.define("env-dpop-headers", {
+        label: "Paired Box",
+        httpBaseUrl: "http://192.168.1.70:3773",
+        dpopEnabled: true,
+      });
+      const tickets = (count: number) => ({
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count },
+      });
+
+      return Story.make({
+        name: "direct-dpop-header-upgrade-and-ticket-fallback",
+        connection: { directWebSocketHeaders: true },
+        hosts: [paired],
+      })(
+        Story.Client.pair(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+        Connection.expectTransport(paired, { socketCount: 1, ...tickets(0) }),
+
+        Connection.setEndpoint(paired, { rejectSocketHeaders: true }),
+        Story.Host.dropSockets(paired, { code: 1012 }),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 2 }),
+        Connection.expectTransport(paired, { socketCount: 3, ...tickets(1) }),
+
+        // The address is remembered, so the next connect does not repeat the refused upgrade.
+        Story.Host.dropSockets(paired, { code: 1012 }),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 3 }),
+        Connection.expectTransport(paired, { socketCount: 4, ...tickets(2) }),
+      );
+    },
+  );
+
+  it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
     () => {
       const direct = Story.Host.define("env-direct", {

@@ -273,6 +273,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
           subscribeServerConfig: () => Stream.empty,
           ready: Effect.void,
           probe: Effect.void,
+          socketOpened: Effect.succeed(true),
           inboundFrames: Effect.succeed(0),
           awaitingReply: Effect.succeed(false),
           closed: Effect.never,

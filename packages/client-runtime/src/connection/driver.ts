@@ -394,6 +394,10 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Addresses where a ticket connected right after a DPoP upgrade with headers did not, such
+  // as behind a proxy that drops them. Later connects there skip the upgrade that fails.
+  const ticketOrigins = new Set<string>();
+
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
     bearerToken: string,
@@ -443,17 +447,49 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const routed = routeEntry(entry, route);
+        const address = routeHttpBaseUrl(route);
+        const first = yield* resolver.prepare(
+          routed,
+          address !== null && ticketOrigins.has(address) ? { socketTicket: true } : undefined,
+        );
+        const sentHeaders = first.socketHeaders !== undefined;
         const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
+          sentHeaders && first.httpAuthorization?._tag === "Bearer"
+            ? first.httpAuthorization.token
             : undefined;
-        const session = yield* Effect.gen(function* () {
+        const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
           yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
+          const session = yield* sessions.connect(prepared);
+          yield* reportProgress({ stage: "synchronizing", prepared, session });
+          return { prepared, session };
+        });
+        // The upgrade carries a DPoP credential no request showed the host accepts.
+        // When it never opens, the ticket request finds out why: it renews a refused
+        // token, names a revoked one, and connects through whatever dropped the headers.
+        const retryWithTicket = Effect.fnUntraced(function* (
+          failed: RpcSession.RpcSession,
+          transportError: ConnectionAttemptError,
+        ) {
+          if (yield* failed.socketOpened) return yield* transportError;
+          const ticketed = yield* open(yield* resolver.prepare(routed, { socketTicket: true }));
+          yield* ticketed.session.ready;
+          if (address !== null) ticketOrigins.add(address);
+          return ticketed;
+        });
+        const { prepared, session } = yield* Effect.gen(function* () {
+          const opened = yield* open(first);
+          return yield* opened.session.ready.pipe(
+            Effect.as(opened),
+            Effect.catchIf(
+              (error) =>
+                sentHeaders &&
+                first.httpAuthorization?._tag === "Dpop" &&
+                error._tag === "ConnectionTransientError" &&
+                error.reason === "transport",
+              (transportError) => retryWithTicket(opened.session, transportError),
+            ),
+          );
         }).pipe(
           Effect.catchIf(
             (error) =>
@@ -461,7 +497,7 @@ export const make = Effect.gen(function* () {
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              probeDirectBearerHandshakeFailure(first, directBearerToken!, transportError),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
@@ -493,7 +529,8 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      // A ticket request is what asks the host about the credential before the switch.
+      resolver.prepare(routeEntry(entry, route), { socketTicket: true }),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });

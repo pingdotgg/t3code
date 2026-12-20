@@ -174,6 +174,7 @@ const makeSupervisor = Effect.fn("CommandPerformance.makeSupervisor")(function* 
     subscribeServerConfig: (requestInput = {}) => client.subscribeServerConfig(requestInput),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.succeed(true),
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,

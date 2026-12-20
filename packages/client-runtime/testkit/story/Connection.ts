@@ -102,6 +102,7 @@ export const Connection = {
       readonly httpDelay?: Duration.Input | null;
       readonly socketOpenDelay?: Duration.Input | null;
       readonly failSocketOpen?: boolean;
+      readonly rejectSocketHeaders?: boolean;
       readonly suppressPong?: boolean;
       readonly httpSilent?: boolean;
       readonly socketSilent?: boolean;

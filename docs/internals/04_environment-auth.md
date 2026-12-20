@@ -27,7 +27,11 @@ model.
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
+  proof-key bound at upgrade. A client whose socket can set headers skips the ticket on an
+  address it reaches directly and authenticates the upgrade like an HTTP request. No request has
+  then shown that the host accepts the credential, so a DPoP upgrade that never opens is tried
+  once more with a ticket, and code that must know before a socket opens (a route check, the
+  updater) asks for a ticket. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
