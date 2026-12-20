@@ -97,22 +97,25 @@ export function BotCleanFeed({
   );
   // Until the conversation arrives, an empty feed would read as a conversation not yet begun.
   const initializing = (syncing || detailLoading) && visibleTurnItems.length === 0;
-  const footerLane = (
+  const visibleApprovals = pendingApprovals.filter(
+    (approval) => !heldApprovalRequestIds?.has(approval.requestId),
+  );
+  const hasFooterLaneContent =
+    visibleApprovals.length > 0 || awaitsAnswerOnCard || footer != null || footerStatus != null;
+  const footerLane = hasFooterLaneContent ? (
     <div className="chat-composer-lane scrollbar-gutter-both min-h-0 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
         {/* The timeline is where an approval is answered, so its cards are drawn here too. */}
-        {pendingApprovals.map((approval) =>
-          heldApprovalRequestIds?.has(approval.requestId) ? null : (
-            <PendingApprovalCard
-              key={approval.requestId}
-              approval={approval}
-              respondingRequestIds={respondingRequestIds}
-              canOperateThread={canOperateThread}
-              onRespondToApproval={onRespondToApproval}
-              activeThreadEnvironmentId={activeThreadEnvironmentId}
-            />
-          ),
-        )}
+        {visibleApprovals.map((approval) => (
+          <PendingApprovalCard
+            key={approval.requestId}
+            approval={approval}
+            respondingRequestIds={respondingRequestIds}
+            canOperateThread={canOperateThread}
+            onRespondToApproval={onRespondToApproval}
+            activeThreadEnvironmentId={activeThreadEnvironmentId}
+          />
+        ))}
         {awaitsAnswerOnCard ? (
           <div
             role="status"
@@ -135,7 +138,7 @@ export function BotCleanFeed({
         {footerStatus}
       </div>
     </div>
-  );
+  ) : null;
   return (
     <div ref={rootRef} data-slot="bot-clean-feed" className="flex min-h-0 flex-1 flex-col">
       {threadDetailRef === null || initializing ? (

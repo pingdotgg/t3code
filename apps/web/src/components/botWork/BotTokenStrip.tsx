@@ -11,6 +11,7 @@ import { useGT, useMessages } from "gt-react";
 
 import { closeBotPane } from "../../botPane";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { cn } from "../../lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { WorkingDuration } from "../sidebar/SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -37,23 +38,28 @@ export function BotTokenStrip({ target }: { readonly target: BotTarget }) {
   const chips = summary.running.slice(0, MAX_CHIPS);
   const hiddenChips = summary.running.length - chips.length;
   return (
-    <div className="flex h-8 shrink-0 items-center gap-2 border-t border-border/60 px-3 text-2xs text-muted-foreground">
+    <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-3 py-1 text-2xs text-muted-foreground">
       <SharedTooltipTrigger
         label={gt`Token usage in the last 24 hours. Open the Tokens tab for the breakdown.`}
         side="top"
         render={
           <button
             type="button"
-            className="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            className="flex min-w-0 max-w-full shrink-0 flex-wrap cursor-pointer items-center gap-x-2 gap-y-0.5 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onClick={() => showTab("tokens")}
           />
         }
       >
-        <span className="text-foreground">{gt({
-          context: "short for the last 24 hours",
-        })`24h`}</span>
+        <span className="shrink-0 whitespace-nowrap text-foreground">
+          {gt({
+            context: "short for the last 24 hours",
+          })`24h`}
+        </span>
         {total > 0 ? (
-          <span aria-hidden className="flex h-1.5 w-16 gap-px overflow-hidden rounded-full">
+          <span
+            aria-hidden
+            className="flex h-1.5 w-16 shrink-0 gap-px overflow-hidden rounded-full"
+          >
             {asked > 0 ? (
               <span
                 className="h-full"
@@ -65,26 +71,37 @@ export function BotTokenStrip({ target }: { readonly target: BotTarget }) {
             ) : null}
           </span>
         ) : null}
-        <span>{gt`Asked ${{ tokens: formatTokens(asked, locale) }}`}</span>
-        <span>{gt`On its own ${{ tokens: formatTokens(own, locale) }}`}</span>
-        {costUsd === null ? null : <span>{formatUsd(costUsd, locale)}</span>}
+        <span className="whitespace-nowrap">{gt`Asked ${{ tokens: formatTokens(asked, locale) }}`}</span>
+        <span className="whitespace-nowrap">{gt`On its own ${{ tokens: formatTokens(own, locale) }}`}</span>
+        {costUsd === null ? null : (
+          <span className="whitespace-nowrap">{formatUsd(costUsd, locale)}</span>
+        )}
       </SharedTooltipTrigger>
-      <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5 overflow-hidden">
-        {chips.map((entry) => (
-          <RunningChip
-            key={`${entry.item.key}:${entry.threadId}:${entry.startedAt}`}
-            entry={entry}
-            target={target}
-          />
-        ))}
-        {hiddenChips > 0 ? <span className="shrink-0">+{hiddenChips}</span> : null}
-      </span>
+      {chips.length > 0 || hiddenChips > 0 ? (
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5 overflow-hidden",
+            chips.length >= 3 ? "basis-80" : chips.length === 2 ? "basis-56" : "basis-32",
+          )}
+        >
+          {chips.map((entry) => (
+            <RunningChip
+              key={`${entry.item.key}:${entry.threadId}:${entry.startedAt}`}
+              entry={entry}
+              target={target}
+            />
+          ))}
+          {hiddenChips > 0 ? (
+            <span className="shrink-0 whitespace-nowrap">+{hiddenChips}</span>
+          ) : null}
+        </span>
+      ) : null}
     </div>
   );
 }
 
 const CHIP_CLASS =
-  "flex min-w-0 max-w-48 items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 tabular-nums";
+  "flex min-w-0 max-w-48 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md border border-border/70 px-1.5 py-0.5 tabular-nums";
 
 function RunningChip({
   entry,
@@ -102,8 +119,14 @@ function RunningChip({
     <>
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
       <span className="min-w-0 truncate text-foreground">{title}</span>
-      {entry.totals === null ? null : <span>{formatTokens(tokenTotal(entry.totals), locale)}</span>}
-      <WorkingDuration environmentId={target.environmentId} startedAt={entry.startedAt} />
+      {entry.totals === null ? null : (
+        <span className="shrink-0 whitespace-nowrap">
+          {formatTokens(tokenTotal(entry.totals), locale)}
+        </span>
+      )}
+      <span className="shrink-0 whitespace-nowrap">
+        <WorkingDuration environmentId={target.environmentId} startedAt={entry.startedAt} />
+      </span>
     </>
   );
   const detail =
