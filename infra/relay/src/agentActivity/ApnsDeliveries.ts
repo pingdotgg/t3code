@@ -827,14 +827,14 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const currentTarget = yield* currentSignedJobTarget({ ...input, kind: "push_notification" });
+    const claimKey = { sourceJobId: input.sourceJobId, claimedAt: DateTime.formatIso(now) };
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
       threadId: notification.threadId,
       deviceId: input.target.device_id,
       kind: "push_notification",
-      sourceJobId: input.sourceJobId,
+      ...claimKey,
       token: input.token,
     });
     if (claim === "completed") {
@@ -846,6 +846,17 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
+    const currentTarget = yield* currentSignedJobTarget({
+      target: input.target,
+      kind: "push_notification",
+      token: input.token,
+    }).pipe(
+      Effect.tapError(() =>
+        input.sourceJobId.startsWith("wait:")
+          ? attempts.completeSourceJob(claimKey).pipe(Effect.ignore)
+          : Effect.void,
+      ),
+    );
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
