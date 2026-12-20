@@ -68,14 +68,9 @@ const isRetryableFailure = (error: unknown) =>
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  const lines = isTextGenerationError(error)
-    ? error.detail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-    : [];
-  const detail = lines.at(-1);
-  if (detail === undefined) return "Title generation failed.";
+  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
+  if (output.length === 0) return "Title generation failed.";
+  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
   const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
   const last = detail.charCodeAt(keep - 1);

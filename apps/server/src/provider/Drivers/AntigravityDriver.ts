@@ -338,6 +338,15 @@ function withVersionAdvisory(input: {
     };
   }
   if (state.installedVersion == null || state.version === null) return snapshot;
+  // Without an observed runtime (a disabled instance), the version shown is the one last saved,
+  // which can be a PATH agy; the managed update then belongs only in the setup section.
+  if (
+    activeObservation === undefined &&
+    snapshot.version !== null &&
+    snapshot.version !== state.installedVersion
+  ) {
+    return snapshot;
+  }
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
@@ -673,7 +682,7 @@ export const AntigravityDriver: ProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined || profileMcpNames.length === 0
+        profileMcpLogFile === undefined
           ? undefined
           : yield* fileSystem
               .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
@@ -1220,6 +1229,7 @@ export const AntigravityDriver: ProviderDriver<
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,
+          models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>

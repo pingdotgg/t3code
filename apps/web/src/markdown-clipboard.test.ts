@@ -6,7 +6,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "./markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
 import { markdownTree } from "./markdown/wordsHast";
@@ -488,6 +488,31 @@ describe("copying a table as HTML", () => {
 });
 
 describe("copying a table as CSV", () => {
+  it("keeps visible image labels in text formats without leaking decorative images", () => {
+    const badge = new FakeElement("IMG", [], {
+      src: "status.svg",
+      alt: "passing",
+      "data-markdown-copy": "![passing](status.svg)",
+    });
+    const table = renderedTable(
+      [new FakeText("Status")],
+      [
+        new FakeElement("SPAN").append(
+          badge,
+          new FakeElement("IMG", [], { src: "blank.svg", alt: "" }),
+          new FakeElement("IMG", [], { src: "missing.svg" }),
+          new FakeElement("IMG", [], { alt: "private", hidden: "", "data-markdown-copy": "x" }),
+          new FakeElement("IMG", [], { alt: "private", "aria-hidden": "true" }),
+        ),
+      ],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Status\npassing");
+    expect(serializeTableElementToHtml(table).includes(">passing</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\npassing\n")).toBe(true);
+    expect(serializeTableElementToMarkdown(table).includes("![passing](status.svg)")).toBe(true);
+  });
+
   it("keeps a footnote number apart from the value it annotates", () => {
     const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
     const table = new FakeElement("TABLE").append(
