@@ -172,6 +172,7 @@ function markdownThreadFindText(
     theme,
     windowsDrivePaths,
     homeDirectory,
+    shortLinks = false,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -181,6 +182,8 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
     windowsDrivePaths: boolean | undefined;
     homeDirectory: string | undefined;
+    /** Chat messages show a known service's bare URL by its label; plans show it as written. */
+    shortLinks?: boolean;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -309,8 +312,9 @@ function markdownThreadFindText(
       );
       return;
     }
-    if (node.tagName === "a" && typeof href === "string" && labelText(node) === href) {
-      const short = externalLinkLabel(href);
+    if (shortLinks && node.tagName === "a" && typeof href === "string") {
+      const written = node.children?.every((child) => child.type === "text") && labelText(node);
+      const short = written === href ? externalLinkLabel(href) : null;
       if (short) {
         text += short.label;
         return;
@@ -408,6 +412,7 @@ export function searchableMessageSegments(
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
     return markdownThreadFindText(text, {
       userMessage: true,
+      shortLinks: true,
       cwd,
       skills,
       theme,
@@ -423,6 +428,7 @@ export function searchableMessageSegments(
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
+    shortLinks: true,
     theme,
     windowsDrivePaths,
     homeDirectory,

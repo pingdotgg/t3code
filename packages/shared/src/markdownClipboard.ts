@@ -767,8 +767,11 @@ export function serializeTableElementToMarkdown(table: Element): string {
 // the attribute from authored HTML.
 const MATH_SELECTOR = "[data-markdown-math]";
 
-export function mathWrapperOf(element: Element | null): Element | null {
-  return element?.closest(MATH_SELECTOR) ?? null;
+/** A formula, or a link shown by a short label: it stands whole for its `data-markdown-copy`. */
+export const MARKDOWN_SOURCE_SELECTOR = `${MATH_SELECTOR}, [data-markdown-short-link]`;
+
+export function markdownSourceWrapperOf(element: Element | null): Element | null {
+  return element?.closest(MARKDOWN_SOURCE_SELECTOR) ?? null;
 }
 
 /** A cell's text on one line, with each formula as its TeX. */
@@ -1442,11 +1445,17 @@ export function chatMarkdownClipboardPayload(
       htmls.push(sanitizedHtmlFrom(container));
       continue;
     }
-    // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
-    const math = mathWrapperOf(ancestorElement);
-    if (math) {
-      texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
-      htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
+    // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX,
+    // and one inside a shortened link only its label.
+    const wrapper = markdownSourceWrapperOf(ancestorElement);
+    if (wrapper) {
+      texts.push(wrapper.getAttribute("data-markdown-copy")?.trim() ?? "");
+      if (wrapper.matches(MATH_SELECTOR)) {
+        htmls.push(`<meta charset="utf-8">${mathSourceElement(wrapper).outerHTML}`);
+      } else {
+        container.replaceChildren(wrapper.cloneNode(true));
+        htmls.push(sanitizedHtmlFrom(container));
+      }
       continue;
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.

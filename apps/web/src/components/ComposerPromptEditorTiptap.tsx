@@ -1636,7 +1636,7 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      collectComposerPromptInlineTokens(`${pastedText}\n`).every(({ type }) => type === "link")
     ) {
       view.dispatch(
         markAsClipboardEdit(
@@ -1648,14 +1648,28 @@ function ComposerPromptEditorTiptapInner(
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    const { $from, $to } = view.state.selection;
+    const lineBefore = onNewLine
+      ? ""
+      : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+    const lineAfter = onNewLine
+      ? ""
+      : $to.parent.textBetween($to.parentOffset, $to.parent.content.size, undefined, "\uFFFC");
+    const firstToken = tokens[0];
+    // A URL pasted against other text, as in `git+`, is part of it, so it stays text.
+    const gluedLinkLength =
+      firstToken?.type === "link" && firstToken.start === 0 && /\S$/.test(lineBefore)
+        ? firstToken.end
+        : 0;
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "secret" ||
       token?.type === "mention" ||
-      token?.type === "link" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);
-    if (isChip(lastToken) && lastToken?.end === text.length) {
+    const endsInLink =
+      lastToken?.type === "link" && lastToken.end > gluedLinkLength && !/^\S/.test(lineAfter);
+    if ((isChip(lastToken) || endsInLink) && lastToken?.end === text.length) {
       text += " ";
     }
     if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
@@ -1663,13 +1677,12 @@ function ComposerPromptEditorTiptapInner(
       const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
       if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
     }
-    const { $from } = view.state.selection;
-    const lineBefore = onNewLine
-      ? ""
-      : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
     const literalLength = literalText
       ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+      : Math.max(
+          gluedLinkLength,
+          pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.()),
+        );
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;

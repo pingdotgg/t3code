@@ -307,6 +307,8 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
+  /** Shows a bare URL of a known service by a short label, which `searchableMessageSegments` mirrors. */
+  shortLinks?: boolean | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -776,6 +778,7 @@ function useChatMarkdownState(
     onImageExpand,
     renderContextReference,
     headingLevelOffset = 0,
+    shortLinks = false,
     sourceControlMedia = false,
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
@@ -1351,6 +1354,7 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
     renderContextReference,
     headingLevelOffset,
+    shortLinks,
     homeDirectory,
     imageBaseDir,
     mediaSizes,
@@ -1610,6 +1614,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       fileLinkChip,
       renderContextReference,
       windowsDrivePaths,
+      shortLinks,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1706,7 +1711,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
         issueTarget === null || environmentId === null
           ? null
           : { environmentId, input: issueTarget.ref };
-      const shortLink = href && plainHastText(node) === href ? externalLinkLabel(href) : null;
+      const shortLink =
+        shortLinks && href && plainHastText(node) === href ? externalLinkLabel(href) : null;
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
       const onPointerEnter = props.onPointerEnter;
@@ -1736,6 +1742,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           {...props}
           className={cn(props.className, pullRequestAutolink === "commit" && "font-mono")}
           data-markdown-copy={shortLink ? href : pullRequestCopy}
+          data-markdown-short-link={shortLink ? "" : undefined}
           data-markdown-image-link={!hasText || undefined}
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}

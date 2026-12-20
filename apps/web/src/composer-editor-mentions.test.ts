@@ -81,11 +81,24 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
+  it.each([["\uff0c\u7136\u540e\u4fee\u590d \u767b\u5f55"], ["** now"], [") now"]])(
+    "ends a URL before %j",
+    (after) => {
+      const url = "https://github.com/pingdotgg/t3code/pull/1";
+      expect(splitPromptIntoComposerSegments(`See ${url}${after}`)).toEqual([
+        { type: "text", text: "See " },
+        { type: "link", source: url },
+        { type: "text", text: after },
+      ]);
+    },
+  );
+
   it.each([
     ["still being typed", "https://github.com/pingdotgg/t3code/pull/1"],
     ["in a Markdown link", "[fix](https://github.com/pingdotgg/t3code/pull/1) now"],
-    ["in inline code", "`curl https://github.com/pingdotgg/t3code now`"],
-    ["in a code block", "```\ncurl https://github.com/pingdotgg/t3code now\n```"],
+    ["in inline code", "`curl https://github.com/pingdotgg/t3code/pull/1 now`"],
+    ["in a code block", "```\ncurl https://github.com/pingdotgg/t3code/pull/1 now\n```"],
+    ["running into words", "https://github.com/pingdotgg/t3code/pull/1\u2014exactly as drawn"],
   ])("keeps a known service's URL %s as text", (_name, prompt) => {
     expect(splitPromptIntoComposerSegments(prompt)).toEqual([{ type: "text", text: prompt }]);
   });

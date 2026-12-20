@@ -246,6 +246,7 @@ import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
 } from "@t3tools/shared/markdownClipboard";
+import { captureAssistantTextSelection } from "../lib/assistantTextSelection";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -1182,6 +1183,26 @@ describe("ChatMarkdown copy", () => {
     selection.removeAllRanges();
     selection.addRange(range);
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
+  it("copies and cites the URL behind a short link, even from inside its label", async () => {
+    setup();
+    const url = "https://github.com/pingdotgg/t3code/pull/1";
+    await using screen = await render(
+      <div data-assistant-citation-source="reply">
+        <ChatMarkdown cwd={undefined} text={`See ${url} for the diff.`} shortLinks />
+      </div>,
+    );
+    const link = screen.container.querySelector("a")!;
+    expect(link.textContent).toBe("pingdotgg/t3code#1");
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    const range = document.createRange();
+    range.selectNodeContents(link);
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(url);
+    expect(captureAssistantTextSelection(screen.container, selection)?.selector.text).toBe(url);
+    selection.removeAllRanges();
   });
 
   it("copies a compact raw HTML definition list with each term and definition on its own line", async () => {

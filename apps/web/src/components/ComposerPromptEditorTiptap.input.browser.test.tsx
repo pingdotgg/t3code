@@ -27,7 +27,11 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
-import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import {
+  flatToPm,
+  markdownToFlat,
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import {
@@ -1120,6 +1124,31 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(result);
   },
 );
+
+it.each([
+  ["see \u00a6", "see @ ", 1],
+  ["pip install git+\u00a6", "pip install git+@", 0],
+  ["see \u00a6, then", "see @, then", 0],
+  ['"\u00a6"', '"@"', 0],
+])("pastes a known service's URL into %j without changing the text around it", async (...row) => {
+  const [draft, expected, chips] = row;
+  const url = "https://github.com/pingdotgg/t3code/pull/1";
+  await using screen = await mountEditor(draft.replace("\u00a6", ""));
+  const { editor } = screen;
+  const map = serializeEditorDoc(editor.state.doc);
+  await act(async () => {
+    editor.commands.setTextSelection(flatToPm(map, markdownToFlat(map, draft.indexOf("\u00a6"))));
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", url);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected.replace("@", url));
+  let links = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "composer-link") links += 1;
+  });
+  expect(links).toBe(chips);
+});
 
 it("detects visual start and end edges for prompt history in a thread pop-out", async () => {
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");

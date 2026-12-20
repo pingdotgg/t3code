@@ -13,30 +13,33 @@ interface LinkService {
 
 const MAX_URL_LENGTH = 2048;
 
+// A comment, a tab or a file keeps its URL: `owner/repo#1` would hide which one it is.
 function githubLabel({ pathname, search, hash }: URL): string | null {
-  // A comment, a tab or a file keeps its URL: `owner/repo#1` would hide which one it is.
   if (search || hash) return null;
-  const [, repository, kind, id] =
-    /^\/([^/]+\/[^/]+)(?:\/(pull|issues|discussions|commit)\/([^/]+))?\/?$/.exec(pathname) ?? [];
+  const [, repository, number, commit] =
+    /^\/([\w.-]+\/[\w.-]+)\/(?:(?:pull|issues|discussions)\/(\d+)|commit\/([0-9a-f]{7,40}))\/?$/i.exec(
+      pathname,
+    ) ?? [];
   if (!repository) return null;
-  if (!kind || !id) return repository;
-  if (kind === "commit") {
-    return /^[0-9a-f]{7,40}$/i.test(id) ? `${repository}@${id.slice(0, 7)}` : null;
-  }
-  return /^\d+$/.test(id) ? `${repository}#${id}` : null;
+  return number ? `${repository}#${number}` : `${repository}@${commit!.slice(0, 7)}`;
 }
 
-const GOOGLE_EDITORS: Readonly<Record<string, string>> = {
-  document: "Google Docs",
-  spreadsheets: "Google Sheets",
-  presentation: "Google Slides",
-  forms: "Google Forms",
-};
+const GOOGLE_EDITORS: ReadonlyMap<string | undefined, string> = new Map([
+  ["document", "Google Docs"],
+  ["spreadsheets", "Google Sheets"],
+  ["presentation", "Google Slides"],
+  ["forms", "Google Forms"],
+]);
 
-const titleFromSlug = (slug: string) =>
-  decodeURIComponent(slug)
+// Anyone can write a title, so one that could pass for an address, or hides characters, is not shown.
+const DISGUISED_TITLE = /[/\\:\p{C}\p{Default_Ignorable_Code_Point}]/u;
+
+function titleFromSlug(slug: string | undefined, service: string): string | null {
+  const title = decodeURIComponent(slug ?? "")
     .replace(/[-\s]+/g, " ")
     .trim();
+  return DISGUISED_TITLE.test(title) ? null : title || service;
+}
 
 const LINK_SERVICES: ReadonlyArray<LinkService> = [
   { host: /^(?:www\.)?github\.com$/, iconHost: "github.com", label: githubLabel },
@@ -63,7 +66,7 @@ const LINK_SERVICES: ReadonlyArray<LinkService> = [
     iconHost: "www.notion.so",
     label: ({ pathname }) => {
       const page = /^\/(?:[^/]+\/)?(?:([^/]+)-)?[0-9a-f]{32}\/?$/i.exec(pathname);
-      return page && (titleFromSlug(page[1] ?? "") || "Notion");
+      return page && titleFromSlug(page[1], "Notion");
     },
   },
   {
@@ -73,14 +76,14 @@ const LINK_SERVICES: ReadonlyArray<LinkService> = [
       const file = /^\/(?:file|design|board|slides|proto|make)\/[a-z0-9]+(?:\/([^/]*))?\/?$/i.exec(
         pathname,
       );
-      return file && (titleFromSlug(file[1] ?? "") || "Figma");
+      return file && titleFromSlug(file[1], "Figma");
     },
   },
   {
     host: /^docs\.google\.com$/,
     iconHost: "docs.google.com",
     label: ({ pathname }) =>
-      GOOGLE_EDITORS[/^\/([a-z]+)\/(?:u\/\d+\/)?d\/[^/]/.exec(pathname)?.[1] ?? ""] ?? null,
+      GOOGLE_EDITORS.get(/^\/([a-z]+)\/(?:u\/\d+\/)?d\/[^/]/.exec(pathname)?.[1]) ?? null,
   },
 ];
 
@@ -95,9 +98,7 @@ export function externalLinkLabel(href: string): ExternalLinkLabel | null {
     if (url.username || url.password || url.port) return null;
     const service = LINK_SERVICES.find(({ host }) => host.test(url.hostname));
     const label = service?.label(url);
-    // Invisible and text-direction characters in a title could disguise what is shown.
-    if (!service || !label || /\p{C}/u.test(label)) return null;
-    return { label, iconHost: service.iconHost };
+    return service && label ? { label, iconHost: service.iconHost } : null;
   } catch {
     return null;
   }
