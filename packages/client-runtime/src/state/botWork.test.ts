@@ -713,7 +713,6 @@ describe("bot to-do deletion", () => {
             readonly text?: string;
             readonly message: { readonly text: string };
             readonly dispatchMode?: string;
-            readonly resendUntilAnswered?: boolean;
           };
         }) => Promise<AtomCommandResult<unknown, unknown>>
       >(async () => AsyncResult.success({ sequence: 1 }));
@@ -753,7 +752,6 @@ describe("bot to-do deletion", () => {
       expect(startTurn).toHaveBeenCalledTimes(1);
       const firstInput = startTurn.mock.calls[0]![0].input;
       expect(firstInput.dispatchMode).toBe("queue");
-      expect(firstInput.resendUntilAnswered).toBe(true);
       expect(parseBotDeletedTodosMessage(firstInput.message.text)).toEqual([
         { id: "todo-a", title: "First", parentId: null },
         { id: "todo-b", title: "Second", parentId: null },

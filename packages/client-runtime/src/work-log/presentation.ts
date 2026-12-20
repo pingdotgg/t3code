@@ -1057,6 +1057,7 @@ export function toolGroupSummaryKind(
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
+const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
@@ -1064,9 +1065,10 @@ const isPathSeparator = (char: string) => char === "/" || char === "\\";
 // `**/*.ts, **/foo/** and dist/**` is three globs.
 function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+  const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
+  let codeSpan = 0;
   const removed = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
@@ -1091,7 +1093,8 @@ function stripBoldMarkers(text: string): string {
   for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
     const index = match.index;
     const end = index + match[0].length;
-    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
+    while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
+    if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
@@ -1135,20 +1138,49 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
-export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = stripBoldMarkers(
-    (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
-  )
+const unlinkedText = (markdown: string) =>
+  markdown
+    .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+
+const plainText = (unlinked: string) =>
+  stripBoldMarkers(unlinked)
     .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (heading !== undefined) return text;
+    .replace(/\s+/g, " ");
+
+const maxThoughtPrefix = 1024;
+
+function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
   const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : text;
+  return end ? text.slice(0, end.index + end[0].length) : undefined;
+}
+
+export function liveThoughtLine(markdown: string): string {
+  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
+  // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
+  // length, until one shows the first sentence. Only links and code spans reach across a blank
+  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
+  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
+  const blankLine = /\n[ \t]*\n/g;
+  while (
+    blankLine.exec(markdown) &&
+    blankLine.lastIndex <= maxThoughtPrefix &&
+    blankLine.lastIndex * 2 < markdown.length
+  ) {
+    const prefix = markdown.slice(0, blankLine.lastIndex);
+    blankLine.lastIndex *= 2;
+    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+    const unlinked = unlinkedText(prefix);
+    if (unlinked.includes("[")) continue;
+    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+    const sentence = firstSentence(plainText(unlinked).trimStart());
+    if (sentence !== undefined) return sentence;
+  }
+  const text = plainText(unlinkedText(markdown)).trim();
+  return firstSentence(text) ?? text;
 }

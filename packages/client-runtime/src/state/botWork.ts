@@ -538,7 +538,6 @@ export function botAnswersTurnInput(input: {
     runtimeMode: shell.runtimeMode,
     interactionMode: shell.interactionMode,
     dispatchMode: "queue",
-    resendUntilAnswered: true,
   };
 }
 
