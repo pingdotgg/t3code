@@ -201,6 +201,14 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
 }
 
 /**
+ * Why the server refused an upload's bytes, when its status says more than a number. 507 is a
+ * full disk on the server, which a retry does not fix until space is freed.
+ */
+export function attachmentUploadRejectionMessage(status: number): string | null {
+  return status === 507 ? msg("Not enough disk space on the server for this file.") : null;
+}
+
+/**
  * The contract caps what a turn may reference, so a larger advertised value must not admit
  * files the send would then refuse.
  */

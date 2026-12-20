@@ -7,6 +7,7 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  attachmentUploadRejectionMessage,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
@@ -229,9 +230,10 @@ async function transfer(
   }
   if (status < 200 || status >= 300) {
     const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    const rejection = attachmentUploadRejectionMessage(status);
     throw RETRYABLE_UPLOAD_STATUSES.has(status)
       ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
-      : new Error(detail);
+      : new Error(rejection === null ? detail : mNow(rejection));
   }
 }
 

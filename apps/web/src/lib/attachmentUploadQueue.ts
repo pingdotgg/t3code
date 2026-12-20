@@ -14,6 +14,7 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  attachmentUploadRejectionMessage,
   deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -169,7 +170,12 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+        reject(
+          translatableError(
+            attachmentUploadRejectionMessage(xhr.status) ??
+              msg`Upload rejected (${{ status: xhr.status }})`,
+          ),
+        );
       }
     });
     xhr.addEventListener("error", () => {

@@ -1,6 +1,7 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  attachmentUploadRejectionMessage,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -289,7 +290,7 @@ async function uploadFileBytes(
           ...translatableDetail(detail),
         });
       }
-      throw translatableError(detail);
+      throw translatableError(attachmentUploadRejectionMessage(result.status) ?? detail);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();

@@ -19,8 +19,10 @@ import {
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
+  readAttachmentUpload,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
+import { attachmentUploadFailureText } from "../../lib/attachmentUploadState";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -513,7 +515,13 @@ export function prepareTurnAttachments(input: {
         });
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
         if (!uploaded) {
-          throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
+          const upload = readAttachmentUpload(attachment.id);
+          throw new Error(
+            [
+              m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`),
+              ...(upload?.status === "failed" ? [attachmentUploadFailureText(upload, m)] : []),
+            ].join(" "),
+          );
         }
         return uploaded;
       }

@@ -201,6 +201,18 @@ export type StoreAttachmentUploadResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
 
+const diskFullResult = {
+  ok: false,
+  status: 507,
+  detail: "Not enough disk space for this file.",
+} satisfies StoreAttachmentUploadResult;
+
+const isDiskFullError = (error: unknown) =>
+  PlatformError.isPlatformError(error) &&
+  error.reason.cause instanceof Error &&
+  "code" in error.reason.cause &&
+  (error.reason.cause.code === "ENOSPC" || error.reason.cause.code === "EDQUOT");
+
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
@@ -245,11 +257,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
       !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
     ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+      return diskFullResult;
     }
     yield* Stream.run(
       bodyStream.pipe(
@@ -316,6 +324,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.scoped,
+    Effect.catchIf(isDiskFullError, () => Effect.succeed(diskFullResult)),
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,
