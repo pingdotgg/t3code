@@ -142,8 +142,8 @@ export function useSideChat(input: {
         title: "Side chat",
       },
     });
-    if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(threadRef, commandId);
     if (fork._tag === "Failure") {
+      if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(threadRef, commandId);
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
     }
@@ -151,6 +151,7 @@ export function useSideChat(input: {
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       return false;
     }
+    unconfirmedForks.clear(threadRef, commandId);
     const sideChat = readShell(targetThreadId);
     if (sideChat === null || sideChat.archivedAt !== null) {
       input.onError(m(msg("The side chat is no longer available.")));

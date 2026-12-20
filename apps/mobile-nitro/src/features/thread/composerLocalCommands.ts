@@ -269,8 +269,8 @@ export async function startSideChat(
     },
     { reportFailure: false },
   );
-  if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(input.source, commandId);
   if (fork._tag === "Failure") {
+    if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(input.source, commandId);
     return {
       _tag: "Failed",
       message: isAtomCommandInterrupted(fork)
@@ -284,6 +284,7 @@ export async function startSideChat(
       message: mNow(msg("The side chat was created, but it did not reach this device.")),
     };
   }
+  unconfirmedForks.clear(input.source, commandId);
   const sideChat = readShell(targetThreadId);
   if (sideChat === null || sideChat.archivedAt !== null) {
     return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };

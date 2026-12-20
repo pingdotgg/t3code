@@ -151,8 +151,8 @@ export function useStartSideChat() {
         creationSource: "mobile",
       },
     });
-    if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(source, commandId);
     if (fork._tag === "Failure") {
+      if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(source, commandId);
       alertFailure(fork, gt`Could not start a side chat.`);
       return false;
     }
@@ -163,6 +163,7 @@ export function useStartSideChat() {
       );
       return false;
     }
+    unconfirmedForks.clear(source, commandId);
     const sideChat = readShell(targetThreadId);
     if (sideChat === null || sideChat.archivedAt !== null) {
       Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
