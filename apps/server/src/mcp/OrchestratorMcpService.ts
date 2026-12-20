@@ -2381,7 +2381,13 @@ const make = Effect.gen(function* () {
           (request) =>
             request.kind === "user_input" &&
             request.status === "pending" &&
-            request.responseCapability.type === "live",
+            (request.responseCapability.type === "live" ||
+              (heldForRestart &&
+                taskResultRun?.status === "cancelled" &&
+                request.responseCapability.type === "message" &&
+                childControls.nodes.some(
+                  (node) => node.id === request.nodeId && node.runId === taskResultRun.id,
+                ))),
         ),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
