@@ -489,6 +489,32 @@ describe("limitSwitchCommand", () => {
   const input = { providers, settings, nowMs, excludedInstances: new Set<ProviderInstanceId>() };
   const justLimited = failedThread(60_000, -HOUR_MS);
 
+  it("waits for reset when every same-model account reports exhausted", () => {
+    assert.isFalse(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers.map((provider) => ({
+          ...provider,
+          usageLimits: {
+            checkedAt: provider.checkedAt,
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
+          },
+        })),
+        nowMs,
+      ),
+    );
+    assert.isTrue(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(justLimited, providers, nowMs),
+    );
+    assert.isTrue(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        [providers[0]!, { ...providers[1]!, usageLimits: undefined }],
+        nowMs,
+      ),
+    );
+  });
+
   it("continues the same model on another account, never a different model", () => {
     assert.deepInclude(UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, input), {
       type: "message.dispatch",

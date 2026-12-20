@@ -4,6 +4,7 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeCodexUsageLimit,
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
@@ -13,6 +14,51 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("treats an explicit workspace credit depletion as exhausted even when plan windows have room", () => {
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "team",
+        rateLimitReachedType: "workspace_member_credits_depleted",
+        primary: { usedPercent: 5, windowDurationMins: 300 },
+        secondary: { usedPercent: 1, windowDurationMins: 10080 },
+      },
+    });
+    expect(limits.windows).toContainEqual(
+      expect.objectContaining({ id: "workspace_credits", usedPercent: 100 }),
+    );
+    expect(
+      exhaustedUsageWindow(
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: limits,
+        },
+        Date.parse(checkedAt),
+        "gpt-6-sol",
+      )?.id,
+    ).toBe("workspace_credits");
+    // Session holds still follow the plan windows, which reset on their own.
+    expect(
+      activeCodexUsageLimit({
+        limitId: "codex",
+        planType: "team",
+        rateLimitReachedType: "workspace_member_credits_depleted",
+        primary: { usedPercent: 5, windowDurationMins: 300 },
+      }),
+    ).toBeUndefined();
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
