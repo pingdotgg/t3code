@@ -24,6 +24,16 @@ Keep `apps/server/` tests grouped by kind and named in `PascalCase` so duplicate
 - **Colocated unit & boundary tests (`apps/server/src/**/<SourceFile>.test.ts`):** Placed beside the source module with exact matching casing. Prefer `Story` in `apps/server/stories/` for multi-step domain behavior rather than adding standalone `*.integration.test.ts` files.
 - **Test infrastructure (`apps/server/testkit/`):** Reusable harnesses, `PascalCase` fixtures, recorded transcript data (`testkit/fixtures/`), and the Story DSL engine (`testkit/story/`). Never put `*.test.ts` files inside `testkit/`.
 
+## Web-effect test layout
+
+`apps/web-effect` tests run the real app. Only the server is fake, at the wire: client-runtime's `FakeHost` answers RPCs and HTTP the way a T3 server would, and a request nothing answered fails the test.
+
+- **User behavior & regressions (`apps/web-effect/stories/<Area>.story.ts`):** `HtmlPlay`s over `makePlayApp` (`testkit/PlayApp.ts`), which builds the app's real services over fake servers, a memory router and the test host. Stories act as a user does and check what the user or the server sees. `[#NNNN]` regressions live in the area's file. Hosts and helpers that several files share go in a non-story module beside them (`ComposerPlay.ts`). Split a large area into several files so they run in parallel.
+- **Colocated tests (`apps/web-effect/src/**/<SourceFile>.test.ts`):** pure tables over a large input space, `Story.explore` invariants, and message-ordering races a Play can't order deterministically. Anything a story can reach belongs in a story.
+- **Test infrastructure (`apps/web-effect/testkit/`):** the app composition (`PlayApp`), the domain fake server (`FakeServer`) and its wire helpers (`FakeWire`), and fakes for platform services: microphone, upload transport, desktop bridge and browser storage. Fake-host behavior that isn't web-specific belongs in `packages/client-runtime/testkit`.
+- Platform access goes through injected services (`Microphone`, `UploadTransport`, `PageLocation`, `DesktopBridgeRef`), so a Play replaces them without patching globals. Browser storage is the one global a Play installs: its layer is scoped and refuses to install over another Play's.
+- Older `src/**/*.play.test.ts` files build on in-memory service fakes (`services/layers.test-fixtures.ts`). Move an area to stories when it is next reworked, rather than extending those fakes.
+
 ## Waiting for work
 
 - The server is event-sourced, and side effects run after the command commits. In tests, drain the effect worker (`OrchestrationEffectWorkerV2.drain`) or await the specific persisted event or `Deferred` that marks the milestone. Never wait on sleeps or polling. A test that needs a timeout to pass is wrong. Concretely:
