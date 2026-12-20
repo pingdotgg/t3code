@@ -3044,9 +3044,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
-          failureClass === "provider_error" || failureClass === "transport_error"
-            ? projection.messages.find((message) => message.id === failedRun?.userMessageId)
-                ?.scheduledTaskId
+          failedRun !== null &&
+          (failureClass === "provider_error" || failureClass === "transport_error")
+            ? scheduledRunTaskId(failedRun, projection.turnItems)
             : undefined;
         const unheld =
           worktreeMissing || instanceDisabled
