@@ -191,7 +191,7 @@ export function useSideChat(input: {
         },
       });
       if (turn._tag === "Failure") {
-        if (!isAtomCommandOutcomeUnknown(turn)) {
+        if (!isAtomCommandOutcomeUnknown(turn, retry)) {
           unconfirmedForks.clear(threadRef, turnId, turnKey);
           discard();
         }

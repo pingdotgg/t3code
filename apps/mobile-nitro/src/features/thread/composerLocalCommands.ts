@@ -344,7 +344,7 @@ export async function startSideChat(
     { reportFailure: false },
   );
   if (turn._tag === "Failure") {
-    if (!isAtomCommandOutcomeUnknown(turn)) {
+    if (!isAtomCommandOutcomeUnknown(turn, retry)) {
       unconfirmedForks.clear(input.source, turnId, turnKey);
       discard();
     }

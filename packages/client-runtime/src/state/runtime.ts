@@ -410,12 +410,17 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** A timeout on a live socket needs the same command id on retry, without waiting for a reconnect. */
-export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
+/** Losing the session before a retry can dispatch leaves the original command unanswered. */
+export function isAtomCommandOutcomeUnknown(
+  result: AtomCommandResult<unknown, unknown>,
+  previouslyUnanswered = false,
+): boolean {
   if (result._tag !== "Failure") return false;
   if (isLostTransportCause(result.cause)) return true;
   const error = Cause.squash(result.cause);
-  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
+  return (
+    isEnvironmentRpcUnavailable(error) && (previouslyUnanswered || error.outcomeUnknown === true)
+  );
 }
 
 export function squashAtomCommandFailure(result: {
