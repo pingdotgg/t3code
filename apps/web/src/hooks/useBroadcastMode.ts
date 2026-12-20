@@ -44,7 +44,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { ShadowRoot, StaticRange } = view;
+  const { HTMLElement, PointerEvent, ShadowRoot, StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -97,8 +97,10 @@ export function maskBroadcastText(doc: Document) {
             else if (host.contains(block)) hidden = true;
           }
           host.toggleAttribute("data-broadcast-mask", hidden);
-          if (hidden && host instanceof view.HTMLElement) hiddenEditors.add(host);
-          else hiddenEditors.delete(host);
+          if (host instanceof HTMLElement) {
+            if (hidden) hiddenEditors.add(host);
+            else hiddenEditors.delete(host);
+          }
         }
         continue;
       }
@@ -168,7 +170,7 @@ export function maskBroadcastText(doc: Document) {
 
   // A hidden editor is clipped away, so a press on it lands beneath; focus the editor instead.
   function focusHiddenEditor(event: Event) {
-    if (!(event instanceof view!.PointerEvent)) return;
+    if (!(event instanceof PointerEvent)) return;
     for (const host of hiddenEditors) {
       if (!host.isConnected) {
         hiddenEditors.delete(host);
