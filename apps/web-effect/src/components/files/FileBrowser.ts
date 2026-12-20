@@ -144,6 +144,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedEscapeInSearch: { repeat: Schema.Boolean },
   FailedDownload: { message: Schema.String },
+  SucceededDownload: {},
   PressedFindShortcut: {},
   OpenedRowMenu: {
     path: Schema.String,
@@ -180,6 +181,8 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
   RequestedOpenPreview: { path: Schema.String },
 });
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
+
+const DOWNLOAD_TOAST = "file-tree-download";
 
 const SearchInput = Html.ref("FileBrowserSearch", "input");
 const TreeRow = Html.ref("FileBrowserRow", "button");
@@ -719,12 +722,14 @@ export const FileBrowserNoDeps = Html.component({
       $.model.search.length > 0 || repeat
         ? $.evolve({ search: "" })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
+    SucceededDownload: ($) => $.send(Toast.Owner, Toast.close(DOWNLOAD_TOAST)),
+    // Same id as the pending toast: the error takes its place, or shows again if it was dismissed.
     FailedDownload: ($, { message }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
         Toast.Owner,
         Toast.add({
-          id: "file-tree-download",
+          id: DOWNLOAD_TOAST,
           variant: "error",
           title: m(msg("Could not download file")),
           description: message.length > 0 ? message : m(msg("Please try again.")),
@@ -785,15 +790,26 @@ export const FileBrowserNoDeps = Html.component({
       if (value === "open-preview")
         return step.emit(FileBrowserEvents.RequestedOpenPreview({ path: menu.path }));
       if (value === "download") {
-        return step.run(
-          DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
-            Command.match({
-              onSuccess: () => Component.noop,
-              onFailure: (error) =>
-                FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
+        // apps/web: the whole file is read into memory before the browser saves it.
+        const m = messagesFor($.reads.i18n.locale);
+        return step
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: DOWNLOAD_TOAST,
+              variant: "loading",
+              title: m(msg("Preparing file download…")),
             }),
-          ),
-        );
+          )
+          .run(
+            DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
+              Command.match({
+                onSuccess: () => FileBrowserMessage.SucceededDownload(),
+                onFailure: (error) =>
+                  FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
+              }),
+            ),
+          );
       }
       if (value === "copy-mention" || value === "copy-path") {
         return step.evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) }).run(

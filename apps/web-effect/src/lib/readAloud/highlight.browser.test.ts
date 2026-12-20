@@ -195,3 +195,28 @@ it("reads a list item from the clicked word, not the item's start, as apps/web (
   unregister();
   element.remove();
 });
+
+it("highlights words on either side of a raw <br> tag, as apps/web (#60720)", async () => {
+  const { controller, words } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const markdown = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  const element = mountReply(
+    "<table><thead><tr><th>Step</th><th>Result</th></tr></thead>" +
+      "<tbody><tr><td>Run tests<br>Fix lint</td><td>Done</td></tr></tbody></table>",
+  );
+  const unregister = highlight.root("reply", element);
+  void controller.start("reply", markdown, settings);
+  await expect.poll(() => controller.getSnapshot().status).toBe("playing");
+  const spoken = readAloudText(markdown, true);
+  const start = spoken.indexOf("Fix");
+  expect(start).toBeGreaterThan(-1);
+  words.emit({ start, end: start + 3 });
+  expect(painted("t3-read-aloud-word")).toEqual(["Fix"]);
+  const fix = [...element.querySelectorAll("td")[0]!.childNodes].find((node) =>
+    node.textContent?.includes("Fix"),
+  );
+  expect(fix && highlight.sourceAt("reply", markdown, fix, 0)).toBe(markdown.indexOf("Fix"));
+  controller.stop();
+  unregister();
+  element.remove();
+});

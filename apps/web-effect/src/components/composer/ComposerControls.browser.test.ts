@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
-import { TrackHighlightedDescription } from "./ComposerControls.ts";
+import { DismissOnOutsidePointer, TrackHighlightedDescription } from "./ComposerControls.ts";
 
 const HostMessage = UiSchema.TaggedEnum({
   Measured: { truncated: Schema.Boolean },
@@ -72,5 +72,59 @@ it.live(
 
       lane.style.width = "600px";
       yield* Effect.promise(() => expectBrowser.poll(() => truncated).toBe(false));
+    }),
+);
+
+let dismissals = 0;
+
+const DrawerHost = Html.component({
+  name: "DrawerDismissHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    Measured: ($) => $.model,
+    Tracked: ($) => {
+      dismissals++;
+      return $.model;
+    },
+  },
+  view: (h) =>
+    h.div.children(
+      h.button.attr("data-test-outside", "").children("Conversation"),
+      h.div.attr("data-test-surface", "").children(
+        h.div
+          .attr("data-test-drawer", "")
+          .onMount(DismissOnOutsidePointer({}).pipe(Mount.map(() => HostMessage.Tracked())))
+          .children("Pull requests are not available for this project."),
+        h.textarea.attr("aria-label", "Message"),
+      ),
+    ),
+});
+
+it.live(
+  "a press outside the composer closes its command menu, one inside keeps it, as apps/web (#60534)",
+  () =>
+    Effect.gen(function* () {
+      dismissals = 0;
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(DrawerHost, {}, container));
+      yield* Effect.promise(() =>
+        expectBrowser.poll(() => container.querySelector("[data-test-drawer]")).not.toBe(null),
+      );
+      const press = (selector: string) =>
+        container
+          .querySelector(selector)
+          ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      press("[data-test-drawer]");
+      press("textarea");
+      yield* Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      expectBrowser(dismissals).toBe(0);
+      press("[data-test-outside]");
+      yield* Effect.promise(() => expectBrowser.poll(() => dismissals, { timeout: 2_000 }).toBe(1));
     }),
 );

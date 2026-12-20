@@ -9,13 +9,21 @@ const parentLinkRows = new WeakMap<
   { readonly title: string; readonly rows: ReadonlyArray<ThreadRow> }
 >();
 
-/** The rows with the divider naming the thread's parent, for a side chat or subagent. */
+/**
+ * The rows with the divider naming the thread's parent, for a side chat or subagent; a fork of a
+ * side chat names the thread that gave the side chat its context, with `contextTitle`.
+ */
 export function withParentLink(
   snapshot: ThreadSnapshot,
   parentTitle: string | null,
   m: M,
+  contextTitle: string | null = null,
 ): ReadonlyArray<ThreadRow> {
-  const { parentLink, parentThreadId } = snapshot.meta;
+  const contextThreadId = snapshot.meta.contextThreadId ?? null;
+  const forkContext = snapshot.meta.parentLink === null && contextThreadId !== null;
+  const parentLink = forkContext ? "sideChat" : snapshot.meta.parentLink;
+  const parentThreadId = forkContext ? contextThreadId : snapshot.meta.parentThreadId;
+  if (forkContext) parentTitle = contextTitle;
   if (parentLink === null || parentThreadId === null || parentTitle === null) return snapshot.rows;
   const hit = parentLinkRows.get(snapshot.rows);
   if (hit !== undefined && hit.title === parentTitle) return hit.rows;

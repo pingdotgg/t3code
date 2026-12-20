@@ -483,7 +483,9 @@ function panelRow(
     updatedAt: !active && row.updatedAt !== null ? DateTime.formatIso(row.updatedAt) : null,
     childCount: row.childCount,
     model: subagent?.model ?? null,
-    modelSelection: childSelection ?? childShell?.modelSelection ?? null,
+    // A subagent that reports its own model is not described by the child thread's selection.
+    modelSelection:
+      childSelection ?? (subagent?.model ? undefined : childShell?.modelSelection) ?? null,
     providerInstanceId,
     driver,
     branch:

@@ -843,6 +843,37 @@ it("folds a steered-away attempt's output under one Superseded attempt row", () 
   assert.isFalse(retained.some((row) => row._tag === "AttemptFold"));
 });
 
+it("keeps an unread steer below the work still going on, as apps/web (#60218)", () => {
+  const steered = (status: "pending" | "completed") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+      visibleTurnItems: [
+        userItem(0, "user-1", "Build it"),
+        item(1, { id: "cmd-1", type: "command_execution", input: "ls", exitCode: 0 }),
+        (() => {
+          const steer = userItem(2, "steer-1", "Also add tests", "steer");
+          return { ...steer, item: { ...steer.item, status } };
+        })(),
+        item(3, { id: "cmd-2", type: "command_execution", input: "pwd", exitCode: 0 }),
+      ],
+    }).rows.map((row) => row._tag + ":" + row.id);
+  const unread = steered("pending");
+  // The steer waits at the end, under the turn's work and its live row.
+  assert.strictEqual(unread.at(-1), "UserMessage:steer-1");
+  assert.isTrue(unread.some((row) => row.startsWith("WorkGroup:")));
+  assert.isBelow(
+    unread.findIndex((row) => row.includes("cmd-2")),
+    unread.indexOf("UserMessage:steer-1"),
+  );
+  // Once read, the provider placed it, and it stays where it was sent.
+  const read = steered("completed");
+  assert.isBelow(
+    read.indexOf("UserMessage:steer-1"),
+    read.findIndex((row) => row.includes("cmd-2")),
+  );
+});
+
 it("counts a folded wake's own time, not the wait before it, as apps/web (#58145)", () => {
   const rows = projectThreadSnapshot({
     ...projection,

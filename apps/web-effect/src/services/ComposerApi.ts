@@ -39,6 +39,7 @@ import {
   replaceComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import type { M } from "gt-i18n";
 import { asText, messagesFor, storedMessages, withDetail } from "../i18n/messages.ts";
@@ -341,6 +342,11 @@ export class ComposerApi extends Context.Service<
     readonly catalog: Stream.Stream<ComposerCatalog>;
     readonly loadDraft: (key: string) => Effect.Effect<Option.Option<StoredDraft>>;
     readonly saveDraft: (key: string, draft: StoredDraft) => Effect.Effect<void>;
+    /**
+     * apps/web's moveComposerContent: an unsent draft follows its thread to the key it continues
+     * under. Both stay as they are when `to` already holds a draft of its own.
+     */
+    readonly moveDraft: (from: string, to: string) => Effect.Effect<void>;
     /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
      * When storage can't hold them, the draft is kept without them; answers those images' ids.
@@ -755,22 +761,42 @@ const connectionNotice = (
 
 type ShellThread = OrchestrationV2ShellSnapshot["threads"][number];
 
-/** ChatView's limitRecoveryRun: the latest run failed on a usage limit. */
-const limitRecoveryNoticeOf = (thread: ShellThread): LimitRecoveryNotice | null =>
-  thread.status !== "failed" ||
-  thread.lastErrorClass !== "usage_limit" ||
-  thread.latestRunId === null
-    ? null
-    : {
-        runId: thread.latestRunId,
-        errorCode: thread.lastErrorCode ?? null,
-        resetAt: thread.usageLimitResetAt ?? null,
-        stoppedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
-        settled: thread.settledOverride === "settled",
-        requestPending: thread.pendingRuntimeRequest !== null,
-        snoozedUntil: thread.snoozedUntil ? DateTime.formatIso(thread.snoozedUntil) : null,
-        recovery: thread.limitRecovery ?? null,
-      };
+/**
+ * ChatView's limitRecoveryRun: the latest run failed on a usage limit. A continuation refused
+ * right after the reset waits for recovery's retry instead, as threadLimitNoticeResetAt reads it.
+ */
+const limitRecoveryNoticeOf = (thread: ShellThread): LimitRecoveryNotice | null => {
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    thread.latestRunId === null
+  ) {
+    return null;
+  }
+  const stoppedAt = DateTime.formatIso(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
+  const snoozedUntil = thread.snoozedUntil ? DateTime.formatIso(thread.snoozedUntil) : null;
+  const resetAt = usageLimitNoticeResetAt({
+    runId: thread.latestRunId,
+    resetAt: thread.usageLimitResetAt,
+    stoppedAtMs: Date.parse(stoppedAt),
+    recovery: thread.limitRecovery,
+    snoozedUntilMs: snoozedUntil === null ? null : Date.parse(snoozedUntil),
+    nowMs: Date.now(),
+  });
+  return {
+    runId: thread.latestRunId,
+    errorCode: thread.lastErrorCode ?? null,
+    resetAt,
+    ...(resetAt !== (thread.usageLimitResetAt ?? null) ? { isRetry: true } : {}),
+    stoppedAt,
+    settled: thread.settledOverride === "settled",
+    requestPending: thread.pendingRuntimeRequest !== null,
+    snoozedUntil,
+    recovery: thread.limitRecovery ?? null,
+  };
+};
 
 /** apps/web's formatProviderDriverKindLabel: `claudeAgent` reads "Claude Agent". */
 const formatProviderDriverKindLabel = (driver: string) =>
@@ -2394,6 +2420,14 @@ const make = Effect.gen(function* () {
     voice,
     loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
+    moveDraft: Effect.fn("ComposerApi.moveDraft")(function* (from: string, to: string) {
+      const draft = readStoredDraft(from);
+      if (!hasDraftContent(draft) || hasDraftContent(readStoredDraft(to))) return;
+      if (!(yield* writeDraft(to, draft))) return;
+      draftBaselines.set(to, draft);
+      yield* draftStore(from).remove;
+      draftBaselines.set(from, null);
+    }),
     persistDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {

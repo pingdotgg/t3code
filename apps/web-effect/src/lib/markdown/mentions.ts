@@ -1,5 +1,8 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  providerSkillHasFile,
+  resolveProviderMentionSkillsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import {
   type ProviderInstanceId,
   resolveOfficialAcpRegistryIconUrl,
@@ -266,7 +269,11 @@ function mentionElement(
       : {
           description: segment.skill.description ?? "",
           path: segment.skill.path,
-          "can-open": options.canOpen && segment.skill.path !== "" ? "true" : "false",
+          // A provider's virtual skill (a URI, not a file) has no instructions to open.
+          "can-open":
+            options.canOpen && segment.skill.path !== "" && providerSkillHasFile(segment.skill)
+              ? "true"
+              : "false",
         }),
   };
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);

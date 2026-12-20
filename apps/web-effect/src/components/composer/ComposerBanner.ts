@@ -487,17 +487,25 @@ const limitRecoveryItem = (
       ? null
       : formatUpcomingTimestamp(shownAt, model.settings.timestampFormat, undefined, undefined, m);
   const resetDescription =
-    time !== null
-      ? resumesUpcoming
-        ? m(msg`Resumes ${{ time }}`)
-        : view.resetPassed
-          ? m(msg`Reset ${{ time }}`)
-          : m(msg`Resets ${{ time }}`)
-      : m(msg("Reset time unavailable; retry manually"));
+    notice.isRetry === true && view.displayPassed
+      ? m(msg("Waiting to retry"))
+      : time !== null
+        ? resumesUpcoming
+          ? m(msg`Resumes ${{ time }}`)
+          : view.resetPassed
+            ? m(msg`Reset ${{ time }}`)
+            : m(msg`Resets ${{ time }}`)
+        : m(msg("Reset time unavailable; retry manually"));
   const pendingAction = model.recoveryPending;
   const pending = pendingAction !== null;
+  // A workspace limit's description names the limit, so a retry's wait sits with the actions.
+  const retryNote =
+    workspaceLimit && notice.isRetry === true && view.resumes
+      ? [h.span.class("text-muted-foreground").children(resetDescription)]
+      : [];
   const actions = view.canSchedule
     ? [
+        ...retryNote,
         InlineButton(h, {
           touchTarget: "padded",
           disabled: pending,

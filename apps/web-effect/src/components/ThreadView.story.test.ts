@@ -31,11 +31,13 @@ import { PanelAsk } from "./panel/panelRequest.ts";
 import { withProactiveOffer } from "./panel/proactivePanels.ts";
 import { panelStoresNow, RightPanelStore } from "./app/appCommands.ts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import {
   LoadCitedPage,
+  MoveDepartedDraft,
   LoadEarlier,
   RefreshCheckoutStatus,
   RenameThread,
@@ -1663,7 +1665,7 @@ describe("ThreadView handoff follower", () => {
       },
     }),
   };
-  it.effect("a moved thread follows itself to the machine it continues on, as apps/web", () =>
+  it.effect("a moved thread follows itself, and its unsent message, to where it continues", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, departed);
       s.loaded("worktreeSetup", null)
@@ -1674,6 +1676,10 @@ describe("ThreadView handoff follower", () => {
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("handoffDestination", false)
         .expectExact(
+          MoveDepartedDraft.make({
+            from: threadKey({ environmentId: memoryEnvironmentId, threadId }),
+            to: threadKey({ environmentId: there, threadId: moved }),
+          }),
           Router.Replace.make({
             route: AppRoute.LinkedThread({
               params: {
@@ -1684,6 +1690,7 @@ describe("ThreadView handoff follower", () => {
             }),
           }),
         )
+        .resolve(MoveDepartedDraft, Component.noop)
         .resolve(Router.Replace, "navigated");
     }),
   );

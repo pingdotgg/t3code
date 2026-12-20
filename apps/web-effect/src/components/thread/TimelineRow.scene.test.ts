@@ -161,7 +161,7 @@ describe("TimelineRow", () => {
       });
       s.shared(I18n, { locale: "de" })
         .expect(Locator.attr("data-timeline-row", "compaction"))
-        .toHaveAttribute("aria-label", "Context compacted 123K → 12,3K tokens");
+        .toHaveAttribute("aria-label", "Context compacted (123K → 12,3K tokens)");
     }),
   );
 
@@ -187,6 +187,28 @@ describe("TimelineRow", () => {
           .toHaveAttribute("class", "py-1")
           .expect(Locator.text("Request timed out"))
           .toHaveAttribute("class", "select-text!");
+      }),
+  );
+
+  it.effect(
+    "a right-to-left folded agent message keeps its opening words, as apps/web (#60290)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.UserMessage({
+            ...steer,
+            intent: "turn_start",
+            unread: false,
+            attribution: "agent",
+            text: "הסקירה הסתיימה\n\nהמיגרציה מוחקת את האינדקס.",
+          }),
+        });
+        s.shared(I18n, { locale: "en" })
+          .expect(Locator.text("הסקירה הסתיימה"))
+          .toHaveAttribute("dir", "rtl");
+        s.expectMount(RevealOnFindMatch({}));
+        s.expectMount(MeasureTallEnoughToFold());
       }),
   );
 

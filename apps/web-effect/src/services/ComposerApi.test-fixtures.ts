@@ -165,6 +165,15 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             else next.set(key, draft);
             return next;
           }),
+        moveDraft: (from, to) =>
+          Ref.update(drafts, (map) => {
+            const draft = map.get(from);
+            if (draft === undefined || map.has(to)) return map;
+            const next = new Map(map);
+            next.set(to, draft);
+            next.delete(from);
+            return next;
+          }),
         persistDraft: (key, draft) =>
           Ref.update(drafts, (map) => {
             const next = new Map(map);

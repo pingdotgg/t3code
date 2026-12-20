@@ -879,6 +879,8 @@ export const ThreadMeta = Schema.Struct({
   startsSideChats: Schema.Boolean,
   /** How the thread hangs off its parent, for the "Context from" / "Subagent of" divider. */
   parentLink: Schema.NullOr(Schema.Literals(["sideChat", "subagent"])),
+  /** A regular fork of a side chat: the thread that gave the side chat its context. */
+  contextThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   /**
    * A provider's own subagent, which takes no messages: its read-only bar shows this status in
    * place of the composer (`status` null while it starts).
@@ -3589,8 +3591,23 @@ export function projectThreadSnapshot(
         hiddenAnchors.add(entry);
         return true;
       });
+  // apps/web: a steer the agent has not read yet starts no reply, so it waits below the running
+  // turn's work and live row instead of splitting them, until the provider places it.
+  const isPendingSteer = (entry: Entry): entry is Extract<Entry, { kind: "user" }> =>
+    entry.kind === "user" &&
+    entry.steer &&
+    entry.row._tag === "UserMessage" &&
+    entry.row.unread &&
+    activeRun !== undefined &&
+    !turnEnded &&
+    entry.runId === activeRun.id;
+  const pendingSteers = kept.filter(isPendingSteer);
   entries.length = 0;
-  entries.push(...groupSubagents(kept));
+  entries.push(
+    ...groupSubagents(
+      pendingSteers.length === 0 ? kept : kept.filter((entry) => !isPendingSteer(entry)),
+    ),
+  );
   const { wakeTargets, wakes } = subagentWakeTargets(
     kept,
     new Set([
@@ -3841,6 +3858,7 @@ export function projectThreadSnapshot(
       );
     }
   }
+  for (const steer of pendingSteers) rows.push(steer.row);
 
   const settledAt =
     projection.thread.settledOverride === "settled" ? iso(projection.thread.settledAt) : null;
@@ -3917,6 +3935,10 @@ export function projectThreadSnapshot(
             : projection.thread.lineage.relationshipToParent === "subagent"
               ? "subagent"
               : null,
+      contextThreadId:
+        projection.thread.lineage.sideChat === true
+          ? null
+          : (projection.thread.lineage.sideChatContextThreadId ?? null),
       providerSubagent: providerSubagentOf(projection),
       missingWorkspace:
         missingPath === undefined

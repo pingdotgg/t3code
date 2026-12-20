@@ -240,6 +240,7 @@ import {
   type RuntimeModeReasons,
   StashDrawer,
   StashEntryRef,
+  DismissOnOutsidePointer,
   SuggestionDrawer,
   WithTooltip,
 } from "./composer/ComposerControls.ts";
@@ -12203,7 +12204,13 @@ export const ComposerNoDeps = ComposerDef.make({
                       : m(msg("Searching workspace files..."))
                   : menuEmptyState(menu.trigger, m, menu.pullRequestProblem),
                 providers,
-              }).key("menu"),
+              })
+                .key("menu")
+                .onMount(
+                  DismissOnOutsidePointer({}).pipe(
+                    Mount.map(() => ComposerMessage.DismissedMenu()),
+                  ),
+                ),
           ),
       );
   },

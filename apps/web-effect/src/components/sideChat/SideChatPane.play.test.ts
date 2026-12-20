@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
-import { fileMessage, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
+import { fileMessage, projection, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
@@ -60,7 +60,9 @@ const Hosted = Html.component({
                       ? event.attachment.name
                       : event._tag === "RequestedPoppedOutThread"
                         ? `popout:${event.action}`
-                        : undefined,
+                        : event._tag === "CreatedFork"
+                          ? `fork:${event.threadId}`
+                          : undefined,
                 }),
             }),
           ],
@@ -142,6 +144,43 @@ it.effect("an unlisted thread whose load failed says so instead of a blank pane,
               saveLatestPage: () => Effect.void,
             }),
           ),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("a side chat forks from a response into a regular thread, as apps/web (#59996)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Hosted, {});
+    const fork = HtmlLocator.role("button", { name: "Fork from this response" });
+    yield* play.expect(fork).toExist();
+    yield* play.click(fork);
+    yield* play.expect(Locator.text(`opened:fork:fork-of-${threadId}`)).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.mergeAll(
+          Confirmations.layer,
+          ImageLightbox.layer,
+          ThreadApiFixtures.makeMemory({
+            snapshots: {
+              [threadId]: projectThreadSnapshot({
+                ...projection,
+                // Only the finished turn, so nothing runs while the fork is pressed.
+                runs: projection.runs.filter((entry) => entry.status === "completed"),
+                thread: {
+                  ...projection.thread,
+                  lineage: {
+                    ...projection.thread.lineage,
+                    parentThreadId: ThreadId.make("parent-thread"),
+                    sideChat: true,
+                  },
+                },
+              }),
+            },
+          }),
         ),
       ),
     ),

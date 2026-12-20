@@ -513,6 +513,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   },
   DeletedSideChat: { id: Schema.String },
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
+  CreatedSideChatFork: { threadId: ThreadId },
   /** `thread.copyReference` with a tab in front that has something of its own to copy. */
   PressedCopyReference: {},
   /** A held Cmd+Shift+C repeating, which the panel keeps from the sidebar without copying again. */
@@ -2061,6 +2062,12 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
+    CreatedSideChatFork: ($, { threadId }) =>
+      $.emit(
+        DiffViewEvents.RequestedOpenThread({
+          thread: { environmentId: $.props.environmentId, threadId },
+        }),
+      ),
     PressedShortcut: ($, { command }) => {
       switch (command) {
         case "rightPanel.new":
@@ -3351,6 +3358,8 @@ export const DiffViewNoDeps = Html.component({
                   return DiffViewMessage.RequestedOpenAttachment({ attachment: event.attachment });
                 case "RequestedPanelAsk":
                   return requestMessage(event.ask);
+                case "CreatedFork":
+                  return DiffViewMessage.CreatedSideChatFork({ threadId: event.threadId });
               }
             },
           });

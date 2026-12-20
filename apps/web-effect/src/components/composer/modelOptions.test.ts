@@ -92,6 +92,30 @@ it("shows effort as bars when Appearance asks for them, keeping Max's name, as a
   assert.deepInclude(describeEffort([effort("medium")]), { word: "Medium", glyph: null });
 });
 
+it("keeps fx Auto off the bar scale, naming it instead, as apps/web (#60732)", () => {
+  const effort = (currentValue: string) =>
+    ({
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "auto", label: "Auto" },
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+      ],
+      currentValue,
+    }) as const;
+  assert.deepInclude(describeEffort([effort("high")], undefined, false, "bars"), {
+    word: null,
+    glyph: { count: 3, filled: 3 },
+  });
+  assert.deepInclude(describeEffort([effort("auto")], undefined, false, "bars"), {
+    word: "Auto",
+    glyph: null,
+  });
+});
+
 it("a thread locked to its provider lists its driver's models, other instances disabled", () => {
   const provider = (id: string, driver: string) => ({
     instanceId: ProviderInstanceId.make(id),

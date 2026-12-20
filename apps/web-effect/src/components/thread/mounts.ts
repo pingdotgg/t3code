@@ -30,7 +30,7 @@ import {
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
-import { focusedSelection } from "../../lib/ownerWindow.ts";
+import { focusedSelection, isElementOfAnyWindow } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -820,7 +820,10 @@ export const RevealCitation = Mount.makeStream(
     ),
 );
 
-/** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */
+/**
+ * apps/web's minimap sits inside the timeline's scroller, so a wheel over it scrolls like the
+ * chat: diagonal swipes included, and scrolling up lets go of the live end.
+ */
 export const ForwardMinimapWheel = Mount.make(
   "ForwardMinimapWheel",
   { args: {} },
@@ -828,9 +831,8 @@ export const ForwardMinimapWheel = Mount.make(
     Effect.acquireRelease(
       Effect.sync(() => {
         const onWheel = (event: WheelEvent) => {
-          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
-          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
-          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
+          if (event.defaultPrevented || event.ctrlKey || event.shiftKey || event.deltaY === 0)
+            return;
           const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
           if (!timeline) return;
           event.preventDefault();
@@ -841,6 +843,15 @@ export const ForwardMinimapWheel = Mount.make(
                 ? timeline.clientHeight
                 : 1;
           timeline.scrollBy({ top: event.deltaY * unit });
+          // The timeline's own wheel listeners decide whether the reader navigated; an untrusted
+          // copy never scrolls by itself.
+          timeline.dispatchEvent(
+            new WheelEvent("wheel", {
+              deltaX: event.deltaX,
+              deltaY: event.deltaY,
+              deltaMode: event.deltaMode,
+            }),
+          );
         };
         node.addEventListener("wheel", onWheel, { passive: false });
         return onWheel;
@@ -1362,8 +1373,15 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const navigated = () => {
               if (overflows()) Queue.offerUnsafe(queue, "navigated");
             };
+            // Chromium can keep autoscrolling after a middle-button release. A press alone must
+            // not let go of the live end, so it waits for the timeline itself to move up.
+            let middleScrollPending = false;
+            const cancelMiddleScroll = () => {
+              middleScrollPending = false;
+            };
             const wheel = (event: WheelEvent) => {
               cancelToStart();
+              cancelMiddleScroll();
               if (!event.ctrlKey && event.deltaY < 0) navigated();
             };
             const touch = () => {
@@ -1387,15 +1405,23 @@ export const TrackTimelineNavigation = Mount.makeStream(
               );
             };
             const scrolled = () => {
-              if (!mouseHeld) return;
+              if (!mouseHeld && !middleScrollPending) return;
               const top = scroller.scrollTop;
-              if (top < lastTop && selectingText()) navigated();
+              if (top < lastTop && (middleScrollPending || selectingText())) {
+                cancelMiddleScroll();
+                navigated();
+              }
               lastTop = top;
             };
             const pointer = (event: PointerEvent) => {
               cancelToStart();
               mouseHeld = event.button === 0 && event.pointerType === "mouse";
-              if (mouseHeld) lastTop = scroller.scrollTop;
+              middleScrollPending =
+                event.pointerType === "mouse" &&
+                event.button === 1 &&
+                isElementOfAnyWindow(event.target) &&
+                !event.target.closest("a[href]");
+              if (mouseHeld || middleScrollPending) lastTop = scroller.scrollTop;
               const onScrollbar =
                 event.target === scroller &&
                 scroller.getBoundingClientRect().right - event.clientX <=
@@ -1404,15 +1430,20 @@ export const TrackTimelineNavigation = Mount.makeStream(
             };
             // Clicking message text can leave focus on body, so scroll keys count from there too.
             const key = (event: KeyboardEvent) => {
+              cancelMiddleScroll();
               if (!scrollsUp(event) || event.defaultPrevented) return;
               const target = event.target;
               if (
                 target !== scroller.ownerDocument.body &&
-                !(target instanceof Node && scroller.contains(target))
+                !(isElementOfAnyWindow(target) && scroller.contains(target))
               ) {
                 return;
               }
-              if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
+              // A popped-out thread's nodes belong to that window, where `instanceof` reads false.
+              if (
+                isElementOfAnyWindow(target) &&
+                target.closest("input, textarea, [contenteditable]")
+              )
                 return;
               navigated();
             };
@@ -1423,16 +1454,15 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const ownRoot = viewRoot(scroller);
             const composerTarget = (target: EventTarget | null) =>
               ownRoot !== null &&
-              target instanceof Element &&
+              isElementOfAnyWindow(target) &&
               target.closest("[data-chat-composer-surface]") !== null &&
               viewRoot(target) === ownRoot
                 ? target
                 : null;
             const holdsText = (target: Element) =>
-              target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
-                ? target.value.length > 0
-                : target instanceof HTMLElement &&
-                  target.isContentEditable &&
+              target.localName === "textarea" || target.localName === "input"
+                ? (target as HTMLTextAreaElement | HTMLInputElement).value.length > 0
+                : (target as HTMLElement).isContentEditable === true &&
                   (target.textContent ?? "").length > 0;
             const composerOverlap = () => {
               const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
@@ -1457,7 +1487,6 @@ export const TrackTimelineNavigation = Mount.makeStream(
                 current = current.parentElement
               ) {
                 if (
-                  current instanceof HTMLElement &&
                   current.scrollHeight > current.clientHeight + 1 &&
                   /(auto|scroll)/.test(getComputedStyle(current).overflowY)
                 ) {
@@ -1533,6 +1562,9 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const view = scroller.ownerDocument.defaultView;
             view?.addEventListener("pointerup", release, true);
             view?.addEventListener("pointercancel", release, true);
+            view?.addEventListener("pointerdown", cancelMiddleScroll, true);
+            view?.addEventListener("pointercancel", cancelMiddleScroll, true);
+            view?.addEventListener("blur", cancelMiddleScroll);
             scroller.ownerDocument.addEventListener("keydown", key);
             return () => {
               cancelToStart();
@@ -1542,6 +1574,9 @@ export const TrackTimelineNavigation = Mount.makeStream(
               scroller.removeEventListener("scroll", scrolled);
               view?.removeEventListener("pointerup", release, true);
               view?.removeEventListener("pointercancel", release, true);
+              view?.removeEventListener("pointerdown", cancelMiddleScroll, true);
+              view?.removeEventListener("pointercancel", cancelMiddleScroll, true);
+              view?.removeEventListener("blur", cancelMiddleScroll);
               scroller.ownerDocument.removeEventListener("keydown", key);
               scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
               scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);
