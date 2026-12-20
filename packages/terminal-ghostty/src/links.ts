@@ -207,9 +207,10 @@ const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
-// Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`.
+// Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`; its path may
+// hold spaces.
 const RAKU_FRAME_FILE_PATTERN = new RegExp(
-  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
+  String.raw`(?<=\bat )(?!\s)(?:${BARE_CHAR}|[ /])+\.raku(?= line \d+$)`,
   "u",
 );
 // `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
@@ -898,6 +899,10 @@ function extractUnframedLinks(
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const rakuFile =
+    continues || !separatedLine.includes(".raku line ")
+      ? null
+      : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
@@ -913,6 +918,7 @@ function extractUnframedLinks(
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
+    (rakuFile?.[0].includes(" ") ? rakuFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
   // roff, SWIG or hadolint path or a Go frame may instead separate a build prefix or other paths, so
@@ -930,10 +936,6 @@ function extractUnframedLinks(
     continues || !separatedLine.includes(", line ")
       ? null
       : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
-  const rakuFile =
-    continues || !separatedLine.includes(".raku line ")
-      ? null
-      : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
@@ -998,7 +1000,7 @@ function extractUnframedLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
-      ...(rakuFile ? [rakuFile] : []),
+      ...(rakuFile && rakuFile !== spaced ? [rakuFile] : []),
       ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
