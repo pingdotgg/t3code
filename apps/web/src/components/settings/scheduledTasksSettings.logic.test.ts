@@ -16,8 +16,11 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import {
   changeDraftProject,
   matchesScheduledTaskScope,
+  parseDateTimeLocalParts,
   scheduleFromDraft,
   taskToDraft,
+  updateDateTimeLocalDate,
+  updateDateTimeLocalTime,
 } from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
@@ -275,5 +278,23 @@ describe("webhook scheduled tasks", () => {
       }),
     ).toBeNull();
     expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
+  });
+
+  it("splits and updates one-time schedule date and time parts independently", () => {
+    const parsed = parseDateTimeLocalParts("2026-11-02T15:30");
+    expect(parsed.datePart).toBe("2026-11-02");
+    expect(parsed.timePart).toBe("15:30");
+    expect(parsed.date?.getFullYear()).toBe(2026);
+    expect(parsed.date?.getMonth()).toBe(10);
+    expect(parsed.date?.getDate()).toBe(2);
+
+    expect(updateDateTimeLocalDate("2026-11-02T15:30", new Date(2026, 11, 5))).toBe(
+      "2026-12-05T15:30",
+    );
+    expect(updateDateTimeLocalTime("2026-11-02T15:30", "08:45", new Date(2026, 0, 1))).toBe(
+      "2026-11-02T08:45",
+    );
+    expect(updateDateTimeLocalTime("", "08:45", new Date(2026, 0, 2))).toBe("2026-01-02T08:45");
+    expect(parseDateTimeLocalParts("2026-02-30T10:00").date).toBeNull();
   });
 });

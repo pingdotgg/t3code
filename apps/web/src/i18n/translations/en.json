@@ -18663,6 +18663,7 @@
   "d8506254b2ca66a2": "Secret",
   "0f9749e966e8230f": "Unchanged",
   "b0ffaf688e9721b9": "Shared secret",
+  "fd3519c428fec8ee": "Choose run date",
   "62d0df8d35434fb6": "Days to run",
   "637537952d2b1f0a": [
     [
@@ -18724,6 +18725,7 @@
   "3251afd79525a3fd": "Require signature",
   "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
   "b2c855fe7aff25cf": "Run on",
+  "e0beaf164c02c87a": "Pick a date",
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
@@ -21845,6 +21847,8 @@
   "5e7d5c2a89f66d14": "Drag to resize sidebar",
   "0cf0be5f9640aeb9": "Displays the mobile sidebar.",
   "c0e287e4508ed785": "Toggle Sidebar",
+  "2828a9eb023d965e": "Choose time",
+  "9b59d415932d74b9": "Not a valid time",
   "f1e337dc6545b197": "Clipboard API is unavailable while copying error-message.",
   "5405ebf5286bcdb1": "Failed to copy error-message to the clipboard.",
   "413f7381578f8980": "Copied error",

@@ -219,6 +219,27 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
   );
 }
 
+const timeOfDayPeriodCache = new Map<
+  TimestampFormat,
+  { readonly am: string | null; readonly pm: string | null }
+>();
+
+/** Localized AM/PM labels from the active time formatter, or null in 24-hour formats. */
+export function getTimeOfDayDayPeriods(timestampFormat: TimestampFormat): {
+  readonly am: string | null;
+  readonly pm: string | null;
+} {
+  const cached = timeOfDayPeriodCache.get(timestampFormat);
+  if (cached) return cached;
+  const formatter = getTimestampFormatter(timestampFormat, false);
+  const readPeriod = (hour: number) =>
+    formatter.formatToParts(Date.UTC(2000, 0, 1, hour, 0)).find((part) => part.type === "dayPeriod")
+      ?.value ?? null;
+  const periods = { am: readPeriod(9), pm: readPeriod(21) };
+  timeOfDayPeriodCache.set(timestampFormat, periods);
+  return periods;
+}
+
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };
 const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,

@@ -18917,6 +18917,7 @@
   "d8506254b2ca66a2": "Segredo",
   "0f9749e966e8230f": "Inalterado",
   "b0ffaf688e9721b9": "Segredo compartilhado",
+  "fd3519c428fec8ee": "Escolher data de execução",
   "62d0df8d35434fb6": "Dias de execução",
   "637537952d2b1f0a": [
     [
@@ -18978,6 +18979,7 @@
   "3251afd79525a3fd": "Exigir assinatura",
   "c44384bc2871dca0": "Rejeita requisições sem uma assinatura HMAC-SHA256 válida do corpo.",
   "b2c855fe7aff25cf": "Executar em",
+  "e0beaf164c02c87a": "Escolher uma data",
   "aceef99b454c3fd2": "Executar às",
   "06c1387ed52a09c7": "em",
   "c252355a8f2e8f2d": "Executar a cada",
@@ -22146,6 +22148,8 @@
   "5e7d5c2a89f66d14": "Arraste para redimensionar a barra lateral",
   "0cf0be5f9640aeb9": "Exibe a barra lateral móvel.",
   "c0e287e4508ed785": "Alternar barra lateral",
+  "2828a9eb023d965e": "Escolher horário",
+  "9b59d415932d74b9": "Horário inválido",
   "f1e337dc6545b197": "A API da área de transferência não está disponível ao copiar a mensagem de erro.",
   "5405ebf5286bcdb1": "Falha ao copiar a mensagem de erro para a área de transferência.",
   "413f7381578f8980": "Erro copiado",

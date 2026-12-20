@@ -170,6 +170,40 @@ export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function formatLocalDatePart(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function parseDateTimeLocalParts(value: string): {
+  readonly date: Date | null;
+  readonly datePart: string;
+  readonly timePart: string;
+} {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/.exec(value);
+  if (!match) return { date: null, datePart: "", timePart: "" };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return { date: null, datePart: "", timePart: "" };
+  }
+  return { date, datePart: `${match[1]}-${match[2]}-${match[3]}`, timePart: match[4] ?? "" };
+}
+
+export function updateDateTimeLocalDate(current: string, selected: Date): string {
+  const parts = parseDateTimeLocalParts(current);
+  const timePart = parts.timePart || "09:00";
+  return `${formatLocalDatePart(selected)}T${timePart}`;
+}
+
+export function updateDateTimeLocalTime(current: string, time: string, fallbackDate: Date): string {
+  const parts = parseDateTimeLocalParts(current);
+  const datePart = parts.datePart || formatLocalDatePart(fallbackDate);
+  return `${datePart}T${time}`;
+}
+
 export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },

@@ -18987,6 +18987,7 @@
   "d8506254b2ca66a2": "Secret",
   "0f9749e966e8230f": "Inchangé",
   "b0ffaf688e9721b9": "Secret partagé",
+  "fd3519c428fec8ee": "Choisir la date d'exécution",
   "62d0df8d35434fb6": "Jours d’exécution",
   "637537952d2b1f0a": [
     [
@@ -19048,6 +19049,7 @@
   "3251afd79525a3fd": "Exiger une signature",
   "c44384bc2871dca0": "Rejette les requêtes sans signature HMAC-SHA256 valide du corps.",
   "b2c855fe7aff25cf": "Exécuter le",
+  "e0beaf164c02c87a": "Choisir une date",
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
@@ -22237,6 +22239,8 @@
   "5e7d5c2a89f66d14": "Faites glisser pour redimensionner la barre latérale",
   "0cf0be5f9640aeb9": "Affiche la barre latérale mobile.",
   "c0e287e4508ed785": "Afficher ou masquer la barre latérale",
+  "2828a9eb023d965e": "Choisir une heure",
+  "9b59d415932d74b9": "Heure non valide",
   "f1e337dc6545b197": "L’API Presse-papiers n’est pas disponible pour copier le message d’erreur.",
   "5405ebf5286bcdb1": "Impossible de copier le message d’erreur dans le presse-papiers.",
   "413f7381578f8980": "Erreur copiée",
