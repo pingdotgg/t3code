@@ -78,6 +78,8 @@ it("formats bare military time ranges anchored by a timezone or local time", () 
   expect(format("1830 to 1930 UTC")).toBe("18:30 to 19:30 UTC");
   expect(format("1930 to 2030 UTC")).toBe("19:30 to 20:30 UTC");
   expect(format("0900 to 1700 local time")).toBe("09:00 to 17:00 local time");
+  expect(format("1830 – 1930 UTC")).toBe("18:30 – 19:30 UTC");
+  expect(format("1830 - 1930 local time")).toBe("18:30 - 19:30 local time");
 });
 
 it("keeps the start of a guarded, unanchored or duration military range", () => {

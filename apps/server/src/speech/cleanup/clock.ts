@@ -217,7 +217,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
     // A preposition alone also introduces addresses, years, multipliers and versions.
     const anchored =
       timeAnchor(next, following) ||
-      (RANGE_WORDS.includes(norm(next)) &&
+      ((RANGE_WORDS.includes(norm(next)) || opensRange(lead, next)) &&
         /^[0-9]{4}$/.test(norm(following)) &&
         !amount(ahead[2] ?? "") &&
         timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
