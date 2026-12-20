@@ -232,7 +232,7 @@ describe("readAntigravityUsage", () => {
             ),
           ]);
           yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-            5,
+            6,
             new Uint8Array(
               protoBytes(1, [
                 ...protoText(19, "gemini-helium-xhigh"),

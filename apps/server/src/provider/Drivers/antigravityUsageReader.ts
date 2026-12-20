@@ -593,6 +593,9 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
+// Invalidates persisted model-id/quality maps when model recognition or rate-model rules change.
+const ANTIGRAVITY_MODEL_RULES_VERSION = 1 as const;
+
 export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
@@ -635,7 +638,12 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
       ]),
     };
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  return JSON.stringify({
+    version: ANTIGRAVITY_CACHE_VERSION,
+    modelRulesVersion: ANTIGRAVITY_MODEL_RULES_VERSION,
+    strings,
+    databases,
+  });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
@@ -646,12 +654,14 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   if (typeof document !== "object" || document === null) return databases;
   const root = document as {
     readonly version?: unknown;
+    readonly modelRulesVersion?: unknown;
     readonly strings?: unknown;
     readonly databases?: unknown;
   };
   const strings = root.strings;
   if (
     root.version !== ANTIGRAVITY_CACHE_VERSION ||
+    root.modelRulesVersion !== ANTIGRAVITY_MODEL_RULES_VERSION ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
