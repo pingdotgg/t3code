@@ -70,7 +70,8 @@ import {
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
-import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
+import { ZipArchiveView } from "./ZipArchiveView.tsx";
+import { isZipFile } from "./zipTree.ts";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
