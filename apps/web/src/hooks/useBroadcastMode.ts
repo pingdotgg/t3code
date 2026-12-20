@@ -57,6 +57,7 @@ export function maskBroadcastText(doc: Document) {
   type MaskedRange = { range: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
   const maskedInEditors = new Set<Element>();
+  const hiddenEditors = new Set<HTMLElement>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
