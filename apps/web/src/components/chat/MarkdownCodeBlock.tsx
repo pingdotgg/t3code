@@ -78,7 +78,7 @@ export function MarkdownCodeBlockFrame({
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pr-1.5 pb-0 pl-3 select-none",
+          "chat-markdown-codeblock-header flex items-center justify-between gap-2 border-b border-border/50 py-1.5 pr-1.5 pl-3 select-none",
           headerProps?.className,
         )}
       >
@@ -123,17 +123,18 @@ function MarkdownCodeBlockTitleContent({
     return <span className="truncate">{language}</span>;
   }
   return (
-    <SharedTooltipTrigger
-      label={language}
-      render={
-        <span
-          className="inline-flex shrink-0 rounded-sm"
-          aria-label={t("Language: {language}", { language })}
-        />
-      }
+    <span
+      className="inline-flex min-w-0 items-center gap-1.5"
+      aria-label={t("Language: {language}", { language })}
     >
-      <PierreEntryIcon pathValue={fileName} kind="file" theme={theme} className="size-3.5" />
-    </SharedTooltipTrigger>
+      <PierreEntryIcon
+        pathValue={fileName}
+        kind="file"
+        theme={theme}
+        className="size-3.5 shrink-0"
+      />
+      <span className="truncate">{language}</span>
+    </span>
   );
 }
 
@@ -242,7 +243,7 @@ export function MarkdownCodeBlock({
               render={
                 <Button
                   type="button"
-                  variant={wrapped ? "secondary" : "ghost-muted"}
+                  variant={wrapped ? "outline" : "ghost-muted"}
                   size="icon-xs"
                   aria-pressed={wrapped}
                   onClick={() => setWrapOverride(!wrapped)}
@@ -250,7 +251,7 @@ export function MarkdownCodeBlock({
                 />
               }
             >
-              <WrapTextIcon className="size-3" />
+              <WrapTextIcon className={cn("size-3", wrapped && "text-primary")} />
             </SharedTooltipTrigger>
           ) : null}
           {canRun ? (

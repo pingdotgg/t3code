@@ -78,13 +78,24 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
+  FolderIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { useComposerHandleContext } from "../../composerHandleContext";
+import { Button } from "../ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
+import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
@@ -507,6 +518,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
       .os === "windows";
   const gt = useGT();
+  const composerHandleRef = useComposerHandleContext();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
   const contentInsetEndAdjustment =
@@ -1856,6 +1868,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
+    const workspaceLabel = workspaceRoot?.split(/[\\/]/).findLast(Boolean) ?? null;
+    const starterChips: ReadonlyArray<{
+      readonly symbol: "@" | "$" | "/";
+      readonly label: string;
+    }> = [
+      { symbol: "@", label: gt`Mention files` },
+      { symbol: "$", label: gt`Use skill` },
+      { symbol: "/", label: gt({ context: "composer slash commands hint" })`Commands` },
+    ];
+    const canInsertStarter = canOperateThread && composerHandleRef !== null;
+    const insertEmptyStarter = (symbol: "@" | "$" | "/") => {
+      const composer = composerHandleRef?.current;
+      if (!composer) return;
+      composer.insertTextAtEnd(symbol, { ensureLeadingBoundary: true });
+      composer.focusAtEnd();
+    };
     return (
       <>
         {activityAnnouncer}
@@ -1883,6 +1911,39 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   {t("Send a message to start the conversation.")}
                 </EmptyDescription>
               </EmptyHeader>
+              <EmptyContent>
+                {workspaceLabel ? (
+                  <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5 text-xs text-muted-foreground">
+                    <FolderIcon aria-hidden="true" className="size-3 shrink-0" />
+                    <span data-privacy="project" className="truncate font-mono">
+                      {workspaceLabel}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {starterChips.map((chip) =>
+                    canInsertStarter ? (
+                      <Button
+                        key={chip.symbol}
+                        size="xs"
+                        variant="outline"
+                        onClick={() => insertEmptyStarter(chip.symbol)}
+                      >
+                        <Kbd>{chip.symbol}</Kbd>
+                        {chip.label}
+                      </Button>
+                    ) : (
+                      <span
+                        key={chip.symbol}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/25 px-2 py-1 text-xs text-muted-foreground"
+                      >
+                        <Kbd>{chip.symbol}</Kbd>
+                        {chip.label}
+                      </span>
+                    ),
+                  )}
+                </div>
+              </EmptyContent>
             </Empty>
           )}
         </div>

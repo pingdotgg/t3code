@@ -42,11 +42,13 @@ const variantColors: Record<ComposerBannerVariant, string> = {
 function Surface({
   variant = "default",
   detached = false,
+  surface = "glass",
   className,
   ...props
 }: ComponentProps<"div"> & {
   variant?: ComposerBannerVariant;
   detached?: boolean;
+  surface?: "glass" | "popover";
 }) {
   return (
     <div
@@ -62,10 +64,14 @@ function Surface({
             // combining mask-image and backdrop-filter or overlapping the composer's glass layer.
             "[--chat-composer-attachment-overlap:calc(1rem+1px)] before:inset-x-0 before:top-0 before:bottom-4 before:rounded-t-2xl before:border before:border-b-0",
         "before:pointer-events-none before:absolute before:-z-1 before:border-(--chat-composer-attached-outline)",
-        "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
-        !detached &&
-          "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
-        "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
+        surface === "popover"
+          ? "before:bg-popover before:shadow-lg"
+          : [
+              "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
+              !detached &&
+                "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
+              "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
+            ],
         className,
       )}
       {...props}

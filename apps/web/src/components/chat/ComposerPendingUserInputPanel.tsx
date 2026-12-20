@@ -155,6 +155,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       return;
     }
     if (!onToggleOption(questionId, optionValue)) return;
+    // On the final question, keep the radio choice selected so the user confirms with Submit
+    // rather than unexpectedly firing a send on click.
+    if (progress.isLastQuestion) return;
     setOptimisticSingleSelect({ questionId, optionValue });
     if (autoAdvanceTimerRef.current !== null) {
       window.clearTimeout(autoAdvanceTimerRef.current);
@@ -259,13 +262,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             : t("Hide the question and its options")
         }
         data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-        className="px-4 py-1.5"
+        onPointerDown={(event) => event.preventDefault()}
+        className="px-4 py-1.5 focus-visible:bg-foreground/5 focus-visible:outline-none! focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border/70"
       >
         <ComposerBanner.Content>
           <span
             data-privacy="message"
             className={cn(
-              "min-w-0 text-muted-foreground",
+              "min-w-0 font-medium text-foreground/80",
               isCollapsed ? "max-w-1/2 truncate" : "wrap-anywhere",
             )}
             dir={textDirection(activeQuestion.header)}
@@ -335,7 +339,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               ref={optionsRef}
               role="group"
               aria-labelledby={questionTextId}
-              className="-ms-2 mt-1.5 sm:-ms-1.5"
+              className="-ms-2 mt-2 flex flex-col gap-1 sm:-ms-1.5"
             >
               {activeQuestion.options.map((option, index) => {
                 const optionValue = option.value ?? option.label;
@@ -346,8 +350,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
                 const className = cn(
                   questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+                  "group flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/40",
+                  isSelected
+                    ? "border-primary/35 bg-primary/6 text-foreground"
+                    : "border-transparent bg-transparent text-foreground/80 hover:border-border/60 hover:bg-muted/40 hover:text-foreground",
                   (disabled || isResponding) && "opacity-50 cursor-not-allowed",
                   !disabled && !isResponding && "cursor-pointer",
                 );
@@ -422,8 +428,10 @@ function OptionRadio({ checked }: { checked: boolean }) {
     <span
       aria-hidden
       className={cn(
-        "relative inline-flex size-4.5 shrink-0 items-center justify-center rounded-full border border-foreground/55 bg-background not-dark:bg-clip-padding sm:size-4 dark:bg-input/32",
-        checked ? "shadow-none" : "shadow-xs/5",
+        "relative inline-flex size-4.5 shrink-0 items-center justify-center rounded-full border bg-background not-dark:bg-clip-padding sm:size-4 dark:bg-input/32",
+        checked
+          ? "border-primary shadow-none"
+          : "border-foreground/45 shadow-xs/5 group-hover:border-foreground/70",
       )}
     >
       {checked ? (

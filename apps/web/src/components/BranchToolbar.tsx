@@ -588,8 +588,12 @@ const COMPOSER_CONTEXT_MOTION_DURATION_MS = 180;
 const COMPOSER_CONTEXT_MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 
+const NARROW_STRIP_MAX_WIDTH_PX = 576;
+const NARROW_BRANCH_LABEL_BUDGET_PX = 64;
+const NARROW_OTHER_LABEL_BUDGET_PX = 72;
+
 /** A hidden or squeezed label's scrollWidth loses its tail, causing label/icon flapping. */
-function labelTextWidth(label: HTMLElement, range: Range): number {
+function labelTextWidth(label: HTMLElement, range: Range, narrowStrip: boolean): number {
   const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -598,7 +602,14 @@ function labelTextWidth(label: HTMLElement, range: Range): number {
   }
   const motion = label.querySelector<HTMLElement>("[data-composer-label-motion]");
   const maxWidth = motion ? Number.parseFloat(getComputedStyle(motion).maxWidth) : Number.NaN;
-  return Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
+  const bounded = Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
+  if (!narrowStrip) return bounded;
+  // On mobile/narrow strips, let branch and context labels truncate cleanly instead of
+  // collapsing the entire strip to icon-only as soon as a long branch exceeds natural width.
+  const budget = label.closest('[data-branch-toolbar-branch="true"]')
+    ? NARROW_BRANCH_LABEL_BUDGET_PX
+    : NARROW_OTHER_LABEL_BUDGET_PX;
+  return Math.min(bounded, budget);
 }
 
 function animateLabelWidths(
@@ -676,18 +687,25 @@ function useLabelsOverflow(): readonly [
         const gap = Number.parseFloat(getComputedStyle(parent).columnGap) || 0;
         let width = 0;
         let counted = 0;
-        for (const child of parent.children) {
-          if (!(child instanceof HTMLElement)) continue;
-          if (child.offsetWidth === 0) continue;
-          const style = getComputedStyle(child);
-          const position = style.position;
-          if (position === "absolute" || position === "fixed") continue;
-          width +=
-            child.offsetWidth +
-            (Number.parseFloat(style.marginInlineStart) || 0) +
-            (Number.parseFloat(style.marginInlineEnd) || 0);
-          counted += 1;
-        }
+        const visit = (container: Element) => {
+          for (const child of container.children) {
+            if (!(child instanceof HTMLElement)) continue;
+            const style = getComputedStyle(child);
+            if (style.display === "contents") {
+              visit(child);
+              continue;
+            }
+            if (child.offsetWidth === 0) continue;
+            const position = style.position;
+            if (position === "absolute" || position === "fixed") continue;
+            width +=
+              child.offsetWidth +
+              (Number.parseFloat(style.marginInlineStart) || 0) +
+              (Number.parseFloat(style.marginInlineEnd) || 0);
+            counted += 1;
+          }
+        };
+        visit(parent);
         return width + gap * Math.max(0, counted - 1);
       };
       const stripGap = Number.parseFloat(stripStyle.columnGap) || 0;
@@ -701,9 +719,13 @@ function useLabelsOverflow(): readonly [
         needed += width;
       }
       needed += stripGap * Math.max(0, groups - 1);
+      const narrowStrip = stripWidth < NARROW_STRIP_MAX_WIDTH_PX;
       const range = document.createRange();
       for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
-        needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
+        needed += Math.max(
+          0,
+          labelTextWidth(label, range, narrowStrip) - label.getBoundingClientRect().width,
+        );
       }
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,
@@ -981,93 +1003,105 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
-      {showGitControls ? (
-        <div className="contents @xl/composer-surface:hidden">
-          <RunContextSelector {...runContextProps} />
-        </div>
-      ) : null}
-      {showGitControls || showEnvironmentIndicator ? (
-        <div
-          className={cn(
-            "min-h-7 min-w-10 items-center gap-1 sm:min-h-6",
-            showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
-            "flex-1",
-          )}
-        >
-          {showEnvironmentIndicator && availableEnvironments && (
-            <>
-              <BranchToolbarEnvironmentSelector
-                autoEnvironmentLabel={autoEnvironmentLabel}
-                onAutoEnvironment={onAutoEnvironment}
-                envLocked={envLocked}
-                environmentId={environmentId}
-                availableEnvironments={availableEnvironments}
-                {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
-                {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
-              />
-              {showGitControls ? (
-                <Separator
-                  orientation="vertical"
-                  className="mx-0.5 h-3.5!"
-                  data-composer-context-control
-                />
-              ) : null}
-            </>
-          )}
-          {showGitControls ? (
-            <BranchToolbarEnvModeSelector
-              forceNewWorktree={forceNewWorktree}
-              envLocked={envModeLocked}
-              effectiveEnvMode={effectiveEnvMode}
-              activeWorktreePath={activeWorktreePath}
-              onEnvModeChange={onEnvModeChange}
-              previousWorktreeLabel={previousWorktreeLabel}
-              previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-              onUsePreviousWorktree={onUsePreviousWorktree}
-            />
-          ) : null}
-        </div>
-      ) : null}
-
-      {offersRepositoryChoice ? (
-        <WorktreeRepositoriesControl
-          project={activeProject}
-          draftTarget={draftId ?? threadRef}
-          offersBaseBranch={!showBranchControls}
-        />
-      ) : null}
-      {!showGitControls ? null : !showBranchControls ? (
-        startsNewWorktree ? (
-          <span
-            className="min-w-0 flex-initial truncate px-1.75 @xl/composer-surface:ml-auto"
-            data-composer-context-control
+      <div className="flex min-w-0 flex-initial items-center gap-1">
+        {showGitControls ? (
+          <div className="contents @xl/composer-surface:hidden">
+            <RunContextSelector {...runContextProps} />
+          </div>
+        ) : null}
+        {showGitControls || showEnvironmentIndicator ? (
+          <div
+            className={cn(
+              "min-h-7 min-w-0 items-center gap-1 sm:min-h-6",
+              showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
+            )}
           >
-            {plainProjectBaseBranch === ""
-              ? m(msg("Each repository starts from its own default branch"))
-              : m(
-                  msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
-                )}
-          </span>
-        ) : null
-      ) : (
-        <BranchToolbarBranchSelector
-          forceNewWorktree={forceNewWorktree}
-          ref={branchSelectorRef}
-          className="min-w-0 flex-initial justify-end @xl/composer-surface:ml-auto"
-          environmentId={environmentId}
-          threadId={threadId}
-          {...(draftId ? { draftId } : {})}
-          envLocked={envLocked}
-          effectiveEnvModeOverride={effectiveEnvMode}
-          {...(activeThreadBranchOverride !== undefined ? { activeThreadBranchOverride } : {})}
-          {...(onActiveThreadBranchOverrideChange ? { onActiveThreadBranchOverrideChange } : {})}
-          startFromOrigin={startFromOrigin}
-          onStartFromOriginChange={onStartFromOriginChange}
-          {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
-          {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
-        />
-      )}
-      {trailing}
+            {showEnvironmentIndicator && availableEnvironments && (
+              <>
+                <BranchToolbarEnvironmentSelector
+                  autoEnvironmentLabel={autoEnvironmentLabel}
+                  onAutoEnvironment={onAutoEnvironment}
+                  envLocked={envLocked}
+                  environmentId={environmentId}
+                  availableEnvironments={availableEnvironments}
+                  {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                  {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
+                />
+                {showGitControls ? (
+                  <Separator
+                    orientation="vertical"
+                    className="mx-0.5 h-3.5!"
+                    data-composer-context-control
+                  />
+                ) : null}
+              </>
+            )}
+            {showGitControls ? (
+              <BranchToolbarEnvModeSelector
+                forceNewWorktree={forceNewWorktree}
+                envLocked={envModeLocked}
+                effectiveEnvMode={effectiveEnvMode}
+                activeWorktreePath={activeWorktreePath}
+                onEnvModeChange={onEnvModeChange}
+                previousWorktreeLabel={previousWorktreeLabel}
+                previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                onUsePreviousWorktree={onUsePreviousWorktree}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
+        {offersRepositoryChoice ? (
+          <WorktreeRepositoriesControl
+            project={activeProject}
+            draftTarget={draftId ?? threadRef}
+            offersBaseBranch={!showBranchControls}
+          />
+        ) : null}
+        {!showGitControls ? null : !showBranchControls ? (
+          startsNewWorktree ? (
+            <span className="min-w-0 flex-initial truncate px-1.75" data-composer-context-control>
+              {plainProjectBaseBranch === ""
+                ? m(msg("Each repository starts from its own default branch"))
+                : m(
+                    msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
+                  )}
+            </span>
+          ) : null
+        ) : (
+          <div
+            data-branch-toolbar-branch="true"
+            className="flex min-w-0 flex-initial items-center [&_[data-composer-label-motion]]:max-w-[140px] [&_[data-composer-label]]:max-w-[140px] @xl/composer-surface:[&_[data-composer-label-motion]]:max-w-[240px] @xl/composer-surface:[&_[data-composer-label]]:max-w-[240px]"
+          >
+            <BranchToolbarBranchSelector
+              forceNewWorktree={forceNewWorktree}
+              ref={branchSelectorRef}
+              className="min-w-0 flex-initial justify-start"
+              environmentId={environmentId}
+              threadId={threadId}
+              {...(draftId ? { draftId } : {})}
+              envLocked={envLocked}
+              effectiveEnvModeOverride={effectiveEnvMode}
+              {...(activeThreadBranchOverride !== undefined ? { activeThreadBranchOverride } : {})}
+              {...(onActiveThreadBranchOverrideChange
+                ? { onActiveThreadBranchOverrideChange }
+                : {})}
+              startFromOrigin={startFromOrigin}
+              onStartFromOriginChange={onStartFromOriginChange}
+              {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
+              {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
+            />
+          </div>
+        )}
+      </div>
+      {trailing ? (
+        <div
+          data-branch-toolbar-trailing="true"
+          className="ms-auto flex min-w-0 shrink-0 items-center gap-1"
+        >
+          {trailing}
+        </div>
+      ) : null}
     </ComposerSurface.ContextStrip>
   );
 });

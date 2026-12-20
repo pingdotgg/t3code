@@ -16,6 +16,8 @@ import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  genericCommandStatusLabel,
+  liveActivityToolStatus,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
@@ -460,6 +462,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const item = workEntry.projectedItem?.item;
+  const isExpandedCommand =
+    expanded && item?.type === "command_execution" && Boolean(item.input?.trim());
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -468,8 +473,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
-  const item = workEntry.projectedItem?.item;
+      : isExpandedCommand
+        ? genericCommandStatusLabel(liveActivityToolStatus(workEntry.toolLifecycleStatus, false), m)
+        : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
@@ -905,16 +911,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           {canExpandProjectedItem ? (
             <span
               className={cn(
-                "flex size-4 shrink-0 items-center justify-center",
+                "flex size-4 shrink-0 items-center justify-center transition-opacity",
                 wrapLabel && "mt-1",
-                !expanded &&
-                  "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
+                expanded
+                  ? "opacity-75 group-hover/timeline-row:opacity-100"
+                  : "opacity-45 group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
               )}
               aria-hidden
             >
               <ChevronRightIcon
                 className={cn(
-                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+                  "size-3 shrink-0 text-icon-muted transition-transform duration-200",
                   expanded && "rotate-90",
                 )}
               />

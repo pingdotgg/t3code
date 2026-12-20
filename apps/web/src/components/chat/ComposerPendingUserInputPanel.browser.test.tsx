@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -196,4 +196,42 @@ it("lets active option digits answer the question before type-to-focus types int
 
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a", "1"]);
+});
+
+it("selects a single-select option on the last question without auto-submitting", async () => {
+  const onToggleOption = vi.fn(() => true);
+  const onAdvance = vi.fn();
+  const singleQuestionPrompt: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "single",
+        header: "Fixture",
+        question: "Pick one option",
+        options: [
+          { label: "Option A", description: "First choice" },
+          { label: "Option B", description: "Second choice" },
+        ],
+        multiSelect: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[singleQuestionPrompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={onToggleOption}
+      onAdvance={onAdvance}
+      onDismiss={vi.fn()}
+    />,
+  );
+  using _timers = fakeTimers();
+  await userEvent.click(screen.getByRole("button", { name: /Option A/ }));
+  await act(() => vi.advanceTimersByTime(250));
+  expect(onToggleOption).toHaveBeenCalledWith("single", "Option A");
+  expect(onAdvance).not.toHaveBeenCalled();
 });

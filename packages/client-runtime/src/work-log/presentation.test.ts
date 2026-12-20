@@ -352,12 +352,38 @@ describe("summarizeToolGroup follow-on clauses", () => {
     entry("find", "file_search", "Searched files"),
   ];
 
-  it("keeps German nouns capitalized after the first clause", () => {
+  it("keeps German nouns capitalized after the first clause and joins with locale-aware conjunction", () => {
     expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
-      "1 Befehl ausgeführt and Code 1-mal durchsucht",
+      "1 Befehl ausgeführt und Code 1-mal durchsucht",
     );
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
+    );
+  });
+
+  it("joins Chinese work summaries with an enumeration comma and no surrounding spaces", () => {
+    const chinese: Record<string, string> = {
+      "Changed 1 file": "已更改 1 个文件",
+      "Ran 1 command": "已运行 1 条命令",
+    };
+    const resolveZh: M = (message, options) => {
+      const english = mSource(message, options);
+      return (chinese[String(english)] ?? english) as typeof english;
+    };
+    const zhEntries: WorkLogPresentationEntry[] = [
+      {
+        id: "edit",
+        createdAt: "2026-11-27T00:00:00.000Z",
+        label: "Edit",
+        tone: "tool",
+        itemType: "file_change",
+        changedFiles: ["apps/web/src/App.tsx"],
+        toolLifecycleStatus: "completed",
+      },
+      entry("cmd", "command_execution", "ls"),
+    ];
+    expect(summarizeToolGroup(zhEntries, resolveZh, "zh-CN").summary).toBe(
+      "已更改 1 个文件、已运行 1 条命令",
     );
   });
 });
