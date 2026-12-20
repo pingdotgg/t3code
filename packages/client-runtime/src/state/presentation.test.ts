@@ -193,25 +193,32 @@ describe("connection subscriptions", () => {
     }
   });
 
-  it("does not notify presentation or serverConfigs readers when only hostPressure changes", () => {
+  it("does not notify presentation, serverConfigs, or presentationsWithProviders readers when only hostPressure changes", () => {
     const h = harness();
     const presentationAtom = h.full.presentationAtom(FIRST);
     const serverConfigsAtom = h.full.serverConfigsAtom;
+    const withProvidersAtom = h.full.presentationsWithProvidersAtom;
     let presentationNotifications = 0;
     let serverConfigsNotifications = 0;
+    let withProvidersNotifications = 0;
     const stopPresentation = h.registry.subscribe(presentationAtom, () => {
       presentationNotifications += 1;
     });
     const stopConfigs = h.registry.subscribe(serverConfigsAtom, () => {
       serverConfigsNotifications += 1;
     });
+    const stopWithProviders = h.registry.subscribe(withProvidersAtom, () => {
+      withProvidersNotifications += 1;
+    });
     try {
       const base = config("/workspace");
       h.registry.set(h.configs(FIRST), base);
       presentationNotifications = 0;
       serverConfigsNotifications = 0;
+      withProvidersNotifications = 0;
       const beforePresentation = h.registry.get(presentationAtom);
       const beforeConfigs = h.registry.get(serverConfigsAtom);
+      const beforeWithProviders = h.registry.get(withProvidersAtom);
       for (let sample = 0; sample < 20; sample += 1) {
         h.registry.set(h.configs(FIRST), {
           ...base,
@@ -220,11 +227,23 @@ describe("connection subscriptions", () => {
       }
       expect(h.registry.get(presentationAtom)).toBe(beforePresentation);
       expect(h.registry.get(serverConfigsAtom)).toBe(beforeConfigs);
+      expect(h.registry.get(withProvidersAtom)).toBe(beforeWithProviders);
       expect(presentationNotifications).toBe(0);
       expect(serverConfigsNotifications).toBe(0);
+      expect(withProvidersNotifications).toBe(0);
+
+      // Genuine provider updates still notify presentationsWithProvidersAtom while keeping presentationAtom quiet.
+      const nextProviders = [{ instanceId: "codex" }] as unknown as ServerConfig["providers"];
+      h.registry.set(h.configs(FIRST), { ...base, providers: nextProviders });
+      expect(presentationNotifications).toBe(0);
+      expect(withProvidersNotifications).toBe(1);
+      expect(h.registry.get(withProvidersAtom).get(FIRST)?.serverConfig?.providers).toBe(
+        nextProviders,
+      );
     } finally {
       stopPresentation();
       stopConfigs();
+      stopWithProviders();
       h.registry.dispose();
     }
   });

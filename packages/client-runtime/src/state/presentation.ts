@@ -84,6 +84,14 @@ function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>)
   return left.length === right.length && left.every((routeId, index) => right[index] === routeId);
 }
 
+function sameShallowRecord<T extends object>(previous: T, next: T): boolean {
+  const keys = Object.keys(next) as Array<keyof T>;
+  return (
+    keys.length === Object.keys(previous).length &&
+    keys.every((key) => key in previous && previous[key] === next[key])
+  );
+}
+
 function withoutVolatileConfig(
   config: ServerConfig | null,
   previous: EnvironmentServerConfig | null,
@@ -92,21 +100,25 @@ function withoutVolatileConfig(
     return null;
   }
   const { providers: _providers, hostPressure: _hostPressure, ...next } = config;
-  if (previous === null) {
-    return next;
+  return previous !== null && sameShallowRecord(previous, next) ? previous : next;
+}
+
+function withoutHostPressure(
+  config: ServerConfig | null,
+  previous: Omit<ServerConfig, "hostPressure"> | null,
+): Omit<ServerConfig, "hostPressure"> | null {
+  if (config === null) {
+    return null;
   }
-  const keys = Object.keys(next) as Array<keyof EnvironmentServerConfig>;
-  return keys.length === Object.keys(previous).length &&
-    keys.every((key) => key in previous && previous[key] === next[key])
-    ? previous
-    : next;
+  const { hostPressure: _hostPressure, ...next } = config;
+  return previous !== null && sameShallowRecord(previous, next) ? previous : next;
 }
 
 export interface EnvironmentPresentationWithProviders extends Omit<
   EnvironmentPresentation,
   "serverConfig"
 > {
-  readonly serverConfig: ServerConfig | null;
+  readonly serverConfig: Omit<ServerConfig, "hostPressure"> | null;
 }
 
 export function createEnvironmentPresentationAtoms<E>(input: {
@@ -224,8 +236,11 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const presentation = get(presentationAtom(environmentId));
       if (presentation === null) continue;
-      const serverConfig = get(input.serverConfigValueAtom(environmentId));
       const prior = previous?.get(environmentId);
+      const serverConfig = withoutHostPressure(
+        get(input.serverConfigValueAtom(environmentId)),
+        prior?.serverConfig ?? null,
+      );
       next.set(
         environmentId,
         prior !== undefined &&
