@@ -1056,6 +1056,8 @@ const connectCuaDriverClient = (
       }),
   });
 
+type DriverSession = "agent" | "viewer";
+
 const extractToolResultError = (
   result: Pick<CuaSdk.ToolResult, "isError" | "text">,
 ): string | null => {
@@ -1215,8 +1217,12 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }
   >();
 
-  let pooledDriver: { readonly socketPath: string; readonly client: ComputerDriverClient } | null =
-    null;
+  // The driver reads click x/y against the session's latest screenshot, so the live viewer's frames
+  // (and the user's takeover input on them) get their own connection, apart from the agent's snapshots.
+  const pooledDrivers: Record<
+    DriverSession,
+    { readonly socketPath: string; readonly client: ComputerDriverClient } | null
+  > = { agent: null, viewer: null };
   let cachedApps: { readonly at: number; readonly apps: ReadonlyArray<CuaApplication> } | null =
     null;
   let cachedWindows: {
@@ -1283,9 +1289,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null)))
       ?.allowRemoteComputerControl === true;
 
-  const closePooledDriverUnsafe = Effect.gen(function* () {
-    const existing = pooledDriver;
-    pooledDriver = null;
+  const closePooledDriverUnsafe = Effect.fn("ComputerControlService.closePooledDriver")(function* (
+    session: DriverSession,
+  ) {
+    const existing = pooledDrivers[session];
+    pooledDrivers[session] = null;
     if (existing !== null) {
       yield* Effect.tryPromise({
         try: () => existing.client.close(),
@@ -1294,13 +1302,18 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }
   });
 
-  const invalidatePooledDriver = sdkMutex.withPermits(1)(closePooledDriverUnsafe);
+  const invalidatePooledDriver = sdkMutex.withPermits(1)(
+    Effect.all([closePooledDriverUnsafe("agent"), closePooledDriverUnsafe("viewer")], {
+      discard: true,
+    }),
+  );
 
   yield* Effect.addFinalizer(() => invalidatePooledDriver.pipe(Effect.ignoreCause));
 
   const withDriverClient = <A>(
     run: (client: ComputerDriverClient, signal: AbortSignal) => Promise<A>,
     beforeDispatch?: () => ComputerControlError | null,
+    session: DriverSession = "agent",
   ): Effect.Effect<A, ComputerControlError> =>
     sdkMutex.withPermits(1)(
       Effect.gen(function* () {
@@ -1328,10 +1341,12 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         }
 
         const socketPath = config.value.socketPath;
-        if (pooledDriver !== null && pooledDriver.socketPath !== socketPath) {
-          yield* closePooledDriverUnsafe;
+        const pooled = pooledDrivers[session];
+        if (pooled !== null && pooled.socketPath !== socketPath) {
+          yield* closePooledDriverUnsafe(session);
         }
-        if (pooledDriver === null) {
+        let activeClient = pooledDrivers[session]?.client;
+        if (activeClient === undefined) {
           const client =
             deps.connectClient !== undefined
               ? yield* deps.connectClient(socketPath)
@@ -1340,7 +1355,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   Effect.provideService(Path.Path, path),
                   Effect.flatMap((sdk) => connectCuaDriverClient(sdk, socketPath)),
                 );
-          pooledDriver = { socketPath, client };
+          pooledDrivers[session] = { socketPath, client };
+          activeClient = client;
           // Uncomposited X11 displays render Cua Driver's virtual cursor overlay as an opaque black blob.
           if (deps.connectClient === undefined && platform === "linux") {
             yield* Effect.tryPromise({
@@ -1349,7 +1365,6 @@ const make = Effect.fn("ComputerControlService.make")(function* (
             }).pipe(Effect.timeoutOption("2 seconds"), Effect.ignoreCause);
           }
         }
-        const activeClient = pooledDriver.client;
 
         if (beforeDispatch !== undefined) {
           const postAcquireError = beforeDispatch();
@@ -1381,7 +1396,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         );
 
         if (outcome._tag === "Failure") {
-          yield* closePooledDriverUnsafe;
+          yield* closePooledDriverUnsafe(session);
           return yield* outcome.failure;
         }
         return outcome.success;
@@ -2240,57 +2255,61 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       });
       return;
     }
-    const frame = yield* withDriverClient(async (client) => {
-      if (activeWindow !== undefined && activeWindow.pid !== undefined) {
-        const state = await client.getWindowState({
-          pid: activeWindow.pid,
-          windowId: BigInt(activeWindow.windowId),
-          includeAccessibilityTree: false,
-          includeScreenshot: true,
-          maxElements: 1,
+    const frame = yield* withDriverClient(
+      async (client) => {
+        if (activeWindow !== undefined && activeWindow.pid !== undefined) {
+          const state = await client.getWindowState({
+            pid: activeWindow.pid,
+            windowId: BigInt(activeWindow.windowId),
+            includeAccessibilityTree: false,
+            includeScreenshot: true,
+            maxElements: 1,
+            maxImageDimension: VIEWER_MAX_IMAGE_DIMENSION,
+          });
+          const img = state.images[0];
+          if (!img?.dataBase64) return null;
+          return {
+            dataBase64: img.dataBase64,
+            mimeType: img.mimeType || state.screenshotMimeType || "image/png",
+            frameValid: state.screenshotFrameValid,
+            width: state.screenshotWidth,
+            height: state.screenshotHeight,
+            fallbackWidth: Math.max(1, Math.round(activeWindow.bounds?.width ?? 1280)),
+            fallbackHeight: Math.max(1, Math.round(activeWindow.bounds?.height ?? 720)),
+            logicalWidth:
+              activeWindow.bounds?.width !== undefined && activeWindow.bounds.width > 0
+                ? Math.round(activeWindow.bounds.width)
+                : undefined,
+            logicalHeight:
+              activeWindow.bounds?.height !== undefined && activeWindow.bounds.height > 0
+                ? Math.round(activeWindow.bounds.height)
+                : undefined,
+            appName: state.appName ? formatCleanAppName(state.appName) : activeWindow.appName,
+            windowTitle: state.windowTitle ?? activeWindow.title,
+          };
+        }
+        const desktop = await client.getDesktopState({
           maxImageDimension: VIEWER_MAX_IMAGE_DIMENSION,
         });
-        const img = state.images[0];
+        const img = desktop.images[0];
         if (!img?.dataBase64) return null;
         return {
           dataBase64: img.dataBase64,
-          mimeType: img.mimeType || state.screenshotMimeType || "image/png",
-          frameValid: state.screenshotFrameValid,
-          width: state.screenshotWidth,
-          height: state.screenshotHeight,
-          fallbackWidth: Math.max(1, Math.round(activeWindow.bounds?.width ?? 1280)),
-          fallbackHeight: Math.max(1, Math.round(activeWindow.bounds?.height ?? 720)),
-          logicalWidth:
-            activeWindow.bounds?.width !== undefined && activeWindow.bounds.width > 0
-              ? Math.round(activeWindow.bounds.width)
-              : undefined,
-          logicalHeight:
-            activeWindow.bounds?.height !== undefined && activeWindow.bounds.height > 0
-              ? Math.round(activeWindow.bounds.height)
-              : undefined,
-          appName: state.appName ? formatCleanAppName(state.appName) : activeWindow.appName,
-          windowTitle: state.windowTitle ?? activeWindow.title,
+          mimeType: img.mimeType || "image/png",
+          frameValid: undefined as boolean | undefined,
+          width: undefined as number | undefined,
+          height: undefined as number | undefined,
+          fallbackWidth: 1280,
+          fallbackHeight: 720,
+          logicalWidth: undefined as number | undefined,
+          logicalHeight: undefined as number | undefined,
+          appName: "Desktop",
+          windowTitle: "Primary display",
         };
-      }
-      const desktop = await client.getDesktopState({
-        maxImageDimension: VIEWER_MAX_IMAGE_DIMENSION,
-      });
-      const img = desktop.images[0];
-      if (!img?.dataBase64) return null;
-      return {
-        dataBase64: img.dataBase64,
-        mimeType: img.mimeType || "image/png",
-        frameValid: undefined as boolean | undefined,
-        width: undefined as number | undefined,
-        height: undefined as number | undefined,
-        fallbackWidth: 1280,
-        fallbackHeight: 720,
-        logicalWidth: undefined as number | undefined,
-        logicalHeight: undefined as number | undefined,
-        appName: "Desktop",
-        windowTitle: "Primary display",
-      };
-    }).pipe(Effect.orElseSucceed(() => null));
+      },
+      undefined,
+      "viewer",
+    ).pipe(Effect.orElseSucceed(() => null));
 
     if (frame === null) {
       lastFrameBase64 = null;
@@ -2489,118 +2508,122 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           ? { kind: "window", pid: targetWindow.pid, window_id: Number(targetWindow.windowId) }
           : { kind: "desktop", display_id: "primary" };
 
-      const toolResult = yield* withDriverClient(async (client) => {
-        switch (event.kind) {
-          case "pointerDown": {
-            const button = event.button ?? "left";
-            const clicks = Math.max(1, Math.min(3, Math.round(event.clicks ?? 1)));
-            if (button === "left") {
-              pendingFallbackPress = { x: event.x, y: event.y, button, clicks };
-              return undefined;
+      const toolResult = yield* withDriverClient(
+        async (client) => {
+          switch (event.kind) {
+            case "pointerDown": {
+              const button = event.button ?? "left";
+              const clicks = Math.max(1, Math.min(3, Math.round(event.clicks ?? 1)));
+              if (button === "left") {
+                pendingFallbackPress = { x: event.x, y: event.y, button, clicks };
+                return undefined;
+              }
+              pendingFallbackPress = null;
+              return client.callTool("click", {
+                target: targetPayload,
+                x: event.x,
+                y: event.y,
+                button,
+                count: clicks,
+                delivery_mode: "foreground",
+              });
             }
-            pendingFallbackPress = null;
-            return client.callTool("click", {
-              target: targetPayload,
-              x: event.x,
-              y: event.y,
-              button,
-              count: clicks,
-              delivery_mode: "foreground",
-            });
-          }
-          case "pointerUp": {
-            const press = pendingFallbackPress;
-            pendingFallbackPress = null;
-            if (press === null) return undefined;
-            if (Math.hypot(event.x - press.x, event.y - press.y) > 8) {
+            case "pointerUp": {
+              const press = pendingFallbackPress;
+              pendingFallbackPress = null;
+              if (press === null) return undefined;
+              if (Math.hypot(event.x - press.x, event.y - press.y) > 8) {
+                return client.callTool("drag", {
+                  target: targetPayload,
+                  from_x: press.x,
+                  from_y: press.y,
+                  to_x: event.x,
+                  to_y: event.y,
+                  delivery_mode: "foreground",
+                });
+              }
+              return client.callTool("click", {
+                target: targetPayload,
+                x: press.x,
+                y: press.y,
+                button: press.button,
+                count: press.clicks,
+                delivery_mode: "foreground",
+              });
+            }
+            case "drag":
+              pendingFallbackPress = null;
               return client.callTool("drag", {
                 target: targetPayload,
-                from_x: press.x,
-                from_y: press.y,
-                to_x: event.x,
-                to_y: event.y,
+                from_x: event.fromX,
+                from_y: event.fromY,
+                to_x: event.toX,
+                to_y: event.toY,
                 delivery_mode: "foreground",
               });
-            }
-            return client.callTool("click", {
-              target: targetPayload,
-              x: press.x,
-              y: press.y,
-              button: press.button,
-              count: press.clicks,
-              delivery_mode: "foreground",
-            });
-          }
-          case "drag":
-            pendingFallbackPress = null;
-            return client.callTool("drag", {
-              target: targetPayload,
-              from_x: event.fromX,
-              from_y: event.fromY,
-              to_x: event.toX,
-              to_y: event.toY,
-              delivery_mode: "foreground",
-            });
-          case "pointerMove":
-            return undefined;
-          case "wheel":
-            return client.callTool("scroll", {
-              target: targetPayload,
-              x: event.x,
-              y: event.y,
-              direction: event.deltaY >= 0 ? "down" : "up",
-              amount: Math.max(1, Math.min(20, Math.round(Math.abs(event.deltaY) / 40) || 1)),
-              delivery_mode: "foreground",
-            });
-          case "key": {
-            const key = normalizeHumanKey(event.key);
-            const modifiers = normalizeHumanModifiers(event.modifiers, platform);
-            if (modifiers.length > 0) {
-              return client.callTool("hotkey", {
+            case "pointerMove":
+              return undefined;
+            case "wheel":
+              return client.callTool("scroll", {
                 target: targetPayload,
-                keys: [...modifiers, key],
+                x: event.x,
+                y: event.y,
+                direction: event.deltaY >= 0 ? "down" : "up",
+                amount: Math.max(1, Math.min(20, Math.round(Math.abs(event.deltaY) / 40) || 1)),
                 delivery_mode: "foreground",
               });
-            }
-            return client.callTool("press_key", {
-              target: targetPayload,
-              key,
-              delivery_mode: "foreground",
-            });
-          }
-          case "text": {
-            const lines = event.text.split(/\r?\n/);
-            if (lines.length === 1) {
-              return client.callTool("type_text", {
-                target: targetPayload,
-                text: event.text,
-                delivery_mode: "foreground",
-              });
-            }
-            let last: Awaited<ReturnType<typeof client.callTool>> | undefined;
-            for (let idx = 0; idx < lines.length; idx += 1) {
-              const line = lines[idx]!;
-              if (line.length > 0) {
-                last = await client.callTool("type_text", {
+            case "key": {
+              const key = normalizeHumanKey(event.key);
+              const modifiers = normalizeHumanModifiers(event.modifiers, platform);
+              if (modifiers.length > 0) {
+                return client.callTool("hotkey", {
                   target: targetPayload,
-                  text: line,
+                  keys: [...modifiers, key],
                   delivery_mode: "foreground",
                 });
-                if (last.isError) return last;
               }
-              if (idx < lines.length - 1) {
-                last = await client.callTool("press_key", {
+              return client.callTool("press_key", {
+                target: targetPayload,
+                key,
+                delivery_mode: "foreground",
+              });
+            }
+            case "text": {
+              const lines = event.text.split(/\r?\n/);
+              if (lines.length === 1) {
+                return client.callTool("type_text", {
                   target: targetPayload,
-                  key: "Return",
+                  text: event.text,
                   delivery_mode: "foreground",
                 });
-                if (last.isError) return last;
               }
+              let last: Awaited<ReturnType<typeof client.callTool>> | undefined;
+              for (let idx = 0; idx < lines.length; idx += 1) {
+                const line = lines[idx]!;
+                if (line.length > 0) {
+                  last = await client.callTool("type_text", {
+                    target: targetPayload,
+                    text: line,
+                    delivery_mode: "foreground",
+                  });
+                  if (last.isError) return last;
+                }
+                if (idx < lines.length - 1) {
+                  last = await client.callTool("press_key", {
+                    target: targetPayload,
+                    key: "Return",
+                    delivery_mode: "foreground",
+                  });
+                  if (last.isError) return last;
+                }
+              }
+              return last;
             }
-            return last;
           }
-        }
-      }).pipe(Effect.result);
+        },
+        undefined,
+        "viewer",
+      ).pipe(Effect.result);
       if (toolResult._tag === "Success" && toolResult.success?.isError) {
         yield* Effect.logWarning("Human takeover input failed in Cua driver", {
           kind: event.kind,
