@@ -33,6 +33,7 @@ export function matchComposerProjectItems(input: {
     if (project.environmentId !== input.environmentId || project.archivedAt || project.isScratch)
       continue;
     const title = foldSearchQuery(project.title);
+    // Match the project's own folder; its parent folders are shared with every other project.
     const folder = foldSearchQuery(fileBasename(project.workspaceRoot));
     if (title === query || folder === query) exact.push(project);
     else if (title.includes(query) || folder.includes(query)) partial.push(project);
