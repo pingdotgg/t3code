@@ -312,16 +312,17 @@ function withThemeTokenProbeSession<Result>(run: () => Result): Result {
   }
 }
 
-function applyThemeTokenProbe(role: ThemeColorRole): () => void {
+function applyThemeTokenProbe(role: ThemeColorRole, probeColorOverride?: string): () => void {
   const root = document.documentElement;
   const variable = getThemeColorVariable(role);
   const originalValue = root.style.getPropertyValue(variable);
   const originalPriority = root.style.getPropertyPriority(variable);
   const resolvedValue = originalValue.trim().toLowerCase();
   const probeColor =
-    resolvedValue === THEME_TOKEN_PROBE_COLOR
+    probeColorOverride ??
+    (resolvedValue === THEME_TOKEN_PROBE_COLOR
       ? THEME_TOKEN_ALTERNATE_PROBE_COLOR
-      : THEME_TOKEN_PROBE_COLOR;
+      : THEME_TOKEN_PROBE_COLOR);
   root.style.setProperty(variable, probeColor, "important");
 
   return () => {
@@ -333,8 +334,11 @@ function applyThemeTokenProbe(role: ThemeColorRole): () => void {
   };
 }
 
-function applyThemeTokenProbes(roles: ReadonlyArray<ThemeColorRole>): () => void {
-  const restores = roles.map(applyThemeTokenProbe);
+function applyThemeTokenProbes(
+  roles: ReadonlyArray<ThemeColorRole>,
+  probeColorOverride?: string,
+): () => void {
+  const restores = roles.map((role) => applyThemeTokenProbe(role, probeColorOverride));
   return () => {
     for (const restore of restores.toReversed()) restore();
   };
@@ -485,40 +489,67 @@ export function inspectThemeRoleAtElement(initialElement: Element): ThemeElement
   const utilityInspection = inspectThemeRoleFromUtilitiesAtElement(initialElement);
   if (utilityInspection) return utilityInspection;
 
-  const rolesByElement = withThemeTokenProbeSession(() => {
+  return withThemeTokenProbeSession(() => {
     const baseline = new Map<Element, ThemePaintSnapshot>();
-    const roles = new Map<Element, Partial<Record<ThemePaintKind, ThemeColorRole>>>();
     for (const candidate of candidates) {
       const snapshot = getThemePaintSnapshot(candidate, { forHitTest: true });
       if (snapshot) baseline.set(candidate, snapshot);
     }
+    if (baseline.size === 0) return null;
 
-    for (const role of THEME_COLOR_ROLES) {
-      const restore = applyThemeTokenProbe(role);
+    const findMatch = (probeColorOverride?: string) => {
+      const restoreAll = applyThemeTokenProbes(THEME_COLOR_ROLES, probeColorOverride);
       try {
+        let index = 0;
         for (const [candidate, before] of baseline) {
           const after = getThemePaintSnapshot(candidate, { forHitTest: true });
-          if (!after) continue;
-          const candidateRoles = roles.get(candidate) ?? {};
-          for (const kind of changedThemePaintKinds(before, after)) {
-            candidateRoles[kind] ??= role;
+          if (after) {
+            const kind = changedThemePaintKinds(before, after)[0];
+            if (kind) return { index, element: candidate, before, kind };
           }
-          roles.set(candidate, candidateRoles);
+          index++;
         }
+        return null;
       } finally {
-        restore();
+        restoreAll();
       }
-    }
-    return roles;
-  });
+    };
 
-  for (const candidate of candidates) {
-    const roles = rolesByElement.get(candidate);
-    if (!roles) continue;
-    for (const kind of THEME_PAINT_KIND_ORDER) {
-      const role = roles[kind];
-      if (role) return { element: candidate, role };
+    const matchRank = (m: { index: number; kind: ThemePaintKind }) =>
+      m.index * THEME_PAINT_KIND_ORDER.length + THEME_PAINT_KIND_ORDER.indexOf(m.kind);
+    const primary = findMatch();
+    // Skip the alternate pass only when no match can outrank (innermost element, highest paint kind).
+    const alternate =
+      primary && matchRank(primary) === 0 ? null : findMatch(THEME_TOKEN_ALTERNATE_PROBE_COLOR);
+    const match =
+      !primary || (alternate && matchRank(alternate) < matchRank(primary)) ? alternate : primary;
+    if (!match) return null;
+
+    const rangeChangesMatch = (
+      roles: ReadonlyArray<ThemeColorRole>,
+      probeColorOverride?: string,
+    ): boolean => {
+      const restoreRange = applyThemeTokenProbes(roles, probeColorOverride);
+      try {
+        const after = getThemePaintSnapshot(match.element, { forHitTest: true });
+        return after !== null && after[match.kind] !== match.before[match.kind];
+      } finally {
+        restoreRange();
+      }
+    };
+
+    // Going left on change preserves the lowest-index role in THEME_COLOR_ROLES.
+    let low = 0;
+    let high: number = THEME_COLOR_ROLES.length;
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      const half = THEME_COLOR_ROLES.slice(low, mid);
+      const changed =
+        rangeChangesMatch(half) || rangeChangesMatch(half, THEME_TOKEN_ALTERNATE_PROBE_COLOR);
+      if (changed) high = mid;
+      else low = mid;
     }
-  }
-  return null;
+    const role = THEME_COLOR_ROLES[low];
+    return role ? { element: match.element, role } : null;
+  });
 }
