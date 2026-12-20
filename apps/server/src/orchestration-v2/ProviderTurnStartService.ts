@@ -1049,7 +1049,7 @@ export const layer: Layer.Layer<
       };
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
       const firstDestination = providerThread?.firstRunOrdinal;
-      const firstHandoff =
+      const switchHandoff =
         run.freshContext !== true &&
         firstDestination != null &&
         firstDestination > Math.max(1, contextBoundary) &&
@@ -1061,6 +1061,27 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
+      // A resume fallback keeps the provider thread. Its inline summary was lost with the
+      // discarded prompt, but a deeper rewind may also have discarded part of that summary.
+      const recoveryHandoffAtBoundary =
+        run.freshContext !== true && providerThread !== undefined
+          ? projection.contextHandoffs.findLast(
+              (handoff) =>
+                handoff.delivery === undefined &&
+                handoff.status === "ready" &&
+                handoff.strategy === "full_thread_summary" &&
+                handoff.toProviderThreadId === providerThread.id &&
+                handoff.fromProviderThreadIds.length === 1 &&
+                handoff.fromProviderThreadIds[0] === providerThread.id &&
+                handoff.coveredRunOrdinals.from >= contextBoundary &&
+                projection.runs.some(
+                  (source) =>
+                    source.ordinal === handoff.coveredRunOrdinals.to &&
+                    source.status !== "rolled_back",
+                ),
+            )
+          : undefined;
+      const firstHandoff = recoveryHandoffAtBoundary ?? switchHandoff;
       const isRewoundBoundaryHandoff =
         firstHandoff !== undefined &&
         (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
