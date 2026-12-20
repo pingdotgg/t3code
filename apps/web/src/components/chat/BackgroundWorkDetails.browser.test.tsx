@@ -180,3 +180,37 @@ it("offers Details for a task the line already shows only when the line is cut o
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByText("Command output stream")).toBeVisible();
 });
+
+it("keeps the opening words of a right-to-left pending subagent title visible", async () => {
+  const title = "בדוק את כל הקבצים בתיקייה והחזר רשימה מלאה של השגיאות שנמצאו בהם";
+  await using screen = await render(
+    <div style={{ width: 240 }}>
+      <ThreadNow
+        attention={null}
+        goal={null}
+        work={
+          backgroundWorkNowItems({
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make("parent"),
+            tasks: [
+              {
+                taskId: "pending-task",
+                itemId: TurnItemId.make("pending-item"),
+                kind: "subagent",
+                description: title,
+              },
+            ],
+            turnItems: [],
+            stopDisabled: false,
+            stopping: false,
+            onStop: async () => undefined,
+            onOpenThread: () => undefined,
+          }).background
+        }
+      />
+    </div>,
+  );
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  await expect.element(details.getByText(title)).toHaveAttribute("dir", "rtl");
+});
