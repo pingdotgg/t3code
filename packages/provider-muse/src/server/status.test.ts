@@ -106,4 +106,61 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.close).toHaveBeenCalledOnce();
     }),
   );
+
+  // Muse serves an empty bundled catalog when its cached one was saved under an earlier login.
+  const emptyCatalog = { providerId: "meta", source: "bundledCatalog", models: [] };
+  const recordingCli = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "muse-status-test-" });
+    const argsLog = `${directory}/args.log`;
+    const binaryPath = writeFakeCli({
+      directory,
+      name: "muse",
+      source: [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(argsLog)}, process.argv.slice(2).join(" ") + "\\n");`,
+        'process.stdout.write("muse 1.0.3-R2198.1\\n");',
+      ].join("\n"),
+    });
+    const loggedArgs = () =>
+      fs.readFileString(argsLog).pipe(Effect.map((log) => log.trim().split("\n")));
+    return { binaryPath, loggedArgs };
+  });
+
+  it.effect("refreshes Muse's cached catalog once when model/list comes back empty", () =>
+    Effect.gen(function* () {
+      const { binaryPath, loggedArgs } = yield* recordingCli;
+      const hosts = [makeHost(emptyCatalog), makeHost(metaCatalog)];
+      const createHost = vi.fn(async () => hosts.shift()!);
+      const snapshot = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        createHost,
+      );
+      expect(yield* loggedArgs()).toEqual(["--version", "exec --list-models"]);
+      expect(createHost).toHaveBeenCalledTimes(2);
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.message).toBeUndefined();
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["muse-wonder-1.0"]);
+    }),
+  );
+
+  it.effect("names the refresh command when the catalog stays empty", () =>
+    Effect.gen(function* () {
+      const { binaryPath, loggedArgs } = yield* recordingCli;
+      const createHost = vi.fn(async () => makeHost(emptyCatalog));
+      const snapshot = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        createHost,
+      );
+      expect(yield* loggedArgs()).toEqual(["--version", "exec --list-models"]);
+      expect(createHost).toHaveBeenCalledTimes(2);
+      expect(snapshot.status).toBe("warning");
+      expect(snapshot.message).toContain("muse exec --list-models");
+      expect(snapshot.models).toEqual([]);
+    }),
+  );
 });
