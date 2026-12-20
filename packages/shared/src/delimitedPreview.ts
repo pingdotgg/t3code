@@ -136,9 +136,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // A short row can still contain decimal commas when the header uses only semicolons.
+    // A short row can still contain decimal commas when the header uses only semicolons,
+    // unless a quoted field in it was already delimited by a comma.
     if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+      return headerCommas === 0 && recordSemicolons > 0 && quotedDelimiter !== "," ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
