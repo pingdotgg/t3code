@@ -1232,6 +1232,17 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(text);
   if (!highlights) {
     expect(editor.view.dom.hasAttribute("data-broadcast-mask")).toBe(hidden);
+    if (!hidden) return;
+    // The hidden editor is clipped away, so a press on it lands on the element beneath.
+    editor.view.dom.blur();
+    const box = editor.view.dom.getBoundingClientRect();
+    const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+    const beneath = document.elementFromPoint(x, y);
+    expect(editor.view.dom.contains(beneath)).toBe(false);
+    beneath?.dispatchEvent(
+      new PointerEvent("pointerdown", { clientX: x, clientY: y, bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(editor.view.dom);
     return;
   }
   const masked = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
