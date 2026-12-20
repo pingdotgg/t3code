@@ -21,6 +21,7 @@ import {
 } from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
@@ -87,13 +88,13 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
 
 /**
  * Moves threads into or out of groups, each on its own environment. A thread that changed group
- * since the caller read it keeps its newer group. Returns the changes that failed.
+ * since the caller read it keeps its newer group. Returns the failed threads and their errors.
  */
 export function useSetThreadGroups() {
   const gt = useGT();
   const m = useMessages();
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  return async (changes: readonly GroupChange[]): Promise<readonly GroupChange[]> => {
+  return async (changes: readonly GroupChange[]) => {
     const results = await Promise.all(
       changes.map(({ thread, group }) =>
         setGroup({
@@ -102,17 +103,21 @@ export function useSetThreadGroups() {
         }),
       ),
     );
-    const failed = results.find((result) => result._tag === "Failure");
-    if (failed) {
+    const failed = changes.flatMap(({ thread }, index) => {
+      const result = results[index];
+      return result?._tag === "Failure"
+        ? [{ thread, error: squashAtomCommandFailure(result) }]
+        : [];
+    });
+    if (failed[0]) {
       toastManager.add({
         type: "error",
         title: gt`Some threads could not be updated`,
         description:
-          thrownErrorMessage(squashAtomCommandFailure(failed), m) ??
-          gt`Check the connection and try again.`,
+          thrownErrorMessage(failed[0].error, m) ?? gt`Check the connection and try again.`,
       });
     }
-    return changes.filter((_, index) => results[index]?._tag === "Failure");
+    return failed;
   };
 }
 
@@ -181,11 +186,25 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       return;
     }
     if (request.kind === "add") {
-      // Snapshot now so another move before the retry still conflicts.
       setPendingThreads(
-        failed.map(
-          ({ thread }) =>
-            readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) ?? thread,
+        await Promise.all(
+          failed.map(async ({ thread, error }) => {
+            if (!(error instanceof Error) || !error.message.startsWith("The thread group changed."))
+              return thread;
+            // The conflict can beat the shell update. Capture that move before enabling retry
+            // so another move while the user reviews the dialog still conflicts.
+            const ref = scopeThreadRef(thread.environmentId, thread.id);
+            await waitForAtomValue({
+              registry: appAtomRegistry,
+              atom: environmentThreadShells.threadShellAtom(ref),
+              predicate: (current) =>
+                current === null ||
+                current.group?.id !== thread.group?.id ||
+                current.group?.name !== thread.group?.name,
+              timeoutMs: 1_000,
+            });
+            return readThreadShell(ref) ?? thread;
+          }),
         ),
       );
     }
@@ -264,7 +283,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                 {groups
                   .filter(
                     (g) =>
-                      request.threads.some((t) => t.group?.id !== g.id) &&
+                      pendingThreads.some((t) => t.group?.id !== g.id) &&
                       g.name.toLowerCase().includes((groupName ?? "").toLowerCase()),
                   )
                   .map((g) => (
