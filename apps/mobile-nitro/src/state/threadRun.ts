@@ -313,6 +313,13 @@ export function keptQueuedEditAttachments(
   return kept.length === edit.existingAttachments.length ? edit.existingAttachments : kept;
 }
 
+export function readQueuedEditAttachmentCount(ref: ThreadRef, draftKey: string): number {
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  if (edit === null || queuedEditDraftKey(key, edit.runId) !== draftKey) return 0;
+  return keptQueuedEditAttachments(edit, readComposerDraft(draftKey).text).length;
+}
+
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
   clearComposerDraft(editKey);

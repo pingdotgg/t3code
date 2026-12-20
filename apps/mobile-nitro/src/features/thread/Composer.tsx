@@ -139,6 +139,7 @@ import {
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
+  readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -1510,7 +1511,7 @@ export const Composer = memo(function Composer(props: {
           key: draftKey,
           environmentId,
           source,
-          existingCount: keptAttachments.length,
+          readExistingCount: () => readQueuedEditAttachmentCount(props.threadRef, draftKey),
         })
       }
     />

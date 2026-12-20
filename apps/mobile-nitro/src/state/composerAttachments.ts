@@ -776,7 +776,7 @@ async function importPickedAttachments(
     readonly key: string;
     readonly environmentId: EnvironmentId;
     readonly source: "media" | "camera" | "files";
-    readonly existingCount: number;
+    readonly readExistingCount: () => number;
   },
   isCurrent: () => boolean,
 ): Promise<void> {
@@ -791,8 +791,8 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
-  const remaining = draftLimit - readDraftAttachments(key).length;
+  const draftLimit = () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.readExistingCount();
+  const remaining = draftLimit() - readDraftAttachments(key).length;
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
@@ -820,6 +820,7 @@ async function importPickedAttachments(
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(key);
+  const available = draftLimit() - current.length;
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
@@ -829,7 +830,7 @@ async function importPickedAttachments(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      current.length + accepted.length >= draftLimit
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : kind === "video" && !options.includeVideos
           ? mNow(msg("Video attachments are unavailable here."))
