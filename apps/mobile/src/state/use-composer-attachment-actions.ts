@@ -22,6 +22,7 @@ import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
@@ -42,6 +43,12 @@ export function useComposerAttachmentActions(props: {
   const capabilities = props.serverConfig?.environment.capabilities;
   const readEdit = () =>
     props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
+  const countAfterSelection = (key: string, insertion: ComposerDraftInsertion) => {
+    const edit = readEdit();
+    if (edit === null) return countComposerDraftAttachmentsAfterSelection(key, insertion);
+    const retained = getComposerDraftAfterSelection(key, insertion);
+    return retained.attachments.length + keptQueuedEditAttachments(edit, retained.context).length;
+  };
   const append = async (
     key: string,
     signal: AbortSignal,
@@ -93,7 +100,7 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
-        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        existingCount: countAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
@@ -119,7 +126,7 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerFiles({
-        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        existingCount: countAfterSelection(key, insertion),
         maxBytes,
         resizeImages: await loadResizeImageAttachments(),
       });
