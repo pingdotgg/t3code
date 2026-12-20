@@ -1,6 +1,8 @@
+import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
-import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import { makeAcpContractDriver, makeFakeAcpRuntime } from "@t3tools/provider-acp/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -46,3 +48,45 @@ AdapterContract.suite("AcpRegistryAdapter", {
   }),
   layer: acpRegistryLayer,
 });
+
+it.effect("reports a turn a restart cut off before the agent kept its prompt as not kept", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakeAcpRuntime({
+      // Like Command Code: the in-flight prompt is not in the session history its load replays.
+      onPrompt: (payload, _options, controller) =>
+        payload.prompt.some((block) => block.type === "text" && block.text.includes("NEW REQUEST"))
+          ? Effect.never
+          : controller.emitText("FIRST-OK").pipe(Effect.as({ stopReason: "end_turn" as const })),
+    });
+    const selfInvocation = yield* resolveSelfInvocation();
+    const adapter = yield* makeAcpRegistryAdapter({
+      instanceId: ProviderInstanceId.make("acp-registry-restart"),
+      settings: FIXTURE_SETTINGS,
+      environment: {},
+      selfInvocation,
+      makeRuntime: (input) => Effect.succeed(fake.attach(input)),
+    });
+    const harness = yield* AdapterHarness.open(adapter, { model: "default" });
+    const thread = yield* harness.ensureThread();
+    yield* thread.turn("Remember the codeword PELICAN.");
+    const cut = yield* thread.startTurn("NEW REQUEST: create pelican.txt.");
+    const started = yield* cut.awaitStarted();
+    const nativeTurnId = started.nativeTurnRef?.nativeId;
+    assert.isDefined(nativeTurnId);
+
+    // Without this answer a restart continuation assumes the agent kept the request and sends
+    // only its generic continue prompt, so the user's request is never delivered.
+    assert.isDefined(
+      harness.session.nativeTurnKept,
+      "acpRegistry sessions must say whether a cut turn's prompt reached the agent",
+    );
+    const kept = yield* harness.session.nativeTurnKept!({
+      providerThread: thread.currentProviderThread(),
+      nativeTurnId: nativeTurnId!,
+    });
+    assert.isFalse(kept);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(acpRegistryLayer.pipe(Layer.provideMerge(AdapterHarness.testLayer()))),
+  ),
+);
