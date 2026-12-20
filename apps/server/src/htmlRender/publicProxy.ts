@@ -19,13 +19,15 @@ for (const [network, prefix] of [
 ] as const) {
   LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv4");
 }
-// Block IPv4-carrying IPv6 ranges that translators may route without checking.
+// Block IPv4-carrying IPv6 ranges (including SIIT) and local-network prefixes.
 for (const [network, prefix] of [
   ["::", 96],
+  ["::ffff:0:0:0", 96],
   ["64:ff9b:1::", 48],
   ["2001::", 32],
   ["fc00::", 7],
   ["fe80::", 10],
+  ["fec0::", 10],
   ["ff00::", 8],
 ] as const) {
   LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv6");
@@ -74,7 +76,7 @@ const ownAddresses = (networkInterfaces: () => ReturnType<typeof NodeOS.networkI
   return own;
 };
 
-const isLocal = (
+export const isLocal = (
   address: string,
   family: number,
   networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,

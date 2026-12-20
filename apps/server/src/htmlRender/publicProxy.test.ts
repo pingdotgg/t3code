@@ -4,7 +4,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { publicProxy } from "./publicProxy.ts";
+import { isLocal, publicProxy } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
 
@@ -71,8 +71,16 @@ describe("publicProxy", () => {
         domainTarget("localhost", 80),
         ipv6Target("64:ff9b::7f00:1", 80),
         ipv6Target("64:ff9b::a00:1", 80),
+        ipv6Target("::ffff:0:0:0", 80),
+        ipv6Target(`::ffff:0:${toHexPair("127.0.0.1")}`, 80),
+        ipv6Target(`::ffff:0:${toHexPair("169.254.169.254")}`, 80),
+        ipv6Target(`::ffff:0:${toHexPair("10.0.0.1")}`, 80),
+        ipv6Target("::ffff:0:ffff:ffff", 80),
         ipv6Target("2002:7f00:1::1", 80),
         ipv6Target("2001::1", 80),
+        ipv6Target("fec0::", 80),
+        ipv6Target("fec0::1", 80),
+        ipv6Target("feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 80),
         ipv6Target("::7f00:1", 80),
       ]) {
         const { code, socket } = yield* connectThrough(port, target);
@@ -122,4 +130,18 @@ describe("publicProxy", () => {
       }
     }),
   );
+
+  it("allows public NAT64, IPv4-mapped, 6to4, adjacent, and global IPv6 targets", () => {
+    for (const address of [
+      "64:ff9b::93.184.216.34",
+      "::ffff:93.184.216.34",
+      "::fffe:ffff:ffff:ffff",
+      "::ffff:1:0:0",
+      "fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+      "2002:5db8:d822::1",
+      "2606:2800:220:1:248:1893:25c8:1946",
+    ]) {
+      expect(isLocal(address, 6, () => ({}))).toBe(false);
+    }
+  });
 });
