@@ -10,16 +10,22 @@ import {
   computeFloatingBotDraggedPosition,
   computeFloatingBotEdgeResizedBounds,
   computeFloatingBotPanelBounds,
+  computeFloatingBotReleaseVelocity,
   computeFloatingBotResizedBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
+  FLOATING_BOT_THROW_SPEED,
   floatingBotContentSize,
   floatingBotFeedMaskLocations,
   floatingBotFrameFitsWindow,
   floatingBotPanelSize,
   floatingBotPlacementArea,
+  floatingBotThrowBoxAt,
+  isCursorOnScreenEdge,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
+  planFloatingBotThrow,
   toAppKitViewRect,
+  type FloatingBotCursorSample,
 } from "./FloatingBotGlass.ts";
 
 describe("FloatingBotGlass", () => {
@@ -159,6 +165,111 @@ describe("FloatingBotGlass", () => {
 
     // An edge stops at the display's border.
     expect(resize("e", 5000, 0).width).toBe(area.x + area.width - startBounds.x);
+  });
+
+  it("throws a release only while the cursor still moves fast, unless a screen edge stopped it", () => {
+    const flick: FloatingBotCursorSample[] = Array.from({ length: 21 }, (_, index) => ({
+      t: index * 8,
+      x: Math.round(700 + 2.4 * index * 8),
+      y: Math.round(500 - 0.6 * index * 8),
+    }));
+    const released = computeFloatingBotReleaseVelocity(flick, 160, false);
+    expect(Math.round(released.x / 100)).toBe(24);
+    expect(Math.round(released.y / 100)).toBe(-6);
+    // A hand that rests before letting go puts the panel down.
+    expect(computeFloatingBotReleaseVelocity(flick, 208, false)).toEqual({ x: 0, y: 0 });
+
+    // A placement slows down to aim, so even a release before it stops stays far below a throw.
+    const placement = Array.from({ length: 58 }, (_, index) => {
+      const s = (index * 8) / 480;
+      return {
+        t: index * 8,
+        x: Math.round(700 + 600 * (10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5)),
+        y: 500,
+      };
+    });
+    const placed = computeFloatingBotReleaseVelocity(placement, 460, false);
+    expect(Math.hypot(placed.x, placed.y)).toBeLessThan(FLOATING_BOT_THROW_SPEED / 2);
+
+    // The screen edge held the cursor for 64 ms while the hand jittered: still the flick's speed.
+    const display = { x: 100, y: 0, width: 1440, height: 940 };
+    const held = [
+      ...flick,
+      ...Array.from({ length: 8 }, (_, index) => ({
+        t: 168 + index * 8,
+        x: flick[20]!.x,
+        y: flick[20]!.y + (index % 2),
+      })),
+    ];
+    expect(Math.round(computeFloatingBotReleaseVelocity(held, 224, true).x / 100)).toBe(24);
+    expect(computeFloatingBotReleaseVelocity(held, 224, false)).toEqual({ x: 0, y: 0 });
+    expect(isCursorOnScreenEdge({ x: 1539, y: 300 }, [display])).toBe(true);
+    expect(isCursorOnScreenEdge({ x: 800, y: 300 }, [display])).toBe(false);
+    // A seam to another screen does not hold the cursor.
+    expect(isCursorOnScreenEdge({ x: 1539, y: 300 }, [display, { ...display, x: 1540 }])).toBe(
+      false,
+    );
+  });
+
+  it("flies a thrown panel to the edge it heads for, on across a seam to the next screen", () => {
+    const box = { x: 500, y: 300, ...panel };
+    const throwAt = (velocity: { x: number; y: number }, from = box, areas = [area]) =>
+      planFloatingBotThrow({ box: from, velocity, activeArea: area, allAreas: areas });
+    const rightWall = area.x + area.width - panel.width;
+
+    const right = throwAt({ x: 2000, y: 0 });
+    expect(right?.to).toEqual({ ...box, x: rightWall });
+    expect(right?.stash).toEqual({ x: "right", y: null });
+    // Up and to the left meets the menu bar's edge first; fast enough along it, it slides on into
+    // the corner, and slower it stops where it met the edge.
+    const up = throwAt({ x: -2000, y: -2000 });
+    expect(up?.via.y).toBe(area.y);
+    expect(up?.to).toEqual({ ...box, x: area.x, y: area.y });
+    expect(up?.stash).toEqual({ x: "left", y: "top" });
+    const steep = throwAt({ x: -1000, y: -2000 });
+    expect(steep?.to).toEqual(steep?.via);
+    expect(steep?.stash).toEqual({ x: null, y: "top" });
+    // A short slide left over from a fast throw still lands within the same second.
+    const nearCorner = throwAt({ x: -2600, y: -2600 }, { ...box, x: area.x + 140, y: area.y });
+    expect(nearCorner?.to).toEqual({ ...box, x: area.x, y: area.y });
+    // Already against the top, a throw to the left flies along it.
+    const alongTop = throwAt({ x: -2000, y: -300 }, { ...box, y: area.y });
+    expect(alongTop?.to).toEqual({ ...box, x: area.x, y: area.y });
+    expect(alongTop?.stash).toEqual({ x: "left", y: "top" });
+    // Pressed into a corner already, it shows there at once.
+    const corner = { ...box, x: rightWall, y: area.y + area.height - panel.height };
+    const cornered = throwAt({ x: 2000, y: 2000 }, corner);
+    expect(cornered?.to).toEqual(corner);
+    expect(cornered?.stash).toEqual({ x: "right", y: "bottom" });
+    expect(cornered?.seconds).toBe(0);
+    expect(throwAt({ x: FLOATING_BOT_THROW_SPEED - 1, y: 0 })).toBeNull();
+
+    const nextScreen = floatingBotPlacementArea({ x: 1540, y: 40, width: 1440, height: 900 });
+    expect(throwAt({ x: 3000, y: 0 }, box, [area, nextScreen])?.to.x).toBe(
+      nextScreen.x + nextScreen.width - panel.width,
+    );
+
+    // Each flight leaves at the release speed, never turns back, and lands within a second. One
+    // already against the edge keeps only the speed along it.
+    expect(alongTop?.startSpeed).toBe(2000);
+    expect(nearCorner?.startSpeed).toBe(2600);
+    for (const flight of [right!, up!, alongTop!, nearCorner!]) {
+      const { from } = flight;
+      const moved = (seconds: number) => {
+        const at = floatingBotThrowBoxAt(flight, seconds);
+        return Math.abs(at.x - from.x) + Math.abs(at.y - from.y);
+      };
+      const early = floatingBotThrowBoxAt(flight, 0.004);
+      expect(moved(0)).toBe(0);
+      expect(
+        Math.abs(Math.hypot(early.x - from.x, early.y - from.y) - flight.startSpeed * 0.004),
+      ).toBeLessThanOrEqual(2);
+      expect(floatingBotThrowBoxAt(flight, flight.seconds)).toEqual(flight.to);
+      expect(flight.seconds).toBeLessThan(1);
+      for (let ms = 1; ms <= flight.seconds * 1000; ms += 1) {
+        expect(moved(ms / 1000)).toBeGreaterThanOrEqual(moved((ms - 1) / 1000));
+      }
+    }
   });
 
   it("shows a moved panel again only once the page drew the box where the window has it", () => {

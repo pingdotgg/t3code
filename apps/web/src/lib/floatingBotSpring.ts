@@ -161,6 +161,30 @@ export function computeFloatingBotOpenVisuals(
   };
 }
 
+export interface FloatingBotStashVisuals {
+  readonly panelScale: number;
+  readonly panelOpacity: number;
+  readonly buttonScale: number;
+  readonly buttonOpacity: number;
+}
+
+const STASH_PANEL_END_SCALE = 0.1;
+
+/**
+ * A thrown panel shrinks into its stash button's spot while the button grows out of it: 0 is the
+ * whole panel, 1 the button alone. The way back runs the same path in reverse.
+ */
+export function computeFloatingBotStashVisuals(stash: number): FloatingBotStashVisuals {
+  const progress = Math.max(0, Math.min(1, stash));
+  const buttonIn = Math.max(0, (progress - 0.35) / 0.65);
+  return {
+    panelScale: 1 - (1 - STASH_PANEL_END_SCALE) * progress,
+    panelOpacity: Math.max(0, 1 - progress / 0.7),
+    buttonScale: 0.6 + 0.4 * buttonIn,
+    buttonOpacity: buttonIn,
+  };
+}
+
 /**
  * A press that brings the panel into focus fires the window's focus event about 1 ms before its
  * pointerdown, so that press reads the panel as focused already.

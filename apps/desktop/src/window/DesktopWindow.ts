@@ -41,6 +41,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   BOT_SHORTCUT_CHANNEL,
   FLOATING_BOT_HEADROOM_CHANNEL,
+  FLOATING_BOT_STASH_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SET_FLOATING_BOT_FRAME_CHANNEL,
@@ -75,17 +76,23 @@ import {
   computeFloatingBotDraggedPosition,
   computeFloatingBotEdgeResizedBounds,
   computeFloatingBotPanelBounds,
+  computeFloatingBotReleaseVelocity,
   computeFloatingBotResizedBounds,
   DEFAULT_FLOATING_BOT_ACCELERATOR,
   floatingBotContentSize,
   floatingBotFrameFitsWindow,
   floatingBotPlacementArea,
+  floatingBotThrowBoxAt,
+  isCursorOnScreenEdge,
   isPointInsideFloatingBotFrame,
   isPointOverFloatingBotMargin,
   parseFloatingBotGlassFrame,
+  planFloatingBotThrow,
+  type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
   type FloatingBotPoint,
   type FloatingBotRect,
+  type FloatingBotThrow,
 } from "./FloatingBotGlass.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -505,7 +512,12 @@ export const make = Effect.gen(function* () {
     readonly startCursor: FloatingBotPoint;
     readonly startBox: FloatingBotRect;
     last: FloatingBotRect;
+    /** The cursor's recent path, for how fast a move was released. */
+    readonly samples: FloatingBotCursorSample[];
   } | null = null;
+  // A thrown panel flies in the gesture's fiber slot. Interrupting that fiber takes effect later,
+  // so a flight's tick checks this to stop at once when a new gesture or a close stops it.
+  let floatingBotFlightGeneration = 0;
   const revealFloatingBot = () => {
     if (floatingBotMaskHeadrooms === null) return;
     floatingBotMaskHeadrooms = null;
@@ -593,6 +605,7 @@ export const make = Effect.gen(function* () {
     return to.y >= windowTop ? to.y - windowTop : Math.max(0, to.y - area.y);
   };
   const stopFloatingBotGesture = () => {
+    floatingBotFlightGeneration += 1;
     if (floatingBotGestureFiber !== null) {
       const fiber = floatingBotGestureFiber;
       floatingBotGestureFiber = null;
@@ -705,6 +718,75 @@ export const make = Effect.gen(function* () {
       );
     }
     rememberFloatingBotOffset(display, landed);
+  };
+  const startFloatingBotFlight = (flight: FloatingBotThrow) => {
+    const generation = ++floatingBotFlightGeneration;
+    floatingBotCollapsedYByDisplay.clear();
+    const startedAt = performance.now();
+    const reducedMotion = Electron.systemPreferences.getAnimationSettings().prefersReducedMotion;
+    let selfFiber: Fiber.Fiber<void, never> | null = null;
+    let flying = true;
+    const fiber = runFork(
+      Effect.sync(() => {
+        const panel = floatingBotWindow;
+        if (generation !== floatingBotFlightGeneration || !panel || panel.isDestroyed()) {
+          return false;
+        }
+        const elapsed = reducedMotion ? flight.seconds : (performance.now() - startedAt) / 1000;
+        const landed = placeFloatingBot(
+          panel,
+          floatingBotThrowBoxAt(flight, elapsed),
+          floatingBotHeadroom,
+        );
+        if (elapsed < flight.seconds) return true;
+        rememberFloatingBotOffset(Electron.screen.getDisplayMatching(landed), landed);
+        const owner = floatingBotOwner;
+        if (owner && !owner.isDestroyed()) owner.send(FLOATING_BOT_STASH_CHANNEL, flight.stash);
+        return false;
+      }).pipe(
+        Effect.repeat({
+          while: (keepFlying) => keepFlying,
+          schedule: Schedule.spaced("8 millis"),
+        }),
+        Effect.asVoid,
+        Effect.ensuring(
+          Effect.sync(() => {
+            flying = false;
+            if (selfFiber !== null && floatingBotGestureFiber === selfFiber) {
+              floatingBotGestureFiber = null;
+            }
+          }),
+        ),
+      ),
+    );
+    selfFiber = fiber;
+    if (flying) floatingBotGestureFiber = fiber;
+  };
+  // A press ends through the page's pointerup or through the main process seeing the button up,
+  // and both land here. Every other stop cancels the gesture and throws nothing.
+  const releaseFloatingBotGesture = () => {
+    const gesture = floatingBotGesture;
+    if (gesture === null) return;
+    syncFloatingBotGesture();
+    const box = floatingBotBox;
+    finishFloatingBotGesture();
+    if (gesture.kind !== "move" || box === null) return;
+    const cursor = Electron.screen.getCursorScreenPoint();
+    const displays = Electron.screen.getAllDisplays();
+    const flight = planFloatingBotThrow({
+      box,
+      velocity: computeFloatingBotReleaseVelocity(
+        gesture.samples,
+        performance.now(),
+        isCursorOnScreenEdge(
+          cursor,
+          displays.map((display) => display.bounds),
+        ),
+      ),
+      activeArea: floatingBotPlacementArea(Electron.screen.getDisplayNearestPoint(cursor).workArea),
+      allAreas: displays.map((display) => floatingBotPlacementArea(display.workArea)),
+    });
+    if (flight !== null) startFloatingBotFlight(flight);
   };
   const decodeFloatingBotGesture = Schema.decodeUnknownOption(FloatingBotGestureSchema);
   const floatingBotViewSize = (panel: Electron.BrowserWindow) => {
@@ -1338,7 +1420,7 @@ export const make = Effect.gen(function* () {
         floatingBotGlassReady = glassPromise;
         popout.on("blur", () => {
           if (
-            floatingBotGestureFiber !== null &&
+            floatingBotGesture !== null &&
             floatingBotGlass?.isPrimaryMouseButtonDown() !== true
           ) {
             stopFloatingBotGesture();
@@ -1479,8 +1561,18 @@ export const make = Effect.gen(function* () {
     const onFloatingBotGesture = (event: Electron.IpcMainEvent, raw: unknown) => {
       if (event.sender.id !== window.webContents.id) return;
       if (raw === null) {
-        syncFloatingBotGesture();
-        stopFloatingBotGesture();
+        // The main process may have seen the button up first and thrown the panel already.
+        if (floatingBotGesture === null) return;
+        // The page also ends a move it cancels, such as on a close, while the button is still down.
+        if (floatingBotGlass?.isPrimaryMouseButtonDown() === true) {
+          syncFloatingBotGesture();
+          stopFloatingBotGesture();
+          return;
+        }
+        const fiber = floatingBotGestureFiber;
+        floatingBotGestureFiber = null;
+        if (fiber !== null) runFork(Fiber.interrupt(fiber));
+        releaseFloatingBotGesture();
         return;
       }
       const kind = decodeFloatingBotGesture(raw);
@@ -1497,6 +1589,7 @@ export const make = Effect.gen(function* () {
         startCursor: Electron.screen.getCursorScreenPoint(),
         startBox,
         last: startBox,
+        samples: [],
       };
       // Main-process 120Hz absolute OS cursor tracking eliminates Chromium event.screenX drag lag.
       let selfFiber: Fiber.Fiber<void, never> | null = null;
@@ -1509,11 +1602,19 @@ export const make = Effect.gen(function* () {
           ) {
             return false;
           }
-          syncFloatingBotGesture();
           if (floatingBotGlass?.isPrimaryMouseButtonDown() === false) {
-            finishFloatingBotGesture();
+            releaseFloatingBotGesture();
             return false;
           }
+          // Only a held button's cursor counts toward the release speed.
+          const gesture = floatingBotGesture;
+          if (gesture.kind === "move") {
+            const t = performance.now();
+            const cursor = Electron.screen.getCursorScreenPoint();
+            gesture.samples.push({ t, x: cursor.x, y: cursor.y });
+            while (t - gesture.samples[0]!.t > 250) gesture.samples.shift();
+          }
+          syncFloatingBotGesture();
           return true;
         }).pipe(
           Effect.repeat({
