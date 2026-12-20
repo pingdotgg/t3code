@@ -290,7 +290,11 @@ function FileContextChip(props: {
   const actions = use(ComposerContextActionsContext);
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
-  const suffix = needsReattach ? gt`attach again` : uploadSuffix;
+  const suffix = needsReattach
+    ? gt`attach again`
+    : props.upload?.status === "failed"
+      ? attachmentUploadFailureText(props.upload, messages)
+      : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
   // A failed file has no row in the composer, so its name carries the retry.

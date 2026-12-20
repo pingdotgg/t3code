@@ -36,6 +36,7 @@ import {
 import { imageMimeType } from "@t3tools/shared/image";
 import { uuidv4 } from "./uuid";
 import {
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -289,6 +290,8 @@ async function uploadFileBytes(
           ...translatableDetail(detail),
         });
       }
+      const advice = attachmentUploadAdvice[result.status];
+      if (advice) throw attachmentUploadError(translatableError(detail, advice), advice);
       throw translatableError(detail);
     }
   } finally {

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -228,6 +229,8 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
+    const advice = attachmentUploadAdvice[status];
+    if (advice) throw attachmentUploadError(new Error(mNow(advice)), advice);
     const detail = `Upload failed for '${attachment.name}' (${status}).`;
     throw RETRYABLE_UPLOAD_STATUSES.has(status)
       ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
@@ -455,11 +458,13 @@ export function attachmentSendBlockReason(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  return attachments.some(
-    (attachment) => statuses[uploadKey(environmentId, attachment.id)]?.status === "failed",
-  )
-    ? resolve(msg("Retry or remove the failed attachment"))
-    : null;
+  for (const attachment of attachments) {
+    const status = statuses[uploadKey(environmentId, attachment.id)];
+    if (status?.status === "failed") {
+      return resolve(status.advice ?? msg("Retry or remove the failed attachment"));
+    }
+  }
+  return null;
 }
 
 export function useAttachmentUploadStatuses() {

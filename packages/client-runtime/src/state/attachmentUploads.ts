@@ -11,19 +11,30 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+export const attachmentUploadAdvice: Readonly<Partial<Record<number, string>>> = {
+  413: msg("File too large. Try a smaller file."),
+  507: msg("Not enough disk space. Free up space on the server and retry."),
+};
+
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
-  { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
+  {
+    message: Schema.String,
+    i18nMessage: Schema.optionalKey(MarkedText),
+    advice: Schema.optionalKey(Schema.String),
+    cause: Schema.Defect(),
+  },
 ) {}
 
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
-export function attachmentUploadError(cause: unknown): AttachmentUploadError {
+export function attachmentUploadError(cause: unknown, advice?: string): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
   return new AttachmentUploadError({
     ...(cause instanceof Error
       ? messageFromError(cause)
       : translatableMessage(msg("Upload failed. Tap to retry."))),
+    ...(advice ? { advice } : {}),
     cause,
   });
 }
@@ -32,7 +43,12 @@ export type AttachmentUploadStatus =
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
-  | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
+  | {
+      readonly status: "failed";
+      readonly reason: string;
+      readonly i18nMessage?: MarkedText;
+      readonly advice?: string;
+    };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
@@ -134,6 +150,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
           setOwnStatus(owner, key.id, {
             status: "failed",
             reason: error.message,
+            ...(error.advice ? { advice: error.advice } : {}),
             ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
           }),
         ),

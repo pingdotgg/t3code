@@ -91,7 +91,9 @@ export function composerAttachmentUploadBlockReason(
   for (const attachment of input.attachments) {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) continue;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
-    if (state?.status === "failed") return resolve(msg("Retry or remove the failed attachment"));
+    if (state?.status === "failed") {
+      return resolve(state.advice ?? msg("Retry or remove the failed attachment"));
+    }
   }
   return null;
 }
