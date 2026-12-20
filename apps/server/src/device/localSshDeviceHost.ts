@@ -1,11 +1,11 @@
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 import type { DeviceHostConfig, SshDeviceHostConfig } from "@t3tools/contracts";
-import * as NodeOS from "node:os";
+import type * as NodeOS from "node:os";
 import * as Context from "effect/Context";
 import { runSshCommand } from "@t3tools/ssh/command";
 import * as Effect from "effect/Effect";
-import { HostnameLookupError } from "@t3tools/shared/HostProcess";
+import { HostnameLookupError, NetworkInterfaces } from "@t3tools/shared/HostProcess";
 
 /** Canonicalizes IPv6 addresses to RFC 5952 form and unwraps IPv4-mapped IPv6 to plain IPv4. */
 const normalizeIpAddress = (address: string) => {
@@ -22,15 +22,19 @@ const normalizeIpAddress = (address: string) => {
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
 
-export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string>>(
+const readLocalDeviceHostAddresses = (
+  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
+) =>
+  new Set(
+    Object.values(networkInterfaces()).flatMap(
+      (entries) => entries?.map((entry) => normalizeIpAddress(entry.address)) ?? [],
+    ),
+  );
+
+export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string> | undefined>(
   "LocalDeviceHostAddresses",
   {
-    defaultValue: () =>
-      new Set(
-        Object.values(NodeOS.networkInterfaces()).flatMap(
-          (entries) => entries?.map((entry) => normalizeIpAddress(entry.address)) ?? [],
-        ),
-      ),
+    defaultValue: () => undefined,
   },
 );
 
@@ -69,7 +73,8 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
         Effect.timeout("2 seconds"),
         Effect.orElseSucceed(() => [] as string[]),
       );
-  const localAddresses = yield* LocalDeviceHostAddresses;
+  const localAddresses =
+    (yield* LocalDeviceHostAddresses) ?? readLocalDeviceHostAddresses(yield* NetworkInterfaces);
   return (
     addresses.length > 0 &&
     addresses

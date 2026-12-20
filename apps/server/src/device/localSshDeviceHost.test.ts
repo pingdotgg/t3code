@@ -1,5 +1,7 @@
+import type * as NodeOS from "node:os";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { NetworkInterfaces } from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -82,3 +84,35 @@ it.effect("removes only self targets from a fanned-out host list", () =>
     }),
   ),
 );
+
+const iface = (address: string): NodeOS.NetworkInterfaceInfo => ({
+  address,
+  netmask: "255.0.0.0",
+  family: "IPv4",
+  mac: "00:00:00:00:00:00",
+  internal: address.startsWith("127."),
+  cidr: `${address}/8`,
+});
+
+it.effect("reads current network interfaces on each check unless overridden", () => {
+  let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo: [iface("127.0.0.1")] };
+  let reads = 0;
+  return Effect.gen(function* () {
+    expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(false);
+    interfaces = { lo: [iface("127.0.0.1")], tailscale0: [iface("100.65.180.100")] };
+    expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(true);
+    expect(
+      yield* isLocalSshDeviceHost(host("mac-mini")).pipe(
+        Effect.provideService(LocalDeviceHostAddresses, new Set()),
+      ),
+    ).toBe(false);
+    expect(reads).toBe(2);
+  }).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(NetworkInterfaces, () => {
+      reads += 1;
+      return interfaces;
+    }),
+    Effect.provide(NodeServices.layer),
+  );
+});
