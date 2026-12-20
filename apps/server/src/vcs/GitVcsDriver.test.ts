@@ -2824,6 +2824,42 @@ it.effect.each(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("checkpoint capture fails when Git cannot list a valid index's staged additions", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          input.args.includes("--ignored")
+            ? Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: "git ls-files",
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "index file open failed: Permission denied",
+                }),
+              )
+            : liveProcess.run(input),
+      }),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-index-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fileSystem.writeFileString(path.join(cwd, ".git", "info", "exclude"), "kept.env\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "kept.env"), "kept\n");
+    yield* git(["add", "-f", "kept.env"]);
+
+    const error = yield* driver.checkpoints
+      .captureCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.flip);
+
+    assert.strictEqual(error._tag, "VcsProcessExitError");
+    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(["missing", "invalid"] as const)(
   "checkpoint capture falls back when the user index is %s",
   (indexState) =>
@@ -3030,6 +3066,48 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           "nested\n",
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
+  "restores a staged %s addition present before the turn",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
+      yield* git(["worktree", "add", "-b", "task", cwd]);
+      const file = path.join(cwd, "fixture.json");
+      if (kind === "ignored beside a large import") {
+        // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
+        // committed and later ignored, the other a staged import.
+        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        for (const folder of ["committed", "imported"]) {
+          yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
+          for (let index = 0; index < 1500; index++) {
+            yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
+          }
+          yield* git(["-C", cwd, "add", "--", folder]);
+          if (folder === "committed") yield* git(["-C", cwd, "commit", "-qm", "committed"]);
+        }
+      }
+      if (kind !== "ordinary") {
+        yield* fs.writeFileString(
+          path.join(root, ".git", "info", "exclude"),
+          "fixture.json\ncommitted/\n",
+        );
+      }
+      yield* fs.writeFileString(file, "[]\n");
+      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
+      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.isTrue(yield* fs.exists(file));
+      assert.equal(yield* fs.readFileString(file), "[]\n");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
