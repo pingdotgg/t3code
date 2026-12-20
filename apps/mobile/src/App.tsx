@@ -1,6 +1,7 @@
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
+import { wakeSandboxForSend } from "./features/sandboxes/threadSandboxMenu";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
@@ -249,7 +250,9 @@ const appServiceDisposers = [
   installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
-  installThreadOutboxDelivery(),
+  installThreadOutboxDelivery({
+    wakeSandbox: (environmentId) => wakeSandboxForSend(environmentId, { alertOnFailure: false }),
+  }),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),

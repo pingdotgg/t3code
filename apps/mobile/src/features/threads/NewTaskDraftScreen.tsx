@@ -15,6 +15,7 @@ import { runtimeConnectionErrorText } from "../connection/environmentStatusText"
 import { AppBar } from "../../components/ui/AppBar";
 import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
 import { sameModel } from "@t3tools/client-runtime/multiple-models";
+import { wakeSandboxForSend } from "../sandboxes/threadSandboxMenu";
 import { useNewTaskSandbox } from "../sandboxes/useNewTaskSandbox";
 import { sandboxOperationAtom, cancelSandboxOperation } from "../../state/sandbox";
 
@@ -801,6 +802,9 @@ export function NewTaskDraftScreen(props: {
         errorDisplayMessage(error, m) ?? gt`The task could not be saved to the outbox.`,
       );
       return null;
+    }
+    for (const targetEnvironmentId of new Set(messages.map((item) => item.environmentId))) {
+      void wakeSandboxForSend(targetEnvironmentId, { alertOnFailure: true });
     }
     promptInputRef.current?.blur();
     navigation.dispatch(

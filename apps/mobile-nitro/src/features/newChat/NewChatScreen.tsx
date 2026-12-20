@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import {
   AuthFilesystemReadScope,
   type OrchestrationMessageContext,
@@ -30,8 +31,10 @@ import {
   updateNewChat,
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { wakeSandboxForSend } from "../../state/sandbox.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -124,6 +127,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
@@ -248,30 +258,48 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
+    if (!ready && environmentId !== null) {
+      const wake = await wakeSandboxForSend(environmentId);
+      if (wake.status === "failed") {
+        if (mountedRef.current) {
+          setSubmitting(false);
+        } else {
+          alert(
+            mNow(
+              msg`Could not wake ${{ sandbox: displaySandboxName(wake.sandboxName, readPreferences().sandboxNameScript) }}`,
+            ),
+            wake.message,
+          );
+        }
+        return wake.message;
+      }
+    }
     const result = await startNewChat({
       draft: effective,
       text,
       attachments,
       mentions,
       currentBranch,
-      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+      isGitRepo: isScratchDraft ? false : branchList === null ? null : isGitRepo,
       tracksGitRepositories: context.tracksGitRepositories,
     });
     if (result.failure !== null) {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
       return result.failure;
     }
-    if (result.queued || environmentId === null) {
-      navigation.goBack();
-    } else {
-      // The stack holds the replace while the draft's editor keeps the keyboard up.
-      dismissKeyboard();
-      navigation.replace("Thread", {
-        environmentId,
-        threadId: draft.threadId,
-        title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-        subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
-      });
+    if (mountedRef.current) {
+      if (result.queued || environmentId === null) {
+        navigation.goBack();
+      } else {
+        // The stack holds the replace while the draft's editor keeps the keyboard up.
+        dismissKeyboard();
+        navigation.replace("Thread", {
+          environmentId,
+          threadId: draft.threadId,
+          title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
+          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        });
+      }
     }
     resetNewChat(draft);
     return null;

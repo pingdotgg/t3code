@@ -40,7 +40,7 @@ export function useSandboxConnectionActions(environmentId: EnvironmentId) {
           {
             id: "wake-sandbox",
             icon: "sun.max",
-            title: m(msg("Wake sandbox")),
+            title: target.waking ? m(msg("Waking…")) : m(msg("Wake sandbox")),
             disabled: target.busy,
             onPress: () => run("wake"),
           },

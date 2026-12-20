@@ -24,6 +24,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,7 +36,9 @@ import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
+import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { disconnectedSandboxAtom, wakeSandboxForSend } from "./sandbox.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
@@ -158,6 +161,17 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
+const wakeablePendingChatsAtom = Atom.make((get) => {
+  const held = get(heldAtom);
+  return get(threadOutboxAtom).filter(
+    (chat) =>
+      chat.failure === undefined &&
+      held[chat.messageId] !== true &&
+      !get(environmentReadyAtom(chat.environmentId)) &&
+      get(disconnectedSandboxAtom(chat.environmentId))?.canWake === true,
+  );
+}).pipe(Atom.withLabel("nitro:thread-outbox:wakeable-pending"));
+
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
@@ -235,6 +249,8 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
 
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
+const wakingOutboxEnvironments = new Set<EnvironmentId>();
+const attemptedWakeMessageIdsByEnv = new Map<EnvironmentId, Set<MessageId>>();
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -468,6 +484,103 @@ async function pullRequestWorkspace(chat: QueuedNewChat) {
   };
 }
 
+function pruneAttemptedWakeMessageIds(queuedMessageIds: ReadonlySet<MessageId>) {
+  for (const [envId, attempted] of attemptedWakeMessageIdsByEnv) {
+    for (const messageId of attempted) {
+      if (!queuedMessageIds.has(messageId)) attempted.delete(messageId);
+    }
+    if (attempted.size === 0) attemptedWakeMessageIdsByEnv.delete(envId);
+  }
+}
+
+function wakeOutboxEnvironment(
+  environmentId: EnvironmentId,
+  envChats: ReadonlyArray<QueuedNewChat>,
+) {
+  const outboxIds = new Set(readOutbox().map((chat) => chat.messageId));
+  pruneAttemptedWakeMessageIds(outboxIds);
+  if (wakingOutboxEnvironments.has(environmentId)) return;
+  const attempted = attemptedWakeMessageIdsByEnv.get(environmentId);
+  if (attempted && envChats.every((chat) => attempted.has(chat.messageId))) return;
+  wakingOutboxEnvironments.add(environmentId);
+  void wakeSandboxForSend(environmentId)
+    .then(
+      async (result) => {
+        const latestOutbox = readOutbox();
+        const held = appAtomRegistry.get(heldAtom);
+        const currentIds = new Set(latestOutbox.map((chat) => chat.messageId));
+        const targets = latestOutbox.filter(
+          (chat) =>
+            chat.environmentId === environmentId &&
+            chat.failure === undefined &&
+            held[chat.messageId] !== true,
+        );
+        const nextAttempted =
+          attemptedWakeMessageIdsByEnv.get(environmentId) ?? new Set<MessageId>();
+        for (const chat of targets) nextAttempted.add(chat.messageId);
+        for (const chat of envChats) {
+          if (currentIds.has(chat.messageId)) nextAttempted.add(chat.messageId);
+        }
+        if (nextAttempted.size > 0) attemptedWakeMessageIdsByEnv.set(environmentId, nextAttempted);
+        else attemptedWakeMessageIdsByEnv.delete(environmentId);
+        if (result.status === "failed" && targets.length > 0) {
+          let marked = false;
+          for (const target of targets) {
+            await replaceChat(target.messageId, (current) => {
+              if (current.failure !== undefined) return current;
+              marked = true;
+              return { ...current, failure: result.message };
+            });
+          }
+          if (marked) {
+            alert(
+              mNow(
+                msg`Could not wake ${{ sandbox: displaySandboxName(result.sandboxName, readPreferences().sandboxNameScript) }}`,
+              ),
+              result.message,
+            );
+          }
+        }
+      },
+      () => {
+        const latestOutbox = readOutbox();
+        const held = appAtomRegistry.get(heldAtom);
+        const currentIds = new Set(latestOutbox.map((chat) => chat.messageId));
+        const nextAttempted =
+          attemptedWakeMessageIdsByEnv.get(environmentId) ?? new Set<MessageId>();
+        for (const chat of latestOutbox) {
+          if (
+            chat.environmentId === environmentId &&
+            chat.failure === undefined &&
+            held[chat.messageId] !== true
+          ) {
+            nextAttempted.add(chat.messageId);
+          }
+        }
+        for (const chat of envChats) {
+          if (currentIds.has(chat.messageId)) nextAttempted.add(chat.messageId);
+        }
+        if (nextAttempted.size > 0) attemptedWakeMessageIdsByEnv.set(environmentId, nextAttempted);
+        else attemptedWakeMessageIdsByEnv.delete(environmentId);
+      },
+    )
+    .finally(() => {
+      wakingOutboxEnvironments.delete(environmentId);
+    });
+}
+
+function wakePendingChats(chats: ReadonlyArray<QueuedNewChat>) {
+  const byEnv = new Map<EnvironmentId, QueuedNewChat[]>();
+  for (const chat of chats) {
+    const group = byEnv.get(chat.environmentId);
+    if (group) group.push(chat);
+    else byEnv.set(chat.environmentId, [chat]);
+  }
+  for (const [environmentId, envChats] of byEnv) {
+    wakeOutboxEnvironment(environmentId, envChats);
+  }
+}
+
 function drain(sending: ReadonlyArray<QueuedNewChat>) {
   for (const chat of sending) {
     if (!inFlight.has(chat.messageId)) void deliver(chat);
@@ -495,6 +608,7 @@ export function startThreadOutbox(): Promise<boolean> {
           if (restored.length > 0) publishOutbox([...outbox, ...restored]);
         }
         appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+        appAtomRegistry.subscribe(wakeablePendingChatsAtom, wakePendingChats, { immediate: true });
         return true;
       },
       () => {
@@ -522,9 +636,20 @@ export async function enqueueNewChat(
 }
 
 /** Sends a refused chat again. */
-export function retryQueuedChat(messageId: MessageId): Promise<void> {
+export async function retryQueuedChat(messageId: MessageId): Promise<void> {
+  const chat = readOutbox().find((entry) => entry.messageId === messageId);
   attempts.delete(messageId);
-  return replaceChat(messageId, ({ failure: _failure, ...chat }) => chat);
+  if (chat) {
+    attemptedWakeMessageIdsByEnv.get(chat.environmentId)?.delete(messageId);
+  }
+  await replaceChat(messageId, ({ failure: _failure, ...entry }) => entry);
+  if (
+    chat &&
+    !readEnvironmentReady(chat.environmentId) &&
+    !wakingOutboxEnvironments.has(chat.environmentId)
+  ) {
+    wakeOutboxEnvironment(chat.environmentId, [chat]);
+  }
 }
 
 /** Keeps an unsent chat from sending, e.g. while its delete is confirmed; returns the release. */

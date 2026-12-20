@@ -61,6 +61,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { resolveSideChatModelSelection } from "@t3tools/shared/projectSettings";
+import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -127,9 +128,18 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  isSandboxEnvironmentReady,
+  sandboxWakingLabelAtom,
+  wakeSandboxForSend,
+} from "../../state/sandbox.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -143,7 +153,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { composerSettingsAtom, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -653,6 +663,14 @@ export const Composer = memo(function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [pendingWakePreview, setPendingWakePreview] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -754,13 +772,13 @@ export const Composer = memo(function Composer(props: {
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
-    replaceDraft("");
+    if (mountedRef.current) replaceDraft("");
     clearComposerDraft(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
     restoreComposerDraft(draftKey, text, records);
-    replaceDraft(readComposerDraft(draftKey).text);
+    if (mountedRef.current) replaceDraft(readComposerDraft(draftKey).text);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -801,6 +819,8 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
+  const wakingSandboxLabel = useAtomValue(sandboxWakingLabelAtom(environmentId));
+  const waking = wakingSandboxLabel !== null;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const connected = useAtomValue(
     environmentPresentations.presentationAtom(environmentId),
@@ -837,7 +857,7 @@ export const Composer = memo(function Composer(props: {
       : picks.current;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
-  const canEdit = !uploading && !savingEdit && !handingOff;
+  const canEdit = !uploading && !savingEdit && !handingOff && !waking;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -1030,6 +1050,7 @@ export const Composer = memo(function Composer(props: {
     !(draftStartsSideChat ? sideChatModelUnavailable : modelUnavailable) &&
     !savingEdit &&
     !uploading &&
+    !waking &&
     !handingOff;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
@@ -1140,10 +1161,15 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
-    if (sending.length > 0 && props.onSend === undefined) {
+    const wakeBeforeSend =
+      props.onSend === undefined &&
+      queuedEdit === null &&
+      !sideChat &&
+      !isSandboxEnvironmentReady(environmentId);
+    if (sending.length > 0 && props.onSend === undefined && !wakeBeforeSend) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
-      setUploading(false);
+      if (mountedRef.current) setUploading(false);
       // The queue can switch edits or reopen the same message while its attachment uploads.
       if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       if (uploaded._tag === "Failed") {
@@ -1166,7 +1192,7 @@ export const Composer = memo(function Composer(props: {
         discardAttachmentFiles(sending);
         return;
       }
-      setError(failure);
+      if (mountedRef.current) setError(failure);
       restoreDraft(text, records);
       restoreDraftAttachments(draftKey, environmentId, sending);
     };
@@ -1179,9 +1205,9 @@ export const Composer = memo(function Composer(props: {
       setHandingOff(true);
       const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
         // A failed save may follow the chat's queueing, so the text is not restored as a draft.
-        setHandingOff(false);
+        if (mountedRef.current) setHandingOff(false);
         release();
-        setError(error instanceof Error ? error.message : String(error));
+        if (mountedRef.current) setError(error instanceof Error ? error.message : String(error));
         return undefined;
       });
       if (failure === undefined) return;
@@ -1189,12 +1215,59 @@ export const Composer = memo(function Composer(props: {
         release();
         return;
       }
-      setHandingOff(false);
+      if (mountedRef.current) setHandingOff(false);
       settle(failure);
       return;
     }
     clearDraft();
     editor.current?.blur();
+    let liveSelection = picks.selection;
+    if (wakeBeforeSend) {
+      setPendingWakePreview(text || sending[0]?.name || null);
+      const wake = await wakeSandboxForSend(environmentId);
+      if (mountedRef.current) setPendingWakePreview(null);
+      if (wake.status === "failed") {
+        settle(wake.message);
+        if (!mountedRef.current) {
+          const sandbox = displaySandboxName(wake.sandboxName, readPreferences().sandboxNameScript);
+          void showAlert(m(msg`Could not wake ${{ sandbox }}`), wake.message);
+        }
+        return;
+      }
+      if (wake.status === "woken" || wake.status === "already-awake") {
+        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+          const message = m(msg("This connection cannot change threads."));
+          settle(message);
+          if (!mountedRef.current)
+            void showAlert(m(msg("The message could not be sent.")), message);
+          return;
+        }
+        const liveConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+        liveSelection =
+          appAtomRegistry.get(composerSettingsAtom(props.threadRef)).modelSelection ??
+          picks.selection;
+        if (isModelSelectionUnavailable(liveConfig, liveSelection, picks.projectId)) {
+          const message = m(msg("Model unavailable. Open model settings."));
+          settle(message);
+          if (!mountedRef.current)
+            void showAlert(m(msg("The message could not be sent.")), message);
+          return;
+        }
+      }
+      if (sending.length > 0) {
+        if (mountedRef.current) setUploading(true);
+        const uploaded = await uploadAttachmentsForSend(environmentId, sending);
+        if (mountedRef.current) setUploading(false);
+        if (uploaded._tag === "Failed") {
+          settle(uploaded.message);
+          if (!mountedRef.current) {
+            void showAlert(m(msg("The message could not be sent.")), uploaded.message);
+          }
+          return;
+        }
+        references = uploaded.references;
+      }
+    }
     if (sideChat) {
       const started = await startSideChat({
         source: props.threadRef,
@@ -1243,7 +1316,9 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text);
-    setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
+    if (mountedRef.current) {
+      setSentOverSuggestionRunId(props.run?.promptSuggestion?.runId ?? null);
+    }
     const result = await sendMessage({
       ...props.threadRef,
       text: reviewComments.text,
@@ -1253,7 +1328,7 @@ export const Composer = memo(function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
-      modelSelection: picks.selection,
+      modelSelection: liveSelection,
     });
     const failure =
       result === null
@@ -1263,7 +1338,10 @@ export const Composer = memo(function Composer(props: {
           : null;
     if (failure !== null) {
       reviewComments.restore();
-      setSentOverSuggestionRunId(null);
+      if (mountedRef.current) setSentOverSuggestionRunId(null);
+      if (wakeBeforeSend && !mountedRef.current) {
+        void showAlert(m(msg("The message could not be sent.")), failure);
+      }
     } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
@@ -1538,7 +1616,7 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSend}
-          busy={dictation.sendQueued}
+          busy={dictation.sendQueued || waking || uploading}
           onSend={(followUp) => void send(followUp)}
         />
       )}
@@ -1714,6 +1792,13 @@ export const Composer = memo(function Composer(props: {
         >
           {message}
         </Text>
+      )}
+      {wakingSandboxLabel === null ? null : (
+        <ComposerNotice
+          icon="sun.max"
+          text={m(msg`Waking ${{ sandbox: wakingSandboxLabel }}…`)}
+          {...(pendingWakePreview ? { detail: pendingWakePreview } : {})}
+        />
       )}
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (

@@ -788,18 +788,28 @@ type ThreadDeliveryStep =
       readonly run: Effect.Effect<void, DeliveryRetry>;
     };
 
+export type ThreadOutboxWakeResult =
+  | { readonly status: "already-awake" | "woken" | "not-wakeable" | "deferred" }
+  | { readonly status: "failed"; readonly message: string };
+
+export interface ThreadOutboxDeliveryOptions {
+  readonly wakeSandbox?: (environmentId: EnvironmentId) => Promise<ThreadOutboxWakeResult>;
+}
+
 /**
  * Delivers queued thread messages, one fiber per thread so a slow send in one thread never
  * holds another. Each fiber sends its thread's head message in order, backs off after a
  * failure, and otherwise waits until an input changes (outbox, locks, shells, projects,
  * configs, connections, scopes).
  */
-export function createThreadOutboxDelivery(): {
+export function createThreadOutboxDelivery(options?: ThreadOutboxDeliveryOptions): {
   readonly drain: () => void;
   readonly dispose: () => void;
 } {
   let disposed = false;
   const retries = new Map<MessageId, ThreadOutboxRetry>();
+  const wakingEnvironments = new Set<EnvironmentId>();
+  const attemptedWakeMessageIdsByEnv = new Map<EnvironmentId, Set<MessageId>>();
   let readyEnvironmentIds = new Set<EnvironmentId>();
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
@@ -1565,8 +1575,12 @@ export function createThreadOutboxDelivery(): {
   /** Starts a fiber for each thread with queued messages, stops the rest, and wakes them all. */
   function onInputs(): void {
     if (disposed) return;
-    const { queuedMessagesByThreadKey, serverConfigs, connectedEnvironments } =
-      appAtomRegistry.get(deliveryInputsAtom);
+    const {
+      editingQueuedMessageIds,
+      queuedMessagesByThreadKey,
+      serverConfigs,
+      connectedEnvironments,
+    } = appAtomRegistry.get(deliveryInputsAtom);
     const queued = Object.values(queuedMessagesByThreadKey).flat();
     // Failures while an environment was unreachable say nothing about it now; a backoff
     // started then would hold a message for up to its full delay after reconnecting.
@@ -1587,6 +1601,12 @@ export function createThreadOutboxDelivery(): {
     readyEnvironmentIds = ready;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
+    for (const [envId, attempted] of attemptedWakeMessageIdsByEnv) {
+      for (const messageId of attempted) {
+        if (!queuedMessageIds.has(messageId)) attempted.delete(messageId);
+      }
+      if (attempted.size === 0) attemptedWakeMessageIdsByEnv.delete(envId);
+    }
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
     }
@@ -1597,6 +1617,92 @@ export function createThreadOutboxDelivery(): {
       if (!queuedMessageIds.has(messageId)) {
         release();
         familyMounts.delete(messageId);
+      }
+    }
+
+    const wakeSandbox = options?.wakeSandbox;
+    if (wakeSandbox) {
+      const connectionById = new Map(
+        connectedEnvironments.map((environment) => [
+          environment.environmentId,
+          environment.connectionState,
+        ]),
+      );
+      const pendingByEnv = new Map<EnvironmentId, QueuedThreadMessage[]>();
+      for (const message of queued) {
+        if (editingQueuedMessageIds[message.messageId]) continue;
+        if (connectionById.get(message.environmentId) === "connected") continue;
+        const list = pendingByEnv.get(message.environmentId);
+        if (list) list.push(message);
+        else pendingByEnv.set(message.environmentId, [message]);
+      }
+      const recordAttempted = (
+        environmentId: EnvironmentId,
+        envMessages: ReadonlyArray<QueuedThreadMessage>,
+      ) => {
+        const latestInputs = appAtomRegistry.get(deliveryInputsAtom);
+        const stillQueued = new Set(
+          Object.values(latestInputs.queuedMessagesByThreadKey)
+            .flat()
+            .filter(
+              (candidate) =>
+                candidate.environmentId === environmentId &&
+                !latestInputs.editingQueuedMessageIds[candidate.messageId],
+            )
+            .map((candidate) => candidate.messageId),
+        );
+        const attempted = attemptedWakeMessageIdsByEnv.get(environmentId) ?? new Set<MessageId>();
+        for (const messageId of stillQueued) attempted.add(messageId);
+        for (const message of envMessages) {
+          if (stillQueued.has(message.messageId)) attempted.add(message.messageId);
+        }
+        if (attempted.size > 0) attemptedWakeMessageIdsByEnv.set(environmentId, attempted);
+      };
+      for (const [environmentId, envMessages] of pendingByEnv) {
+        if (wakingEnvironments.has(environmentId)) continue;
+        const attempted = attemptedWakeMessageIdsByEnv.get(environmentId);
+        if (attempted && envMessages.every((message) => attempted.has(message.messageId))) {
+          continue;
+        }
+        wakingEnvironments.add(environmentId);
+        void wakeSandbox(environmentId).then(
+          (result) => {
+            wakingEnvironments.delete(environmentId);
+            if (disposed) return;
+            if (result.status !== "deferred") {
+              recordAttempted(environmentId, envMessages);
+            }
+            if (result.status === "woken" || result.status === "already-awake") {
+              const latestQueued = Object.values(
+                appAtomRegistry.get(deliveryInputsAtom).queuedMessagesByThreadKey,
+              ).flat();
+              for (const message of latestQueued) {
+                if (message.environmentId === environmentId) clearRetry(message.messageId);
+              }
+              wakeThreads();
+              return;
+            }
+            if (result.status === "failed") {
+              const latestQueued = new Set(
+                Object.values(appAtomRegistry.get(deliveryInputsAtom).queuedMessagesByThreadKey)
+                  .flat()
+                  .map((message) => message.messageId),
+              );
+              const alertedThreads = new Set<string>();
+              for (const message of envMessages) {
+                if (!latestQueued.has(message.messageId)) continue;
+                const key = scopedThreadKey(message.environmentId, message.threadId);
+                if (alertedThreads.has(key)) continue;
+                alertedThreads.add(key);
+                setThreadComposerError(key, result.message, message.messageId);
+              }
+            }
+          },
+          () => {
+            wakingEnvironments.delete(environmentId);
+            if (!disposed) recordAttempted(environmentId, envMessages);
+          },
+        );
       }
     }
 
@@ -1649,6 +1755,8 @@ export function createThreadOutboxDelivery(): {
       }
       threadFibers.clear();
       retries.clear();
+      wakingEnvironments.clear();
+      attemptedWakeMessageIdsByEnv.clear();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});
       for (const blocked of blockedRecoveries.values()) blocked.unsubscribe();
       blockedRecoveries.clear();
@@ -1679,10 +1787,10 @@ function loadThreadOutbox(isActive: () => boolean): void {
 }
 
 /** App-lifetime: loads the persisted outbox and delivers queued messages. */
-export function installThreadOutboxDelivery(): () => void {
+export function installThreadOutboxDelivery(options?: ThreadOutboxDeliveryOptions): () => void {
   let active = true;
   loadThreadOutbox(() => active);
-  const delivery = createThreadOutboxDelivery();
+  const delivery = createThreadOutboxDelivery(options);
   return () => {
     active = false;
     delivery.dispose();

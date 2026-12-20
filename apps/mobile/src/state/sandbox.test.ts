@@ -114,7 +114,21 @@ vi.mock("../connection/catalog", async () => {
         run: (_registry: unknown, input: { environmentId: EnvironmentId; enabled: boolean }) =>
           E.sync(() => {
             mocks.setEnabled(input);
-            mocks.presentations.set(input.environmentId, { connection: { phase: "connected" } });
+            mocks.presentations.set(input.environmentId, {
+              entry: mocks.catalogEntries.get(input.environmentId),
+              connection: { phase: "connected" },
+            });
+            registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+          }),
+      },
+      retryNow: {
+        label: "retry",
+        run: (_registry: unknown, environmentId: EnvironmentId) =>
+          E.sync(() => {
+            mocks.presentations.set(environmentId, {
+              entry: mocks.catalogEntries.get(environmentId),
+              connection: { phase: "connected" },
+            });
             registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
           }),
       },
@@ -199,9 +213,11 @@ import {
   signOutOfControlPlane,
   streamSandboxEnsure,
 } from "./sandbox";
+import * as Dialog from "../components/ui/Dialog";
 import {
   threadSandboxAtom,
   threadSandboxMenuActions,
+  wakeSandboxForSend,
   wakeThreadSandbox,
 } from "../features/sandboxes/threadSandboxMenu";
 import { resolveWakeableSandboxTarget } from "../features/sandboxes/wakeSandboxEnvironment";
@@ -577,5 +593,149 @@ describe("sandboxes in direct mode", () => {
     await vi.waitFor(() => {
       expect(mocks.preferences.sandboxEnvironments).toEqual({ [relayEnv]: "api-box" });
     });
+  });
+
+  it("wakes a sleeping sandbox on send, deduplicates concurrent calls, and alerts once on failure", async () => {
+    vi.mocked(Dialog.alert).mockClear();
+    const id = EnvironmentId.make("env-send-wake");
+    const entry = {
+      enabled: false,
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: { _tag: "RelayConnectionTarget", environmentId: id, label: "sbx send-box" },
+    };
+    mocks.catalogEntries.set(id, entry);
+    mocks.presentations.set(id, { entry, connection: { phase: "available" } });
+    mocks.shellSnapshots.set(id, { threads: [], archivedThreads: [] });
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+
+    const runGate = Promise.withResolvers<Response>();
+    mocks.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith("/v1/run")
+        ? runGate.promise
+        : String(init.body).includes('"profile","ls"')
+          ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+          : called(
+              0,
+              JSON.stringify([
+                { name: "send-box", profile: "team", status: "asleep", s3EnvironmentId: id },
+              ]),
+            ),
+    );
+
+    const first = wakeSandboxForSend(id, { alertOnFailure: false });
+    const second = wakeSandboxForSend(id, { alertOnFailure: true });
+    await vi.waitFor(() => expect(registry().get(threadSandboxAtom(id))?.waking).toBe(true));
+
+    runGate.resolve(
+      streamed([
+        { out: '{"sandbox":{"workdir":"/work/send-box","s3EnvironmentId":"env-send-wake"}}' },
+        { exit: 0 },
+      ]),
+    );
+    expect(await Promise.all([first, second])).toEqual([{ status: "woken" }, { status: "woken" }]);
+    expect(asked().filter(([path]) => path === "/v1/run")).toEqual([
+      ["/v1/run", "Bearer id-token", ["up", "send-box", "--no-open", "--json"]],
+    ]);
+    expect(mocks.setEnabled).toHaveBeenCalledExactlyOnceWith({ environmentId: id, enabled: true });
+    expect(registry().get(threadSandboxAtom(id))?.waking).toBe(false);
+    expect(Dialog.alert).not.toHaveBeenCalled();
+
+    const failId = EnvironmentId.make("env-send-fail");
+    const failEntry = {
+      enabled: false,
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: { _tag: "RelayConnectionTarget", environmentId: failId, label: "sbx fail-box" },
+    };
+    mocks.catalogEntries.set(failId, failEntry);
+    mocks.presentations.set(failId, { entry: failEntry, connection: { phase: "available" } });
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+    const failGate = Promise.withResolvers<Response>();
+    mocks.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith("/v1/run")
+        ? failGate.promise
+        : String(init.body).includes('"profile","ls"')
+          ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+          : called(
+              0,
+              JSON.stringify([
+                { name: "fail-box", profile: "team", status: "asleep", s3EnvironmentId: failId },
+              ]),
+            ),
+    );
+    const failA = wakeSandboxForSend(failId, { alertOnFailure: true });
+    const failB = wakeSandboxForSend(failId, { alertOnFailure: true });
+    await vi.waitFor(() => expect(registry().get(threadSandboxAtom(failId))?.waking).toBe(true));
+    failGate.resolve(streamed([{ err: "sbx: boom\n" }, { exit: 1 }]));
+    const [resultA, resultB] = await Promise.all([failA, failB]);
+    expect(resultA.status).toBe("failed");
+    expect(resultB).toEqual(resultA);
+    expect(Dialog.alert).toHaveBeenCalledOnce();
+  });
+
+  it("discovers custom-labeled relay sandboxes, ignores non-sandboxes, and defers when offline", async () => {
+    vi.mocked(Dialog.alert).mockClear();
+    const relayId = EnvironmentId.make("env-custom-relay");
+    const regularId = EnvironmentId.make("env-regular-mac");
+    const offlineId = EnvironmentId.make("env-offline");
+    for (const [id, label] of [
+      [relayId, "My Cloud Workspace"],
+      [regularId, "Work Laptop"],
+      [offlineId, "sbx offline-box"],
+    ] as const) {
+      const entry = {
+        enabled: true,
+        profile: Option.none(),
+        alternateRoutes: [],
+        target: { _tag: "RelayConnectionTarget", environmentId: id, label },
+      };
+      mocks.catalogEntries.set(id, entry);
+      mocks.presentations.set(id, {
+        entry,
+        connection: { phase: id === offlineId ? "offline" : "error" },
+      });
+      mocks.shellSnapshots.set(id, { threads: [], archivedThreads: [] });
+    }
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+
+    mocks.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith("/v1/run")
+        ? streamed([
+            { out: '{"sandbox":{"workdir":"/work/custom","s3EnvironmentId":"env-custom-relay"}}' },
+            { exit: 0 },
+          ])
+        : String(init.body).includes('"profile","ls"')
+          ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+          : called(
+              0,
+              JSON.stringify([
+                {
+                  name: "custom-box",
+                  profile: "team",
+                  status: "asleep",
+                  s3EnvironmentId: relayId,
+                },
+              ]),
+            ),
+    );
+
+    expect(await wakeSandboxForSend(offlineId, { alertOnFailure: true })).toEqual({
+      status: "deferred",
+    });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+
+    expect(await wakeSandboxForSend(regularId, { alertOnFailure: true })).toEqual({
+      status: "not-wakeable",
+    });
+    expect(asked().filter(([path]) => path === "/v1/run")).toEqual([]);
+    expect(Dialog.alert).not.toHaveBeenCalled();
+
+    expect(await wakeSandboxForSend(relayId, { alertOnFailure: true })).toEqual({
+      status: "woken",
+    });
+    expect(asked().filter(([path]) => path === "/v1/run")).toEqual([
+      ["/v1/run", "Bearer id-token", ["up", "custom-box", "--no-open", "--json"]],
+    ]);
   });
 });

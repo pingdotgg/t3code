@@ -245,6 +245,7 @@ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+import { threadSandboxAtom } from "../sandboxes/threadSandboxMenu";
 import {
   useCanWakeSandboxEnvironment,
   wakeSandboxEnvironmentForUnsettle,
@@ -710,6 +711,10 @@ function ThreadDetailBody(
   );
   const configLoaded = props.serverConfig !== null;
   const canWakeSandbox = useCanWakeSandboxEnvironment(props.environmentId);
+  const wakingSandbox = useAtomValue(
+    threadSandboxAtom(props.environmentId),
+    (sandbox) => sandbox?.waking === true,
+  );
   const snoozed = configLoaded && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   const snoozedUntil = props.selectedThread.snoozedUntil;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
@@ -951,15 +956,17 @@ function ThreadDetailBody(
   }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
-    const connectionStatus = connectionFloatingStatus(
-      {
-        connectionError: props.connectionError,
-        connectionState: props.connectionStateLabel,
-        environmentLabel: props.environmentLabel,
-        onReconnect: props.onReconnectEnvironment,
-      },
-      messages,
-    );
+    const connectionStatus = wakingSandbox
+      ? null
+      : connectionFloatingStatus(
+          {
+            connectionError: props.connectionError,
+            connectionState: props.connectionStateLabel,
+            environmentLabel: props.environmentLabel,
+            onReconnect: props.onReconnectEnvironment,
+          },
+          messages,
+        );
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;
     }

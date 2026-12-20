@@ -8,6 +8,7 @@ import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/pro
 import {
   createSteadyShellAtoms,
   type EnvironmentProject,
+  threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -382,12 +383,37 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  const detailStatus = appAtomRegistry.get(environmentThreadDetails.statusAtom(input));
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(input));
+  const source =
+    thread !== null && detailStatus === "live"
+      ? {
+          modelSelection: thread.projection.thread.modelSelection,
+          runtimeMode: thread.projection.thread.runtimeMode,
+          interactionMode: thread.projection.thread.interactionMode,
+          running: thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)),
+        }
+      : shell !== null
+        ? {
+            modelSelection: shell.modelSelection,
+            runtimeMode: shell.runtimeMode,
+            interactionMode: shell.interactionMode,
+            running: threadRuntimeIsActive(shell.runtime),
+          }
+        : thread !== null
+          ? {
+              modelSelection: thread.projection.thread.modelSelection,
+              runtimeMode: thread.projection.thread.runtimeMode,
+              interactionMode: thread.projection.thread.interactionMode,
+              running: thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)),
+            }
+          : null;
+  if (source === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+    pick && !modelSelectionsEqual(pick, source.modelSelection) ? pick : undefined;
+  const running = source.running;
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)
@@ -399,8 +425,8 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
-  const interactionMode = thread.projection.thread.interactionMode;
+  const runtimeMode = settings.runtimeMode ?? source.runtimeMode;
+  const interactionMode = source.interactionMode;
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

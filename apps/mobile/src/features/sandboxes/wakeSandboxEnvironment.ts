@@ -38,7 +38,7 @@ export type WakeSandboxForUnsettleResult =
   | { readonly status: "already-awake" | "woken" | "not-wakeable" }
   | { readonly status: "failed"; readonly sandboxName: string; readonly message: string };
 
-function resolveSandboxHostForEnvironment(
+export function resolveSandboxHostForEnvironment(
   environmentId: EnvironmentId,
   saved: {
     readonly sandboxHostEnvironmentId?: string | undefined;
@@ -143,7 +143,7 @@ export function canWakeSandboxEnvironment(environmentId: EnvironmentId): boolean
   return resolveWakeableSandboxTarget(environmentId) !== null;
 }
 
-async function refreshHostSandboxStatus(
+export async function refreshHostSandboxStatus(
   hostEnvironmentId: EnvironmentId,
   forceRefresh: boolean,
 ): Promise<void> {

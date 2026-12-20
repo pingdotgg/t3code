@@ -1535,8 +1535,16 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
-  const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  const wakingSandboxLabel = useAtomValue(
+    threadSandboxAtom(selectedThread?.environmentId ?? null),
+    (sandbox) => (sandbox?.waking ? sandbox.label : null),
+  );
+  const threadStatusLabel =
+    wakingSandboxLabel !== null
+      ? m(msg`Waking ${{ sandbox: wakingSandboxLabel }}…`)
+      : (delayedConnectionLabel ?? delayedSyncLabel);
   const syncingMessages =
+    wakingSandboxLabel === null &&
     delayedConnectionLabel === null &&
     delayedSyncLabel !== null &&
     contentPresentation.kind === "ready" &&

@@ -5,6 +5,7 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { sandboxWakingLabelAtom } from "../../state/sandbox.ts";
 import {
   holdQueuedChat,
   type PendingTask,
@@ -132,6 +133,7 @@ export function PendingTaskRow(props: {
       projectId: task.projectId,
     }),
   );
+  const wakingSandboxLabel = useAtomValue(sandboxWakingLabelAtom(task.environmentId));
   const failed = task.failure !== undefined;
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
@@ -207,7 +209,10 @@ export function PendingTaskRow(props: {
           numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
-          {task.failure ?? m(msg("Sends on reconnect"))}
+          {task.failure ??
+            (wakingSandboxLabel !== null
+              ? m(msg`Waking ${{ sandbox: wakingSandboxLabel }}…`)
+              : m(msg("Sends on reconnect")))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View

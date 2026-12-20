@@ -153,6 +153,7 @@ import {
   useSelectedThreadProjection,
   useSelectedThreadVisibleTurnItems,
 } from "./use-thread-detail";
+import { wakeSandboxForSend } from "../features/sandboxes/threadSandboxMenu";
 import {
   liveSandboxSleepStatusByEnvironmentIdAtom,
   liveSandboxSleepThreadsByEnvironmentIdAtom,
@@ -1069,6 +1070,7 @@ export function useThreadComposerState(input: {
       () => {
         setKeepFullHistory(threadKey, false);
         scheduleUnusedComposerAttachmentCleanup(attachments);
+        void wakeSandboxForSend(selectedThreadShell.environmentId, { alertOnFailure: true });
       },
       (error: unknown) => {
         // Restore with uncapped append; capped merge could drop attachments added during the failed write.
@@ -1161,6 +1163,7 @@ export function useThreadComposerState(input: {
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
     });
+    void wakeSandboxForSend(thread.environmentId, { alertOnFailure: true });
     return messageId;
   };
 

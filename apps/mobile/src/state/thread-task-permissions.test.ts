@@ -173,6 +173,7 @@ vi.mock("./use-thread-selection", () => ({
   }),
 }));
 vi.mock("./use-thread-detail", () => ({
+  useSelectedThreadDetailState: () => ({ status: "live" }),
   useSelectedThreadProjection: () =>
     state.projection === null ? null : { projection: state.projection },
   useSelectedThreadVisibleTurnItems: () => [],
@@ -250,6 +251,16 @@ vi.mock("../lib/commandMetadata", () => ({
   }),
 }));
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
+vi.mock("../features/sandboxes/threadSandboxMenu", () => ({
+  wakeSandboxForSend: vi.fn(async () => ({ status: "not-wakeable" })),
+}));
+vi.mock("./sandbox", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    liveSandboxSleepStatusByEnvironmentIdAtom: Atom.make(new Map()),
+    liveSandboxSleepThreadsByEnvironmentIdAtom: Atom.make(new Map()),
+  };
+});
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";

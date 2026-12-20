@@ -185,10 +185,11 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
-import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
+import { createThreadOutboxDelivery, type ThreadOutboxWakeResult } from "./threadOutboxDelivery";
 import { workspaceConnections } from "./workspace";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
@@ -687,5 +688,90 @@ describe("queued delivery timing", () => {
     await deliveryAfter(() => appAtomRegistry.set(environments, connected));
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(remaining()).toEqual([]);
+  });
+});
+
+describe("sleeping sandbox wake on outbox delivery", () => {
+  const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+  const disconnected = [{ environmentId: "secondary", connectionState: "error" }];
+
+  function startWakeDelivery(
+    wakeSandbox: (environmentId: EnvironmentId) => Promise<ThreadOutboxWakeResult>,
+  ) {
+    const delivery = createThreadOutboxDelivery({ wakeSandbox });
+    state.delivery = delivery;
+    state.cleanups.push(() => {
+      delivery.dispose();
+      state.delivery = null;
+    });
+    return delivery;
+  }
+
+  beforeEach(() => {
+    appAtomRegistry.set(threadComposerErrorsAtom, {});
+    appAtomRegistry.set(environments, disconnected);
+    state.cleanups.push(() => appAtomRegistry.set(environments, connected));
+  });
+
+  it("wakes a disconnected environment once and delivers after it connects", async () => {
+    setOperateGrant("secondary", true);
+    const wakeGate = Promise.withResolvers<ThreadOutboxWakeResult>();
+    const wakeSandbox = vi.fn(() => wakeGate.promise);
+    startWakeDelivery(wakeSandbox);
+
+    await state.manager.enqueue(message());
+    expect(wakeSandbox).toHaveBeenCalledExactlyOnceWith("secondary");
+    expect(state.start).not.toHaveBeenCalled();
+
+    const drained = runDrain();
+    appAtomRegistry.set(environments, connected);
+    wakeGate.resolve({ status: "woken" });
+    await drained;
+
+    expect(wakeSandbox).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
+  it("records wake failures without looping and retries only for a new message", async () => {
+    const wakeSandbox = vi.fn(async (): Promise<ThreadOutboxWakeResult> => ({
+      status: "failed",
+      message: "sandbox offline",
+    }));
+    startWakeDelivery(wakeSandbox);
+
+    const first = message();
+    await state.manager.enqueue(first);
+    await vi.waitFor(() => {
+      expect(appAtomRegistry.get(threadComposerErrorsAtom)["secondary:thread"]?.message).toBe(
+        "sandbox offline",
+      );
+    });
+    appAtomRegistry.set(environments, [...disconnected]);
+    expect(wakeSandbox).toHaveBeenCalledOnce();
+
+    await state.manager.enqueue(
+      message({ messageId: MessageId.make("second"), commandId: CommandId.make("command-2") }),
+    );
+    await vi.waitFor(() => expect(wakeSandbox).toHaveBeenCalledTimes(2));
+  });
+
+  it("retries deferred wakes when connections update and skips messages being edited", async () => {
+    const wakeSandbox = vi
+      .fn<() => Promise<ThreadOutboxWakeResult>>()
+      .mockResolvedValueOnce({ status: "deferred" })
+      .mockResolvedValueOnce({ status: "not-wakeable" });
+    startWakeDelivery(wakeSandbox);
+
+    const queued = message();
+    appAtomRegistry.set(editingQueuedMessageIdsAtom, { [queued.messageId]: true });
+    await state.manager.enqueue(queued);
+    expect(wakeSandbox).not.toHaveBeenCalled();
+
+    appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+    await vi.waitFor(() => expect(wakeSandbox).toHaveBeenCalledOnce());
+
+    appAtomRegistry.set(environments, [{ environmentId: "secondary", connectionState: "error" }]);
+    await vi.waitFor(() => expect(wakeSandbox).toHaveBeenCalledTimes(2));
   });
 });
