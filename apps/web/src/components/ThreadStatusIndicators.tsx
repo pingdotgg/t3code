@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import {
   scopeProjectRef,
@@ -31,7 +32,9 @@ import {
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
-import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { Atom } from "effect/reactivity";
+import { useEnvironmentLabel, usePrimaryEnvironmentId } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -1365,6 +1368,8 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   );
 }
 
+const NO_TRAILING_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
+
 export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
   const gt = useGT();
   const m = useMessages();
@@ -1372,14 +1377,18 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
-  const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
-  const remoteEnvLabel = environment?.label ?? null;
+  const remoteEnvLabel = useEnvironmentLabel(isRemoteThread ? thread.environmentId : null);
   const threadEnvironmentLabel = isRemoteThread
     ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
     : null;
-  const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
+  const remoteMachine = useAtomValue(
+    isRemoteThread
+      ? environmentPresentations.presentationAtom(thread.environmentId)
+      : NO_TRAILING_ENVIRONMENT_PRESENTATION_ATOM,
+    (presentation) => resolveEnvironmentMachineKind(presentation?.serverConfig ?? null),
+  );
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
 
   if (!terminalStatus && !isRemoteThread) {
