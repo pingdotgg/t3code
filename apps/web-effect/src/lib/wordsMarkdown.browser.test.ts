@@ -396,6 +396,22 @@ it.live("names a code block by its fence title in place of the language, as apps
   }),
 );
 
+it.live("keeps the lines of a raw HTML code block split by <br>, as apps/web (#60105)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("<pre><code>npm install<br>npm test</code></pre>");
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() => container.querySelector(".t3-chat-codeblock pre code")?.textContent, {
+          timeout: 20_000,
+        })
+        .toBe("npm install\nnpm test"),
+    );
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    container.querySelector<HTMLButtonElement>("[aria-label='Copy code']")?.click();
+    expect(write).toHaveBeenCalledWith("npm install\nnpm test");
+  }),
+);
+
 it.live("gives each block its own words' direction and isolates inline code, as apps/web", () =>
   Effect.gen(function* () {
     const container = yield* mount("مرحبا بالعالم `npm i`\n\nHello world\n\n- שלום\n- עולם");

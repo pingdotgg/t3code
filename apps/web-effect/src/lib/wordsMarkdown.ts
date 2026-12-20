@@ -761,6 +761,14 @@ function sanitizeHighlightedHtml(shikiHtml: string): string {
   });
 }
 
+/** A code block's text; raw HTML code breaks its lines with `<br>`. */
+function codeText(codeEl: Element): string {
+  if (codeEl.querySelector("br") === null) return codeEl.textContent ?? "";
+  const copy = codeEl.cloneNode(true) as Element;
+  for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+  return copy.textContent ?? "";
+}
+
 /** Highlights `pre` now when its colours are cached or its language's highlighter has loaded. */
 function highlightCodeElementNow(
   pre: HTMLPreElement,
@@ -768,7 +776,7 @@ function highlightCodeElementNow(
   theme: "dark" | "light",
   frame: Omit<CodeFrameInput, "lang" | "code">,
 ): boolean {
-  const code = codeEl.textContent ?? "";
+  const code = codeText(codeEl);
   if (code.length === 0) return true;
   const lang = extractCodeLanguage(codeEl);
   const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
@@ -817,7 +825,7 @@ function highlightCodeElement(
   resolve: M,
   onRun: RunCommand,
 ): Effect.Effect<void> {
-  const code = codeEl.textContent ?? "";
+  const code = codeText(codeEl);
   if (code.length === 0) return Effect.void;
   const lang = extractCodeLanguage(codeEl);
   const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
