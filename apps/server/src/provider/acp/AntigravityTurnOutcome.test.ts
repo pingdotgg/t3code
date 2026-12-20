@@ -181,10 +181,11 @@ describe("watchAntigravityPromptOutcome", () => {
             profileDirectory,
             sessionId,
             undefined,
-            (message) =>
+            Effect.succeed((message) =>
               Effect.sync(() => {
                 licenseChanges.push(message);
               }),
+            ),
           );
           appendSteps(steps);
           return failureOf(yield* check(result, options));
@@ -608,18 +609,30 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
         );
         let nextIndex = 0;
+        const licenseChanges: Array<string | undefined> = [];
+        const watchLicense = Effect.succeed((message: string | undefined) =>
+          Effect.sync(() => {
+            licenseChanges.push(message);
+          }),
+        );
         const runRetired = (
           steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
           steered = false,
         ) =>
           Effect.gen(function* () {
             const turnStart = steered
-              ? yield* watchAntigravityPromptOutcome(profileDirectory, sessionId)
+              ? yield* watchAntigravityPromptOutcome(
+                  profileDirectory,
+                  sessionId,
+                  undefined,
+                  watchLicense,
+                )
               : undefined;
             const check = yield* watchAntigravityPromptOutcome(
               profileDirectory,
               sessionId,
               turnStart,
+              steered ? Effect.die("A steer must use the original turn's account") : watchLicense,
             );
             const database = new NodeSqlite.DatabaseSync(
               path.join(conversations, `${sessionId}.db`),
@@ -672,6 +685,7 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+        assert.deepEqual(licenseChanges, [undefined, undefined]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

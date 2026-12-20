@@ -383,7 +383,10 @@ type PromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
+type ReportLicenseError = (message: string | undefined) => Effect.Effect<void>;
+
 interface PromptBaseline {
+  readonly onLicenseError: ReportLicenseError | undefined;
   readonly root: string;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
@@ -403,11 +406,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
-  onLicenseError?: (message: string | undefined) => Effect.Effect<void>,
+  watchLicense?: Effect.Effect<ReportLicenseError>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
+  const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
+  const onLicenseError =
+    turnStart === undefined && watchLicense ? yield* watchLicense : turnBaseline?.onLicenseError;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
@@ -444,7 +450,6 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return typedOnly;
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
-  const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
   const turnStartIndex =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
@@ -484,18 +489,20 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    const replied =
+      failure === undefined &&
+      (retired ? step?.plannerFinal === true : step?.type === PLANNER_RESPONSE_STEP_TYPE);
     if (onLicenseError) {
       if (failure?.failure.code === "INVALID_LICENSE") {
         yield* onLicenseError(failure.failure.message);
-      } else if (!retired && failure === undefined && step?.type === PLANNER_RESPONSE_STEP_TYPE) {
+      } else if (replied) {
         yield* onLicenseError(undefined);
       }
     }
-    // The reply finished but session/prompt never answered.
-    const finished = retired && failure === undefined && step?.plannerFinal === true;
-    return finished ? ("completed" as const) : failure;
+    return retired && replied ? ("completed" as const) : failure;
   });
   promptBaselines.set(check, {
+    onLicenseError,
     root: before.root,
     sessionId,
     identity: before.identity,

@@ -145,7 +145,7 @@ export interface AntigravityAdapterOptions {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
-  readonly onLicenseError?: (message: string | undefined) => Effect.Effect<void>;
+  readonly watchLicense?: Parameters<typeof watchAntigravityPromptOutcome>[3];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -510,7 +510,7 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory,
               sessionId,
               turnStart,
-              options.onLicenseError,
+              options.watchLicense,
             ),
           subagentsOutlivingPrompt: ({
             sessionId,

@@ -439,7 +439,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const licenseFailure = yield* (yield* harness.nextPublish(
           (snapshot) => snapshot.message === message,
         )).pipe(Effect.forkChild({ startImmediately: true }));
-        yield* harness.provider.onLicenseError(message);
+        const report = yield* harness.provider.watchLicense;
+        yield* report(message);
         expect((yield* Fiber.join(licenseFailure)).status).toBe("error");
         yield* harness.provider.onSessionStarted(started, "/workspace");
         expect(yield* harness.provider.snapshot.refresh).toMatchObject({
@@ -447,10 +448,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           auth: { status: "authenticated" },
           message,
         });
-        yield* harness.provider.onLicenseError(undefined);
+        yield* report(undefined);
         expect((yield* harness.provider.snapshot.getSnapshot).status).toBe("ready");
-        yield* harness.provider.onLicenseError(message);
+        yield* report(message);
         yield* harness.provider.onSignedIn;
+        yield* report(message);
         expect((yield* harness.provider.snapshot.getSnapshot).message).not.toBe(message);
       }),
   );
@@ -464,7 +466,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.initialize;
         const provider = harness.provider;
         yield* provider.onSessionStarted(started);
-        yield* provider.onLicenseError("License required");
+        const report = yield* provider.watchLicense;
+        yield* report("License required");
 
         email = undefined;
         expect((yield* provider.snapshot.refresh).status).toBe("error");
@@ -477,6 +480,29 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         email = "second@example.com";
         expect((yield* provider.snapshot.refresh).status).toBe("ready");
       }),
+  );
+
+  it.effect("ignores late license verdicts from a previous account", () =>
+    Effect.gen(function* () {
+      let email = "first@example.com";
+      const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
+      yield* harness.initialize;
+      const provider = harness.provider;
+      yield* provider.onSessionStarted(started);
+      const first = yield* provider.watchLicense;
+      yield* provider.onSessionStarted(started);
+      yield* first("First account denied");
+      expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
+
+      email = "second@example.com";
+      yield* provider.snapshot.refresh;
+      yield* first("First account denied");
+      expect((yield* provider.snapshot.getSnapshot).status).toBe("ready");
+      const second = yield* provider.watchLicense;
+      yield* second("Second account denied");
+      yield* first(undefined);
+      expect((yield* provider.snapshot.getSnapshot).message).toBe("Second account denied");
+    }),
   );
 
   it.effect("keeps the license denial when a quota read cannot identify the account", () =>
@@ -494,7 +520,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.initialize;
       yield* initial;
       yield* harness.provider.onSessionStarted(started);
-      yield* harness.provider.onLicenseError("License required");
+      const report = yield* harness.provider.watchLicense;
+      yield* report("License required");
 
       email = undefined;
       const refreshed = yield* harness.nextPublish(
