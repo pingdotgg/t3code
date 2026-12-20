@@ -5,6 +5,7 @@ import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
+import { restoreRelaySession } from "./features/cloud/relaySessionRestore";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
@@ -79,7 +80,24 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+/** Restores the last T3 Connect session once the saved catalog loads, before Clerk does. */
+function startRelaySessionRestore(): () => void {
+  let unsubscribe: (() => void) | null = null;
+  const tryRestore = () => {
+    const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+    if (!catalog.isReady) return;
+    unsubscribe?.();
+    unsubscribe = null;
+    restoreRelaySession(catalog.entries.values());
+  };
+  unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, tryRestore);
+  tryRestore();
+  return () => unsubscribe?.();
+}
+
 const startupDisposers = [
+  // Before the shell caches, so connections see the restored session on the catalog's first value.
+  startRelaySessionRestore(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
