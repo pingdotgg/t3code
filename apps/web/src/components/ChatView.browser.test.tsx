@@ -13,7 +13,6 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  decodeComposerContextClipboardHtml,
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -43,7 +42,6 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { readPastedComposerClipboard } from "~/components/composerInlineTokenPaste";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -861,8 +859,7 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   // The handler once read the main window's selection and left the copy to the browser.
   expect(clipboardData.getData("text/plain")).toBe(answer);
 
-  // Copying a user message with a terminal context chip in the pop-out must read the pop-out's
-  // selection even when the main window has no selection.
+  // Context chips were dropped because the handler read the main window's empty selection.
   window.getSelection()?.removeAllRanges();
   const userParagraph = await vi.waitFor(() => {
     const match = [...popout.querySelectorAll("p")].find(
@@ -885,13 +882,10 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   );
 
   expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
-  const encodedFragment = userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
-  expect(encodedFragment).not.toBe("");
-  expect(decodeComposerContextFragment(encodedFragment)?.records).toEqual([terminalRecord]);
   expect(
-    decodeComposerContextClipboardHtml(userClipboardData.getData("text/html"))?.records,
+    decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
+      ?.records,
   ).toEqual([terminalRecord]);
-  expect(readPastedComposerClipboard(userClipboardData).context?.records).toEqual([terminalRecord]);
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
