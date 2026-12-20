@@ -191,18 +191,33 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
-      if ((windows || absolute) && same(entry)) return null;
-      const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
-      if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
-      for (const name of windows ? ["agentvela.cmd", "agentvela.exe"] : ["agentvela"]) {
-        const candidate = path.join(dir, name);
-        if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
-        if (windows) return candidate;
-        const resolved = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate));
-        if (normalize(resolved) !== normalize(recorded)) return candidate;
-        if (absolute) return null;
-        cwd = undefined; // Ours already won in cwd; later relative entries lose.
+      const isBinDir = (windows || absolute) && same(entry);
+      const dir =
+        absolute || isBinDir
+          ? path.resolve(entry)
+          : windows || !cwd
+            ? undefined
+            : path.resolve(cwd, entry);
+      if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
+        const candidate = yield* resolveCommandPath(path.join(dir, "agentvela"), {
+          env: environment,
+        });
+        if (candidate !== null) {
+          const resolved = yield* fs
+            .realPath(candidate)
+            .pipe(Effect.orElseSucceed(() => candidate));
+          if (
+            normalize(resolved) !== normalize(recorded) &&
+            normalize(candidate) !== normalize(link)
+          ) {
+            return candidate;
+          }
+          if (absolute || isBinDir) return null;
+          cwd = undefined; // Ours already won in cwd; later relative entries lose.
+          continue;
+        }
       }
+      if (isBinDir) return null;
     }
     return undefined;
   });
