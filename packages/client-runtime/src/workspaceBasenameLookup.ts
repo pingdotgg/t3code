@@ -23,6 +23,25 @@ interface WorkspaceSearch {
   readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
 }
 
+/**
+ * A search can start a cold file index. Limit simultaneous project lookups without
+ * dropping roots: the matchers still need all results to detect ambiguous links.
+ */
+export async function searchProjectsForFileLink(
+  roots: ReadonlyArray<string>,
+  searchRoot: (root: string) => Promise<WorkspaceSearch>,
+): Promise<ReadonlyArray<WorkspaceSearch>> {
+  const pending = [...new Set(roots)].entries();
+  const results: Array<WorkspaceSearch> = [];
+  async function searchNext(): Promise<void> {
+    for (const [index, root] of pending) {
+      results[index] = await searchRoot(root);
+    }
+  }
+  await Promise.all([searchNext(), searchNext()]);
+  return results;
+}
+
 function basenameOfPath(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
