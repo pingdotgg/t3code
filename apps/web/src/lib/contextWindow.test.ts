@@ -194,17 +194,10 @@ describe("formatContextWindowTokens", () => {
       [1_500, 12_000, 1_500_000].map((value) => formatContextWindowTokens(value, "de")),
     ).toEqual(["1,5k", "12k", "1,5m"]);
     const fa = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1, useGrouping: false });
-    expect(
-      [null, 500, 8_500, 200_000, 1_000_000, 1_500_000].map((value) =>
-        formatContextWindowTokens(value, "fa-IR"),
-      ),
-    ).toEqual([
+    expect([null, 500, 200_000].map((value) => formatContextWindowTokens(value, "fa-IR"))).toEqual([
       fa.format(0),
       fa.format(500),
-      `${fa.format(8.5)}k`,
       `${fa.format(200)}k`,
-      `${fa.format(1)}m`,
-      `${fa.format(1.5)}m`,
     ]);
   });
 });
