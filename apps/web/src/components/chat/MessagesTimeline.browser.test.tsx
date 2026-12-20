@@ -42,7 +42,7 @@ import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { SecretRequestCard } from "./SecretRequestCard";
+import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
@@ -3097,4 +3097,48 @@ it("focuses the secret input and respects owning-window text selection in a thre
   await click(reason);
   expect(popoutWindow.document.activeElement).not.toBe(input);
   expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
+});
+
+it("fills a secret request field that holds only whitespace from a composer paste", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const threadId = ThreadId.make("thread-secret-whitespace");
+  const item = {
+    id: TurnItemId.make("secret-whitespace-1"),
+    threadId,
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+
+  const input = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!input) throw new Error("expected secret input");
+  await userEvent.type(input, "   ");
+  expect(input.value).toBe("   ");
+  const save = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0];
+  expect(save?.disabled).toBe(true);
+
+  // Save treats the field as empty, so a paste from the composer should fill it too.
+  const filled = await act(() =>
+    fillPendingSecretRequest(ENVIRONMENT_ID, threadId, "sk-test-dummy-value"),
+  );
+  expect(filled).toBe(true);
+  expect(input.value).toBe("sk-test-dummy-value");
 });
