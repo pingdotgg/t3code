@@ -3237,6 +3237,18 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it("an issue trigger keeps its labels when the caller's array changes", () => {
+  const labels = ["bug", "urgent"];
+  const trigger = issues.opened({ project: PROJECT, labels });
+  labels.splice(0, labels.length, "docs");
+  assert.deepStrictEqual(trigger, {
+    kind: "issues",
+    id: JSON.stringify(["issues", PROJECT, ["bug", "urgent"], ""]),
+    project: PROJECT,
+    labels: ["bug", "urgent"],
+  });
+});
+
 it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
   Effect.gen(function* () {
     const definition = workflow(
