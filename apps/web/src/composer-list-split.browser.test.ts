@@ -132,4 +132,44 @@ describe("Enter in a list item", () => {
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
   });
+
+  it.each([
+    [
+      "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
+      "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
+    ],
+    ["1. Plan\n   1. \n   2. Second\n   3. Third", "1. Plan\n2. \n   1. Second\n   2. Third"],
+    ["- Plan\n  1. First\n  2. \n  3. Third", "- Plan\n  1. First\n- \n  1. Third"],
+    ["1) Plan\n   1) First\n   2) \n   3) Third", "1) Plan\n   1) First\n2) \n   1) Third"],
+    ["1. Plan\n   1) First\n   2) \n   3) Third", "1. Plan\n   1) First\n2. \n   1) Third"],
+    [
+      "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
+      "9. Plan\n   1. First\n10. \n    1. Third\n       - Deep",
+    ],
+    ["1. Plan\n   3. \n   4. Fourth", "1. Plan\n2. \n   1. Fourth"],
+    ["1. First\n2. \n3. Third", "1. First\n\n3. Third"],
+  ])("restarts remaining nested ordered items when Enter lifts %j", (value, expected) => {
+    using editor = makeEditor(value);
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (caret < 0 && node.type.name === "paragraph" && node.content.size === 0) caret = pos + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
+    );
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "orderedList" && editor.state.doc.resolve(pos).depth > 0) {
+        expect(node.attrs.start).toBe(1);
+      }
+    });
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it("keeps intentional nested ordered numbering when Enter splits a non-empty item", () => {
+    using editor = makeEditor("9. Build\n   5. Keep\n   6. Next");
+    placeCaret(editor, "Build", 2);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe("9. Bu\n10. ild\n    5. Keep\n    6. Next");
+  });
 });
