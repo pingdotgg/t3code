@@ -418,6 +418,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           key={surface.id}
           parentRef={threadRef}
           surface={surface}
+          visible={visible}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
           onBackToSubagents={props.onBackToSubagents}

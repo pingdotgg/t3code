@@ -756,6 +756,7 @@ it("keeps one editor for a draft when its thread opens in a pop-out's side panel
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     sideThreadOpenTarget: "main",
+    panelAnimationDurationMs: 300,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${child.id}`] }),
@@ -783,6 +784,7 @@ it("keeps one editor for a draft when its thread opens in a pop-out's side panel
 
   await page.getByRole("button", { name: "Bring back here" }).click();
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(draft);
+  expect(popout.querySelector(`[data-side-chat-pane] ${editor}`)).toBeNull();
   await vi.waitFor(() => expect(popout.querySelector("[data-side-chat-pane]")).toBeNull());
   expect(threadPopoutWindow(parentRef)?.closed).toBe(false);
 });

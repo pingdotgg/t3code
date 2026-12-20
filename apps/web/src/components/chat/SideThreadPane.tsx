@@ -134,6 +134,7 @@ export default function SideThreadPane(props: {
   /** The thread whose panel shows the tab. */
   readonly parentRef: ScopedThreadRef;
   readonly surface: ThreadSurface;
+  readonly visible: boolean;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -472,7 +473,7 @@ export default function SideThreadPane(props: {
           <T>Could not load this thread</T>
         </p>
       ) : (renderState === "loading" || renderState === "failed") &&
-        thread === null ? null : popoutHost ? (
+        thread === null ? null : !props.visible ? null : popoutHost ? (
         <PoppedOutThreadState threadRef={threadRef} hostRef={popoutHost} />
       ) : (
         <BackgroundThreadContext value>
