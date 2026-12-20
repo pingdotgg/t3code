@@ -9,6 +9,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@t3tools/shared/toolOutput";
+import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -83,6 +84,23 @@ export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): bo
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
   const input = toolCall.data.rawInput;
   return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
+}
+
+const ANTIGRAVITY_MAX_DETACHED_COMMAND_HOLD_SECONDS = 2 * 60 * 60;
+
+/**
+ * Extends detached waiting up to a command's declared `NotificationTimeoutSeconds` (capped at 2h).
+ * Shorter values are periodic still-running check-ins, not completion deadlines, so the adapter's
+ * default 30-minute hold remains the floor.
+ */
+export function antigravityDetachedCommandHoldTimeout(
+  toolCall: AcpToolCallState,
+): Duration.Input | undefined {
+  const input = toolCall.data.rawInput;
+  if (!Predicate.isObject(input)) return undefined;
+  const seconds = input.NotificationTimeoutSeconds;
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Duration.seconds(Math.min(seconds, ANTIGRAVITY_MAX_DETACHED_COMMAND_HOLD_SECONDS));
 }
 
 /** Native questions share the permission method, but their choices are not approvals. */
