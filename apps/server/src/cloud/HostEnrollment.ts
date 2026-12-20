@@ -347,11 +347,13 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
  * One poll of the open request. Hands an approval challenge to `link` and returns whether to keep
  * polling. `link` marks the request linked through `activateHostRequest`.
  */
-export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
+const stepHostEnrollmentWithHook = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
   link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
+  onRequestId?: (requestId: string) => void,
 ) {
   const record = yield* readLocalHostRequest;
   if (record === null || !isActiveHostRequestStatus(record.status)) return false;
+  onRequestId?.(record.requestId);
   const update = (patch: Parameters<typeof updateHostRequestIfCurrent>[1]) =>
     updateHostRequestIfCurrent(record.requestId, patch);
 
@@ -364,11 +366,11 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
           terminal === null
             ? { lastError: error.message }
             : { status: terminal, lastError: `${error.message}. ${RETRY_HINT}` },
-        ).pipe(Effect.as(null));
+        ).pipe(Effect.as(terminal === null ? "retry" : "stop"));
       },
     }),
   );
-  if (view === null) return true;
+  if (typeof view === "string") return view === "retry";
 
   // The approval is spent. A failed install that still wrote the link counts; the normal startup
   // flow finishes the tunnel. Anything else needs a fresh request.
@@ -404,6 +406,10 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   return false;
 });
 
+export const stepHostEnrollment = <E, R>(
+  link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
+) => stepHostEnrollmentWithHook(link);
+
 const FAST_POLL = Duration.seconds(10);
 const SLOW_POLL = Duration.minutes(1);
 const FAST_POLL_WINDOW = Duration.minutes(30);
@@ -415,9 +421,13 @@ const FAST_POLL_WINDOW = Duration.minutes(30);
 export const runHostEnrollment = Effect.fn("cloud.host_enrollment.run")(function* <E, R>(
   link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
 ) {
+  let activeRequestId: string | null = null;
   let activeSince: number | null = null;
   while (true) {
-    const keepGoing = yield* stepHostEnrollment(link).pipe(
+    let polledRequestId: string | null = activeRequestId;
+    const keepGoing = yield* stepHostEnrollmentWithHook(link, (requestId) => {
+      polledRequestId = requestId;
+    }).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
@@ -427,7 +437,15 @@ export const runHostEnrollment = Effect.fn("cloud.host_enrollment.run")(function
       ),
     );
     const now = yield* Clock.currentTimeMillis;
-    activeSince = keepGoing ? (activeSince ?? now) : null;
+    if (!keepGoing) {
+      activeRequestId = null;
+      activeSince = null;
+    } else if (polledRequestId !== activeRequestId) {
+      activeRequestId = polledRequestId;
+      activeSince = now;
+    } else {
+      activeSince ??= now;
+    }
     const fast = activeSince !== null && now - activeSince < Duration.toMillis(FAST_POLL_WINDOW);
     yield* Effect.sleep(fast ? FAST_POLL : SLOW_POLL);
   }
