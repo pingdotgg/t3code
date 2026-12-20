@@ -6199,7 +6199,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   selected,
                   "fork",
                 );
-          if (before === null) yield* ensureQuiet(sourceId, "fork", forkInput.sourceBusy);
+          if (before === null) {
+            yield* ensureQuiet(sourceId, "fork", forkInput.sourceBusy);
+          } else if (threads.get(sourceId)?.active?.interrupted) {
+            // Recover a lost Stop event for the parent's next turn. A bounded fork can proceed even if it is still running.
+            yield* ensureQuiet(sourceId, "fork").pipe(Effect.ignore);
+          }
           const forked = yield* client.session.fork({
             sessionID: Session.ID.make(sourceId),
             ...(before === null ? {} : { before: SessionMessage.ID.make(before) }),
