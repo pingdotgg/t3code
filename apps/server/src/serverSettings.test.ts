@@ -2664,7 +2664,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
-    it.effect("rejects a sync merge combined with another operation", () =>
+    const verifyMerge = () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
         const mixed = yield* Effect.exit(
@@ -2678,7 +2678,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           ),
         );
         assert.equal(mutation._tag, "Failure");
-      }).pipe(Effect.provide(layerServerSettings())),
+      });
+    it.effect("rejects a sync merge combined with another operation", () =>
+      verifyMerge().pipe(Effect.provide(layerServerSettings())),
+    );
+    it.effect("rejects mixed operations in the test service", () =>
+      verifyMerge().pipe(Effect.provide(ServerSettingsModule.layerTest())),
     );
 
     it.effect(

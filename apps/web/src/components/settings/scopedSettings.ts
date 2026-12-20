@@ -815,7 +815,7 @@ export function createScopedSettingsWriter(
               : undefined;
           if (!write) {
             onSkip?.(environmentId);
-            return null;
+            return { write: planned, result: { _tag: "Failure" as const } };
           }
           const result = await persistServer({ environmentId, input: { patch: write.patch } });
           const savedCopy = readEnvironment(environmentId)?.serverConfig?.settings ?? null;
@@ -847,7 +847,7 @@ export function createScopedSettingsWriter(
 
 async function persistScopedSettingsPlan(
   plan: ScopedSettingsPlan,
-  persistWrite: (write: ScopedServerWrite) => Promise<null | {
+  persistWrite: (write: ScopedServerWrite) => Promise<{
     readonly write: ScopedServerWrite;
     readonly result: Awaited<ReturnType<ScopedSettingsPersistServer>>;
   }>,
@@ -858,20 +858,20 @@ async function persistScopedSettingsPlan(
   const m = await getMessages();
   // A queued write is replanned before it is sent, so judge the write that was sent.
   const writes = results.map((result, index) =>
-    result.status === "fulfilled" ? result.value?.write : plan.serverWrites[index],
+    result.status === "fulfilled" ? result.value.write : plan.serverWrites[index]!,
   );
   const saved = (index: number) => {
     const result = results[index];
     return (
       result?.status === "fulfilled" &&
-      result.value?.result._tag === "Success" &&
+      result.value.result._tag === "Success" &&
       droppedSettingKeys(writes[index]!, result.value.result.value).length === 0
     );
   };
   const failedEnvironments = writes.flatMap((environment, index) => {
-    if (!environment || saved(index)) return [];
+    if (saved(index)) return [];
     const result = results[index];
-    if (result?.status === "fulfilled" && result.value?.result._tag === "Success") {
+    if (result?.status === "fulfilled" && result.value.result._tag === "Success") {
       return [
         {
           ...environment,
@@ -891,7 +891,7 @@ async function persistScopedSettingsPlan(
     const error: unknown =
       result?.status === "rejected"
         ? result.reason
-        : result?.status === "fulfilled" && result.value?.result.cause
+        : result?.status === "fulfilled" && result.value.result.cause
           ? Cause.squash(result.value.result.cause)
           : undefined;
     return [
@@ -904,9 +904,7 @@ async function persistScopedSettingsPlan(
       },
     ];
   });
-  const savedEnvironments = writes.flatMap((write, index) =>
-    write && saved(index) ? [write] : [],
-  );
+  const savedEnvironments = writes.filter((_, index) => saved(index));
   return {
     failedEnvironments,
     savedEnvironments,

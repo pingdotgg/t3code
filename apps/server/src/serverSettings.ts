@@ -209,6 +209,7 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
+    settingsSyncLocal: DEFAULT_SERVER_SETTINGS.settingsSyncLocal,
     syncedSettings: shaped.syncSettingsEnabled ? preferenceSyncEntries(shaped.syncedSettings) : {},
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
@@ -428,6 +429,18 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
+function isMixedMerge(patch: ServerSettingsPatch) {
+  return (
+    patch.mergeSyncedSettings !== undefined &&
+    Object.entries(patch).some(
+      ([key, value]) => key !== "mergeSyncedSettings" && value !== undefined,
+    )
+  );
+}
+
+const mixedMerge = (settingsPath: string) =>
+  Effect.fail(new ServerSettingsError({ settingsPath, operation: "mixed-settings-merge" }));
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -472,19 +485,27 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     ready: Effect.void,
     getSettings,
     updateSettings: (patch, guard) =>
-      updateTestSettings(
-        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
-        guard,
-      ),
+      isMixedMerge(patch)
+        ? mixedMerge("test settings")
+        : updateTestSettings(
+            (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+            guard,
+          ),
     reapplySyncedSettings: () => Effect.succeed([]),
     updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
-      ),
+      patch.mergeSyncedSettings !== undefined
+        ? mixedMerge("test settings")
+        : updateTestSettings((currentSettings) =>
+            Effect.gen(function* () {
+              yield* ensureProviderInstanceMutationAllowed(
+                currentSettings,
+                mutation,
+                "test settings",
+              );
+              const patched = applyServerSettingsPatch(currentSettings, patch);
+              return applyProviderInstanceMutation(patched, mutation);
+            }),
+          ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
@@ -1591,9 +1612,6 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const mixedMerge = Effect.fail(
-    new ServerSettingsError({ settingsPath, operation: "mixed-settings-merge" }),
-  );
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
@@ -1602,14 +1620,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        if (
-          patch.mergeSyncedSettings !== undefined &&
-          Object.entries(patch).some(
-            ([key, value]) => key !== "mergeSyncedSettings" && value !== undefined,
-          )
-        ) {
-          return yield* mixedMerge;
-        }
+        if (isMixedMerge(patch)) return yield* mixedMerge(settingsPath);
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
@@ -1923,7 +1934,7 @@ const make = Effect.gen(function* () {
     reapplySyncedSettings,
     updateProviderInstance: (mutation, patch = {}, applyOptions) =>
       patch.mergeSyncedSettings !== undefined
-        ? mixedMerge
+        ? mixedMerge(settingsPath)
         : updateAndPersistSettings(
             patch,
             (current) =>

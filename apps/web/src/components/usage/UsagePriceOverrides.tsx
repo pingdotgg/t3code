@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { getSyncedKeyState } from "@t3tools/shared/settingsSync";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -60,6 +61,13 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
     return {
       environmentId,
       label: environment.entry.target.label,
+      pinned:
+        settings?.syncSettingsEnabled &&
+        environment.serverConfig?.environment.capabilities.settingsSync === true
+          ? (["usagePriceOverrides", "usageModelAliases"] as const).filter(
+              (key) => getSyncedKeyState(settings, environmentId, key).localOverride,
+            )
+          : [],
       prices: settings?.usagePriceOverrides ?? null,
       aliases:
         environment.serverConfig?.environment.capabilities.usageModelAliases === true
@@ -264,6 +272,7 @@ export function UsagePriceOverrides({
           (environment) => environment.environmentId === destination.environmentId,
         ) ?? {
           ...destination,
+          pinned: [],
           prices: null,
           aliases: null,
           unavailable: gt`Environment removed`,
@@ -288,6 +297,7 @@ export function UsagePriceOverrides({
     await writeUsagePrices({
       targets: targets.map((target) => ({
         ...target,
+        pinned: selectedIds === null ? [] : (target.pinned ?? []),
         unavailable:
           target.unavailable ?? [...changes.get(target.environmentId)!.errors.values()][0] ?? null,
       })),

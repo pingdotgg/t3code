@@ -18,7 +18,10 @@ describe("model price writes", () => {
     const write = vi.fn(async () => ({ _tag: "Success" as const }));
     const onResult = vi.fn();
     await writeUsagePrices({
-      targets: [target("edited"), target("unchanged")],
+      targets: [
+        target("edited", { pinned: ["usagePriceOverrides", "usageModelAliases"] }),
+        target("unchanged"),
+      ],
       changes: new Map([
         [
           EnvironmentId.make("edited"),
@@ -33,7 +36,12 @@ describe("model price writes", () => {
     });
     expect(write).toHaveBeenCalledExactlyOnceWith({
       environmentId: "edited",
-      input: { patch: { usagePriceOverrides: { "new-model": price, example: null } } },
+      input: {
+        patch: {
+          usagePriceOverrides: { "new-model": price, example: null },
+          settingsSyncLocalOverrides: { usagePriceOverrides: true },
+        },
+      },
     });
     expect(onResult).toHaveBeenCalledWith("unchanged", { status: "saved" });
   });

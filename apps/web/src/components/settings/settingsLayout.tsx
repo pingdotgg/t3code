@@ -6,6 +6,7 @@ import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/sessi
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import {
+  PROJECT_FILE_BACKED_SETTINGS,
   isManagedSettingPath,
   isSyncedServerSettingKey,
   type ServerSettings,
@@ -528,7 +529,11 @@ export function SettingsRow({
         syncedKeys.every(
           (key) =>
             !isManagedSettingPath(serverConfig.managedPolicy, key) &&
-            serverConfig.settings.syncedSettings[key] !== undefined,
+            serverConfig.settings.syncedSettings[key] !== undefined &&
+            !(
+              Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key) &&
+              serverConfig.settings[key] === null
+            ),
         ),
     );
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
@@ -555,7 +560,7 @@ export function SettingsRow({
               }
             : hasUnappliedSynced
               ? { state: "overridden", summary: gt`Synced value not applied on this machine` }
-              : customized
+              : customized || syncedRow
                 ? {
                     state: "environment",
                     summary: syncedRow
