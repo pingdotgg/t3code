@@ -1116,7 +1116,7 @@ export const make = Effect.gen(function* () {
       waitMs <= 60 * 60 * 1000
     ) {
       const key = { provider: SourceControlProviderKind.make("gitlab"), host };
-      const lease = yield* Effect.option(limits.check(key));
+      const lease = yield* Effect.option(limits.check(key, { allowPaused: true }));
       if (Option.isSome(lease)) {
         yield* limits.recordRateLimit({ ...key, lease: lease.value, retryAt });
       }

@@ -301,7 +301,7 @@ export const make = Effect.gen(function* () {
       JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
     );
 
-    // A thread's own events and a backfill read at once; only scheduled sweeps wait.
+    // Startup backfill shares the sweep schedule. A thread's own events still read at once.
     const periodic = request.threadId === null;
     if (periodic) sweep++;
     // A sweep's branch lookups do not check the host's background pause themselves, and a host

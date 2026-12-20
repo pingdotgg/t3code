@@ -194,23 +194,39 @@ export const make = Effect.gen(function* () {
   const { git, process } = yield* SourceControlHost.SourceControlHost;
   const environment = yield* HostProcess.Environment;
 
-  const onlyOrigin = (cwd: string, url: string) =>
-    process
-      .run({
+  const onlyOrigin = Effect.fnUntraced(
+    function* (cwd: string, url: string) {
+      const remotes = yield* process.run({
         operation: "GitLabSourceControlProvider.createsChangeRequestsIn.remotes",
         command: "git",
         args: ["remote", "-v"],
         cwd,
-      })
-      .pipe(
-        Effect.map(
-          ({ stdout, stdoutTruncated }) =>
-            !stdoutTruncated &&
-            stdout.trim().replaceAll("\r\n", "\n") ===
-              `origin\t${url} (fetch)\norigin\t${url} (push)`,
-        ),
-        Effect.orElseSucceed(() => false),
-      );
+      });
+      if (
+        remotes.stdoutTruncated ||
+        remotes.stdout.trim().replaceAll("\r\n", "\n") !==
+          `origin\t${url} (fetch)\norigin\t${url} (push)`
+      )
+        return false;
+
+      // glab can pin a different project on origin itself. Only plain "base" and "head"
+      // name the remote without an override. Git exits 1 when no override matches.
+      const base = yield* process.run({
+        operation: "GitLabSourceControlProvider.createsChangeRequestsIn.base",
+        command: "git",
+        args: [
+          "config",
+          "--get-regexp",
+          "^remote\\.origin\\.glab-resolved(-base)?$",
+          "!^(base|head)$",
+        ],
+        cwd,
+        allowNonZeroExit: true,
+      });
+      return base.exitCode === 1;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
     function* ({ cwd }: { readonly cwd: string }) {

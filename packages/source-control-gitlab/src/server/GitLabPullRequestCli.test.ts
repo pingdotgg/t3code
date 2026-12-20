@@ -169,18 +169,24 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const ref = { cwd: "/w", host: key.host, repository: "acme/web", number: 7 };
       yield* TestClock.setTime(1_800_000_000_000);
       const body = mergeRequestJson({ description: "RateLimit-Remaining: 0" });
-      for (const remaining of [11, 10]) {
+      const read = (remaining: number, reset: number) => {
         mockedExecute.mockReturnValueOnce(
           Effect.succeed(
             output(
-              `HTTP/2 200 OK\r\nRateLimit-Limit: 100\r\nratelimit-remaining: ${remaining}\r\nRateLimit-Reset: 1800000060\r\n\r\n${body}`,
+              `HTTP/2 200 OK\r\nRateLimit-Limit: 100\r\nratelimit-remaining: ${remaining}\r\nRateLimit-Reset: ${reset}\r\n\r\n${body}`,
             ),
           ),
         );
-        expect((yield* cli.getMergeRequestBase(ref)).number).toBe(7);
-        if (remaining === 11) yield* limits.check(key);
-      }
+        return cli.getMergeRequestBase(ref);
+      };
+      yield* read(11, 1_800_000_060);
+      yield* limits.check(key);
+      expect((yield* read(10, 1_800_000_060)).number).toBe(7);
       expect(yield* Effect.flip(limits.check(key))).toMatchObject({ retryAt: 1_800_000_060_000 });
+      yield* TestClock.adjust("30 seconds");
+      yield* read(9, 1_800_000_090);
+      yield* read(8, 1_800_000_060);
+      expect(yield* Effect.flip(limits.check(key))).toMatchObject({ retryAt: 1_800_000_090_000 });
       yield* TestClock.adjust("1 minute");
       yield* limits.check(key);
     }),
