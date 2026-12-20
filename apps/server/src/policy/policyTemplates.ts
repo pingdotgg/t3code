@@ -210,6 +210,9 @@ const elementId = (element: Element) =>
   element.kind === "checkbox" && element.list !== undefined
     ? `${element.list}_${element.name}`
     : element.name;
+// Group Policy string IDs allow only identifier characters.
+const enumStringId = (element: Element, value: string) =>
+  `${elementId(element)}_${value}`.replace(/[^A-Za-z0-9_]/g, "_");
 
 const admxElement = (element: Element) => {
   const id = elementId(element);
@@ -223,7 +226,7 @@ const admxElement = (element: Element) => {
         `<enum id="${id}" valueName="${element.name}" required="true">`,
         ...element.items.map(
           (item) =>
-            `  <item displayName="$(string.${id}_${item.value})"><value><string>${item.value}</string></value></item>`,
+            `  <item displayName="$(string.${enumStringId(element, item.value)})"><value><string>${item.value}</string></value></item>`,
         ),
         "</enum>",
       ].join("\n          ");
@@ -299,7 +302,7 @@ export function windowsAdml(): string {
     for (const element of policy.elements ?? []) {
       if (element.kind === "enum") {
         for (const item of element.items) {
-          strings.push([`${elementId(element)}_${item.value}`, item.label]);
+          strings.push([enumStringId(element, item.value), item.label]);
         }
       }
     }
