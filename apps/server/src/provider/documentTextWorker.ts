@@ -1683,7 +1683,7 @@ function xml(
         const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        if (/^[\d+−\s-]+$/u.test(number))
           node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
@@ -2413,7 +2413,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
       );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
     const number = value.trim();
-    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^[\d+−\s-]+$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
