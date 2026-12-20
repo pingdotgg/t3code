@@ -235,5 +235,6 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
-  await expect.element(reply()).not.toBeInTheDocument();
+  // The reply box stays open for a follow-up once everything typed has been sent.
+  await expect.element(reply()).toHaveValue("");
 });

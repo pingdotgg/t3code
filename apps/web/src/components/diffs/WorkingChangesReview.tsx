@@ -905,7 +905,7 @@ export function WorkingChangesReview(props: WorkingReviewProps) {
                 />
               )}
               {data.patches.settledFileCount < data.files.length && !selectedPath ? (
-                <Button size="xs" variant="ghost" onClick={data.patches.loadNextFiles}>
+                <Button size="xs" variant="ghost" onClick={() => data.patches.loadNextFiles()}>
                   <T>Load more files</T>
                 </Button>
               ) : null}

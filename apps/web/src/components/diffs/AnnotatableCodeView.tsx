@@ -268,7 +268,6 @@ export function AnnotatableCodeView({
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
   const m = useMessages();
-  const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);

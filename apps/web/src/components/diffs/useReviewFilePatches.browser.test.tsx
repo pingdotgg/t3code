@@ -147,7 +147,7 @@ it("restores a deep cached diff without exhausting React's update depth or loadi
   state.patches.clear();
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const paths = Array.from({ length: 320 }, (_, index) => index + ".txt");
+  const paths = Array.from({ length: 320 }, (_, index) => `${String(index).padStart(3, "0")}.txt`);
   for (const path of paths.slice(0, 304)) state.cached.set(path, source([path], path));
   try {
     await using screen = await render(
