@@ -23,7 +23,8 @@ export function notebookStreamText(
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
   text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
-  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
+    return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
   // independent so a saved stream cannot overwrite previous rows.

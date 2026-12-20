@@ -3535,6 +3535,7 @@
   "dd49d96a064a7fc3": "Citar en la respuesta",
   "9291d0f6e8eeb956": "Fototeca",
   "bff221736dc3a885": "Elegir archivos",
+  "bb79a7ca8beeecaf": "Añadir secreto",
   "cfa7bb72203c70a8": "Añadir adjunto",
   "d6515e16e908a762": "Tomar foto o grabar video",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
@@ -3553,6 +3554,7 @@
   "d373676784a91203": "cerrada",
   "24b2406e0c651daa": "fusionada",
   "4dd0ee6dfdf759be": "Cambiar de modelo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
@@ -4040,6 +4042,17 @@
   "e83195b8efce45d6": "El chat lateral ya no está disponible.",
   "9f2c6d51d49ab51c": "No se pudo definir el modo de permisos del chat lateral.",
   "ca4a81232e0343af": "No se pudo enviar el mensaje del chat lateral.",
+  "cc40fa7b1a0a2f5b": "¿Guardar esta clave en privado?",
+  "2cb9e12025a5b275": "¿Guardar estas claves en privado?",
+  "be73d131bed13c80": [
+    ["names"],
+    " parece una clave de API. Guárdala en un archivo privado y el chat solo mostrará su nombre. Los comandos del agente podrán leerla durante 24 horas."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " parecen claves de API. Guárdalas en archivos privados y el chat solo mostrará sus nombres. Los comandos del agente podrán leerlas durante 24 horas."
+  ],
+  "701a74d85479226f": "Añadir un secreto",
   "f79e35cb72c72980": "Poner en cola",
   "106be1e8dc6f2be8": "Redirigir",
   "c09ec4b564598a2f": "Reiniciar",
@@ -4984,6 +4997,14 @@
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a5d0450a81e31cfa": "Pega el secreto",
+  "2006d0a0a9f8ebcb": "Nombre",
+  "8952c7b5414527c2": "Añadir al mensaje",
+  "6ea1dcffff0db492": "Este mensaje ya tiene una clave con ese nombre.",
+  "f5a4f5ff72463432": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
+  "3e18133e696d7e8c": "Pegar como texto",
+  "f68ff0d3f701cb10": "Guardar en privado",
+  "be8d454af1a073e6": "La clave se quitó de tu borrador. Pégala de nuevo para reintentarlo.",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
@@ -10686,6 +10707,8 @@
   "fd9d2ae3840573a0": "Guardar y compartir archivos no está disponible en este dispositivo.",
   "5190febb53736f24": "No se pudo abrir la hoja para compartir. Inténtalo de nuevo.",
   "b90994319a7ac242": "Ninguna app de este dispositivo puede mostrar este formato. Guárdalo o compártelo para abrirlo en otro sitio.",
+  "624eea0e74492d5d": "Este archivo se abre en el visor de archivos.",
+  "6d55f7af5d5b5d2c": "Abrir",
   "cca98c0d56cffc58": "No se pudo abrir el archivo. Revisa la conexión e inténtalo de nuevo.",
   "4d258e6c91caf3af": "No se pudo descargar el adjunto. Revisa la conexión e inténtalo de nuevo.",
   "9767cd85f2cdc1fd": "No se pudo preparar el adjunto para compartirlo.",
@@ -12530,6 +12553,7 @@
   ],
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar el mensaje completo",
+  "8d152cc8a5489b5d": "Valor",
   "4be158f9c86c2b99": "No hay menciones coincidentes.",
   "9202658afc17a39b": "No se encontraron skills.",
   "4381c94345c4140e": "No hay comandos coincidentes.",
@@ -14553,5 +14577,6 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "69b9a667f6add019": ["Referencia en ", ["source"]]
 }

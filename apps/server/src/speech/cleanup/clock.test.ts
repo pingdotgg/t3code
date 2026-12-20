@@ -50,3 +50,26 @@ it("keeps a number before a deadline that has no range opener", () => {
     "pass the constructor 2 arguments and meet at 2:30 tomorrow",
   );
 });
+
+it("formats dotted clock times and ranges anchored by a timezone or local time", () => {
+  expect(format("2.30 UTC")).toBe("2:30 UTC");
+  expect(format("9.30 local time")).toBe("9:30 local time");
+  expect(format("2.30 my time")).toBe("2:30 my time");
+  expect(format("from 2.30 to 3.45 UTC")).toBe("from 2:30 to 3:45 UTC");
+  expect(format("2.30 to 3.45 your time")).toBe("2:30 to 3:45 your time");
+  expect(format("between 9.00 and 10.30 EST")).toBe("between 9:00 and 10:30 EST");
+});
+
+it("keeps version, amount and punctuated numbers before a timezone", () => {
+  expect(format("version 2.30 UTC")).toBe("version 2.30 UTC");
+  expect(format("port 2.30 UTC")).toBe("port 2.30 UTC");
+  expect(format("priced 2.30 UTC")).toBe("priced 2.30 UTC");
+  expect(format("2.30, UTC")).toBe("2.30, UTC");
+  expect(format("Ship the release at 2.30 UTC.")).toBe("Ship the release at 2.30 UTC.");
+  expect(format("bump the version from 2.30 to 3.45 UTC")).toBe(
+    "bump the version from 2.30 to 3:45 UTC",
+  );
+  expect(format("keep the price at 2.30 through 5.15 UTC")).toBe(
+    "keep the price at 2.30 through 5:15 UTC",
+  );
+});
