@@ -1266,6 +1266,7 @@ export const Composer = memo(function Composer(props: {
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
+        draftAttachments: sending,
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
@@ -1277,7 +1278,6 @@ export const Composer = memo(function Composer(props: {
       }
       reviewComments.commit();
       settle(null);
-      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
