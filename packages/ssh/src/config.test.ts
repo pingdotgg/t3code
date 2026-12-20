@@ -149,6 +149,61 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("applies an included file only to aliases matching the enclosing Host block", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const sshDir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(sshDir);
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        [
+          "Host devbox app-* !app-test",
+          "  Include extra.conf",
+          "Host prod-*",
+          "  Include extra.conf",
+          "Host prod",
+          "  Port 22",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(sshDir, "extra.conf"),
+        [
+          "Host staging app-test",
+          "  HostName unreachable.example.com",
+          "Host devbox app-1 prod-1",
+          "  HostName %h.example.com",
+          "Host *",
+          "  Port 2222",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(sshDir, "known_hosts"),
+        ["[devbox.example.com]:2222 ssh-ed25519 AAAA", "[prod]:2222 ssh-ed25519 AAAA", ""].join(
+          "\n",
+        ),
+      );
+
+      const sshConfigHost = (alias: string, hostname: string) => ({
+        alias,
+        hostname,
+        username: null,
+        port: null,
+        source: "ssh-config" as const,
+      });
+      assert.deepEqual(yield* discoverSshHosts({ homeDir }), [
+        sshConfigHost("app-1", "app-1.example.com"),
+        sshConfigHost("devbox", "devbox.example.com"),
+        sshConfigHost("prod", "prod"),
+        { alias: "prod", hostname: "prod", username: null, port: 2222, source: "known-hosts" },
+        sshConfigHost("prod-1", "prod-1.example.com"),
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("parses known_hosts entries without hashed, revoked or unknown-marker hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(

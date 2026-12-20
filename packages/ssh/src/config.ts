@@ -162,14 +162,19 @@ const expandGlob = Effect.fnUntraced(function* (
   });
 });
 
-type HostCondition = ReadonlyArray<string> | null;
+// One parsed config line. `patterns: null` is a Match block or an unparseable
+// Host line; `paths: null` is an Include we cannot expand. Either may apply to
+// any alias and set any directive.
+type SshConfigEntry =
+  | { readonly kind: "host"; readonly patterns: ReadonlyArray<string> | null }
+  | {
+      readonly kind: "set";
+      readonly directive: "hostname" | "port";
+      readonly value: string | null;
+    }
+  | { readonly kind: "include"; readonly paths: ReadonlyArray<string> | null };
 
-interface HostRule {
-  readonly conditions: ReadonlyArray<HostCondition>;
-  // null: an unreadable Include that may set any directive.
-  readonly directive: "hostname" | "port" | null;
-  readonly value: string | null;
-}
+type SshConfigFiles = Map<string, ReadonlyArray<SshConfigEntry>>;
 
 function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): boolean {
   let matched = false;
@@ -186,94 +191,51 @@ function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): bo
   return matched;
 }
 
-function resolveConfiguredValue(
-  alias: string,
-  directive: "hostname" | "port",
-  rules: ReadonlyArray<HostRule>,
-) {
-  for (const rule of rules) {
-    if (
-      (rule.directive !== null && rule.directive !== directive) ||
-      rule.conditions.some(
-        (condition) => condition !== null && !matchesHostPatterns(alias, condition),
-      )
-    ) {
-      continue;
-    }
-    // SSH takes the first value; an uncertain earlier value blocks later fallbacks.
-    if (rule.conditions.includes(null) || rule.value === null) return null;
-    return rule.value;
-  }
-  return undefined;
-}
-
-function resolveConfiguredHostname(alias: string, rules: ReadonlyArray<HostRule>) {
-  const hostname = resolveConfiguredValue(alias, "hostname", rules) ?? null;
-  if (hostname === null || /%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
-  return hostname.replaceAll("%h", alias);
-}
-
-// "*" when the port is uncertain, so the alias still covers every known_hosts port.
-function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
-  const port = resolveConfiguredValue(alias, "port", rules);
-  return port === undefined ? "22" : (port ?? "*");
-}
-
-const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
+// Reads each config file once, however often and under whatever Host blocks it is included.
+const loadSshConfigFile = Effect.fnUntraced(function* (
   file: IncludePath,
-  visited: Set<string>,
   homeDir: string,
-  aliases: Set<string>,
-  hostNameRules: Array<HostRule>,
-  inheritedConditions: ReadonlyArray<HostCondition>,
-): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  files: SshConfigFiles,
+): Effect.fn.Return<string | null, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolvedPath = path.resolve(file.path);
-  if (visited.has(resolvedPath)) {
-    // Read each file once, but never reuse its rules under a different Include context.
-    hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
-    return;
-  }
+  if (files.has(resolvedPath)) return resolvedPath;
   const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
   );
-  if (kind === undefined || kind === "Directory") return;
-  visited.add(resolvedPath);
+  if (kind === undefined || kind === "Directory") return null;
+  const entries: Array<SshConfigEntry> = [];
+  files.set(resolvedPath, entries);
 
   const directory = path.dirname(resolvedPath);
   const raw = yield* fs.readFileString(resolvedPath);
-  let condition: HostCondition = ["*"];
 
   for (const line of raw.split(/\r?\n/u)) {
     const parsed = parseSshConfigLine(line);
     if (!parsed) continue;
     const { directive, args } = parsed;
-    const conditions = [...inheritedConditions, condition];
 
     if (directive === "host") {
-      condition = args;
-      for (const alias of args ?? []) {
-        if (alias.length > 0 && !hasSshPattern(alias)) aliases.add(alias);
-      }
+      entries.push({ kind: "host", patterns: args });
     } else if (directive === "match") {
-      condition = null;
+      entries.push({ kind: "host", patterns: null });
     } else if (directive === "hostname") {
-      hostNameRules.push({
-        conditions,
+      entries.push({
+        kind: "set",
         directive: "hostname",
         value: args?.length === 1 ? args[0]! : null,
       });
     } else if (directive === "port") {
       const port = args?.length === 1 ? Number(args[0]) : Number.NaN;
-      hostNameRules.push({
-        conditions,
+      entries.push({
+        kind: "set",
         directive: "port",
         value: Number.isInteger(port) && port >= 1 && port <= 65535 ? String(port) : null,
       });
     } else if (directive === "include") {
       if (args === null) {
-        hostNameRules.push({ conditions, directive: null, value: null });
+        entries.push({ kind: "include", paths: null });
         continue;
       }
       for (const includePattern of args) {
@@ -286,24 +248,87 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
           /%|\$\{|\[/u.test(includePattern) ||
           (includePattern.startsWith("~") && !/^~(?=$|\/|\\)/u.test(includePattern))
         ) {
-          hostNameRules.push({ conditions, directive: null, value: null });
+          entries.push({ kind: "include", paths: null });
           continue;
         }
-        const includedPaths = yield* expandGlob(resolvedPattern);
-        for (const includedPath of includedPaths) {
-          yield* collectSshConfigAliasesFromFile(
-            includedPath,
-            visited,
-            homeDir,
-            aliases,
-            hostNameRules,
-            conditions,
-          );
+        const paths: Array<string> = [];
+        for (const includedPath of yield* expandGlob(resolvedPattern)) {
+          const loaded = yield* loadSshConfigFile(includedPath, homeDir, files);
+          if (loaded !== null) paths.push(loaded);
         }
+        entries.push({ kind: "include", paths });
       }
     }
   }
+  return resolvedPath;
 });
+
+// undefined: not set. null: set, but to a value we cannot determine.
+type ConfiguredValue = string | null | undefined;
+
+interface AliasConfig {
+  // A matching Host line names the alias literally.
+  readonly declared: boolean;
+  readonly hostname: ConfiguredValue;
+  readonly port: ConfiguredValue;
+}
+
+// What `ssh <alias>` takes from one file, read the way OpenSSH reads it: an
+// Include applies only inside a block that matches the alias, the included
+// file starts matching again, and the first value of a directive wins.
+function resolveAliasConfig(
+  alias: string,
+  filePath: string,
+  files: SshConfigFiles,
+  resolved: Map<string, AliasConfig>,
+): AliasConfig {
+  const known = resolved.get(filePath);
+  if (known !== undefined) return known;
+  // OpenSSH rejects an Include cycle, so a file reached again from itself settles nothing.
+  resolved.set(filePath, { declared: false, hostname: null, port: null });
+
+  let declared = false;
+  // null: inside a block that may or may not match.
+  let active: boolean | null = true;
+  const values: { hostname: ConfiguredValue; port: ConfiguredValue } = {
+    hostname: undefined,
+    port: undefined,
+  };
+  const set = (directive: "hostname" | "port", value: string | null) => {
+    if (values[directive] === undefined) values[directive] = active === null ? null : value;
+  };
+
+  for (const entry of files.get(filePath) ?? []) {
+    if (entry.kind === "host") {
+      active = entry.patterns === null ? null : matchesHostPatterns(alias, entry.patterns);
+      if (active === true && entry.patterns?.includes(alias)) declared = true;
+    } else if (active === false) {
+      continue;
+    } else if (entry.kind === "set") {
+      set(entry.directive, entry.value);
+    } else if (entry.paths === null) {
+      set("hostname", null);
+      set("port", null);
+    } else {
+      for (const includedPath of entry.paths) {
+        const included = resolveAliasConfig(alias, includedPath, files, resolved);
+        declared ||= included.declared;
+        if (included.hostname !== undefined) set("hostname", included.hostname);
+        if (included.port !== undefined) set("port", included.port);
+      }
+    }
+  }
+
+  const config = { declared, ...values };
+  resolved.set(filePath, config);
+  return config;
+}
+
+function resolveConfiguredHostname(alias: string, configured: ConfiguredValue) {
+  const hostname = configured ?? null;
+  if (hostname === null || /%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
+  return hostname.replaceAll("%h", alias);
+}
 
 interface KnownHost {
   readonly hostname: string;
@@ -386,24 +411,34 @@ export const discoverSshHosts = Effect.fnUntraced(
     }
 
     const sshDirectory = path.join(homeDir, ".ssh");
-    const configAliases = new Set<string>();
-    const hostNameRules: Array<HostRule> = [];
-    yield* collectSshConfigAliasesFromFile(
+    const files: SshConfigFiles = new Map();
+    const configPath = yield* loadSshConfigFile(
       { path: path.join(sshDirectory, "config"), type: "Unknown" },
-      new Set<string>(),
       homeDir,
-      configAliases,
-      hostNameRules,
-      [],
+      files,
     );
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
+    const configAliases = new Set<string>();
+    for (const entries of files.values()) {
+      for (const entry of entries) {
+        if (entry.kind !== "host") continue;
+        for (const alias of entry.patterns ?? []) {
+          if (alias.length > 0 && !hasSshPattern(alias)) configAliases.add(alias);
+        }
+      }
+    }
+
     const configuredNames = new Set<string>();
     const configuredDestinations = new Set<string>();
     for (const alias of configAliases) {
-      const hostname = resolveConfiguredHostname(alias, hostNameRules);
-      const port = resolveConfiguredPort(alias, hostNameRules);
+      if (configPath === null) break;
+      const config = resolveAliasConfig(alias, configPath, files, new Map());
+      if (!config.declared) continue;
+      const hostname = resolveConfiguredHostname(alias, config.hostname);
+      // "*" when the port is uncertain, so the alias still covers every known_hosts port.
+      const port = config.port === undefined ? "22" : (config.port ?? "*");
       for (const name of hostname === null ? [alias] : [alias, hostname]) {
         configuredNames.add(name.toLowerCase());
         configuredDestinations.add(`${name.toLowerCase()}\u0000${port}`);
