@@ -186,7 +186,8 @@ export function sourceIdentity(
 
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
   const providerSources = summary.sources.filter(
-    (entry) => entry.fingerprint.provider === source.fingerprint.provider,
+    (entry) =>
+      entry.fingerprint.provider === source.fingerprint.provider && entry.status !== "missing",
   );
   return summary.buckets.filter(
     (bucket) =>

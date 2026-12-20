@@ -281,6 +281,55 @@ describe("mergeUsage", () => {
     expect(merged.sessions).toBe(1);
   });
 
+  it("excludes missing sources when matching legacy buckets without sourcePath", () => {
+    const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
+    const missingSource = {
+      fingerprint: {
+        hostId: source.hostId,
+        provider: source.provider,
+        resolvedHomePath: "/home/theo/.claude-other",
+        volumeId: "",
+      },
+      status: "missing" as const,
+      scannedFiles: 0,
+      skippedFiles: 0,
+      malformedRecords: 0,
+      distinctSessions: 0,
+      message: "No transcript directory on this environment.",
+    };
+    const baseComplete = summary([bucket()], [source], USAGE_MERGE_COMPATIBLE_SINCE);
+    const complete = environment("old", {
+      ...baseComplete,
+      sources: [...baseComplete.sources, missingSource],
+    });
+    const partialSummary = summary(
+      [
+        bucket({ sourcePath: source.homePath, costUsd: 4, records: 2 }),
+        bucket({
+          day: "2026-08-08" as UsageDay,
+          sourcePath: source.homePath,
+          costUsd: 3,
+          records: 1,
+        }),
+      ],
+      [{ ...source, distinctSessions: 2 }],
+    );
+    const partial = environment("new", {
+      ...partialSummary,
+      readAt: "2026-08-08T01:00:00.000Z",
+      sources: partialSummary.sources.map((entry) => ({ ...entry, status: "partial" as const })),
+    });
+
+    const merged = mergeUsage([complete, partial], USAGE_CONTRACT_VERSION);
+    expect(merged.costUsd).toBe(13);
+    expect(merged.records).toBe(6);
+    expect(merged.sessions).toBe(2);
+    expect(merged.daily.map(({ day, costUsd }) => [day, costUsd])).toEqual([
+      ["2026-08-07", 10],
+      ["2026-08-08", 3],
+    ]);
+  });
+
   it("identifies an environment reporting an older contract version", () => {
     const merged = mergeUsage(
       [
