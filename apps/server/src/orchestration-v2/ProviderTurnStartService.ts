@@ -1084,9 +1084,10 @@ export const layer: Layer.Layer<
                 handoff.coveredRunOrdinals.from < contextBoundary
               )
                 return false;
-              // Rollback stamps completedAt. Earlier rewinds were already excluded at creation,
-              // but a later one invalidates even the IDs of items omitted for budget.
-              const { from, to } = handoff.coveredRunOrdinals;
+              // The range can contain earlier rewinds and a surviving queued run. Even when
+              // a whole turn exceeded the budget, its prompt ID remains in omittedItemIds.
+              const includedRuns = new Set(handoff.history.messages.map((item) => item.runId));
+              const omitted = new Set(handoff.history.omittedItemIds);
               return (
                 projection.runs.some(
                   (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
@@ -1094,10 +1095,11 @@ export const layer: Layer.Layer<
                 !projection.runs.some(
                   (source) =>
                     source.status === "rolled_back" &&
-                    source.ordinal >= from &&
-                    source.ordinal <= to &&
-                    source.completedAt !== null &&
-                    DateTime.isGreaterThanOrEqualTo(source.completedAt, handoff.createdAt),
+                    (includedRuns.has(source.id) ||
+                      (omitted.size > 0 &&
+                        omitted.has(
+                          idAllocator.derive.userTurnItem({ messageId: source.userMessageId }),
+                        ))),
                 )
               );
             })
