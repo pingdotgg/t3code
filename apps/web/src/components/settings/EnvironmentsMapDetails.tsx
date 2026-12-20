@@ -52,7 +52,7 @@ export const accessLevel = (access: AuthMcpClientAccess) => ACCESS_LEVELS.indexO
 export function healthTone(health: PeerLinkHealth): string {
   if (health.kind === "expired" || health.kind === "failing") return "text-destructive";
   if (health.kind === "unreachable") return "text-muted-foreground";
-  return health.expiresInDays === null ? "text-foreground/70" : "text-warning";
+  return linkNeedsAttention(health) ? "text-warning" : "text-foreground/70";
 }
 
 export function healthLabel(health: PeerLinkHealth, gt: GT): string {
@@ -112,7 +112,7 @@ export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   if (health.kind === "unreachable") {
     return <span aria-hidden className="size-2 rounded-full border border-muted-foreground" />;
   }
-  return health.expiresInDays === null ? (
+  return !linkNeedsAttention(health) ? (
     <span aria-hidden className="size-2 rounded-full bg-success forced-colors:border-4" />
   ) : (
     <ClockAlertIcon aria-hidden className={cn("size-3", tone)} />

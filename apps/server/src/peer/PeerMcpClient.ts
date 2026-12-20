@@ -328,8 +328,6 @@ const make = Effect.gen(function* () {
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
-      // Another call may have timed out opening a session while this one was being cached.
-      yield* links.recordSessionOutcome(resolved.link, "working");
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
@@ -343,6 +341,10 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // A concurrent handshake may have timed out. Only a complete reply confirms recovery.
+      if (body.error !== undefined || body.result !== undefined) {
+        yield* links.recordSessionOutcome(resolved.link, "working");
+      }
       if (body.error !== undefined) {
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),

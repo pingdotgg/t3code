@@ -14,6 +14,7 @@ import {
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { PEER_MCP_SESSION_TIMEOUT } from "@t3tools/shared/remote";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -689,9 +690,7 @@ const make = Effect.gen(function* () {
       status: "reachable",
       lastError:
         link.lastError ??
-        ((yield* Cache.has(sessionTimeouts, pairingKey(link)))
-          ? "The linked environment is reachable, but starting an MCP session timed out."
-          : null),
+        ((yield* Cache.has(sessionTimeouts, pairingKey(link))) ? PEER_MCP_SESSION_TIMEOUT : null),
     };
   });
 

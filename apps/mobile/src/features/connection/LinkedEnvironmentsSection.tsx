@@ -67,6 +67,7 @@ export function LinkedEnvironmentsSection(props: {
       <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
+          const warning = health.kind === "reachable" ? health.sessionWarning : undefined;
           const status =
             health.kind === "expired"
               ? gt`Expired. Link it again with a new pairing code.`
@@ -88,13 +89,13 @@ export function LinkedEnvironmentsSection(props: {
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
               <Text
                 className={
-                  health.kind === "reachable" && health.expiresInDays === null
+                  health.kind === "reachable" && health.expiresInDays === null && !warning
                     ? "text-xs text-foreground-muted"
                     : "text-xs text-danger-foreground"
                 }
-                numberOfLines={2}
+                numberOfLines={warning ? undefined : 2}
               >
-                {status}
+                {warning ? `${status} · ${warning}` : status}
               </Text>
             </View>
           );
