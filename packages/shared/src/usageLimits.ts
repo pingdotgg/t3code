@@ -956,10 +956,11 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? "This account has no subscription limits.";
   }
+  if (isUsageBlocked(limits)) return null;
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 && !isUsageBlocked(limits) ? "No limits reported." : null;
+  return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

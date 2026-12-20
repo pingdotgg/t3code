@@ -284,12 +284,18 @@ function resolveProbe(input: {
         ...(usageBlocked ? { usageBlocked: true } : {}),
       };
     }
-    const { usageBlocked: _probedBlocked, ...probedBase } = probed;
+    const {
+      usageBlocked: _probedBlocked,
+      ordinaryUsageDenied: _probedDenied,
+      ...probedBase
+    } = probed;
+    const ordinaryUsageDenied = published.ordinaryUsageDenied ?? probed.ordinaryUsageDenied;
     return {
       ...probedBase,
       checkedAt: published.checkedAt,
       windows: published.windows,
       ...(published.usageBlocked ? { usageBlocked: true } : {}),
+      ...(ordinaryUsageDenied !== undefined ? { ordinaryUsageDenied } : {}),
     };
   }
   return probed;

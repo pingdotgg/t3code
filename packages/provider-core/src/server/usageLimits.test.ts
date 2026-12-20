@@ -239,6 +239,27 @@ describe("resolveUsageLimitsAfterProbe", () => {
         .filter((report) => !report.partial)
         .map((report) => report.usageLimits?.ordinaryUsageDenied),
     ).toEqual([true]);
+
+    // An older overlapping probe cannot clear a newer denial or reinstate a cleared one.
+    const newerDenied = {
+      checkedAt: "2026-09-03T12:02:00.000Z",
+      windows: [session, weekly],
+      ordinaryUsageDenied: true,
+    };
+    const olderAllowed = {
+      checkedAt: "2026-09-03T12:01:00.000Z",
+      windows: [session, weekly],
+      ordinaryUsageDenied: false,
+    };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: newerDenied, probed: olderAllowed }),
+    ).toMatchObject({ checkedAt: newerDenied.checkedAt, ordinaryUsageDenied: true });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: { ...newerDenied, ordinaryUsageDenied: false },
+        probed: { ...olderAllowed, ordinaryUsageDenied: true },
+      }),
+    ).toMatchObject({ checkedAt: newerDenied.checkedAt, ordinaryUsageDenied: false });
   });
 
   it("keeps a newer streamed usageBlocked over an older probe without overriding a newer probe flag", () => {

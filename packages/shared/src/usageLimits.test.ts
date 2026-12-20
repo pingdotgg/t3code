@@ -24,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { limitsNotice } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1156,6 +1157,32 @@ describe("pooled account columns", () => {
     expect(
       emptyPool?.windows.map((row) => [row.id, row.remainingPercent, row.resets.length]),
     ).toEqual([["other", 0, 0]]);
+
+    const blockedAfterFailedProbe = {
+      ...emptyBlockedLimits,
+      unavailable: { reason: "probeFailed" as const },
+    };
+    expect(limitsNotice(blockedAfterFailedProbe)).toBeNull();
+    expect(
+      limitsNotice({
+        checkedAt: emptyBlockedLimits.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      }),
+    ).toBe("Could not read limits.");
+    expect(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              entry: { target: { label: "Laptop" } },
+              serverConfig: { providers: [provider({ usageLimits: blockedAfterFailedProbe })] },
+            },
+          ],
+        ]),
+      ),
+    ).toHaveLength(1);
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {

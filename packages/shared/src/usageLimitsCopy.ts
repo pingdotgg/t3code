@@ -70,12 +70,11 @@ export function limitsNotice(
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
   }
+  if (isUsageBlocked(limits)) return null;
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
-  return limits.windows.length === 0 && !isUsageBlocked(limits)
-    ? resolve(msg("No limits reported."))
-    : null;
+  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
 }
 
 /** @public */
