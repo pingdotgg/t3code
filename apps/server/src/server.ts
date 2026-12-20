@@ -704,7 +704,8 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(
     WorkflowForge.layer.pipe(
-      Layer.provide(layerIssueService),
+      // Merged, not only provided: the runtime's thread issue links resolve through it too.
+      Layer.provideMerge(layerIssueService),
       Layer.provide(layerPullRequestService),
       Layer.provide(RuntimeLayer.layerProjectService),
     ),

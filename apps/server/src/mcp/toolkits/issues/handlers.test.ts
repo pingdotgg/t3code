@@ -159,7 +159,6 @@ interface HarnessOptions {
 }
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
-  const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-mcp-issues-",
     name: "mcp-issues",
@@ -301,18 +300,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
             ),
           ).pipe(Layer.provide(layerRealIssueService)),
         );
-  const layerThreadIssues = Layer.effect(
-    ThreadIssueService.ThreadIssueService,
-    Effect.map(ThreadIssueService.ThreadIssueService, (real) =>
-      ThreadIssueService.ThreadIssueService.of({
-        ...real,
-        link: (input) =>
-          Ref.update(links, (recorded) => [...recorded, input]).pipe(
-            Effect.andThen(real.link(input)),
-          ),
-      }),
-    ),
-  ).pipe(Layer.provide(ThreadIssueService.layer), Layer.provideMerge(layerIssueService));
+  const layerThreadIssues = ThreadIssueService.layer.pipe(Layer.provideMerge(layerIssueService));
 
   const built = yield* Layer.build(
     McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
@@ -337,7 +325,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provideContext(built),
     );
-  return { links, call, threadIssues };
+  return { call, threadIssues };
 });
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -496,16 +484,13 @@ describe("issue toolkit handlers", () => {
           url: "https://github.com/T3Tools/T3Code/issues/7",
           alreadyLinked: false,
         });
-        expect(yield* Ref.get(harness.links)).toEqual([
+        expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([
           {
-            threadId: THREAD_ID,
-            ref: {
-              projectId: PROJECT_ID,
-              tracker: "github",
-              host: "github.com",
-              scope: "t3tools/t3code",
-              key: "7",
-            },
+            projectId: PROJECT_ID,
+            tracker: "github",
+            host: "github.com",
+            scope: "t3tools/t3code",
+            key: "7",
             url: "https://github.com/T3Tools/T3Code/issues/7",
             displayKey: detail.displayKey,
             title: detail.title,
