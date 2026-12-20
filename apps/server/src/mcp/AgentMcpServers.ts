@@ -322,12 +322,14 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
 function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "disabled">) {
   if (transport === undefined) return [name, unsupported].join("\n");
   const values = transport.type === "stdio" ? transport.env : transport.headers;
-  // Length-prefixed, so arguments that join to the same command line stay apart.
+  // Length-prefixed and counted, so arguments never read as a joined command line or env values.
   const exact = (text: string) => `${text.length}:${text}`;
   return [
     name,
     transport.type,
-    ...(transport.type === "stdio" ? [transport.command, ...transport.args] : [transport.url]),
+    ...(transport.type === "stdio"
+      ? [transport.command, String(transport.args.length), ...transport.args]
+      : [transport.url]),
     ...values.flatMap(({ name: key, value, sensitive }) => [key, value, sensitive ? "1" : "0"]),
   ]
     .map(exact)

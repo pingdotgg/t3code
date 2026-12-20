@@ -352,7 +352,7 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
   }),
 );
 
-it.effect("keeps a blank value apart from a redacted secret, but merges matching secrets", () =>
+it.effect("keeps blanks and arguments apart from redacted secrets, merging matching ones", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -367,6 +367,7 @@ it.effect("keeps a blank value apart from a redacted secret, but merges matching
             headers: { Authorization: "" },
           },
           secret: { command: "echo", args: [], env: { API_TOKEN: "sk-a" } },
+          positional: { command: "echo", args: ["API_TOKEN", "", "1"] },
         },
       }),
     );
@@ -381,6 +382,7 @@ it.effect("keeps a blank value apart from a redacted secret, but merges matching
             headers: { Authorization: "Bearer sk-live-123" },
           },
           secret: { command: "echo", args: [], env: { API_TOKEN: "sk-b" } },
+          positional: { command: "echo", args: [], env: { API_TOKEN: "example" } },
         },
       }),
     );
@@ -409,10 +411,17 @@ it.effect("keeps a blank value apart from a redacted secret, but merges matching
           valuesToEnter: ["API_TOKEN"],
           agents: ["Claude", "Grok Build"],
         },
+        { name: "positional", values: [], valuesToEnter: [], agents: ["Claude"] },
         {
           name: "tracker",
           values: [{ name: "Authorization", value: "", sensitive: true }],
           valuesToEnter: ["Authorization header"],
+          agents: ["Grok Build"],
+        },
+        {
+          name: "positional",
+          values: [{ name: "API_TOKEN", value: "", sensitive: true }],
+          valuesToEnter: ["API_TOKEN"],
           agents: ["Grok Build"],
         },
       ],
