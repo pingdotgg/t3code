@@ -191,7 +191,7 @@ const OrchestrationV2ThreadHandoffManifest = Schema.Struct({
   version: Schema.Literal(1),
   repositories: Schema.Array(
     Schema.Struct({
-      path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      path: NonBlankString.check(Schema.isMaxLength(4096)),
       name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
       bundle: OrchestrationV2ThreadHandoffBundle,
     }),

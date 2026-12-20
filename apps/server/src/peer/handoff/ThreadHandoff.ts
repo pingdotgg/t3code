@@ -12,6 +12,7 @@ import {
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportManifest,
   type ProjectId,
+  type Project,
   type RuntimeMode,
   type ThreadGroup,
   type ThreadHandoffOption,
@@ -256,6 +257,35 @@ const make = Effect.gen(function* () {
     client: undefined,
     capabilities: new Set(["orchestration"]),
     issuedAt: 0,
+  });
+
+  const effectiveTrackedFolders = Effect.fn("ThreadHandoff.effectiveTrackedFolders")(function* (
+    cwd: string | undefined,
+    project: Project | undefined,
+  ) {
+    if (cwd === undefined)
+      return [] as ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    const taskFolder = yield* taskFolders
+      .find(cwd)
+      .pipe(
+        Effect.mapError(
+          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+        ),
+      );
+    if (taskFolder !== null) {
+      return taskFolder.repositories.map(({ worktreePath, name }) => ({
+        path: worktreePath,
+        name,
+      }));
+    }
+    if (project === undefined || cwd !== project.workspaceRoot) return [];
+    return yield* projectFolders({
+      workspaceRoot: project.workspaceRoot,
+      trackedFolders: project.trackedFolders ?? [],
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
   });
 
   const setHandoff = (
@@ -689,10 +719,10 @@ const make = Effect.gen(function* () {
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
       // The other repositories the thread works in: its task folder's worktrees, or the
-      // project's folders when it runs in the project folder itself. A retry confirming an
-      // import skips them: the attempt that sent it already found them clean.
+      // project's folders when it runs in the project folder itself. Keep this inventory on
+      // retries so a lost upload owner can rebuild a multi-repository manifest safely.
       const taskFolder =
-        projectId === undefined || thread.worktreePath === null || handoff.confirmingImport === true
+        projectId === undefined || thread.worktreePath === null
           ? null
           : yield* taskFolders
               .find(thread.worktreePath)
@@ -702,22 +732,14 @@ const make = Effect.gen(function* () {
                 ),
               );
       const trackedFolders =
-        projectId === undefined || handoff.confirmingImport === true
+        projectId === undefined
           ? []
           : taskFolder !== null
             ? taskFolder.repositories.map(({ worktreePath, name }) => ({
                 path: worktreePath,
                 name,
               }))
-            : project !== undefined && cwd === project.workspaceRoot
-              ? yield* projectFolders({
-                  workspaceRoot: project.workspaceRoot,
-                  trackedFolders: project.trackedFolders ?? [],
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                )
-              : [];
+            : yield* effectiveTrackedFolders(cwd, project);
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
@@ -796,9 +818,15 @@ const make = Effect.gen(function* () {
         projectId !== undefined &&
         cwd !== undefined &&
         project !== undefined &&
-        cwd === project.workspaceRoot &&
         !(yield* git.canPack(cwd)) &&
         trackedFolders.length > 0;
+      if (multiRepo && requested.length > 0) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message:
+            "This multi-repository move cannot carry subagent checkouts yet. Stop or finish those subagents, then move the thread again.",
+        });
+      }
       const packed =
         projectId === undefined ||
         cwd === undefined ||
@@ -1196,13 +1224,11 @@ const make = Effect.gen(function* () {
         ));
       // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
-      const tracked =
-        cwd !== undefined && records.thread.worktreePath === null
-          ? yield* projects.getById(records.thread.projectId).pipe(
-              Effect.map((project) => Option.getOrUndefined(project)?.trackedFolders ?? []),
-              Effect.orElseSucceed(() => []),
-            )
-          : [];
+      const project = yield* projects.getById(records.thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const tracked = yield* effectiveTrackedFolders(cwd, project);
       const multiRepo =
         notGit &&
         tracked.length > 0 &&
@@ -1458,12 +1484,7 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const sourceCwd = thread.worktreePath ?? sourceProject?.workspaceRoot ?? undefined;
-      const sourceTracked =
-        sourceProject !== undefined &&
-        thread.worktreePath === null &&
-        sourceCwd === sourceProject.workspaceRoot
-          ? (sourceProject.trackedFolders ?? [])
-          : [];
+      const sourceTracked = yield* effectiveTrackedFolders(sourceCwd, sourceProject);
       const plainMultiRepo =
         sourceCwd !== undefined &&
         !(yield* git.canPack(sourceCwd)) &&

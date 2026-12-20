@@ -27,6 +27,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
+import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
 
 export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
 
@@ -77,6 +78,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
+  const taskFolderStore = yield* Effect.serviceOption(TaskFolderStore.TaskFolderStore);
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
 
   const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
@@ -133,6 +135,31 @@ const make = Effect.gen(function* () {
       return null;
     }
     return segments.join("/");
+  };
+
+  const realLocation = (target: string): Effect.Effect<string> =>
+    fileSystem.realPath(target).pipe(
+      Effect.catch(() => {
+        const parent = path.dirname(target);
+        return parent === target
+          ? Effect.succeed(target)
+          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
+      }),
+    );
+
+  const isContained = (root: string, target: string) => {
+    const relative = path.relative(root, target);
+    return (
+      relative !== "" &&
+      !path.isAbsolute(relative) &&
+      relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`)
+    );
+  };
+
+  const isWithin = (root: string, target: string) => {
+    const relative = path.relative(root, target);
+    return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
   };
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
@@ -303,27 +330,50 @@ const make = Effect.gen(function* () {
       });
     }
     const first = input.manifest.repositories[0]!;
-    const branchName = (first.bundle.branch ?? "").replace(/\//g, "-").trim();
+    const branchName = (first.bundle.branch ?? "")
+      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .trim();
+    const safeHandoffId = input.handoffId.replace(/[^A-Za-z0-9_-]/g, "_") || "handoff";
     const name =
-      branchName === "" || branchName === "." ? `handoff-${input.handoffId}` : branchName;
-    const taskRoot = path.join(
-      parent,
-      path.basename(input.repoRoot),
-      `${name}-${input.handoffId.slice(0, 8)}`,
-    );
-    const applied: Array<{ readonly undo: Effect.Effect<void>; readonly attachment: string }> = [];
+      branchName === "" || branchName === "."
+        ? `handoff-${safeHandoffId.slice(0, 64)}`
+        : branchName;
+    const parentRoot = path.resolve(parent, path.basename(input.repoRoot));
+    const taskRoot = path.resolve(parentRoot, `${name}-${safeHandoffId.slice(0, 64)}`);
+    if (!isContained(parentRoot, taskRoot)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The multi-repository handoff has an unsafe destination path.",
+      });
+    }
+    const applied: Array<{
+      readonly undo: Effect.Effect<void>;
+      readonly attachment: string;
+      readonly repositoryPath: string;
+      readonly worktreePath: string;
+      readonly name: string;
+      readonly branch: string | null;
+    }> = [];
+    let ownsRoot = false;
     const undo = Effect.gen(function* () {
       yield* Effect.forEach(applied.toReversed(), (entry) => entry.undo, { discard: true });
-      yield* fileSystem.remove(taskRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+      if (ownsRoot) {
+        if (Option.isSome(taskFolderStore)) {
+          yield* taskFolderStore.value.remove(taskRoot).pipe(Effect.ignore);
+        }
+        yield* fileSystem.remove(taskRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+      }
     });
     const cleanup = Effect.forEach(
       input.manifest.repositories,
       ({ bundle }) =>
         pendingUpload(bundle.attachmentId, input.uploadOwner).pipe(
-          Effect.map((p) => p.cleanupPendingUpload),
+          Effect.flatMap((p) => p.cleanupPendingUpload),
+          Effect.ignore,
         ),
       { discard: true },
-    ).pipe(Effect.ignore);
+    );
     yield* Effect.gen(function* () {
       const normalizedPaths = new Set<string>();
       const names = new Set<string>();
@@ -335,7 +385,13 @@ const make = Effect.gen(function* () {
           relative === null ||
           normalizedPaths.has(pathKey!) ||
           names.has(nameKey) ||
-          path.relative(taskRoot, path.resolve(taskRoot, relative)).startsWith("..")
+          !isContained(taskRoot, path.resolve(taskRoot, relative)) ||
+          [...normalizedPaths].some(
+            (existing) =>
+              existing === pathKey ||
+              existing.startsWith(`${pathKey}/`) ||
+              pathKey!.startsWith(`${existing}/`),
+          )
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -345,7 +401,7 @@ const make = Effect.gen(function* () {
         normalizedPaths.add(pathKey!);
         names.add(nameKey);
       }
-      yield* fileSystem.makeDirectory(taskRoot, { recursive: true }).pipe(
+      yield* fileSystem.makeDirectory(parentRoot, { recursive: true }).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("handoff-import.worktree-create-failed", { error }),
         ),
@@ -357,6 +413,21 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* fileSystem.makeDirectory(taskRoot).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("handoff-import.worktree-create-failed", { error }),
+        ),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "The multi-repository worktree already exists or could not be created.",
+            }),
+        ),
+      );
+      ownsRoot = true;
+      const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
+        .worktreeSubmodules;
       for (const [index, entry] of input.manifest.repositories.entries()) {
         const relative = normalizedManifestPath(entry.path)!;
         const tracked = input.destinationTrackedFolders?.find(
@@ -371,6 +442,14 @@ const make = Effect.gen(function* () {
         }
         const prepared = yield* pendingUpload(entry.bundle.attachmentId, input.uploadOwner);
         const worktreePath = path.join(taskRoot, relative);
+        const realRoot = yield* realLocation(taskRoot);
+        const realParent = yield* realLocation(path.dirname(worktreePath));
+        if (!isWithin(realRoot, realParent)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The destination repository for ${entry.name} escapes the handoff worktree.`,
+          });
+        }
         const appliedRepo = yield* git
           .apply({
             repoRoot,
@@ -380,6 +459,7 @@ const make = Effect.gen(function* () {
             branch: entry.bundle.branch,
             tip: entry.bundle.tip,
             snapshot: entry.bundle.snapshot,
+            submodules,
             fenced: input.fenced,
           })
           .pipe(
@@ -388,12 +468,51 @@ const make = Effect.gen(function* () {
                 new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
             ),
           );
-        applied.push({ undo: appliedRepo.undo, attachment: entry.bundle.attachmentId });
+        applied.push({
+          undo: appliedRepo.undo,
+          attachment: entry.bundle.attachmentId,
+          repositoryPath: repoRoot,
+          worktreePath,
+          name: entry.name,
+          branch: appliedRepo.branch,
+        });
       }
+      if (Option.isNone(taskFolderStore)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Could not register the imported multi-repository worktree.",
+        });
+      }
+      yield* taskFolderStore.value
+        .put({
+          root: taskRoot,
+          projectId: input.projectId,
+          projectRoot: input.repoRoot,
+          anchor: input.repoRoot,
+          projectPath: taskRoot,
+          projectIsWorktree: false,
+          repositories: applied.map(({ repositoryPath, worktreePath, name: repositoryName }) => ({
+            repositoryPath,
+            worktreePath,
+            name: repositoryName,
+          })),
+        })
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning("handoff-import.task-folder-register-failed", { error }),
+          ),
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "Could not register the imported multi-repository worktree.",
+              }),
+          ),
+        );
     }).pipe(Effect.onError(() => undo.pipe(Effect.andThen(cleanup.pipe(Effect.ignore)))));
     return {
       worktreePath: taskRoot,
-      branch: first.bundle.branch,
+      branch: applied[0]?.branch ?? null,
       undo,
       commit: cleanup,
     } satisfies ThreadImportService.ImportedWorkspace;

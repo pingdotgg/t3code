@@ -11,6 +11,7 @@ import {
   MessageId,
   NodeId,
   NonNegativeInt,
+  NonBlankString,
   PositiveInt,
   ProjectId,
   RunId,
@@ -798,7 +799,7 @@ export type OrchestratorMcpThreadImportBundle = typeof OrchestratorMcpThreadImpo
 
 export const OrchestratorMcpThreadImportRepository = Schema.Struct({
   /** Path below the destination project root where this repository is checked out. */
-  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  path: NonBlankString.check(Schema.isMaxLength(4096)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   bundle: OrchestratorMcpThreadImportBundle,
 });
