@@ -12,7 +12,10 @@ const embedLabel = (href: string, standalone: boolean) =>
   standalone && /\.(?:png|jpg|txt)$/.test(href) ? href.split("/").pop()! : null;
 
 const samples: ReadonlyArray<readonly [string, string]> = [
-  ["reference exposed by an html comment", "![alt][shot]\n\n[shot]<!--note-->: /tmp/a.txt"],
+  [
+    "reference exposed by an html comment between unpaired backticks",
+    "A `\n\n![alt][shot]\n\n[shot]<!--note-->: /tmp/a.txt\n\nB `",
+  ],
   [
     "paragraphs with links and file paths",
     [

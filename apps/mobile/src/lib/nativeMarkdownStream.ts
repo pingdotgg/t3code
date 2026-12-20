@@ -24,8 +24,11 @@ export interface PreparedNativeMarkdown {
   readonly fileHrefs: ReadonlySet<string>;
 }
 
-interface CachedChunk extends PreparedNativeMarkdown {
+interface CachedChunk {
   readonly source: string;
+  readonly hasHtml: boolean;
+  /** Filled once the whole reply takes the block path. */
+  readonly prepared: PreparedNativeMarkdown | null;
 }
 
 interface StreamCacheEntry {
@@ -128,35 +131,39 @@ export function prepareNativeMarkdown(
     return matched.result;
   }
 
-  // HTML normalization can expose reference definitions across block boundaries. Tags inside code
-  // are left alone, so generics and placeholders in code keep the block path.
-  const split = markdownHtmlTags(markdown).length > 0 ? null : splitMarkdownStreamBlocks(markdown);
-  let chunks: ReadonlyArray<CachedChunk>;
+  // Finished blocks keep their HTML check, so each update only scans the open block for tags.
+  const split = splitMarkdownStreamBlocks(markdown);
+  let chunks: ReadonlyArray<CachedChunk> =
+    split?.finished.map((source, index) => {
+      const cached = matched?.chunks[index];
+      return cached !== undefined && cached.source === source
+        ? cached
+        : { source, hasHtml: markdownHtmlTags(source).length > 0, prepared: null };
+    }) ?? [];
   let markdownOut: string;
   let hrefs: ReadonlySet<string>;
-  if (split === null) {
-    chunks = [];
+  // HTML normalization can expose reference definitions across block boundaries. Tags inside code
+  // are left alone, so generics and placeholders in code keep the block path.
+  if (
+    split === null ||
+    markdownHtmlTags(split.tail).length > 0 ||
+    chunks.some((chunk) => chunk.hasHtml)
+  ) {
     const whole = prepareWholeNativeMarkdown(markdown, options);
     markdownOut = whole.markdown;
     hrefs = whole.fileHrefs;
   } else {
-    const nextChunks: CachedChunk[] = [];
-    for (let index = 0; index < split.finished.length; index += 1) {
-      const source = split.finished[index]!;
-      const cached = matched?.chunks[index];
-      nextChunks.push(
-        cached !== undefined && cached.source === source
-          ? cached
-          : { source, ...prepareWholeNativeMarkdown(source, options) },
-      );
-    }
-    chunks = nextChunks;
+    chunks = chunks.map((chunk) =>
+      chunk.prepared === null
+        ? { ...chunk, prepared: prepareWholeNativeMarkdown(chunk.source, options) }
+        : chunk,
+    );
     const tail = prepareWholeNativeMarkdown(split.tail, options);
     const parts: string[] = [];
     const merged = new Set<string>();
-    for (const chunk of nextChunks) {
-      parts.push(chunk.markdown);
-      for (const href of chunk.fileHrefs) merged.add(href);
+    for (const { prepared } of chunks) {
+      parts.push(prepared!.markdown);
+      for (const href of prepared!.fileHrefs) merged.add(href);
     }
     parts.push(tail.markdown);
     for (const href of tail.fileHrefs) merged.add(href);

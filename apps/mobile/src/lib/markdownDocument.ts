@@ -93,7 +93,8 @@ export function decodeHtmlEntities(value: string): string {
   );
 }
 
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+// An open tag cannot hold a bare "<", so an unclosed "<a" stops at the next one instead of the end.
+const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
 
 function attribute(tag: string, name: string): string | null {
   const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
