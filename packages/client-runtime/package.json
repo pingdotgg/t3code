@@ -440,6 +440,10 @@
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
     },
+    "./state/scratch-project-title": {
+      "types": "./src/state/scratchProjectTitle.ts",
+      "default": "./src/state/scratchProjectTitle.ts"
+    },
     "./state/relay": {
       "types": "./src/state/relayDiscovery.ts",
       "default": "./src/state/relayDiscovery.ts"
