@@ -488,6 +488,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     account: AuthFile,
     header: Record<string, string>,
     url: string,
+    rateLimitDetail: string,
     data?: unknown,
   ) {
     const raw = yield* management(hub, "api-call", {
@@ -502,7 +503,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       return yield* new UsageLimitSourceError({
         detail:
           response.status_code === 429
-            ? "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh."
+            ? rateLimitDetail
             : `The provider refused the hub request (HTTP ${response.status_code}).`,
       });
     }
@@ -515,7 +516,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const call: HubCall = (url, data) =>
+      apiCall(
+        hub,
+        account,
+        provider.header(account),
+        url,
+        "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
+        data,
+      );
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
@@ -608,6 +617,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         account,
         CODEX_HUB.header(account),
         `${CREDIT_URL}/consume`,
+        "The provider is rate-limiting reset-credit redemptions for this account. Try again later.",
         {
           redeem_request_id: yield* creditRedeemRequestId(
             account.id_token?.chatgpt_account_id ?? account.id,
