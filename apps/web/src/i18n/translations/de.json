@@ -2690,6 +2690,9 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
   "df4fdf30955a7955": "Wird komprimiert, bevor der Cache abläuft…",
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
@@ -5988,6 +5991,7 @@
   "68a6002c522ab033": ["Datei gelesen +", ["count"], " weitere"],
   "27b24e3e8eaada60": [["path"], " gelesen +", ["count"], " weitere"],
   "1eda8f0046341481": [["path"], " gelesen"],
+  "9934be8a15d616f3": [["amount"], " (teilweise)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8045,6 +8049,7 @@
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
+  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
   "84fa7d3765db7e84": "Noch keine Threads",
   "5a1318ba39deca58": [
     {
@@ -9037,6 +9042,17 @@
   "3b890173a6021412": "Aktualisiere den Server dieser Umgebung, um aktive Threads umzusortieren.",
   "54604e3f4e62f601": ["Gruppe „", ["name"], "“ loslösen?"],
   "a7c968e6e1d16e87": "Dadurch werden die Threads der Gruppe aus deinem Bereich „Angeheftet“ entfernt.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
@@ -9479,6 +9495,11 @@
   "984c25ffcae69300": "Backend hinzufügen",
   "08570ee0982df89d": "Wird gekoppelt...",
   "3bbae7c96b6cbfc3": "App öffnen",
+  "b2df1f5aabfaddb7": "Zur Nachricht hinzufügen",
+  "27418c5d14b935cf": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "706af922fb7e59d9": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "cabc718fa1a5c436": "Wert",
+  "34aabf4a37fed1e5": "Secret hinzufügen",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " Min. ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " Std. ", ["minutes"], " Min."],
@@ -9702,11 +9723,13 @@
   ],
   "a13e3bbafd7c8946": "Dateien anhängen",
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
   "3e04fb123bbf31b4": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
   "81709882b9996586": "Dateien anhängen",
-  "4b560e8031503fc3": "Dateien oder einen Ordner anhängen",
   "5f1018e6ac1d0b37": "Dateien…",
   "5170ee5a3814cc69": "Ordner…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Hinweisdetails",
   "40a8b4e2270637a2": ["Vollständigen Titel anzeigen: ", ["title"]],
   "2deeb2e7526036bb": "Titeldetails anzeigen",
@@ -10241,28 +10264,9 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10275,7 +10279,7 @@
       "i": 3,
       "v": "v"
     },
-    " Tokens"
+    " Tokens)"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
@@ -11294,6 +11298,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
   "46119b67f9a0235a": ["Wird ", ["time"], " fortgesetzt"],
   "d476966d0432c477": ["Wurde ", ["time"], " zurückgesetzt"],
   "48ccf4190b671dc7": ["Wird ", ["time"], " zurückgesetzt"],
@@ -11633,6 +11638,7 @@
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "ee0fa654072fd5eb": "Der Entwurf hat diesen Anhang abgelehnt (Duplikat oder Limit für Anhänge erreicht).",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "18617c48ad63b6fb": "Ab der letzten Antwort forken",
@@ -13995,6 +14001,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ Dateien"],
   "f192df1431dc553d": ["in ", ["app"], " angesehen"],
   "b220feac2662ad6e": "angesehen",
   "5ed25b84783d8069": "Diese Häkchen werden hier gespeichert, nicht auf dem Host",
@@ -19212,6 +19219,7 @@
   "8093a166374c3111": "Panel-Animationen",
   "4289aa2fe13992f5": "Sprache",
   "3ac964c639e5b2de": "Uhrzeitformat",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "34e6a30e96e3a25c": "Projektgruppierung",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
@@ -19391,6 +19399,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Neueste",
+  "80a5a5cada75eaa6": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -21375,6 +21384,7 @@
   "6481013eafb34fdb": "pull request inaktivität automatisch erledigen merge schließen seitenleiste",
   "f1c5283ef348ebb4": "thread zeitlimit aktivität seitenleiste",
   "06fc34ffaa476b64": "benachrichtigung ton hinweis abschluss eingabe genehmigung desktop",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "zeitstempel uhr gebietsschema system browser betriebssystem 12 stunden 24 stunden",
@@ -23846,5 +23856,7 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "8d152cc8a5489b5d": "Wert"
 }

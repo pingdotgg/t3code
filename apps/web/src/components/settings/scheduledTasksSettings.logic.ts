@@ -15,7 +15,6 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ProviderInteractionMode,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   parseMaxDeliveryAge,
@@ -32,12 +31,7 @@ import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-ru
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
 import type { MessageResolver } from "../../i18n/messages";
-import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   formatDateTimeTimestamp,
   formatRelativeTime,
@@ -410,40 +404,6 @@ export function changeDraftProject(
     return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
-}
-
-export function scheduledTaskDefaultModel(
-  settings: ServerSettings,
-  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
-  entries: readonly ProviderInstanceEntry[],
-): ModelSelection | null {
-  const available = entries.filter(
-    (entry) =>
-      entry.enabled &&
-      entry.installed &&
-      entry.isAvailable &&
-      entry.snapshot.auth.status !== "unauthenticated",
-  );
-  const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
-    .defaultModelSelection;
-  for (const selection of [configured, settings.defaultModelSelection]) {
-    if (
-      selection &&
-      available.some(
-        (entry) =>
-          entry.instanceId === selection.instanceId &&
-          entry.models.find((model) => model.slug === selection.model)?.isLegacy !== true,
-      )
-    )
-      return selection;
-  }
-  const models = available.flatMap((entry) =>
-    entry.models
-      .filter((model) => !model.isLegacy)
-      .map((model) => ({ instanceId: entry.instanceId, model })),
-  );
-  const fallback = models.find(({ model }) => model.isDefault) ?? models[0];
-  return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
 }
 
 /**

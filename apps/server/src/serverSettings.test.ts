@@ -2663,6 +2663,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               [projectId]: { defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true },
             },
           },
+          undefined,
           legacy,
         );
         const settings = yield* service.getSettings;

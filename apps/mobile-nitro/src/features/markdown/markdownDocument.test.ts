@@ -5,12 +5,19 @@ import {
   inlineVideoLinks,
   markdownLinksJson,
   markdownParts,
+  markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
+
+it("locates the selected copy of repeated text across an image", () => {
+  const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
+  const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
+  expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
 
 it("keeps artifact tasks read-only without changing links or code examples", () => {
   const example = "\n\n~~~md\n- [ ] example\n~~~";
