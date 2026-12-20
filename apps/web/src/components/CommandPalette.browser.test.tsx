@@ -214,4 +214,28 @@ describe("CommandPalette open intents", () => {
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
   });
+
+  it("keeps the first row visually highlighted after typing and advances to the second row on ArrowDown", async () => {
+    setup({ projects: [makeProject("alpha"), makeProject("alpine")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await userEvent.fill(page.getByPlaceholder("Search..."), "alp");
+
+    const alphaOption = page.getByRole("option", { name: /alpha/ });
+    const alpineOption = page.getByRole("option", { name: /alpine/ });
+    await expect.element(alphaOption).toHaveAttribute("data-active", "true");
+    await expect.element(alpineOption).not.toHaveAttribute("data-active", "true");
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(alpineOption).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("alpine"),
+      }),
+    );
+  });
 });

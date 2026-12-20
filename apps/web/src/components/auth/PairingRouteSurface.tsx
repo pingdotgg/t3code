@@ -237,13 +237,25 @@ export function HostedPairingRouteSurface() {
       />
 
       {request ? (
-        <div className="mt-5 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-          <T>
-            Host:{" "}
-            <span className="font-mono text-foreground/80">
-              <Var>{origin ?? request.host}</Var>
-            </span>
-          </T>
+        <div className="mt-5 space-y-1.5 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
+          {request.label.trim().length > 0 ? (
+            <div>
+              <T>
+                Environment:{" "}
+                <span className="font-medium text-foreground">
+                  <Var>{request.label.trim()}</Var>
+                </span>
+              </T>
+            </div>
+          ) : null}
+          <div>
+            <T>
+              Host:{" "}
+              <span className="font-mono text-foreground/80">
+                <Var>{origin ?? request.host}</Var>
+              </span>
+            </T>
+          </div>
         </div>
       ) : null}
 

@@ -44,6 +44,20 @@ describe("sidebar toggle shortcut", () => {
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
   });
 
+  it("renders the sidebar control before the sidebar and main content in DOM order", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <main>Workspace</main>
+      </AppSidebarLayout>,
+    );
+    const control = screen.container.querySelector("[data-sidebar-control]")!;
+    const sidebar = screen.container.querySelector("[data-app-sidebar]")!;
+    const main = screen.container.querySelector("main")!;
+    expect(control.compareDocumentPosition(sidebar) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(control.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
   it("aligns the sidebar toggle icon with the sidebar icon column on Linux", async () => {
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");

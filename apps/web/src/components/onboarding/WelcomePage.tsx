@@ -33,6 +33,7 @@ import {
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
+  ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -42,7 +43,7 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
@@ -121,6 +122,7 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import { T3Wordmark } from "../T3Wordmark";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
@@ -152,6 +154,7 @@ export function WelcomePage({
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
+  const startDisabledHintId = useId();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     gt`this computer`;
@@ -297,6 +300,15 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+  const returnToMainApp = () => {
+    if (isImporting || holdPageRef.current) return;
+    if (onCancel !== undefined) {
+      onCancel();
+      return;
+    }
+    keepChoicesRef.current = true;
+    void finish();
+  };
   const cancelable = onCancel !== undefined;
   const cancel = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
@@ -321,7 +333,27 @@ export function WelcomePage({
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-8 pb-8 sm:pt-14">
+            <header className="mb-8 flex items-center justify-between gap-4">
+              <span
+                className="flex items-baseline gap-1.5 text-muted-foreground"
+                role="img"
+                aria-label="T3 Code"
+              >
+                <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
+                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+                <span className="text-lg font-semibold tracking-tight">Code</span>
+              </span>
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={isImporting}
+                onClick={returnToMainApp}
+              >
+                <ArrowLeftIcon aria-hidden />
+                <T context="verb, return to main app">Back to app</T>
+              </Button>
+            </header>
             <AgentsSection
               environmentId={environmentId}
               label={label}
@@ -349,26 +381,36 @@ export function WelcomePage({
               </div>
             ) : null}
             {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              {projectsOpen ? (
-                <span />
-              ) : (
-                <span className="text-sm text-muted-foreground/60">
-                  {gt`Projects · after your first agent is ready`}
-                </span>
-              )}
-              <div className="flex items-center gap-3">
+            <div className="mt-8 flex flex-col gap-3 border-t border-border/60 pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-col gap-1">
+                {projectsOpen ? null : (
+                  <p className="text-sm text-muted-foreground">
+                    {gt`Projects · after your first agent is ready`}
+                  </p>
+                )}
+                {agentReady ? null : (
+                  <p id={startDisabledHintId} className="text-xs text-muted-foreground">
+                    {gt`Set up at least one agent to enable Start, or continue without one.`}
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
                 {onCancel === undefined ? null : (
                   <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
                     <T context="verb, leaves without importing">Back</T>
                   </InlineButton>
                 )}
                 {agentReady ? null : (
-                  <InlineButton tone="muted" disabled={isImporting} onClick={start}>
+                  <Button size="sm" variant="outline" disabled={isImporting} onClick={start}>
                     <T>Start without an agent</T>
-                  </InlineButton>
+                  </Button>
                 )}
-                <Button disabled={!agentReady || isImporting} onClick={start}>
+                <Button
+                  aria-describedby={!agentReady ? startDisabledHintId : undefined}
+                  disabled={!agentReady || isImporting}
+                  variant={agentReady ? "default" : "secondary"}
+                  onClick={start}
+                >
                   {isImporting
                     ? selected.length > 0
                       ? gt`Importing…`
