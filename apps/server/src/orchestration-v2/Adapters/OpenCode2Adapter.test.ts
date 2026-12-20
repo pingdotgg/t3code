@@ -2334,6 +2334,88 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("starts new turns after reconnect without waiting out per-thread shell recovery", () =>
+    Effect.gen(function* () {
+      const extra = Array.from({ length: 7 }, (_, i) => `ses_reconnect_shells_${i}`);
+      const threads = [SESSION, ...extra];
+      let shellLists = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...extra.flatMap((id) => [
+            ...reqData("session.get", { sessionID: id }, sessionInfo({ id })),
+            ...openRequests([], [], id),
+            ...req("shell.list", "<any>", dirResp([])),
+          ]),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...threads.flatMap(() => req("shell.list", "<any>", dirResp([]))),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        {
+          version: "2.2.1",
+          beforeResponse: (path) => {
+            if (path !== "/api/shell") return Effect.void;
+            shellLists += 1;
+            return shellLists > threads.length ? Effect.never : Effect.void;
+          },
+        },
+      );
+      for (const [i, id] of extra.entries()) {
+        yield* harness.ensureThread({
+          threadId,
+          existingProviderThread: baseProviderThread(yield* DateTime.now, {
+            id: ProviderThreadId.make(`provider-thread:opencode2-adapter:extra-${i}`),
+            nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: id, strength: "strong" },
+          }),
+        });
+      }
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.startupPhase === "connecting",
+      );
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      // The old code spent one 5s timeout per thread before reconnect and rejected this turn at 30s.
+      yield* TestClock.adjust("31 seconds");
+      const turn = yield* Fiber.join(started);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  it.effect("fails the session and active turn when reconnect dies with a defect", () =>
+    Effect.gen(function* () {
+      let subscriptions = 0;
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+        ],
+        {
+          beforeResponse: (path) => {
+            if (path !== "/api/event") return Effect.void;
+            subscriptions += 1;
+            return subscriptions > 1
+              ? Effect.die(new RangeError("Maximum call stack size exceeded"))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const error = yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.status === "error",
+      );
+      assert.include(error.providerSession.lastError ?? "", "could not reconnect");
+      assert.equal(session.providerSession.status, "error");
+      const ended = yield* turn.awaitTerminal();
+      assert.equal(ended.status, "failed");
+      assert.include(ended.failure?.message ?? "", "could not reconnect");
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
