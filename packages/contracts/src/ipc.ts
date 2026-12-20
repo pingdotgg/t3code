@@ -78,12 +78,7 @@ export const ContextMenuItemSchema: Schema.Codec<ContextMenuItemSchemaType> = Sc
 export const ContextMenuSource = Schema.Literals(["mouse", "keyboard"]);
 export type ContextMenuSource = typeof ContextMenuSource.Type;
 
-export const FloatingBotNativeGlassKind = Schema.Literals([
-  "liquid",
-  "vibrancy",
-  "acrylic",
-  "none",
-]);
+export const FloatingBotNativeGlassKind = Schema.Literals(["liquid", "vibrancy", "none"]);
 export type FloatingBotNativeGlassKind = typeof FloatingBotNativeGlassKind.Type;
 
 /**

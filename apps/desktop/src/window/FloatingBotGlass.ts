@@ -14,6 +14,11 @@ import {
 } from "@t3tools/contracts";
 import type * as Electron from "electron";
 
+import {
+  activateWindowsForegroundWithApi,
+  loadWindowsForegroundApi,
+} from "../electron/WindowsForeground.ts";
+
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
 /** Feed room below which a downward height drag snaps to composer-only, and pull distance to leave it. */
@@ -1633,11 +1638,105 @@ function followPanelCursor(window: Electron.BrowserWindow, rt: MacObjcRuntime, n
   window.once("closed", () => release(true));
 }
 
+export interface WindowsMouseRuntime {
+  readonly getAsyncKeyState: (virtualKey: number) => number;
+  readonly getSystemMetrics: (index: number) => number;
+}
+
+const WINDOWS_SM_SWAPBUTTON = 23;
+const WINDOWS_VK_LBUTTON = 0x01;
+const WINDOWS_VK_RBUTTON = 0x02;
+
+let windowsMouseRuntimePromise: Promise<WindowsMouseRuntime | null> | undefined;
+
+async function loadWindowsMouseRuntime(): Promise<WindowsMouseRuntime | null> {
+  windowsMouseRuntimePromise ??= import("koffi")
+    .then((mod) => {
+      const koffi = mod.default ?? mod;
+      const user32 = koffi.load("user32.dll");
+      const getAsyncKeyState = user32.func("int16_t __stdcall GetAsyncKeyState(int32_t vKey)");
+      const getSystemMetrics = user32.func("int32_t __stdcall GetSystemMetrics(int32_t nIndex)");
+      return {
+        getAsyncKeyState: (virtualKey: number) => Number(getAsyncKeyState(virtualKey)),
+        getSystemMetrics: (index: number) => Number(getSystemMetrics(index)),
+      } satisfies WindowsMouseRuntime;
+    })
+    .catch(() => null);
+  return windowsMouseRuntimePromise;
+}
+
+export function createWindowsFloatingBotGlass(
+  runtime: WindowsMouseRuntime | null,
+): FloatingBotNativeGlass {
+  if (runtime === null) return makeNoopGlass("none");
+  return {
+    ...makeNoopGlass("none"),
+    isPrimaryMouseButtonDown: () => {
+      try {
+        const primaryButton =
+          runtime.getSystemMetrics(WINDOWS_SM_SWAPBUTTON) !== 0
+            ? WINDOWS_VK_RBUTTON
+            : WINDOWS_VK_LBUTTON;
+        return (runtime.getAsyncKeyState(primaryButton) & 0x8000) !== 0;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+export interface FloatingBotRevealWindowLike {
+  readonly isDestroyed: () => boolean;
+  readonly isVisible: () => boolean;
+  readonly setAlwaysOnTop: (flag: boolean, level?: "floating") => void;
+  readonly show: () => void;
+  readonly moveTop: () => void;
+  readonly focus: () => void;
+  readonly getNativeWindowHandle: () => Buffer;
+}
+
+export function revealFloatingBotPanel(
+  panel: FloatingBotRevealWindowLike,
+  platform: NodeJS.Platform,
+  options?: {
+    readonly activateWindowsForeground?: (handle: Buffer) => Promise<void>;
+  },
+): void {
+  if (platform === "darwin") {
+    panel.show();
+    panel.focus();
+    return;
+  }
+  // Windows and Linux can drop topmost Z-order across hide/show cycles, and Windows's foreground
+  // lock can reject plain focus() when a global shortcut fires from another app.
+  panel.setAlwaysOnTop(true, "floating");
+  panel.show();
+  panel.moveTop();
+  panel.focus();
+  if (platform === "win32") {
+    if (options?.activateWindowsForeground) {
+      void options.activateWindowsForeground(panel.getNativeWindowHandle()).catch(() => undefined);
+      return;
+    }
+    void loadWindowsForegroundApi()
+      .then((api) => {
+        if (!panel.isDestroyed() && panel.isVisible()) {
+          activateWindowsForegroundWithApi(panel.getNativeWindowHandle(), api);
+        }
+      })
+      .catch(() => undefined);
+  }
+}
+
 export async function attachFloatingBotNativeGlass(
   window: Electron.BrowserWindow,
   platform: NodeJS.Platform,
 ): Promise<FloatingBotNativeGlass> {
-  if (platform === "win32") return makeNoopGlass("acrylic");
+  if (platform === "win32") {
+    void loadWindowsForegroundApi().catch(() => undefined);
+    const runtime = await loadWindowsMouseRuntime();
+    return createWindowsFloatingBotGlass(runtime);
+  }
   if (platform !== "darwin") return makeNoopGlass("none");
 
   const rt = await loadMacObjcRuntime();

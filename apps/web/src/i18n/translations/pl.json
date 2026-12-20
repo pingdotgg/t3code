@@ -11802,6 +11802,12 @@
   "de15a761c845d969": "Poprzednie dopasowanie",
   "0a64b8e3c2f85eed": "Następne dopasowanie",
   "a5c773ea160bd33a": "Zamknij wyszukiwanie",
+  "fe9f048043973ae1": "Skrót bota jest niedostępny",
+  "b041322ef466203a": [
+    "Skrót ",
+    ["shortcut"],
+    " jest już używany przez inną aplikację, więc nie udało się zarejestrować globalnego skrótu bota."
+  ],
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",

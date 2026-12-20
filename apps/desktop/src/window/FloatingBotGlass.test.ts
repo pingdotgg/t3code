@@ -15,6 +15,7 @@ import {
   computeFloatingBotResizedBounds,
   computeFloatingBotResizeSnapshot,
   createFloatingBotPlacementController,
+  createWindowsFloatingBotGlass,
   finishFloatingBotResize,
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
@@ -38,12 +39,14 @@ import {
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
   recoverFloatingBotBoundsForDisplays,
+  revealFloatingBotPanel,
   shiftFloatingBotGlassFrame,
   toAppKitViewRect,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
   type FloatingBotPanelWindowLike,
   type FloatingBotRect,
+  type FloatingBotRevealWindowLike,
 } from "./FloatingBotGlass.ts";
 
 describe("FloatingBotGlass", () => {
@@ -1185,5 +1188,68 @@ describe("FloatingBotGlass", () => {
     fallback.controller.onFrame(fallback.panel, makeFrame(insets.top, 340, 624), false);
     fallback.flushTimers();
     expect(fallback.opacityCalls).toEqual([0, 1]);
+  });
+
+  it("uses transparent CSS glass and polls the primary mouse button on Windows", () => {
+    const calls: number[] = [];
+    let swapped = 0;
+    let keyState = 0x8000;
+    const glass = createWindowsFloatingBotGlass({
+      getSystemMetrics: (index) => {
+        expect(index).toBe(23);
+        return swapped;
+      },
+      getAsyncKeyState: (virtualKey) => {
+        calls.push(virtualKey);
+        return keyState;
+      },
+    });
+
+    expect(glass.kind).toBe("none");
+    expect(glass.isPrimaryMouseButtonDown()).toBe(true);
+    expect(calls).toEqual([0x01]);
+
+    swapped = 1;
+    keyState = 0;
+    expect(glass.isPrimaryMouseButtonDown()).toBe(false);
+    expect(calls).toEqual([0x01, 0x02]);
+
+    expect(createWindowsFloatingBotGlass(null).isPrimaryMouseButtonDown()).toBeNull();
+  });
+
+  it("re-asserts topmost Z-order on Windows/Linux and forces foreground activation on Windows", async () => {
+    const makePanel = () => {
+      const events: string[] = [];
+      const handle = Buffer.alloc(8);
+      handle.writeBigUInt64LE(42n);
+      const panel: FloatingBotRevealWindowLike = {
+        isDestroyed: () => false,
+        isVisible: () => true,
+        setAlwaysOnTop: (flag, level) => events.push(`top:${String(flag)}:${level ?? ""}`),
+        show: () => events.push("show"),
+        moveTop: () => events.push("moveTop"),
+        focus: () => events.push("focus"),
+        getNativeWindowHandle: () => handle,
+      };
+      return { events, handle, panel };
+    };
+
+    const mac = makePanel();
+    revealFloatingBotPanel(mac.panel, "darwin");
+    expect(mac.events).toEqual(["show", "focus"]);
+
+    const linux = makePanel();
+    revealFloatingBotPanel(linux.panel, "linux");
+    expect(linux.events).toEqual(["top:true:floating", "show", "moveTop", "focus"]);
+
+    const win = makePanel();
+    const activated: Buffer[] = [];
+    revealFloatingBotPanel(win.panel, "win32", {
+      activateWindowsForeground: async (handle) => {
+        activated.push(handle);
+      },
+    });
+    expect(win.events).toEqual(["top:true:floating", "show", "moveTop", "focus"]);
+    expect(activated).toEqual([win.handle]);
   });
 });

@@ -10903,6 +10903,11 @@
   "de15a761c845d969": "Vorheriger Treffer",
   "0a64b8e3c2f85eed": "Nächster Treffer",
   "a5c773ea160bd33a": "Suche schließen",
+  "fe9f048043973ae1": "Bot-Tastenkürzel nicht verfügbar",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " wird bereits von einer anderen App verwendet, daher konnte das globale Bot-Tastenkürzel nicht registriert werden."
+  ],
   "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "735861fe5a3126ac": ["Wird auf ", ["machine"], " fortgesetzt"],
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
