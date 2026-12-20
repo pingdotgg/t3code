@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -868,11 +869,21 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
-// A later tool call must not hide an answer that finished before the interruption.
+function workEntryStartedAt(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+): DateTime.Utc | undefined {
+  return (
+    entry.entry.projectedItem?.item.startedAt ??
+    Option.getOrUndefined(DateTime.make(entry.createdAt))
+  );
+}
+
+// Only an explicit final phase or the attempt's last pre-steer output proves a reply was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
+  const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
   for (const entry of timelineEntries) {
     if (
       entry.kind === "message" &&
@@ -881,11 +892,50 @@ function retainedAssistantReplyEntryIds(
     )
       replyEntryIds.add(entry.id);
 
-    if (entry.kind !== "message" || entry.attempt?.status !== "superseded") continue;
-    const item = entry.projectedItem?.item;
+    if (
+      entry.attempt?.status !== "superseded" ||
+      (entry.kind === "message" && entry.message.role === "user") ||
+      (entry.kind === "work" &&
+        (entry.entry.itemType === "system_notice" || entry.entry.itemType === "notification")) ||
+      (entry.kind !== "message" && entry.kind !== "work")
+    ) {
+      continue;
+    }
+    const previous = lastOutputByAttemptId.get(entry.attempt.id);
+    const deferredEnd =
+      previous?.kind === "work"
+        ? previous.entry.projectedItem?.item.deferredWork?.lastOrdinal
+        : undefined;
+    const ordinal =
+      entry.kind === "work"
+        ? entry.entry.projectedItem?.item.ordinal
+        : entry.kind === "message"
+          ? entry.projectedItem?.item.ordinal
+          : undefined;
+    if (deferredEnd !== undefined && ordinal !== undefined && deferredEnd > ordinal) continue;
+    if (entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork === undefined) {
+      const workStart = workEntryStartedAt(entry);
+      const supersededAt = entry.attempt.completedAt;
+      const previousItem =
+        previous?.kind === "message" && previous.projectedItem?.item.type === "assistant_message"
+          ? previous.projectedItem.item
+          : undefined;
+      if (
+        workStart !== undefined &&
+        ((supersededAt !== null && !DateTime.isLessThan(workStart, supersededAt)) ||
+          (previousItem?.completedAt != null &&
+            DateTime.isLessThan(workStart, previousItem.completedAt)))
+      ) {
+        continue;
+      }
+    }
+    lastOutputByAttemptId.set(entry.attempt.id, entry);
+  }
+  for (const entry of lastOutputByAttemptId.values()) {
+    const item = entry.kind === "message" ? entry.projectedItem?.item : undefined;
     const supersededAt = entry.attempt?.completedAt ?? null;
     if (
-      entry.message.role === "assistant" &&
+      entry.kind === "message" &&
       !entry.message.streaming &&
       item?.type === "assistant_message" &&
       item.phase === undefined &&
