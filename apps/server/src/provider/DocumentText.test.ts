@@ -392,8 +392,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v25.txt");
-        expect(NodeFS.readFileSync(path + "-v25.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v26.txt");
+        expect(NodeFS.readFileSync(path + "-v26.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1566,7 +1566,7 @@ describe("DocumentText", () => {
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
-                          ? path + "-v25.txt"
+                          ? path + "-v26.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1733,7 +1733,8 @@ describe("DocumentText", () => {
         "EPUB/content.opf":
           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
           '<manifest><item id=" ch " href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/>' +
-          '<item id=" map " href="map.bin" media-type="application/octet-stream" fallback="ch "/></manifest>' +
+          '<item id=" map " href="map.bin" media-type="application/octet-stream" fallback="missing "/>' +
+          '<item id="missing" href="missing.xhtml" media-type="application/xhtml+xml" fallback="ch "/></manifest>' +
           '<spine><itemref idref="ch"/><itemref idref="map "/></spine></package>',
         "EPUB/text/ch001.xhtml":
           '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',

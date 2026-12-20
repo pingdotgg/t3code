@@ -4133,45 +4133,45 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           return id ? [[id, item.attrs] as const] : [];
         }),
       );
+      function chapterPath(href: string, isTextDocument: boolean, requireEntry: boolean) {
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        try {
+          const decoded = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
+          if (available(decoded)) return decoded;
+          if (decoded !== literal && available(literal)) return literal;
+          return requireEntry ? undefined : decoded;
+        } catch {
+          return available(literal) ? literal : undefined;
+        }
+      }
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
         let source = items.get(item.attrs.idref?.trim() ?? "");
         const seen = new Set<string>();
         let isTextDocument = false;
+        let name: string | undefined;
         while (source) {
           const mime = source["media-type"]?.trim().toLowerCase();
           isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
           const fallback = source.fallback?.trim();
-          if (!fallback || (source.href && (!mime || isTextDocument))) break;
-          if (seen.has(fallback)) {
-            source = undefined;
-            break;
+          const href = source.href?.trim();
+          if (href && (!fallback || !mime || isTextDocument)) {
+            name = chapterPath(href, isTextDocument, Boolean(fallback));
+            if (name) break;
           }
+          if (!fallback || seen.has(fallback)) break;
           seen.add(fallback);
           source = items.get(fallback);
         }
-        const href = source?.href?.trim();
-        if (!href) {
+        if (!name) {
           skip(`chapter ${index}`);
           continue;
         }
-        const rawPath = href.split(/[?#]/, 1)[0]!;
-        const literal = NodePath.posix.join(packageDir, rawPath);
-        const available = (entry: string) =>
-          has(entry) || (isTextDocument && hasEpubTextPart(entry));
-        let name: string;
-        try {
-          name = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
-        } catch {
-          if (!available(literal)) {
-            skip(`chapter ${index}`);
-            continue;
-          }
-          name = literal;
-        }
-        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
-        if (name !== literal && !available(name) && available(literal)) name = literal;
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));
