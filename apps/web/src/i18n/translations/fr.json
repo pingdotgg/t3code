@@ -11756,7 +11756,6 @@
   "ba23dd67ab86b83e": ["Action « ", ["name"], " » supprimée"],
   "a2a2f8a1295648e2": "Inconnue",
   "5fb57d41f6b19fc6": "Impossible de supprimer l’action",
-  "05b14f6bb2f60a86": "Aucun projet actif n’est disponible pour cette pull request.",
   "cdb30c93e57d9abc": "Le brouillon a changé pendant la préparation de ce message. Relisez-le et enregistrez-le à nouveau.",
   "dd96264098d16c6e": "Impossible d’enregistrer le message en file d’attente modifié.",
   "f26f56b87cc55f5d": "Le message n’est plus en file d’attente",

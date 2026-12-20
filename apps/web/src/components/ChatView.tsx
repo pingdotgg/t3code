@@ -1585,13 +1585,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
     usePullRequestDraftThread({
-      routeKind,
-      draftId,
-      settings,
-      projectGroupingSettings,
-      activeProject,
+      target: baseComposerDraftTarget,
       activeThreadKey,
-      isServerThread,
       canCheckoutPullRequestIntoThread,
     });
   const serverConfig = activeThread

@@ -11720,7 +11720,6 @@
   "ba23dd67ab86b83e": ["Ação \"", ["name"], "\" excluída"],
   "a2a2f8a1295648e2": "Desconhecida",
   "5fb57d41f6b19fc6": "Não foi possível excluir a ação",
-  "05b14f6bb2f60a86": "Nenhum projeto ativo disponível para este pull request.",
   "cdb30c93e57d9abc": "O rascunho mudou enquanto esta mensagem era preparada. Revise e salve novamente.",
   "dd96264098d16c6e": "Não foi possível salvar a mensagem editada na fila.",
   "f26f56b87cc55f5d": "A mensagem não está mais na fila",

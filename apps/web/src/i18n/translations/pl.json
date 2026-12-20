@@ -12760,7 +12760,6 @@
   "ba23dd67ab86b83e": ["Usunięta akcja \\\"", ["name"], "\\\""],
   "a2a2f8a1295648e2": "Nieznane",
   "5fb57d41f6b19fc6": "Nie udało się usunąć akcji",
-  "05b14f6bb2f60a86": "Brak aktywnego projektu dla tego pull requestu.",
   "cdb30c93e57d9abc": "Wersja robocza zmieniła się podczas przygotowywania tej wiadomości. Przejrzyj ją i zapisz ponownie.",
   "dd96264098d16c6e": "Nie udało się zapisać zredagowanej wiadomości w kolejce.",
   "f26f56b87cc55f5d": "Wiadomość w kolejce nie jest już w kolejce",

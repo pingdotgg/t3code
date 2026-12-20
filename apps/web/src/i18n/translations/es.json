@@ -11676,7 +11676,6 @@
   "ba23dd67ab86b83e": ["Se eliminó la acción \"", ["name"], "\""],
   "a2a2f8a1295648e2": "Desconocida",
   "5fb57d41f6b19fc6": "No se pudo eliminar la acción",
-  "05b14f6bb2f60a86": "No hay ningún proyecto activo disponible para esta pull request.",
   "cdb30c93e57d9abc": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a guardarlo.",
   "dd96264098d16c6e": "No se pudo guardar el mensaje en cola editado.",
   "f26f56b87cc55f5d": "El mensaje ya no está en cola",
