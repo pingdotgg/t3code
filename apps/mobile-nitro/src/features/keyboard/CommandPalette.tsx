@@ -591,9 +591,10 @@ function OpenCommandPaletteContent() {
       }
     }
 
+    const listedThreads = filterSearchableThreads(threads);
     const projectGroups = sortHomeProjectScopes({
       scopes: buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
-      threads,
+      threads: listedThreads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }).map(({ projectRefs, pinned, archived }) => ({
@@ -622,7 +623,7 @@ function OpenCommandPaletteContent() {
         };
       });
 
-    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+    const threadItems: CommandPaletteItem[] = listedThreads.map((thread) => {
       const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
