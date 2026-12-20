@@ -6,6 +6,7 @@ import {
   probeSourceControlProvider,
   refineUnknownRemoteProvider,
 } from "@t3tools/source-control-core/server/discovery";
+import { VcsProcessTimeoutError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -72,7 +73,10 @@ failed.example.com
         },
       },
     });
-    assert.deepStrictEqual(authCalls, [["auth", "status", "--all"]]);
+    assert.deepStrictEqual(authCalls, [
+      ["auth", "status"],
+      ["auth", "status", "--all"],
+    ]);
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
     assert.deepStrictEqual(item.auth.account, Option.some("alice"));
@@ -83,58 +87,62 @@ failed.example.com
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
+const workAlice = { host: "work.example.org", account: "alice", active: true, authenticated: true };
+const comBob = { host: "gitlab.com", account: "bob", active: true, authenticated: true };
+const workOnly = "work.example.org\n  ✓ Logged in to work.example.org as alice (/cfg)\n";
+const bothHosts = `gitlab.com\n  ✓ Logged in to gitlab.com as bob (/cfg)\n${workOnly}`;
+const allTimesOut = new VcsProcessTimeoutError({
+  operation: "source-control.discovery.auth",
+  command: "glab",
+  cwd: "/repo",
+  timeoutMs: 5_000,
+});
+
+// The current host decides who is signed in; --all only adds the other logins.
 it.effect.each([
   {
-    name: "a second login glab 1.79+ only reports with --all",
-    version: "glab 1.128.0\n",
-    calls: [["auth", "status", "--all"]],
+    name: "adds a login glab 1.79+ reports only with --all",
+    plain: workOnly,
+    all: Effect.succeed(processOutput(bothHosts)),
+    accounts: [comBob, workAlice],
   },
   {
-    name: "every login from glab before 1.79, which rejects --all",
-    version: "glab 1.53.0\n",
-    calls: [
-      ["auth", "status", "--all"],
-      ["auth", "status"],
-    ],
+    name: "keeps every login from glab before 1.79, which rejects --all",
+    plain: `${workOnly}gitlab.com\n  ✓ Logged in to gitlab.com as bob (/cfg)\n`,
+    all: Effect.succeed(
+      processOutput("", {
+        stderr: "unknown flag: --all\n",
+        exitCode: ChildProcessSpawner.ExitCode(1),
+      }),
+    ),
+    accounts: [workAlice, comBob],
   },
-] as const)("lists $name", (scenario) =>
+  {
+    name: "keeps the current host's login when --all times out",
+    plain: workOnly,
+    all: Effect.fail(allTimesOut),
+    accounts: [workAlice],
+  },
+])("$name", (scenario) =>
   Effect.gen(function* () {
-    const bothHosts = `gitlab.com
-  ✓ Logged in to gitlab.com as alice (/cfg)
-gitlab.example.com
-  ✓ Logged in to gitlab.example.com as bob (/cfg)
-`;
-    const modern = scenario.version !== "glab 1.53.0\n";
-    const authCalls: Array<ReadonlyArray<string>> = [];
+    const authCalls: Array<string> = [];
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
       process: {
         run: ({ args }) => {
-          if (args[0] === "--version") return Effect.succeed(processOutput(scenario.version));
-          authCalls.push(args);
-          if (!args.includes("--all"))
-            return Effect.succeed(
-              processOutput(
-                modern ? "gitlab.com\n  ✓ Logged in to gitlab.com as alice\n" : bothHosts,
-              ),
-            );
-          return Effect.succeed(
-            modern
-              ? processOutput(bothHosts)
-              : processOutput("", {
-                  stderr: "unknown flag: --all\n",
-                  exitCode: ChildProcessSpawner.ExitCode(1),
-                }),
-          );
+          if (args[0] === "--version") return Effect.succeed(processOutput("glab 1.128.0\n"));
+          authCalls.push(args.join(" "));
+          if (!args.includes("--all")) return Effect.succeed(processOutput(scenario.plain));
+          return scenario.all;
         },
       },
     });
-    assert.deepStrictEqual(authCalls, [...scenario.calls]);
-    assert.deepStrictEqual(item.auth.accounts, [
-      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
-      { host: "gitlab.example.com", account: "bob", active: true, authenticated: true },
-    ]);
+    assert.deepStrictEqual(authCalls, ["auth status", "auth status --all"]);
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
+    assert.deepStrictEqual(item.auth.host, Option.some("work.example.org"));
+    assert.deepStrictEqual(item.auth.accounts, scenario.accounts);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
@@ -262,8 +270,8 @@ it.effect("sends the environment token only to glab's default host while probing
       process,
     });
     assert.deepStrictEqual(probes, [
-      ["auth status --all", withheld],
       ["auth status", withheld],
+      ["auth status --all", withheld],
       ["auth status --hostname gitlab.com", {}],
       ["auth status --hostname self-hosted.example.test", withheld],
     ]);

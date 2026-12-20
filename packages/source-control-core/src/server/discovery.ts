@@ -47,6 +47,8 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
+  /** Asked after a sign-in to list every account; it adds only `accounts`, and a failure is ignored. */
+  readonly authAccountsArgs?: ReadonlyArray<string>;
   /** Environment overrides for one auth or remote probe. */
   readonly probeEnv?: (
     args: ReadonlyArray<string>,
@@ -309,6 +311,12 @@ export function probeSourceControlProvider(input: {
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
+    if (first.status === "authenticated" && spec.authAccountsArgs) {
+      const all = yield* runAuth(spec.authAccountsArgs, environment);
+      return all.status === "authenticated" && all.accounts
+        ? { ...first, accounts: all.accounts }
+        : first;
+    }
     if (first.status !== "unauthenticated") return first;
     for (const retryArgs of spec.authRetryArgs?.(environment) ?? []) {
       const retry = yield* runAuth(retryArgs, environment);
