@@ -449,15 +449,16 @@ export function WorkflowInbox({
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
   // or a switch of scope never moves the detail to another run, including one a link opened.
   const shownRow = current ?? selected;
-  if (shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))) {
+  if (shownRow !== null && picked?.key !== shownRow.key) {
     setPicked(shownRow);
   }
   const environmentId =
-    selected?.environmentId ?? selectedRun?.environmentId ?? environments[0]!.environmentId;
+    selected?.environmentId ?? selectedRun?.environmentId ?? environments[0]?.environmentId ?? null;
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
   );
   const ask = selected?.ask ?? null;
+  if (armed !== null && armed.key !== ask?.key) setArmed(null);
   const deciding = askOpen(ask);
   // The run shows as the detail of a row that asks nothing, or in place of the question.
   const runLayer = runOpen && ask !== null;
@@ -465,13 +466,13 @@ export function WorkflowInbox({
   const runNode = selected === null ? undefined : nodeFor(selected);
   const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
   const detail = useEnvironmentQuery(
-    detailRunId === null
+    detailRunId === null || environmentId === null
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
   );
   // A question asked by a run the row's run invoked: the row's own run lists items too.
   const rowDetail = useEnvironmentQuery(
-    selected === null || selected.runId === detailRunId
+    selected === null || environmentId === null || selected.runId === detailRunId
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: selected.runId } }),
   );
@@ -754,7 +755,7 @@ export function WorkflowInbox({
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (environments.length === 0 || event.defaultPrevented || isCommandPaletteOpen()) return;
     const area = focusAreaOf(event.target);
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // The reason field's own way to send the choice it is armed with.
@@ -998,6 +999,7 @@ export function WorkflowInbox({
     if (idle) element.focus({ preventScroll: true });
   };
 
+  if (environments.length === 0 || environmentId === null) return null;
   const loadErrors = errorsByServer.map(({ environmentId, error }) => (
     <p
       key={environmentId}

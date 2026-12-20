@@ -103,8 +103,8 @@ export function WorkflowsPage() {
       (restoring && environments.some((entry) => entry.environmentId === remembered)))
       ? remembered
       : null;
-  const filter =
-    search.allEnvironments === true || search.definitions === "all" ? null : (owner ?? savedFilter);
+  const all = search.allEnvironments === true || search.definitions === "all";
+  const filter = all ? null : (owner ?? savedFilter);
   // An alert targets one server's definitions even when the breadcrumb returns to all runs.
   const definitionFilter = search.definitions === true ? (owner ?? filter) : filter;
   const asked = search.file === undefined ? definitionFilter : owner;
@@ -267,9 +267,13 @@ export function WorkflowsPage() {
     );
   };
 
-  // Pin legacy links before a disconnect can switch the run or draft to another server.
+  // Pin the resolved scope before a connection change can switch a run or draft to another server.
   if (search.env === undefined && owner !== null) {
     return <Navigate to="/workflows" search={{ ...search, env: owner }} replace />;
+  }
+
+  if (search.env === undefined && !all && remembered !== null && available) {
+    return <Navigate to="/workflows" search={{ ...search, ...scope }} replace />;
   }
 
   // A reconnect changes the menu options, but the remaining rows still need their owner labels.
@@ -473,7 +477,9 @@ export function WorkflowsPage() {
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
             />
-          ) : (
+          ) : null}
+          {/* Keep the pick when every server drops and another one comes back first. */}
+          {editing ? null : (
             <WorkflowInbox
               key={filter ?? ""}
               environments={visible}
