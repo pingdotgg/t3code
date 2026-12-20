@@ -741,6 +741,14 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each(["/work", "/work/My App"])("opens the absolute Graphviz path from %s", (folder) => {
+    const path = "/work/My App/diagrams/my graph.dot";
+    const line = `Error: ${path}: syntax error in line 3 near ';'`;
+    expect(extractTerminalLinks(line, folder)).toMatchObject([
+      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
+    ]);
+  });
+
   it.each([
     "Error: <stdin>: syntax error in line 3 near ';'",
     "Error:  g.dot: syntax error in line 3 near ';'",
