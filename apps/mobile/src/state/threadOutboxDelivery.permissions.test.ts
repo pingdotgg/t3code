@@ -579,6 +579,9 @@ describe("compaction before a queued send", () => {
       expect.objectContaining(compactTurn),
       expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
     ]);
+    for (const [call] of state.start.mock.calls) {
+      expect(call.input).not.toHaveProperty("modelSelection");
+    }
     expect(remaining()).toEqual([]);
   });
 });

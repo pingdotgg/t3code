@@ -1011,6 +1011,7 @@ export function createThreadOutboxDelivery(): {
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
+    const modelOverride = inheritsModel ? {} : { modelSelection: sendSettings.modelSelection };
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1027,7 +1028,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...modelOverride,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1068,7 +1069,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        ...(inheritsModel ? {} : { modelSelection: sendSettings.modelSelection }),
+        ...modelOverride,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

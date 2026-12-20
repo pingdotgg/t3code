@@ -5,6 +5,7 @@ import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -31,7 +32,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
-it("a queued follow-up names no model, and a later pick reaches the server before it starts", async () => {
+it("queued follow-ups inherit the thread model unless the draft pins a model", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
@@ -65,10 +66,10 @@ it("a queued follow-up names no model, and a later pick reaches the server befor
   const editor = page.getByTestId("composer-editor");
   await userEvent.type(editor, "follow up");
   await userEvent.keyboard("{Enter}");
-  const dispatch = () =>
-    dispatchedCommands().find((command) => command.type === "message.dispatch");
-  await vi.waitFor(() => expect(dispatch()?.dispatchMode.type).toBe("queue_after_active"));
-  expect(dispatch()?.modelSelection).toBeUndefined();
+  const queued = () =>
+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(queued()[0]?.dispatchMode.type).toBe("queue_after_active"));
+  expect(queued()[0]?.modelSelection).toBeUndefined();
 
   const modelSets = () =>
     dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");
@@ -83,6 +84,20 @@ it("a queued follow-up names no model, and a later pick reaches the server befor
       }),
     ]),
   );
+
+  // An explicit choice on a restored draft must still pin the queued run.
+  await userEvent.keyboard("{Escape}");
+  const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const pick = { instanceId: stored.instanceId, model: "gpt-5.5" };
+  useComposerDraftStore.getState().setModelSelection(target, pick, { explicit: true });
+  await expect.element(page.getByRole("button", { name: "GPT-5.5", exact: true })).toBeVisible();
+  await userEvent.type(editor, "pinned follow up");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(queued()).toHaveLength(2));
+  expect(queued()[1]).toMatchObject({
+    dispatchMode: { type: "queue_after_active" },
+    modelSelection: pick,
+  });
 
   // A thread stored under an alias keeps its options when its canonical model is picked.
   await userEvent.keyboard("{Escape}");
