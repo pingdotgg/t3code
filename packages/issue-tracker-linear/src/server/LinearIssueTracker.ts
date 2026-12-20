@@ -556,16 +556,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       update: Effect.fn("LinearIssueTracker.update")(function* (input) {
-        const needsTeam = input.labels !== undefined || input.assignees !== undefined;
-        if (needsTeam) {
-          yield* requireIdentifier("update", input.key);
-        }
-        const [{ identifier }, scope] = needsTeam
-          ? yield* Effect.all(
-              [requireTeamIssue("update", input), requireTeam("update", input.scope)],
-              { concurrency: 2 },
-            )
-          : [yield* requireTeamIssue("update", input), null];
+        // Checked first so a malformed key does not start the team read alongside the issue read.
+        yield* requireIdentifier("update", input.key);
+        const [{ identifier }, scope] = yield* Effect.all(
+          [
+            requireTeamIssue("update", input),
+            input.labels !== undefined || input.assignees !== undefined
+              ? requireTeam("update", input.scope)
+              : Effect.succeed(null),
+          ],
+          { concurrency: "unbounded" },
+        );
         yield* linear.updateIssue(identifier, {
           ...(input.title === undefined ? {} : { title: input.title }),
           ...(input.body === undefined ? {} : { description: input.body }),
