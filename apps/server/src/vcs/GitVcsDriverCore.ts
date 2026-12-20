@@ -5253,8 +5253,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const key = yield* fileSystem
       .realPath(commonDir)
       .pipe(Effect.orElseSucceed(() => path.normalize(commonDir)));
-    const hasRemote = yield* Cache.get(primaryRemoteExistsCache, key);
-    const defaultBranch = hasRemote ? yield* Cache.get(defaultBranchCache, key) : null;
+    const hasRemote = yield* Cache.get(primaryRemoteExistsCache, key).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    const defaultBranch = hasRemote
+      ? yield* Cache.get(defaultBranchCache, key).pipe(Effect.orElseSucceed(() => null))
+      : null;
     return isDefaultRefName(branch, defaultBranch) ? null : branch;
   });
 
