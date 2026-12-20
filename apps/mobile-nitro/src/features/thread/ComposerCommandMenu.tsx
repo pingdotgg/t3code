@@ -47,6 +47,7 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
+import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -80,7 +81,11 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -464,7 +469,7 @@ function modelItems(
   }));
 }
 
-function replacementFor(item: CommandItem): string {
+function replacementFor(item: CommandItem, pathTrailing = " "): string {
   switch (item.type) {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
@@ -473,7 +478,7 @@ function replacementFor(item: CommandItem): string {
     case "pull-request":
       return "";
     case "path":
-      return `${serializeComposerFileLink(item.path)} `;
+      return `${serializeComposerFileLink(item.path)}${pathTrailing}`;
     case "skill":
       return `$${item.skill.name} `;
     case "provider-slash-command":
@@ -885,7 +890,8 @@ function MenuPopover(props: {
       );
       return;
     }
-    props.onEdit(trigger, `${formatComposerContextReference(record)} `);
+    const boundary = trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd);
+    props.onEdit(trigger, `${formatComposerContextReference(record)}${boundary}`);
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
@@ -927,7 +933,15 @@ function MenuPopover(props: {
       if (props.onEdit(trigger, "")) props.onAddSecret?.();
       return;
     }
-    props.onEdit(trigger, replacementFor(item));
+    props.onEdit(
+      trigger,
+      replacementFor(
+        item,
+        item.type === "path"
+          ? trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd)
+          : undefined,
+      ),
+    );
     if (item.type === "model-picker") openModelPicker(props.threadRef);
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);

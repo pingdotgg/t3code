@@ -827,6 +827,33 @@ describe("mobile composer drafts", () => {
     );
   });
 
+  it("omits the trailing space before closing delimiters and keeps it in plain text", () => {
+    const file = {
+      id: "closing",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes.txt",
+    };
+    const ref = "[notes.txt](t3-context://v1/file/closing)";
+    const boldKey = "environment-1:closing-bold";
+    setComposerDraftText(boldKey, "hi **bold**");
+    appendComposerDraftAttachments(boldKey, [file], {
+      appendReference: true,
+      insertion: captureComposerDraftInsertion(boldKey, { start: 5, end: 9 }),
+    });
+    expect(getComposerDraftSnapshot(boldKey).text).toBe(`hi **${ref}**`);
+
+    const plainKey = "environment-1:closing-plain";
+    setComposerDraftText(plainKey, "hi bold");
+    appendComposerDraftAttachments(plainKey, [file], {
+      appendReference: true,
+      insertion: captureComposerDraftInsertion(plainKey, { start: 7, end: 7 }),
+    });
+    expect(getComposerDraftSnapshot(plainKey).text).toBe(`hi bold ${ref} `);
+  });
+
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
     const draftKey = "context-environment:context-thread";
     const record = {

@@ -41,6 +41,7 @@ export function stripInlineContextReferences(prompt: string): string {
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
 const STYLED_DELIMITER = /[*~`]/;
+const CLOSING_EMPHASIS_DELIMITER = /[*~]/;
 
 export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
   // Text after a closing fence on its line keeps the code block open and swallows the chip.
@@ -77,6 +78,34 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
+export function trailingBoundary(prompt: string, end: number): "" | " " {
+  const next = prompt[end] ?? "";
+  if (CLOSING_EMPHASIS_DELIMITER.test(next)) {
+    const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
+    const lineEnd = prompt.indexOf("\n", end);
+    const marks = inlineMarkdownUnitMarks(
+      prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd),
+    );
+    const at = end - lineStart;
+    const inner = marks[at - 1];
+    if (marks[at] === null && inner?.length) {
+      let after = at;
+      while (after < marks.length && marks[after] === null) after += 1;
+      const outer = marks[after] ?? [];
+      // A reference ends with punctuation, so the run stays a closer only before the same flanking.
+      const afterUnits = prompt.slice(lineStart + after, lineStart + after + 2);
+      if (
+        flanksPunctuation(Array.from(afterUnits)[0] ?? "") &&
+        inner.some((mark) => !outer.includes(mark)) &&
+        !isInsideMarkdownCode(prompt, lineStart)
+      ) {
+        return "";
+      }
+    }
+  }
+  return " ";
+}
+
 export function inlineContextReferenceReplacement(
   prompt: string,
   selection: { start: number; end: number },
@@ -87,7 +116,7 @@ export function inlineContextReferenceReplacement(
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")} `,
+    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")}${trailingBoundary(prompt, end)}`,
   };
 }
 

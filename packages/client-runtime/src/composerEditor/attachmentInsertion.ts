@@ -90,14 +90,16 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
         .marks()
         .filter((mark) => mark.type.name === MARKDOWN_SOURCE_MARK);
       const content = acceptsReference
-        ? references.flatMap((reference) => [
-            nodeType.create(
+        ? references.flatMap((reference, index) => {
+            const chip = nodeType.create(
               { ...reference, source: formatInlineContextReference(reference) },
               null,
               sourceMarks,
-            ),
-            editor.schema.text(" ", sourceMarks),
-          ])
+            );
+            return index < references.length - 1 || edit.text.endsWith(" ")
+              ? [chip, editor.schema.text(" ", sourceMarks)]
+              : [chip];
+          })
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
         content.unshift(editor.schema.text(" ", sourceMarks));

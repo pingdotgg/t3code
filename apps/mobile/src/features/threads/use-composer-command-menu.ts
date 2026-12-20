@@ -1,3 +1,4 @@
+import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
@@ -288,7 +289,7 @@ export function resolveComposerCommandSelection(input: {
   const { draftMessage, trigger, item } = input;
   let replacement = "";
   if (item.type === "path") {
-    replacement = `${serializeComposerFileLink(item.path)} `;
+    replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
   } else if (item.type === "skill") {
     replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {
@@ -756,7 +757,7 @@ export function useComposerCommandMenu({
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
+        `${formatComposerContextReference(record)}${trailingBoundary(text, active.rangeEnd)}`,
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -791,7 +792,7 @@ export function useComposerCommandMenu({
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
+        `${formatComposerContextReference(record)}${trailingBoundary(text, active.rangeEnd)}`,
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -826,7 +827,7 @@ export function useComposerCommandMenu({
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
+        `${formatComposerContextReference(record)}${trailingBoundary(text, active.rangeEnd)}`,
       );
       onChangeDraftMessage(result.text);
       const draft = getComposerDraftSnapshot(ownerKey);
