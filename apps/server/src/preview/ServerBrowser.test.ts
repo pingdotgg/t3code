@@ -1413,8 +1413,20 @@ it.effect("sharpens a page that keeps animating untouched without freezing a loo
         false,
       );
 
+      // Moving the pointer or inserting text is using the page, with no button or key involved.
+      let sessionId = 41;
+      for (const input of [
+        { type: "mouse", action: "move", x: 10, y: 10, button: "none", buttons: 0 },
+        { type: "text", text: "a" },
+      ]) {
+        yield* viewer.input(input);
+        yield* emitAndAck(sessionId++, 33);
+        expect(screencastCalls().at(-1)).toEqual(half);
+        for (let frame = 0; frame < 40; frame += 1) yield* emitAndAck(sessionId++, 33);
+        expect(screencastCalls().at(-1)).toEqual(full);
+      }
       yield* viewer.input({ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: 120 });
-      yield* emitAndAck(41, 33);
+      yield* emitAndAck(sessionId, 33);
       expect(screencastCalls().at(-1)).toEqual(half);
 
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));

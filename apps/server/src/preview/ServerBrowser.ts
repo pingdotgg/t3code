@@ -475,7 +475,7 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
-  /** When this viewer last pressed, released, scrolled or typed. */
+  /** When this viewer last moved the pointer, pressed, released, scrolled or typed. */
   actedAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
@@ -3605,7 +3605,7 @@ const make = Effect.gen(function* () {
     switch (message.type) {
       case "mouse": {
         const action = message.action;
-        if (action === "down" || action === "up") viewer.actedAt = Date.now();
+        viewer.actedAt = Date.now();
         const left = message.button === "left";
         if (left && action === "down") {
           const stale = viewer.selectPress;
@@ -3715,6 +3715,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
+          viewer.actedAt = Date.now();
           await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
         }
         return;
