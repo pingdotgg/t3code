@@ -230,6 +230,28 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each(["combobox", "text"] as const)(
+    "keeps the filled ODT %s value in its paragraph",
+    (kind) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const path = NodePath.join(config.attachmentsDir, "address.odt");
+        const { local, central, end } = buildZip({
+          "content.xml":
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0"><office:body><office:text>' +
+            '<office:forms><form:form form:name="Shipping">' +
+            `<form:${kind} form:name="City" xml:id="city" form:id="city" form:current-value="Brussels"/>` +
+            "</form:form></office:forms>" +
+            '<text:p>Ship to:<draw:control text:anchor-type="as-char" draw:control="city"/></text:p>' +
+            "</office:text></office:body></office:document-content>",
+        });
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+          "Ship to: Brussels",
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps ODT form check boxes, list boxes, and combo boxes in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -290,7 +312,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v16.txt");
+      expect(sidecar).toBe(extractedTextPath(path));
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -1554,7 +1576,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v16.txt"
+              ? extractedTextPath(path)
               : item.ext === "odp"
                 ? path + "-v10.txt"
                 : item.ext === "ods"
@@ -1828,7 +1850,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v16.txt");
+        expect(odtSidecar).toBe(extractedTextPath(odtPath));
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
