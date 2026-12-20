@@ -28,7 +28,7 @@ import { memo, useId } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
+import { useQuietThreadShell, useServerConfig, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -245,7 +245,9 @@ function HostPressureAgentRow(props: {
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
   const thread = useQuietThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
-  const reportsBlockers = hostReportsMoveBlockers(useServerConfigs().get(props.environmentId));
+  const reportsBlockers = useServerConfig(props.environmentId, (config) =>
+    hostReportsMoveBlockers(config ?? undefined),
+  );
   const canMove =
     useAtomValue(canMoveThreadsAtom(props.environmentId)) &&
     reportsBlockers &&

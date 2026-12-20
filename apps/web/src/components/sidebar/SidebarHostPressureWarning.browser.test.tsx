@@ -47,6 +47,10 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   };
 });
 vi.mock("../../state/entities", () => ({
+  useServerConfig: (
+    environmentId: EnvironmentId | null | undefined,
+    selector: (config: unknown) => unknown,
+  ) => selector(environmentId ? (state.configs.get(environmentId) ?? null) : null),
   useServerConfigs: () => state.configs,
   useQuietThreadShell: () => state.shell,
 }));

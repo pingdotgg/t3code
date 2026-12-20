@@ -158,7 +158,7 @@ import {
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
-  useServerConfigs,
+  useServerConfig,
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
@@ -610,8 +610,9 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
-    activeThread?.environmentId ?? ("" as EnvironmentId),
+  const activeThreadSupportsPullRequestLinks = useServerConfig(
+    activeThread?.environmentId ?? null,
+    (config) => threadPullRequestLinkMode(config?.environment.capabilities) !== "unsupported",
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
@@ -1819,10 +1820,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    activeThread !== null &&
-    threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
-  ) {
+  if (activeThread !== null && activeThreadSupportsPullRequestLinks) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",

@@ -75,7 +75,7 @@ import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useProjects, useServerConfig } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -454,14 +454,13 @@ export function PullRequestDetailPanel({
   const gt = useGT();
   const resolve = useMessages();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
-  const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
     (project) =>
       project.id === requestedReference.projectId && project.environmentId === environmentId,
   );
   const repositoryIdentity = project?.repositoryIdentity;
-  const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
+  const supportsThreadPullRequests = useServerConfig(environmentId, (config) => config !== null);
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );

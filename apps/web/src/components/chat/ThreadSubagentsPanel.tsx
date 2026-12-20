@@ -63,7 +63,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
-  useServerConfigs,
+  useServerConfig,
 } from "~/state/entities";
 import {
   useEnvironmentConnected,
@@ -828,8 +828,8 @@ function SubagentRowItem(props: {
 }
 
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const configs = useServerConfigs();
-  if (configs.get(threadRef.environmentId) === undefined) return null;
+  const hasServerConfig = useServerConfig(threadRef.environmentId, (config) => config !== null);
+  if (!hasServerConfig) return null;
   return (
     <EnabledThreadSubagentsPanel
       key={`${threadRef.environmentId}:${threadRef.threadId}`}

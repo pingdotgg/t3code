@@ -40,6 +40,15 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
+  useServerConfig: ((
+    environmentId: EnvironmentId | null | undefined,
+    selector: (config: unknown) => unknown,
+  ) =>
+    selector(
+      environmentId === EnvironmentId.make("environment")
+        ? { environment: { capabilities: { pullRequests: true, issues: state.issuesSupported } } }
+        : null,
+    )) as never,
   useServerConfigs: (() =>
     new Map([
       [

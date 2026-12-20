@@ -22,7 +22,7 @@ import type {
 
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfig } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
@@ -58,8 +58,10 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
-  const canAddAccounts =
-    useServerConfigs().get(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
+  const canAddAccounts = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.issueTrackerAccounts === true,
+  );
   const trackers = query.data?.trackers ?? [];
   const accounts = query.data?.accounts ?? [];
   if (query.data === null && query.isPending) {
