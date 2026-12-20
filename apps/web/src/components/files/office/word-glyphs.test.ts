@@ -36,3 +36,34 @@ it("offsets joined glyph clusters by the UTF-8 length of the whole text before t
   ]);
   expect(runs[0]?.glyphs).toHaveLength(1);
 });
+
+it("joins bundled ZWJ emoji halves emitted with the joiner in the same run", () => {
+  const segment = (text: string, docStart: number, clusters: number[], id: number, fontId = 4) => ({
+    ...run(text, docStart, clusters),
+    fontId,
+    docEnd: docStart + text.length,
+    glyphs: clusters.map((cluster, index) => ({ id, x: docStart * 10 + index, y: 20, cluster })),
+  });
+  const join = (runs: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives: runs }, measure)
+      .primitives;
+
+  const [runnerWoman, ...rest] = join([
+    segment("\u{1F3C3}", 0, [0], 0),
+    segment("\u200D\u2640", 2, [0, 3], 12, 0),
+    segment("\uFE0F", 4, [0], 1),
+  ]);
+  expect(rest).toEqual([]);
+  expect(runnerWoman).toMatchObject({
+    text: "\u{1F3C3}\u200D\u2640\uFE0F",
+    docStart: 0,
+    docEnd: 5,
+  });
+  expect(
+    runnerWoman?.kind === "glyphRun" && runnerWoman.glyphs.map((glyph) => glyph.cluster),
+  ).toEqual([0, 4, 7, 10]);
+
+  expect(
+    join([segment("\u{1F3C3}", 0, [0], 0), segment("\u200Dx", 2, [0, 3], 12, 0)]),
+  ).toHaveLength(2);
+});
