@@ -1966,6 +1966,11 @@ export const SidebarNoDeps = SidebarDef.make({
     const environmentFilter = environmentFilterOf(m, h.props.environmentFilter);
     // apps/web: hidden machines still leave the filter, so the projects can come back.
     const hasProjects = h.props.projects.length > 0 || environmentFilter.excluded.length > 0;
+    const shownDrafts = listedDrafts(
+      model,
+      unsentDraftProjectKey,
+      h.props.environmentFilter?.excluded,
+    );
     const nothingActive =
       partition.pinned.length +
         partition.active.length +
@@ -2126,22 +2131,14 @@ export const SidebarNoDeps = SidebarDef.make({
               : null,
           ]
         : [
-            ...DraftBlock(
-              h,
-              listedDrafts(model, unsentDraftProjectKey, h.props.environmentFilter?.excluded),
-              derived.projectByKey,
-              m,
-              {
-                layout: rowLayoutOf(model.settings.rowLayout),
-                activeKey: h.props.activeDraftKey ?? null,
-                fileDragOver: model.draftFileDrop ?? null,
-              },
-            ),
+            ...DraftBlock(h, shownDrafts, derived.projectByKey, m, {
+              layout: rowLayoutOf(model.settings.rowLayout),
+              activeKey: h.props.activeDraftKey ?? null,
+              fileDragOver: model.draftFileDrop ?? null,
+            }),
             derived.folders === null &&
             nothingActive &&
-            !model.drafts.some(
-              (draft) => draft.key.startsWith("new:") || draft.key.startsWith("draft:"),
-            ) &&
+            shownDrafts.length === 0 &&
             (derived.settledCount === 0 || scoped.length > 0)
               ? h.li
                   .key("empty")
@@ -2177,7 +2174,19 @@ export const SidebarNoDeps = SidebarDef.make({
                               .class(EMPTY_LIST_CHIP)
                               .children(m(msg("Show all projects"))),
                           ]
-                        : [h.span.key("t").children(m(msg("No threads yet")))],
+                        : environmentFilter.excluded.length > 0
+                          ? [
+                              h.span
+                                .key("t")
+                                .children(m(msg("No threads in the selected environments"))),
+                              PlainButton(h, {
+                                onPress: SidebarMessage.ChangedEnvironmentFilter({ excluded: [] }),
+                              })
+                                .key("b")
+                                .class(EMPTY_LIST_CHIP)
+                                .children(m(msg("Show all environments"))),
+                            ]
+                          : [h.span.key("t").children(m(msg("No threads yet")))],
                   )
               : null,
             partition.pinned.length > 0
