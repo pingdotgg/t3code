@@ -2441,7 +2441,38 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               error: "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
               failureReason: null,
             });
+            // Routed through the gateway, whose upstream needs no sign-in: Codex's login hint
+            // is about T3's session credential.
+            yield* ctrl.emitNotification("mcpServer/startupStatus/updated", {
+              threadId,
+              name: "gateway_mcp",
+              status: "failed",
+              error: "Run `codex mcp login gateway_mcp`.",
+              failureReason: null,
+            });
+            // Routed, and its upstream does need T3's sign-in.
+            yield* ctrl.emitNotification("mcpServer/startupStatus/updated", {
+              threadId,
+              name: "signed_out_mcp",
+              status: "failed",
+              error: "MCP client for `signed_out_mcp` failed to start",
+              failureReason: null,
+            });
           });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-mcp-startup-failed-${timing}`),
+          providerSessionId: `provider-session-${timing}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          gatewaySignInRequired: (server) =>
+            Effect.succeed(
+              server === "gateway_mcp" ? false : server === "signed_out_mcp" ? true : undefined,
+            ),
+        });
         const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
           scenario: `mcp-startup-failed-${timing}`,
           client: {
@@ -2451,11 +2482,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               ),
           },
         });
-        const sessions = yield* McpProviderSessions.McpProviderSessions;
         if (timing === "before") {
           yield* emitStartup(controller, nativeThreadId());
           yield* sessions.startupFailureChanges.pipe(
-            Stream.filter((failures) => failures.length === 2),
+            Stream.filter((failures) => failures.length === 4),
             Stream.runHead,
           );
         }
@@ -2468,6 +2498,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ["example_mcp", undefined],
             [
               "login_mcp",
+              { threadId: thread.threadId, providerThreadId: thread.currentProviderThread().id },
+            ],
+            ["gateway_mcp", undefined],
+            [
+              "signed_out_mcp",
               { threadId: thread.threadId, providerThreadId: thread.currentProviderThread().id },
             ],
           ],

@@ -784,6 +784,8 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     assert.strictEqual(startup.status, 401);
     assert.deepStrictEqual(yield* notices, []);
     assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
+    // A server the session reaches directly is the provider's to sign in.
+    assert.isUndefined(yield* gateway.signInRequired(threadA, "docs"));
 
     // A call mid-turn has no adapter to report it, so the relay posts the card itself.
     const lost = yield* call(handler, "/mcp/up/logs", {

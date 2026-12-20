@@ -92,8 +92,11 @@ export class McpGateway extends Context.Service<
       scope: McpThreadInvocationScope,
       name: string,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
-    /** Whether the thread's routed server waits on a T3 sign-in. */
-    readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
+    /** Whether the thread's routed server waits on a T3 sign-in; undefined when not routed. */
+    readonly signInRequired: (
+      threadId: ThreadId,
+      name: string,
+    ) => Effect.Effect<boolean | undefined>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
@@ -301,7 +304,7 @@ const make = Effect.gen(function* () {
       name: string,
     ) {
       const binding = (yield* Ref.get(bindings)).get(threadId);
-      return binding?.routed.has(name) === true && binding.signInRequired.has(name);
+      return binding?.routed.has(name) === true ? binding.signInRequired.has(name) : undefined;
     }),
     routes: Effect.fn("McpGateway.routes")(function* (threadId: ThreadId, name: string) {
       return (yield* Ref.get(bindings)).get(threadId)?.routed.has(name) === true;

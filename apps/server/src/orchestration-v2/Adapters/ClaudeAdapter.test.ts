@@ -5571,13 +5571,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                   mcpServerStatus: Effect.succeed([
                     { name: "logs", status: "failed" },
                     { name: "other", status: "failed" },
+                    { name: "relayed", status: "needs-auth" },
+                    { name: "direct", status: "needs-auth" },
                   ]),
                 },
               },
             });
             yield* sessions.set(
               makeMcpSession(h.threadId, {
-                gatewaySignInRequired: (server) => Effect.succeed(server === "logs"),
+                // Routed: "logs" and "relayed", only "logs" waiting on T3's sign-in.
+                gatewaySignInRequired: (server) =>
+                  Effect.succeed(
+                    server === "logs" ? true : server === "relayed" ? false : undefined,
+                  ),
               }),
             );
             yield* h.startTurn("Read the logs");
@@ -5586,6 +5592,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 mcp_servers: [
                   { name: "logs", status: "failed" },
                   { name: "other", status: "failed" },
+                  { name: "relayed", status: "needs-auth" },
+                  { name: "direct", status: "needs-auth" },
                 ],
               }),
             );
@@ -5598,6 +5606,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               [
                 ["logs", true],
                 ["other", false],
+                ["relayed", false],
+                ["direct", true],
               ],
             );
           }),

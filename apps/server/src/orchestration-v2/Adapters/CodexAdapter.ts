@@ -2496,7 +2496,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       .pipe(
         Effect.flatMap((session) =>
           session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
+            ? Effect.undefined
             : session.gatewaySignInRequired(server),
         ),
       );
@@ -3287,7 +3287,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;
             }
-            const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
+            // Through the gateway, Codex's own "needs a login" may be only about T3's session
+            // credential, which no sign-in fixes; the gateway knows whether the upstream needs one.
+            const signIn = (yield* gatewaySignInRequired(threadId, name)) ?? needsAuth;
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });

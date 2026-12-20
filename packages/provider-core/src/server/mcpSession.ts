@@ -77,9 +77,10 @@ export interface McpProviderSessionConfig {
     | undefined;
   /**
    * MCP gateway: whether T3 must sign this routed server in again before it can serve it.
-   * Only then should Settings offer sign-in for a failed startup.
+   * Only then should Settings offer sign-in for a failed startup. Undefined for a server the
+   * session reaches directly, whose sign-in the provider's own status decides.
    */
-  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean | undefined>;
 }
 
 export function withAgentDeviceEnvironment(

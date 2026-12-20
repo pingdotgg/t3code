@@ -6845,7 +6845,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       .pipe(
         Effect.flatMap((session) =>
           session?.gatewaySignInRequired === undefined
-            ? Effect.succeed(false)
+            ? Effect.undefined
             : session.gatewaySignInRequired(server),
         ),
       );
@@ -10686,9 +10686,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
               const threadId = context.input.threadId;
+              // Through the gateway, only the gateway knows whether the upstream needs a sign-in.
               const signIn =
-                status.status === "needs-auth" ||
-                (yield* gatewaySignInRequired(threadId, status.name));
+                (yield* gatewaySignInRequired(threadId, status.name)) ??
+                status.status === "needs-auth";
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, status.name, {
                 canDisable: true,
                 ...(signIn
