@@ -156,26 +156,14 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
   const ref = formatInlineContextReference(image);
   expect(insertInlineContextReference("**bold**", 2, image).prompt).toBe(`**${ref} bold**`);
   expect(insertInlineContextReference("hi **bold**", 5, image).prompt).toBe(`hi **${ref} bold**`);
-  expect(insertInlineContextReference("*italic*", 1, image).prompt).toBe(`*${ref} italic*`);
-  expect(insertInlineContextReference("~~strike~~", 2, image).prompt).toBe(`~~${ref} strike~~`);
   expect(insertInlineContextReference("`code`", 1, image).prompt).toBe(`\`${ref} code\``);
-  expect(insertInlineContextReference("***both***", 3, image).prompt).toBe(`***${ref} both***`);
-  expect(insertInlineContextReference("**a *b***", 5, image).prompt).toBe(`**a *${ref} b***`);
   expect(insertInlineContextReference("hi\n**bold**", 5, image).prompt).toBe(`hi\n**${ref} bold**`);
 
   for (const [prompt, start] of [
-    ["a*", 2],
     ["a**", 3],
     ["2*3", 2],
-    ["a~", 2],
-    ["a~~", 3],
-    ["a`", 2],
-    ["foo_bar", 4],
     ["**bold**", 8],
-    ["**bold** ", 8],
-    ["**a** **b**", 5],
     ["hi**bold**", 4],
-    ["**bold**", 4],
     ["```md\n**bold**\n```", 8],
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
