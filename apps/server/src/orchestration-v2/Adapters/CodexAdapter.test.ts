@@ -3488,6 +3488,48 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #60618 one thread's slow resume held every other thread's rename and turn/start
+  it.effect("defers renames while another thread's resume is in flight", () =>
+    Effect.gen(function* () {
+      const resumeSent = yield* Deferred.make<void>();
+      const releaseResume = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "rename-during-slow-resume",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/resume"
+              ? Deferred.succeed(resumeSent, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseResume)),
+                  Effect.andThen(fallback()),
+                )
+              : fallback(),
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const otherNativeId = other.currentProviderThread().nativeThreadRef?.nativeId;
+      const renames = () =>
+        controller
+          .requests()
+          .filter(
+            (request) =>
+              request.method === "thread/name/set" &&
+              (request.params as { readonly threadId: string }).threadId === otherNativeId,
+          ).length;
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resuming = yield* thread.resume().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeSent);
+
+      const { terminal } = yield* other.turn("work");
+      assert.equal(terminal.status, "completed");
+      assert.equal(renames(), 0);
+
+      yield* Deferred.succeed(releaseResume, undefined);
+      yield* Fiber.join(resuming);
+      yield* other.turn("more work");
+      assert.equal(renames(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const { thread, nativeThreadId } = yield* openCodexHarness({

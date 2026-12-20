@@ -2745,11 +2745,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // `codex resume` and the Codex app list the native name. A failed rename, including on a
         // Codex without thread/name/set, is forgotten so the next turn sends it again.
         const appliedThreadNames = new Map<string, string>();
+        // thread/name/set waits for every in-flight thread/resume on the app-server, and Codex
+        // queues the thread's later requests, like turn/start, behind it. It cannot be cancelled.
+        let nativeResumesInFlight = 0;
         const applyThreadName = Effect.fn("CodexAdapter.applyThreadName")(function* (
           threadId: string,
           name: string,
         ) {
           if (appliedThreadNames.get(threadId) === name) return;
+          if (nativeResumesInFlight > 0) {
+            appliedThreadNames.delete(threadId);
+            return;
+          }
           const renamed = yield* client
             .request("thread/name/set", { threadId, name })
             .pipe(Effect.timeout("10 seconds"), Effect.isSuccess);
@@ -8953,7 +8960,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
-          const resume = client.raw.request("thread/resume", { threadId, ...params });
+          const resume = Effect.acquireUseRelease(
+            Effect.sync(() => nativeResumesInFlight++),
+            () => client.raw.request("thread/resume", { threadId, ...params }),
+            () => Effect.sync(() => nativeResumesInFlight--),
+          );
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
