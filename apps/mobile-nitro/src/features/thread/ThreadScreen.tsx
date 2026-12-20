@@ -427,7 +427,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
     const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
+    if (Option.isSome(state.error)) return null;
+    return state.status === "live" && state.resuming ? "synchronizing" : state.status;
   });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
   const connection = useAtomValue(

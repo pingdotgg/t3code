@@ -26,7 +26,7 @@ import * as Persistence from "../platform/persistence.ts";
 import {
   request,
   requestGuarded,
-  subscribe,
+  subscribeDynamicWithSession,
   subscribeVcsBranch,
   refreshVcsBranch,
   type EnvironmentRpcInput,
@@ -457,7 +457,21 @@ export function createVcsEnvironmentAtoms<R, E>(
     worktreeSetup: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:worktree-setup",
       subscribe: ({ threadId }: { readonly threadId: ThreadId }) =>
-        subscribe(WS_METHODS.subscribeWorktreeSetup, { threadId, includeProjectCheck: true }),
+        Stream.unwrap(
+          Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
+            subscribeDynamicWithSession(WS_METHODS.subscribeWorktreeSetup, () =>
+              Effect.succeed({ threadId, includeProjectCheck: true }),
+            ).pipe(
+              // Setup can outlive the turn. Only its own stream can confirm it after reconnect.
+              Stream.zipLatest(SubscriptionRef.changes(session)),
+              Stream.map(([[source, snapshot], current]) =>
+                snapshot?.phase === "running" && source !== Option.getOrNull(current)
+                  ? null
+                  : snapshot,
+              ),
+            ),
+          ),
+        ),
       idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
     }),
     cancelWorktreeSetup: createEnvironmentRpcCommand(runtime, {

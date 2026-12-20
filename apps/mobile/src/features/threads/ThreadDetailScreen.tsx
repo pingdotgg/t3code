@@ -994,7 +994,11 @@ function ThreadDetailBody(
       return connectionStatus;
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
-    if (runStop !== null && contentPresentationKind === "ready") {
+    if (
+      runStop !== null &&
+      (runStop.background || props.canStopThread) &&
+      contentPresentationKind === "ready"
+    ) {
       const unresponsive = runStop.state === "unresponsive";
       return {
         kind: "stop",
