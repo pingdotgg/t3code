@@ -223,6 +223,11 @@ const IVERILOG_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.s?vh?:\d+(?=: )`,
   "u",
 );
+// codespell does not quote paths with spaces either, e.g. `my dir/notes.txt:1: teh ==> the`.
+const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
+  "u",
+);
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -877,6 +882,7 @@ function extractUnframedLinks(
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
     BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
+    CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog or flawfinder path or a Go frame may instead
