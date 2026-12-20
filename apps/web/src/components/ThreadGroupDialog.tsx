@@ -106,7 +106,7 @@ export function useSetThreadGroups() {
       const conflict =
         error instanceof Error && error.message.startsWith("The thread group changed.");
       const message = thrownErrorMessage(error, m) ?? gt`Check the connection and try again.`;
-      return [{ thread, conflict, message }];
+      return [{ index, thread, conflict, message }];
     });
     if (failed.length > 0) {
       const conflict = failed.find((failure) => failure.conflict);
@@ -200,7 +200,6 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const [saving, setSaving] = useState(false);
   const [failedThreads, setFailedThreads] = useState<readonly PendingThread[]>([]);
   const pending = useAtomValue(pendingThreadsAtom(failedThreads));
-  const busy = saving || pending.some((entry) => entry.conflict);
   const pendingThreads =
     pending.length > 0 ? pending.map((entry) => entry.thread) : request.threads;
   const [created, setCreated] = useState<ThreadGroup | null>(null);
@@ -230,7 +229,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
         setCreated(target);
       }
-      setFailedThreads(failed);
+      // A retry can fail while the first conflicting membership arrives. Keep that
+      // observation even if the thread has already moved again.
+      const latest = appAtomRegistry.get(pendingThreadsAtom(failedThreads));
+      setFailedThreads(
+        failed.map((failure) => {
+          const observed = latest[failure.index];
+          return observed && observed.thread !== failure.thread ? observed : failure;
+        }),
+      );
     }
     setSaving(false);
   };
@@ -238,7 +245,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const title =
     request.kind === "rename" ? gt`Edit group` : removing ? gt`Ungroup threads` : gt`Add to group`;
   const submit = () => {
-    if (busy) return;
+    if (saving) return;
     if (removing) return void apply(null);
     if (groupName === null || icon === null) return;
     void apply(
@@ -314,7 +321,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                     <button
                       key={g.id}
                       type="button"
-                      disabled={busy}
+                      disabled={saving}
                       onClick={() => void apply(g)}
                       className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
                     >
@@ -336,7 +343,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             </Button>
             <Button
               type="submit"
-              disabled={busy || (!removing && (groupName === null || icon === null))}
+              disabled={saving || (!removing && (groupName === null || icon === null))}
             >
               {removing
                 ? title
