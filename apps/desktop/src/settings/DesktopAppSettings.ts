@@ -162,6 +162,7 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly getPreferences: Effect.Effect<DesktopSettings>;
     readonly setCustomFrontend: (
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -196,6 +197,7 @@ export class DesktopAppSettings extends Context.Service<
       DesktopSettingsWriteError
     >;
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
+    readonly useWindowsForLaunch: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/settings/DesktopAppSettings") {}
 
@@ -503,24 +505,18 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const settingsRef = yield* SynchronizedRef.make<{
-    readonly settings: DesktopSettings;
-    readonly savedWsl: Pick<DesktopSettings, "wslBackendEnabled" | "wslOnly"> | null;
-  }>({ settings: environment.defaultDesktopSettings, savedWsl: null });
+  const settingsRef = yield* SynchronizedRef.make({
+    settings: environment.defaultDesktopSettings,
+    windowsForLaunch: false,
+  });
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
-  // A bounds save during a temporary fallback must still write the user's WSL mode.
-  const fallbackForLaunch = SynchronizedRef.modify(settingsRef, (state) => {
-    const { settings } = state;
-    const next = applyWslWindowsFallback(settings);
-    if (next === settings) return [settingsChange(settings, false), state] as const;
-    const { wslBackendEnabled, wslOnly } = settings;
-    return [
-      settingsChange(next, true),
-      { settings: next, savedWsl: { wslBackendEnabled, wslOnly } },
-    ] as const;
-  });
+  // Only the running backend sees a temporary fallback. Settings and disk keep the user's mode.
+  const getPreferences = Effect.map(SynchronizedRef.get(settingsRef), (state) => state.settings);
+  const get = Effect.map(SynchronizedRef.get(settingsRef), ({ settings, windowsForLaunch }) =>
+    windowsForLaunch ? applyWslWindowsFallback(settings) : settings,
+  );
 
   const persist = (
     update: (settings: DesktopSettings) => DesktopSettings,
@@ -528,8 +524,8 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
     SynchronizedRef.modifyEffect(settingsRef, (state) => {
       const nextSettings = update(state.settings);
-      const savedWsl = mode === "wsl-mode" ? null : state.savedWsl;
-      if (nextSettings === state.settings && savedWsl === state.savedWsl) {
+      const windowsForLaunch = mode !== "wsl-mode" && state.windowsForLaunch;
+      if (nextSettings === state.settings && windowsForLaunch === state.windowsForLaunch) {
         return Effect.succeed([settingsChange(state.settings, false), state] as const);
       }
 
@@ -543,7 +539,7 @@ export const make = Effect.gen(function* () {
                     fileSystem,
                     path,
                     settingsPath: environment.desktopSettingsPath,
-                    settings: savedWsl ? { ...nextSettings, ...savedWsl } : nextSettings,
+                    settings: nextSettings,
                     defaultSettings: environment.defaultDesktopSettings,
                     suffix,
                   }),
@@ -553,13 +549,14 @@ export const make = Effect.gen(function* () {
         ),
         Effect.as([
           settingsChange(nextSettings, true),
-          { settings: nextSettings, savedWsl },
+          { settings: nextSettings, windowsForLaunch },
         ] as const),
       );
     });
 
   return DesktopAppSettings.of({
-    get: Effect.map(SynchronizedRef.get(settingsRef), (state) => state.settings),
+    get,
+    getPreferences,
     load: Effect.gen(function* () {
       const settings = yield* readSettings(
         fileSystem,
@@ -577,7 +574,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      yield* SynchronizedRef.set(settingsRef, { settings, savedWsl: null });
+      yield* SynchronizedRef.set(settingsRef, { settings, windowsForLaunch: false });
       return settings;
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
@@ -636,9 +633,17 @@ export const make = Effect.gen(function* () {
     applyWslWindowsFallback: persist(applyWslWindowsFallback, "wsl-mode").pipe(
       Effect.withSpan("desktop.settings.applyWslWindowsFallback"),
     ),
-    applyWslWindowsFallbackInMemory: fallbackForLaunch.pipe(
-      Effect.withSpan("desktop.settings.applyWslWindowsFallbackInMemory"),
-    ),
+    applyWslWindowsFallbackInMemory: SynchronizedRef.modify(settingsRef, (state) => {
+      const next = applyWslWindowsFallback(state.settings);
+      return [
+        settingsChange(next, next !== state.settings),
+        { settings: next, windowsForLaunch: false },
+      ] as const;
+    }).pipe(Effect.withSpan("desktop.settings.applyWslWindowsFallbackInMemory")),
+    useWindowsForLaunch: SynchronizedRef.update(settingsRef, (state) => ({
+      ...state,
+      windowsForLaunch: true,
+    })),
   });
 });
 
@@ -663,6 +668,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
 
       return DesktopAppSettings.of({
         get: SynchronizedRef.get(settingsRef),
+        getPreferences: SynchronizedRef.get(settingsRef),
         load: SynchronizedRef.get(settingsRef),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {
@@ -701,6 +707,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         ),
         applyWslWindowsFallback: update(applyWslWindowsFallback),
         applyWslWindowsFallbackInMemory: update(applyWslWindowsFallback),
+        useWindowsForLaunch: SynchronizedRef.update(settingsRef, applyWslWindowsFallback),
       });
     }),
   );

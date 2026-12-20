@@ -920,7 +920,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     setDesktopWslMutationError(null);
     const settled = await settlePromise(async () => {
       await apply();
-      refreshDesktopWslState();
+      // Changing a WSL-only primary starts a relaunch and unregisters the IPC handlers.
+      if (!desktopWslState?.enabled || !desktopWslState.wslOnly) refreshDesktopWslState();
     });
     if (settled._tag === "Failure") {
       const error = Cause.squash(settled.cause);
@@ -1008,7 +1009,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     if (change.kind === "disable") {
       void applyWslSettingChange(async () => {
         const next = await desktopBridge.setWslBackendEnabled(false);
-        if (change.wasWslOnly) {
+        if (next.wslOnly) {
           return await desktopBridge.setWslOnly(false);
         }
         return next;
