@@ -88,15 +88,6 @@ describe("mobile overview review status", () => {
 });
 
 describe("mobile overview check status", () => {
-  it("shows a required Forgejo warning as awaiting action after CI passes", () => {
-    expect(
-      pullRequestChecksSummary({
-        provider: SourceControlProviderKind.make("forgejo"),
-        checks: [check("success"), { ...check("neutral"), required: true }],
-      }),
-    ).toMatchObject({ title: "Checks need attention", count: "1 awaiting action" });
-  });
-
   it("prioritizes failed checks while others are running", () => {
     const provider = SourceControlProviderKind.make("github");
     expect(

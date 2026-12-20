@@ -10,8 +10,8 @@ import {
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
 
-describe("resolvePullRequestDetailChecks", () => {
-  it("prefers auto-merge until a required Forgejo warning clears on refresh", () => {
+describe("preferredPullRequestMergeAction", () => {
+  it("prefers auto-merge only while a required Forgejo check is neutral", () => {
     const ci: PullRequestCheck = { name: "ci", status: "success", description: null, url: null };
     const queue: PullRequestCheck = { ...ci, name: "gitea-mq", required: true, status: "neutral" };
     const waiting = detail({
@@ -21,14 +21,22 @@ describe("resolvePullRequestDetailChecks", () => {
     });
     expect(preferredPullRequestMergeAction(waiting, true)).toBe("enable-auto-merge");
     expect(preferredPullRequestMergeAction(waiting, false)).toBe("merge");
-    const ready = resolvePullRequestDetailChecks(
-      waiting,
-      { state: "open", checks: [ci, { ...queue, status: "success" }] },
-      true,
-    );
-    expect(preferredPullRequestMergeAction(ready!, true)).toBe("merge");
+    expect(
+      preferredPullRequestMergeAction(
+        { ...waiting, provider: SourceControlProviderKind.make("github") },
+        true,
+      ),
+    ).toBe("merge");
+    expect(
+      preferredPullRequestMergeAction(
+        { ...waiting, checks: [ci, { ...queue, status: "success" }] },
+        true,
+      ),
+    ).toBe("merge");
   });
+});
 
+describe("resolvePullRequestDetailChecks", () => {
   it("uses fresh checks for detail counts without replacing other PR fields", () => {
     const pending = (name: string): PullRequestCheck => ({
       name,

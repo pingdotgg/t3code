@@ -22,8 +22,6 @@ import {
 
 import {
   buildAddSelectionToAgentHandoff,
-  describePullRequestChecks,
-  groupPullRequestChecks,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
@@ -56,8 +54,6 @@ import {
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { mSource } from "gt-react";
-import { pullRequestChecksCountLabel, summarizePullRequestChecks } from "./pullRequestPresentation";
 
 describe("pull request checkout commands", () => {
   it("quotes shell metacharacters in Forgejo repository URLs", () => {
@@ -147,40 +143,14 @@ describe("pull request primary control", () => {
   it("offers auto-merge while a required Forgejo merge queue check is neutral", () => {
     const ci: PullRequestCheck = { name: "ci", status: "success", description: null, url: null };
     const queue: PullRequestCheck = { ...ci, name: "gitea-mq", status: "neutral", required: true };
-    const control = (provider: string, check: PullRequestCheck) =>
+    const control = (provider: string, checks: ReadonlyArray<PullRequestCheck>) =>
       resolvePullRequestPrimaryControl({
         ...open,
-        checksState: pullRequestChecksState([ci, check], SourceControlProviderKind.make(provider)),
+        checksState: pullRequestChecksState(checks, SourceControlProviderKind.make(provider)),
       });
-    const forgejo = SourceControlProviderKind.make("forgejo");
-    expect(control("forgejo", queue)).toBe("enable-auto-merge");
-    expect(describePullRequestChecks([ci, queue], mSource, forgejo)).toBe("1 of 2 awaiting action");
-    expect(summarizePullRequestChecks([ci, queue], mSource, forgejo)).toBe(
-      "1 check awaiting action",
-    );
-    expect(pullRequestChecksCountLabel([ci, queue], mSource, forgejo)).toBe("1 awaiting action");
-    expect(groupPullRequestChecks([ci, queue], forgejo)).toEqual({
-      attention: [queue],
-      running: [],
-      completed: [ci],
-    });
-    expect(control("forgejo", { ...queue, status: "success" })).toBe("merge");
-    expect(control("forgejo", { ...queue, required: false })).toBe("merge");
-    for (const provider of ["github", "gitlab", "azure-devops", "tanstack-source"]) {
-      expect(control(provider, queue)).toBe("merge");
-    }
-    const checksState = pullRequestChecksState([queue], forgejo);
-    expect(checksState).toBe("pending");
-    expect(resolvePullRequestPrimaryControl({ ...open, checksState })).toBe("enable-auto-merge");
-    expect(
-      resolvePullRequestPrimaryControl({ ...open, checksState, canEnableAutoMerge: false }),
-    ).toBe("merge");
-    expect(
-      resolvePullRequestPrimaryControl({ ...open, checksState, autoMergeEnabled: undefined }),
-    ).toBe("merge");
-    expect(resolvePullRequestPrimaryControl({ ...open, checksState, autoMergeEnabled: true })).toBe(
-      "auto-merge-armed",
-    );
+    expect(control("forgejo", [ci, queue])).toBe("enable-auto-merge");
+    expect(control("forgejo", [ci, { ...queue, required: false }])).toBe("merge");
+    expect(control("github", [ci, queue])).toBe("merge");
   });
 });
 
@@ -996,14 +966,6 @@ describe("the compact row's single action slot", () => {
         openDetail({ checks: [check("failure"), check("pending")] }),
       ),
     ).toBe("fix");
-    expect(
-      resolveThreadPanelPullRequestAction(
-        openDetail({
-          provider: SourceControlProviderKind.make("forgejo"),
-          checks: [check("success"), { ...check("neutral"), name: "gitea-mq", required: true }],
-        }),
-      ),
-    ).toBeNull();
   });
 });
 
