@@ -128,7 +128,7 @@ function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
   if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
   const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
   if (latestRun?.status === "failed") {
-    return latestRun.completedAt ?? null;
+    return latestRun.completedAt ?? latestRun.startedAt ?? latestRun.requestedAt ?? null;
   }
   return runtime.updatedAt ?? null;
 }
