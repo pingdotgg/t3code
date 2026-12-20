@@ -1180,14 +1180,22 @@ export const layer = Layer.effect(
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
     const bindThread = Effect.fn("ScheduledTaskService.bindThread")(
       function* (task: ScheduledTask, threadId: ThreadId) {
-        yield* sql`
-          UPDATE scheduled_tasks SET thread_id = ${threadId}
-          WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
-            AND project_id = ${task.projectId}
-            AND thread_id IS NULL AND thread_mode != 'new_thread'
-        `;
-        const shell = yield* threadManagement.getThreadShell(threadId);
-        if (shell === null || shell.deletedAt != null) yield* deleteForThread(threadId);
+        const deletedBeforeBind = yield* withTaskLifecycleLock(
+          task.id,
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE scheduled_tasks SET thread_id = ${threadId}
+              WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+                AND project_id = ${task.projectId}
+                AND thread_id IS NULL AND thread_mode != 'new_thread'
+                AND runtime_mode = ${task.runtimeMode}
+                AND interaction_mode = ${task.interactionMode}
+            `;
+            const shell = yield* threadManagement.getThreadShell(threadId);
+            return shell === null || shell.deletedAt != null;
+          }),
+        );
+        if (deletedBeforeBind) yield* deleteForThread(threadId);
       },
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not bind a scheduled task to its first thread.", cause),
@@ -2563,8 +2571,8 @@ export const layer = Layer.effect(
             if (liveTaskGenerations.get(input.id) !== expectedGeneration) {
               return yield* taskError("Schedule task not found.", { taskId: input.id });
             }
-            // Match created_at + liveTaskGenerations + hold per-task lifecycle lock so a concurrent
-            // delete/recreate cannot be clobbered with stale enabled/next_run_at values.
+            // Match created_at + thread/mode + liveTaskGenerations + hold per-task lifecycle lock
+            // so a concurrent delete/recreate, bindThread, or mode edit cannot bypass authorize().
             const updated = yield* sql<{ task_id: string }>`
               UPDATE scheduled_tasks
               SET enabled = ${input.enabled ? 1 : 0},
@@ -2572,6 +2580,9 @@ export const layer = Layer.effect(
                   updated_at = ${iso(now)}
               WHERE task_id = ${input.id}
                 AND created_at = ${existing.createdAt}
+                AND thread_id IS ${existing.threadId}
+                AND runtime_mode = ${existing.runtimeMode}
+                AND interaction_mode = ${existing.interactionMode}
               RETURNING task_id
             `.pipe(
               Effect.mapError((cause) =>

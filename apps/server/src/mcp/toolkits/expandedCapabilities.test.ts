@@ -585,6 +585,44 @@ it.effect(
             }),
           );
           expect(fencedToggleRes.isError).toBe(true);
+          expect(parseError(fencedToggleRes)?.code).toBe("capability_denied");
+          expect(parseError(fencedToggleRes)?.message).toContain("linked environment");
+
+          // Optimistic guard: if thread_id changes between authorize() and UPDATE, setEnabled refuses.
+          const toctouTaskId = ScheduledTaskId.make("task-webhook-toctou-1");
+          const toctouThreadId = ThreadId.make("exp-thread-toctou-full");
+          yield* seedRunningThread(toctouThreadId, projAId, {
+            runtimeMode: "full-access",
+            activeRun: false,
+          });
+          yield* tasks.upsert({
+            id: toctouTaskId,
+            title: "TOCTOU Webhook",
+            prompt: "Run checks",
+            enabled: false,
+            schedule: { type: "webhook" },
+            projectId: projAId,
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const toctouResult = yield* Effect.exit(
+            tasks.setEnabled(
+              { id: toctouTaskId, enabled: true },
+              {
+                authorize: () =>
+                  sql`UPDATE scheduled_tasks SET thread_id = ${toctouThreadId} WHERE task_id = ${toctouTaskId}`.pipe(
+                    Effect.asVoid,
+                  ),
+              },
+            ),
+          );
+          expect(toctouResult._tag).toBe("Failure");
+          const afterToctou = yield* tasks.find(toctouTaskId);
+          expect(afterToctou?.enabled).toBe(false);
 
           // Bound-thread mode escalation must be checked against the thread's live mode.
           const boundFullAccessThreadId = ThreadId.make("exp-thread-bound-full");
