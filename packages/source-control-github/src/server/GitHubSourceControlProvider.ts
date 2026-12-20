@@ -563,7 +563,7 @@ function toPullRequestRecord(node: PullRequestNode): NormalizedGitHubPullRequest
   const title = trimmed(node.title);
   const url = trimmed(node.url);
   const baseRefName = trimAsciiWhitespace(node.baseRefName) || null;
-  const headRefName = trimmed(node.headRefName);
+  const headRefName = trimAsciiWhitespace(node.headRefName) || null;
   const updatedAt = DateTime.make(node.updatedAt);
   if (node.number < 1 || !title || !url || !baseRefName || !headRefName) return null;
   if (Option.isNone(updatedAt)) return null;
