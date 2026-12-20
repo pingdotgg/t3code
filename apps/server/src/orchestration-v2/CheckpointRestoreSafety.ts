@@ -106,26 +106,29 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
         const sessionCwds = yield* projections.getLiveSessionCwds();
         for (const otherThread of threads) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
+          // Only an idle side chat or stopped subagent in this worktree needs its runs.
+          const runs =
+            otherThread.worktreePath === worktreePath && otherThread.activeRunId === null
+              ? (yield* projections.getCheckpointContext(otherThread.id)).runs
+              : [];
           // An idle side chat that only answered questions never touched the shared worktree.
           if (
             otherThread.lineage.sideChat === true &&
             otherThread.activeRunId === null &&
-            otherThread.worktreePath === worktreePath
+            otherThread.worktreePath === worktreePath &&
+            otherThread.status !== "failed" &&
+            !runs.some((run) => UNFINISHED_RUN_STATUSES.has(run.status)) &&
+            runs.at(-1)?.status !== "failed"
           ) {
             const { turnItems } = yield* projections.getThreadRecords(
               otherThread.id,
               ["turnItems"],
               {
-                turnItemTypes: ["command_execution", "file_change", "dynamic_tool"],
+                turnItemTypes: ["command_execution", "file_change", "dynamic_tool", "subagent"],
               },
             );
             if (turnItems.length === 0) continue;
           }
-          // Only a stopped subagent in this worktree needs its runs, so most threads skip the read.
-          const runs =
-            otherThread.worktreePath === worktreePath && otherThread.activeRunId === null
-              ? (yield* projections.getCheckpointContext(otherThread.id)).runs
-              : [];
           const nativeSubagent = isProviderNativeSubagentThread(otherThread);
           const ancestors = subagentAncestors(otherThread);
           // Native children can be runless; their completion lives on the parent's task record.

@@ -605,12 +605,32 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
 );
 
 it.effect.each([
-  { sideChat: "answering questions", running: false, toolItems: 0, isolated: true },
-  { sideChat: "running", running: true, toolItems: 0, isolated: false },
-  { sideChat: "after running tools", running: false, toolItems: 1, isolated: false },
+  { sideChat: "answering questions", runStatus: null, toolItemType: null, isolated: true },
+  {
+    sideChat: "after a completed answer",
+    runStatus: "completed",
+    toolItemType: null,
+    isolated: true,
+  },
+  { sideChat: "running", runStatus: "running", toolItemType: null, isolated: false },
+  { sideChat: "waiting", runStatus: "waiting", toolItemType: null, isolated: false },
+  { sideChat: "with a queued run", runStatus: "queued", toolItemType: null, isolated: false },
+  { sideChat: "after a failed run", runStatus: "failed", toolItemType: null, isolated: false },
+  {
+    sideChat: "after running tools",
+    runStatus: null,
+    toolItemType: "command_execution",
+    isolated: false,
+  },
+  {
+    sideChat: "after spawning a subagent",
+    runStatus: "completed",
+    toolItemType: "subagent",
+    isolated: false,
+  },
 ] as const)(
   "a side chat $sideChat shares the parent's worktree: $isolated",
-  ({ running, toolItems, isolated }) =>
+  ({ runStatus, toolItemType, isolated }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -634,19 +654,19 @@ it.effect.each([
           }),
         ),
       );
-      if (running) {
+      if (runStatus !== null) {
         yield* projections.apply(
           runEvent(
             "seed:side-chat:run",
             "run.created",
-            makeRun(sideChatId, RunId.make("side-chat-run"), NOW, { status: "running" }),
+            makeRun(sideChatId, RunId.make("side-chat-run"), NOW, { status: runStatus }),
           ),
         );
       }
-      for (let index = 0; index < toolItems; index++) {
+      if (toolItemType === "command_execution") {
         yield* projections.apply(
-          turnItemUpdatedEvent(`seed:side-chat:tool:${index}`, {
-            id: TurnItemId.make(`side-chat-tool-${index}`),
+          turnItemUpdatedEvent("seed:side-chat:tool:0", {
+            id: TurnItemId.make("side-chat-tool-0"),
             type: "command_execution",
             threadId: sideChatId,
             runId: null,
@@ -655,7 +675,7 @@ it.effect.each([
             providerTurnId: null,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: index + 1,
+            ordinal: 1,
             status: "completed",
             title: null,
             input: "ls",
@@ -664,9 +684,101 @@ it.effect.each([
             updatedAt: NOW,
           }),
         );
+      } else if (toolItemType === "subagent") {
+        yield* projections.apply(
+          turnItemUpdatedEvent("seed:side-chat:subagent:0", {
+            id: TurnItemId.make("side-chat-subagent-0"),
+            type: "subagent",
+            threadId: sideChatId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            subagentId: NodeId.make("side-chat-subagent-node"),
+            origin: "provider_native",
+            driver: DRIVER,
+            providerInstanceId: ProviderInstanceId.make("claude"),
+            childThreadId: null,
+            prompt: "check files",
+            result: null,
+            startedAt: NOW,
+            completedAt: NOW,
+            updatedAt: NOW,
+          }),
+        );
       }
       const result = yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath });
       assert.equal(result, isolated);
+    }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect(
+  "only blocks restore when a side chat's latest run failed, not after a later completed answer",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-v2-restore-side-chat-retry-",
+      });
+      const parentId = ThreadId.make("restore-side-chat-retry-parent");
+      const sideChatId = ThreadId.make("restore-side-chat-retry");
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:side-chat-retry:thread",
+          makeThread(sideChatId, NOW, {
+            projectId: ProjectId.make("restore-project"),
+            worktreePath,
+            lineage: {
+              parentThreadId: parentId,
+              relationshipToParent: "fork",
+              rootThreadId: parentId,
+              sideChat: true,
+            },
+          }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:side-chat-retry:run:1",
+          "run.created",
+          makeRun(sideChatId, RunId.make("side-chat-retry-run-1"), NOW, {
+            ordinal: 1,
+            status: "failed",
+            completedAt: NOW,
+          }),
+        ),
+      );
+      assert.isFalse(yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath }));
+      yield* projections.apply(
+        runEvent(
+          "seed:side-chat-retry:run:2",
+          "run.created",
+          makeRun(sideChatId, RunId.make("side-chat-retry-run-2"), NOW, {
+            ordinal: 2,
+            status: "completed",
+            completedAt: NOW,
+          }),
+        ),
+      );
+      assert.isTrue(yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath }));
+      yield* projections.apply(
+        runEvent(
+          "seed:side-chat-retry:run:3",
+          "run.created",
+          makeRun(sideChatId, RunId.make("side-chat-retry-run-3"), NOW, {
+            ordinal: 3,
+            status: "failed",
+            completedAt: NOW,
+          }),
+        ),
+      );
+      assert.isFalse(yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath }));
     }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
