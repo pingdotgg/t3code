@@ -16,6 +16,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
+import * as Equal from "effect/Equal";
 import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -155,6 +156,39 @@ const selectedUsageModelKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.withLabel("usage:selected-model-key"),
 );
 
+// Usage renders only these shortcut labels; unrelated binding changes keep the same record.
+const usageShortcutLabelsAtom = Atom.make((get) => {
+  const keybindings = get(primaryServerKeybindingsAtom);
+  return {
+    options: Object.fromEntries(
+      [...METRIC_OPTIONS, ...WINDOW_OPTIONS].map((option) => [
+        option.command,
+        shortcutLabelForCommand(keybindings, option.command, {
+          context: { usagePageOpen: true },
+        }),
+      ]),
+    ),
+    pin: shortcutLabelForCommand(keybindings, "thread.pin"),
+  };
+}).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("usage:shortcut-labels"));
+
+const usageLimitsEnvironmentIdsAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)]
+    .filter(
+      ([, presentation]) =>
+        presentation.connection.phase === "connected" && presentation.serverConfig !== null,
+    )
+    .map(([environmentId]) => environmentId),
+).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("usage:limits-environment-ids"));
+
+const chatGptSharingEnvironmentIdsAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsWithProvidersAtom)]
+    .filter(([, presentation]) =>
+      (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
+    )
+    .map(([environmentId]) => environmentId),
+).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("usage:chatgpt-sharing-environment-ids"));
+
 function selectUsageModel(key: string | null): void {
   appAtomRegistry.set(selectedUsageModelKeyAtom, key);
 }
@@ -190,7 +224,7 @@ function UsageModelDialogHost({
 
 export function UsagePage() {
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const shortcutLabels = useAtomValue(usageShortcutLabelsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
   const gt = useGT();
   const locale = useLocale();
@@ -198,9 +232,7 @@ export function UsagePage() {
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
-    const shortcut = shortcutLabelForCommand(keybindings, option.command, {
-      context: { usagePageOpen: true },
-    });
+    const shortcut = shortcutLabels.options[option.command];
     return shortcut ? gt`${{ label: m(option.label) }} (${{ shortcut }})` : m(option.label);
   };
   const [windowSelection, setWindowSelection] = useState(() => ({
@@ -236,10 +268,8 @@ export function UsagePage() {
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const presentationsWithProviders = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-  );
+  const limitsEnvironmentIds = useAtomValue(usageLimitsEnvironmentIdsAtom);
+  const chatGptSharingEnvironmentIds = useAtomValue(chatGptSharingEnvironmentIdsAtom);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -278,19 +308,17 @@ export function UsagePage() {
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
-        Array.from(presentations, ([environmentId, presentation]) => {
+        limitsEnvironmentIds.map((environmentId) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
-          if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            return refreshUsageLimits(
-              environmentId,
-              () =>
-                refreshProviders({
-                  environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
-                }),
-              automatic,
-            );
-          }
+          return refreshUsageLimits(
+            environmentId,
+            () =>
+              refreshProviders({
+                environmentId,
+                input: { limitsOnly: true, fresh: !automatic },
+              }),
+            automatic,
+          );
         }),
       ),
     ).then((result) => {
@@ -307,7 +335,7 @@ export function UsagePage() {
     )
       return;
 
-    const command = resolveUsageShortcut(event, keybindings);
+    const command = resolveUsageShortcut(event, appAtomRegistry.get(primaryServerKeybindingsAtom));
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
@@ -359,14 +387,10 @@ export function UsagePage() {
     });
   };
   const connectedLimitsEnvironments = environmentIdsKey(
-    [...presentations]
-      .filter(
-        ([environmentId, presentation]) =>
-          presentation.connection.phase === "connected" &&
-          presentation.serverConfig !== null &&
-          (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
-      )
-      .map(([environmentId]) => environmentId),
+    limitsEnvironmentIds.filter(
+      (environmentId) =>
+        selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
+    ),
   );
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
@@ -383,10 +407,8 @@ export function UsagePage() {
       : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
   const showChatGptSharing =
     !hiddenProviders.has("codex") &&
-    [...presentationsWithProviders].some(
-      ([id, presentation]) =>
-        (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
-        (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
+    chatGptSharingEnvironmentIds.some(
+      (id) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id),
     );
 
   const windowLabel =
@@ -1235,8 +1257,7 @@ function UsageEnvironmentFilter({
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
+  const pinShortcutLabel = useAtomValue(usageShortcutLabelsAtom).pin;
   const orderedEnvironments = useOrderWhileOpen(
     environments,
     (environment) => environment.environmentId,
@@ -1281,7 +1302,7 @@ function UsageEnvironmentFilter({
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
             event,
-            keybindings,
+            appAtomRegistry.get(primaryServerKeybindingsAtom),
             orderedEnvironments,
             (environment) => environment.environmentId,
             (environment) => setEnvironmentPinned(environment.environmentId, !environment.pinned),

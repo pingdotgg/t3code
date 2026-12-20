@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
+import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
 import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
@@ -52,6 +54,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   modelPickerJumpCommandForIndex,
   modelPickerJumpIndexFromCommand,
@@ -185,19 +188,37 @@ function ModelListSeparator() {
   return <div className="h-0.5" />;
 }
 
-function modelJumpLabelsByKey(
-  modelKeys: ReadonlyArray<string>,
+function modelJumpLabels(
   keybindings: ResolvedKeybindingsConfig,
   terminalOpen: boolean,
-): ReadonlyMap<string, string> {
+): ReadonlyArray<string | null> {
   const shortcutLabelOptions = {
     platform: navigator.platform,
     context: { terminalFocus: false, terminalOpen, modelPickerOpen: true },
   };
+  const labels: Array<string | null> = [];
+  for (let index = 0; ; index += 1) {
+    const command = modelPickerJumpCommandForIndex(index);
+    if (!command) return labels;
+    labels.push(shortcutLabelForCommand(keybindings, command, shortcutLabelOptions));
+  }
+}
+
+// The picker shows only the jump labels; other binding changes keep the same array.
+const primaryModelJumpLabelsAtom = Atom.family((terminalOpen: boolean) =>
+  Atom.make((get) => modelJumpLabels(get(primaryServerKeybindingsAtom), terminalOpen)).pipe(
+    Atom.withEquality(Equal.equals),
+    Atom.withLabel(`model-picker:jump-labels:${terminalOpen}`),
+  ),
+);
+
+function modelJumpLabelsByKey(
+  modelKeys: ReadonlyArray<string>,
+  jumpLabels: ReadonlyArray<string | null>,
+): ReadonlyMap<string, string> {
   const mapping = new Map<string, string>();
   for (const [index, modelKey] of modelKeys.entries()) {
-    const command = modelPickerJumpCommandForIndex(index);
-    const label = command && shortcutLabelForCommand(keybindings, command, shortcutLabelOptions);
+    const label = jumpLabels[index];
     if (label) {
       mapping.set(modelKey, label);
     }
@@ -493,8 +514,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           : [],
       ),
   );
-  const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const keybindings = providedKeybindings ?? serverKeybindings;
+  const primaryJumpLabels = useAtomValue(primaryModelJumpLabelsAtom(props.terminalOpen));
   const [searchHeight, setSearchHeight] = useState(0);
   const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
 
@@ -889,8 +909,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const modelJumpLabelByKey = modelJumpLabelsByKey(
     modelJumpModelKeys,
-    keybindings,
-    props.terminalOpen,
+    providedKeybindings
+      ? modelJumpLabels(providedKeybindings, props.terminalOpen)
+      : primaryJumpLabels,
   );
   const badgedInstanceIds = new Set(
     instanceEntries
@@ -925,6 +946,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return;
     }
 
+    const keybindings = providedKeybindings ?? appAtomRegistry.get(primaryServerKeybindingsAtom);
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
       context: modelJumpShortcutContext,
