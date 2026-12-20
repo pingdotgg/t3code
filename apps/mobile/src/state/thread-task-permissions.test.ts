@@ -463,7 +463,15 @@ describe("mobile task permissions", () => {
       ...state.draft,
       text: "/side what is this?",
       attachments: [
-        { id: "shot", type: "image", name: "shot.png" } as DraftComposerImageAttachment,
+        {
+          id: "shot",
+          type: "image",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          previewUri: "file:///shot.png",
+          fileUri: "file:///shot.png",
+        },
       ],
       context: { version: 1, records: [imageRecord] },
     };
@@ -478,7 +486,6 @@ describe("mobile task permissions", () => {
       expect.anything(),
     );
     expect(state.clearDraft).toHaveBeenCalled();
-    state.draft = { ...state.draft, context: undefined };
 
     // A failed start restores the draft: text first, since the merge caps attachments, then
     // the uncapped attachments. The local file stays on disk meanwhile, and no send runs from
@@ -489,8 +496,7 @@ describe("mobile task permissions", () => {
       heldDuringStart = [...state.fileHolds];
       return false;
     });
-    const shot = { id: "shot", fileUri: "file:///shot.png" } as DraftComposerImageAttachment;
-    const sent = { ...state.draft, attachments: [shot] };
+    const sent = { ...state.draft, context: undefined };
     state.draft = sent;
     const restoring = useThreadComposerState({ startSideChat });
     const restoreOrder: string[] = [];
