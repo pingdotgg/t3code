@@ -692,6 +692,12 @@ export const make = Effect.gen(function* () {
     options?: { readonly awaitInFlight?: boolean },
   ) {
     yield* loadSavedRates;
+    // An awaitRefresh read follows an answer that did not wait for this fetch, so it waits here.
+    const awaitInFlight = options?.awaitInFlight === true;
+    if (awaitInFlight && inFlightRatesFetch !== null) {
+      yield* Deferred.await(inFlightRatesFetch.done);
+      return;
+    }
     const now = yield* Clock.currentTimeMillis;
     const maxAgeMs = mode === "automatic" ? RATES_TTL_MS : RATES_REFRESH_FLOOR_MS;
     if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs < maxAgeMs) return;
@@ -704,12 +710,11 @@ export const make = Effect.gen(function* () {
     if (backgroundOnly && rates.size > 0) ratesStatus = "cached";
 
     const inFlight = yield* startRatesFetch;
-    if (backgroundOnly) return;
-
-    if (options?.awaitInFlight) {
+    if (awaitInFlight) {
       yield* Deferred.await(inFlight.done);
       return;
     }
+    if (backgroundOnly) return;
 
     const remainingWaitMs = inFlight.startedAtMs + RATES_FOREGROUND_WAIT_MS - now;
     if (remainingWaitMs > 0) {
@@ -2234,14 +2239,9 @@ export const make = Effect.gen(function* () {
     const scanRatesVersion = ratesVersion;
     const scanRollupRatesVersion = rollupRatesVersion;
     const summaryPricing = pricing();
-    // A cold scan whose first pricing fetch is still in flight marks counted sources refreshing
-    // so clients show local tokens immediately and follow up with awaitRefresh once rates land.
-    const pricingRefreshing =
-      !awaitRefresh &&
-      ratesConsecutiveFailures === 0 &&
-      scanRates.size === 0 &&
-      rateModels.size > 0 &&
-      inFlightRatesFetch !== null;
+    // A scan that did not wait for an in-flight pricing fetch marks counted sources refreshing, so
+    // clients follow up with awaitRefresh and show the costs once that fetch lands.
+    const pricingRefreshing = !awaitRefresh && rateModels.size > 0 && inFlightRatesFetch !== null;
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
@@ -2523,8 +2523,8 @@ export const make = Effect.gen(function* () {
                 .filter(Boolean)
                 .join(" ")
             : sourceMessage,
-        // A saved answer misses what changed since its scan, and a cold scan whose pricing fetch
-        // is still running needs an awaitRefresh follow-up. Empty sources stay unmarked.
+        // A saved answer misses what changed since its scan, and a scan priced before an in-flight
+        // fetch lands needs an awaitRefresh follow-up. Empty sources stay unmarked.
         ...(refreshing ||
         (counted && (pricingRefreshing || (fromMemory && transcriptFormats.has(provider))))
           ? { refreshing: true }
