@@ -151,6 +151,16 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       expect(configured.ANTHROPIC_FOUNDRY_RESOURCE).toBe("instance-resource");
       expect(configured.ANTHROPIC_FOUNDRY_API_KEY).toBeUndefined();
 
+      // The documented router instance: its own endpoint, a token kept as a secret, no API key.
+      const router = yield* merge(foundryProfile, [
+        { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
+        { name: "ANTHROPIC_AUTH_TOKEN", value: "router-token", sensitive: true },
+        { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+      ]);
+      expect(router.CLAUDE_CODE_USE_FOUNDRY).toBeUndefined();
+      expect(router.ANTHROPIC_FOUNDRY_API_KEY).toBeUndefined();
+      expect(router.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+
       const disabled = yield* merge({ CLAUDE_CODE_USE_BEDROCK: "0", AWS_PROFILE: "work" });
       expect(disabled.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
       expect(disabled.AWS_PROFILE).toBeUndefined();

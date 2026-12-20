@@ -120,6 +120,13 @@ const CLAUDE_CLOUD_PROFILE_NAMES = [
   ...CLAUDE_MODEL_PINS,
 ];
 
+const CLAUDE_EXPLICIT_ACCOUNT_NAMES = [
+  ...CLAUDE_CLOUD_SWITCHES,
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+];
+
 // Claude Code's own reading of a switch: "0" or "false" leaves the backend off.
 const isClaudeEnvTruthy = (value: string | undefined) =>
   ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
@@ -127,14 +134,24 @@ const isClaudeEnvTruthy = (value: string | undefined) =>
 /**
  * A desktop, WSL or service launch reads no shell profile, so a cloud backend exported there leaves
  * Claude on first-party Anthropic, signed out. Only when neither the instance, the host nor Claude's
- * settings pick a backend does the profile's choice apply, and only its own settings come along.
+ * settings pick a backend or endpoint does the profile's choice apply, and only its settings come along.
  */
 const withProfileCloudBackend = Effect.fn("withProfileCloudBackend")(function* (
   environment: NodeJS.ProcessEnv,
-  settingsEnv: Partial<Record<(typeof CLAUDE_CLOUD_SWITCHES)[number], unknown>>,
+  instanceEnvironment: ProviderInstanceEnvironment | undefined,
+  settingsEnv: Partial<
+    Record<(typeof CLAUDE_CLOUD_SWITCHES)[number] | "ANTHROPIC_BASE_URL", unknown>
+  >,
 ) {
-  // A switch already set, even to "0", is that layer's choice; the profile does not override it.
-  if (CLAUDE_CLOUD_SWITCHES.some((name) => environment[name] || settingsEnv[name] !== undefined)) {
+  // A backend, endpoint or credential chosen anywhere else, even a switch of "0" or a secret not
+  // yet resolved, is that layer's choice; the profile does not override it.
+  const instanceNames = new Set(instanceEnvironment?.map((variable) => variable.name));
+  if (
+    CLAUDE_CLOUD_SWITCHES.some((name) => environment[name] || settingsEnv[name] !== undefined) ||
+    CLAUDE_EXPLICIT_ACCOUNT_NAMES.some((name) => instanceNames.has(name)) ||
+    environment.ANTHROPIC_BASE_URL ||
+    settingsEnv.ANTHROPIC_BASE_URL
+  ) {
     return environment;
   }
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -178,7 +195,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
   const settingsEnv = yield* readClaudeSettingsEnv(config, undefined, environment);
-  const withBackend = yield* withProfileCloudBackend(environment, settingsEnv);
+  const withBackend = yield* withProfileCloudBackend(environment, instanceEnvironment, settingsEnv);
   return settingsEnv.CLAUDE_CODE_ENTRYPOINT
     ? { ...withBackend, CLAUDE_CODE_ENTRYPOINT: settingsEnv.CLAUDE_CODE_ENTRYPOINT }
     : withBackend;
