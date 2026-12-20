@@ -22,6 +22,28 @@ export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean
   );
 }
 
+export interface CommandOutputQueryResult {
+  readonly data: CommandOutputView | null;
+  readonly error: string | null;
+}
+
+export function useCommandOutputQuery(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+  readonly enabled?: boolean;
+  readonly source?: TurnItemSource["commandOutput"] | undefined;
+}): CommandOutputQueryResult {
+  const input = { threadId: props.threadId, itemId: props.itemId };
+  return useEnvironmentQuery<CommandOutputView, unknown>(
+    props.enabled === false
+      ? null
+      : props.source
+        ? props.source(input)
+        : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
+  );
+}
+
 /**
  * Output of one expanded command row: streams while the command runs, then
  * shows its final output. Mount it only when `useCommandOutputStreaming` holds
@@ -34,14 +56,17 @@ export function CommandOutputPanel(props: {
   readonly itemId: TurnItemId;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
+  readonly queryResult?: CommandOutputQueryResult | undefined;
 }) {
   const t = useUiTranslation();
-  const input = { threadId: props.threadId, itemId: props.itemId };
-  const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
-    props.source
-      ? props.source(input)
-      : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
-  );
+  const queried = useCommandOutputQuery({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    enabled: props.queryResult === undefined,
+    source: props.source,
+  });
+  const { data, error } = props.queryResult ?? queried;
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);

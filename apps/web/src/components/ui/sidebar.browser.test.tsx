@@ -323,4 +323,30 @@ it("opens the mobile sheet without a transition while panel animations are off",
   const popup = document.querySelector<HTMLElement>('[data-mobile="true"][data-sidebar="sidebar"]');
   expect(popup).not.toBeNull();
   expect(getComputedStyle(popup!).transitionDuration).toBe("0s");
+  expect(popup!.getBoundingClientRect().width).toBeCloseTo(320, 1);
+});
+
+it("exposes separator semantics and keyboard resizing on SidebarRail and avoids duplicate sr-only text in SidebarTrigger", async () => {
+  await page.viewport(1280, 800);
+  const onResize = vi.fn();
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <Sidebar collapsible="offcanvas" resizable={{ minWidth: 200, maxWidth: 600, onResize }}>
+        <SidebarRail />
+      </Sidebar>
+      <SidebarTrigger aria-label="Toggle main sidebar" />
+    </SidebarProvider>,
+    { router: false /* no routes involved */ },
+  );
+
+  const trigger = screen.getByRole("button", { name: "Toggle main sidebar" });
+  expect(trigger.element().querySelector(".sr-only")).toBeNull();
+
+  const rail = screen.getByRole("separator", { name: "Resize Sidebar" });
+  await expect.element(rail).toHaveAttribute("aria-orientation", "vertical");
+  rail.element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(onResize).toHaveBeenCalledWith(272);
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(onResize).toHaveBeenLastCalledWith(256);
 });

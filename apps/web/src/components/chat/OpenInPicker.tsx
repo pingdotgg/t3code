@@ -30,6 +30,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  ExternalLinkIcon,
   SquareArrowOutUpRightIcon,
   TerminalIcon,
 } from "lucide-react";
@@ -293,6 +294,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           />
         )}
         <ProjectOverflowMenu
+          triggerIcon={<ExternalLinkIcon aria-hidden />}
           label={t("Open in editor")}
           chooseLabel={t("Choose editor")}
           open={menuOpen}

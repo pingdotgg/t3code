@@ -38,9 +38,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { SettingsPageContainer } from "./settingsLayout";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { MeituanCodeSettings, MeituanCodeAuthorizationObserver } from "./MeituanCodeSettings";
 import { DaxiangSettings } from "./DaxiangSettings";
@@ -73,10 +72,10 @@ function ServiceRow({
 }) {
   const t = useUiTranslation();
   return (
-    <div className="flex min-h-20 items-center gap-3 border-b">
+    <div className="flex min-h-18 items-center gap-3 px-3 sm:px-4">
       <button
         type="button"
-        className="flex min-h-20 min-w-0 flex-1 items-center gap-3 py-4 text-start hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring"
+        className="-mx-3 flex min-h-18 min-w-0 flex-1 items-center gap-3 px-3 py-3.5 text-start transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring sm:-mx-4 sm:px-4"
         onClick={onClick}
       >
         <Icon className="size-5 shrink-0 text-muted-foreground" />
@@ -283,12 +282,16 @@ function MeituanOidcAuthRow({
 
   return (
     <>
-      <div className="flex min-h-20 flex-wrap items-center justify-between gap-4 border-b pb-5">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <KeyRoundIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{t("Meituan OIDC authorization")}</p>
-            <p role="status" className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+      <SettingsRow
+        title={
+          <span className="flex items-center gap-2">
+            <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span>{t("Meituan OIDC authorization")}</span>
+          </span>
+        }
+        description={
+          <>
+            <span role="status" className="block wrap-anywhere">
               {t(
                 signingIn
                   ? "Waiting for OIDC sign-in…"
@@ -296,31 +299,38 @@ function MeituanOidcAuthRow({
                     ? "Authenticated (auto-renewal) · Powers MCM and local CatPaw / FRIDAY quotas"
                     : "Not authenticated · One-time sign-in with automatic renewal for MCM and local CatPaw / FRIDAY quotas",
               )}
-            </p>
+            </span>
             {(error ?? oidcQuery.data?.error) ? (
-              <p role="alert" className="mt-1 text-xs text-destructive">
+              <span role="alert" className="mt-1 block text-xs text-destructive">
                 {error ?? oidcQuery.data?.error}
-              </p>
+              </span>
             ) : null}
+          </>
+        }
+        control={
+          <div className="flex shrink-0 items-center gap-2">
+            {signingIn && (browserLogin !== null || canCancel) ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void cancelSignIn()}
+              >
+                {t("Cancel")}
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant={authenticated ? "outline" : "default"}
+                disabled={!enabled || !canStart || busy || signingIn}
+                onClick={() => void startSignIn()}
+              >
+                {t(authenticated ? "Re-authorize" : "Sign in with OIDC")}
+              </Button>
+            )}
           </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {signingIn && (browserLogin !== null || canCancel) ? (
-            <Button size="xs" variant="outline" disabled={busy} onClick={() => void cancelSignIn()}>
-              {t("Cancel")}
-            </Button>
-          ) : (
-            <Button
-              size="xs"
-              variant={authenticated ? "outline" : "default"}
-              disabled={!enabled || !canStart || busy || signingIn}
-              onClick={() => void startSignIn()}
-            >
-              {t(authenticated ? "Re-authorize" : "Sign in with OIDC")}
-            </Button>
-          )}
-        </div>
-      </div>
+        }
+      />
       {browserLogin && visibleTabId ? (
         <Dialog
           open
@@ -386,14 +396,13 @@ export function MeituanSettings({
           onSectionChange={onSectionChange}
         />
       ) : bridge?.getCloudSandboxConfig ? (
-        <section>
-          <h2 className="mb-2 text-xs text-muted-foreground">{t("Service configuration")}</h2>
+        <SettingsSection title={t("Service configuration")}>
           <CloudSandboxSettings
             key={hash}
             bridge={bridge}
             initiallyOpen={hash === "cloud-sandbox"}
           />
-        </section>
+        </SettingsSection>
       ) : null}
     </SettingsPageContainer>
   );
@@ -620,25 +629,23 @@ function EnvironmentMeituanSettings({
           ) : null}
         </div>
       ) : (
-        <>
-          <div className="flex min-h-20 items-center justify-between gap-4 border-b pb-5">
-            <div>
-              <Label htmlFor="meituan-integration">{t("Enable Meituan integration")}</Label>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t(enabled ? "Enabled" : "Disabled")}
-              </p>
-            </div>
-            {canToggle ? (
-              <Switch
-                id="meituan-integration"
-                checked={enabled}
-                disabled={!allowed || busy}
-                onCheckedChange={(value) => void saveEnabled(value)}
-              />
-            ) : (
-              <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
-            )}
-          </div>
+        <SettingsSection title={t("Meituan integration")} hideTitle>
+          <SettingsRow
+            title={<label htmlFor="meituan-integration">{t("Enable Meituan integration")}</label>}
+            description={t(enabled ? "Enabled" : "Disabled")}
+            control={
+              canToggle ? (
+                <Switch
+                  id="meituan-integration"
+                  checked={enabled}
+                  disabled={!allowed || busy}
+                  onCheckedChange={(value) => void saveEnabled(value)}
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
+              )
+            }
+          />
           {capabilities.meituanOidcAuth === true ? (
             <MeituanOidcAuthRow
               key={environmentId}
@@ -646,7 +653,7 @@ function EnvironmentMeituanSettings({
               enabled={enabled}
             />
           ) : null}
-        </>
+        </SettingsSection>
       )}
       {!activeEnabled ? (
         <p role="status" className="flex items-start gap-2 text-sm text-muted-foreground">
@@ -661,8 +668,7 @@ function EnvironmentMeituanSettings({
         </p>
       ) : null}
       {!active ? (
-        <section>
-          <h2 className="mb-2 text-xs text-muted-foreground">{t("Service configuration")}</h2>
+        <SettingsSection title={t("Service configuration")}>
           <ServiceRow
             icon={GitBranchIcon}
             title={t("Source control")}
@@ -743,7 +749,7 @@ function EnvironmentMeituanSettings({
               initiallyOpen={hash === "cloud-sandbox"}
             />
           ) : null}
-        </section>
+        </SettingsSection>
       ) : (
         <fieldset
           disabled={!activeEnabled || (active === "skills" ? !skillsAllowed : !allowed)}
@@ -789,10 +795,10 @@ function EnvironmentMeituanSettings({
         </p>
       ) : null}
       {visibleTools.length ? (
-        <section>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-xs text-muted-foreground">{t("Command line tools")}</h2>
-            {canRefreshTools ? (
+        <SettingsSection
+          title={t("Command line tools")}
+          headerAction={
+            canRefreshTools ? (
               <Button
                 size="xs"
                 variant="ghost"
@@ -804,12 +810,13 @@ function EnvironmentMeituanSettings({
                 <RefreshCwIcon className="size-3.5" />
                 {t("Detect again")}
               </Button>
-            ) : null}
-          </div>
+            ) : null
+          }
+        >
           {visibleTools.map((tool) => (
             <div
               key={tool.id}
-              className="flex flex-wrap items-center justify-between gap-3 border-t py-4"
+              className="flex flex-wrap items-center justify-between gap-3 px-3 py-3.5 sm:px-4"
             >
               <div>
                 <p className="text-sm font-medium">{tool.label}</p>
@@ -832,7 +839,7 @@ function EnvironmentMeituanSettings({
               />
             </div>
           ))}
-        </section>
+        </SettingsSection>
       ) : null}
       {codeEnabled ? (
         <MeituanCodeAuthorizationObserver

@@ -13,7 +13,7 @@ export function SubagentDisplaySettings() {
   const updateSettings = useUpdateScopedSettings();
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   return (
-    <SettingsSection id="side-threads" variant="plain" title={gt`Agents and side chats`}>
+    <SettingsSection id="side-threads" title={gt`Agents and side chats`}>
       <SettingsRow
         {...setting("side-thread-open-target")}
         description={

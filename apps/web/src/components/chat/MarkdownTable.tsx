@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useRef, type ComponentProps } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { cn } from "../../lib/utils";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import {
   serializeTableElementToCsv,
@@ -65,12 +66,22 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   };
 
   return (
-    <div ref={containerRef} className="chat-markdown-table-container">
+    <div
+      ref={containerRef}
+      className="chat-markdown-table-container group/markdown-table relative overflow-hidden rounded-lg border border-border/55"
+    >
       <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
-        <table {...props}>{children}</table>
+        <table
+          {...props}
+          className={cn(
+            "[&_thead_th]:bg-muted/45 [&_tr>:first-child]:ps-3! [&_tbody_tr>:last-child]:pe-3! [&_thead_tr>:last-child]:pe-9! [&_tbody_tr:last-child>td]:border-b-0!",
+            props.className,
+          )}
+        >
+          {children}
+        </table>
       </ScrollArea>
-      {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
-      <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
+      <div className="absolute end-1.5 top-1.5 z-10 select-none">
         <Menu>
           <SharedTooltipTrigger
             render={

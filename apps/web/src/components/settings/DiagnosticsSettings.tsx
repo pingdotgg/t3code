@@ -989,11 +989,52 @@ function DiagnosticsSettingsBody() {
     );
   }
 
+  const diagnosticsAnchors = [
+    { id: "diagnostics-telemetry", label: t("Resource monitor") },
+    { id: "diagnostics-processes", label: t("Live Processes") },
+    { id: "diagnostics-resources", label: t("Resource History") },
+    { id: "diagnostics-traces", label: t("Trace Diagnostics") },
+    { id: "diagnostics-failures", label: t("Latest Failures") },
+    { id: "diagnostics-slow-spans", label: t("Slowest Spans") },
+    { id: "diagnostics-logs", label: t("Span Logs") },
+    { id: "diagnostics-top-spans", label: t("Top Span Names") },
+    ...(exportFormEnvironmentId === environmentId
+      ? [{ id: "telemetry-export", label: t("OpenTelemetry export") }]
+      : []),
+  ];
+  const jumpToDiagnosticsSection = (sectionId: string) => {
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(sectionId)?.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
+
   return (
     <SettingsPageContainer width="expanded" className="gap-10">
-      <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      <nav
+        aria-label={gt`Jump to diagnostics section`}
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        {diagnosticsAnchors.map((anchor) => (
+          <Button
+            key={anchor.id}
+            type="button"
+            size="xs-pill"
+            variant="outline"
+            onClick={() => jumpToDiagnosticsSection(anchor.id)}
+          >
+            {anchor.label}
+          </Button>
+        ))}
+      </nav>
+      <div id="diagnostics-telemetry" className="scroll-mt-4 space-y-10">
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </div>
 
       <SettingsSection
+        id="diagnostics-processes"
+        className="scroll-mt-4"
         title={t("Live Processes")}
         headerAction={
           <div className="flex items-center gap-1.5">
@@ -1060,6 +1101,8 @@ function DiagnosticsSettingsBody() {
       </SettingsSection>
 
       <SettingsSection
+        id="diagnostics-resources"
+        className="scroll-mt-4"
         title={t("Resource History")}
         headerAction={
           <div className="flex items-center gap-1.5">
@@ -1132,6 +1175,8 @@ function DiagnosticsSettingsBody() {
       </SettingsSection>
 
       <SettingsSection
+        id="diagnostics-traces"
+        className="scroll-mt-4"
         title={t("Trace Diagnostics")}
         headerAction={
           <div className="flex items-center gap-1.5">
@@ -1224,7 +1269,11 @@ function DiagnosticsSettingsBody() {
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title={t("Latest Failures")}>
+      <SettingsSection
+        id="diagnostics-failures"
+        className="scroll-mt-4"
+        title={t("Latest Failures")}
+      >
         {data && data.latestFailures.length > 0 ? (
           <DiagnosticsTable headers={[t("Span"), t("Cause"), t("Duration"), t("Ended")]}>
             {data.latestFailures.map((failure) => (
@@ -1283,7 +1332,11 @@ function DiagnosticsSettingsBody() {
         )}
       </SettingsSection>
 
-      <SettingsSection title={t("Slowest Spans")}>
+      <SettingsSection
+        id="diagnostics-slow-spans"
+        className="scroll-mt-4"
+        title={t("Slowest Spans")}
+      >
         {data && data.slowestSpans.length > 0 ? (
           <DiagnosticsTable
             headers={[t("Span"), t("Duration"), t("Ended"), t("Trace")]}
@@ -1312,7 +1365,7 @@ function DiagnosticsSettingsBody() {
         )}
       </SettingsSection>
 
-      <SettingsSection title={t("Span Logs")}>
+      <SettingsSection id="diagnostics-logs" className="scroll-mt-4" title={t("Span Logs")}>
         {data && data.latestWarningAndErrorLogs.length > 0 ? (
           <ScrollArea
             radius="none"
@@ -1383,7 +1436,11 @@ function DiagnosticsSettingsBody() {
         )}
       </SettingsSection>
 
-      <SettingsSection title={t("Top Span Names")}>
+      <SettingsSection
+        id="diagnostics-top-spans"
+        className="scroll-mt-4"
+        title={t("Top Span Names")}
+      >
         {data && data.topSpansByCount.length > 0 ? (
           <DiagnosticsTable
             headers={[t("Span"), t("Count"), t("Failures"), t("Average"), t("Max")]}

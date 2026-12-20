@@ -82,6 +82,7 @@ function PreviewPanelShellFrame(
   props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
 ) {
   const gt = useGT();
+  const resizeLabel = gt`Resize panel`;
   const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? gt`Workspace panel`);
   const isInline = props.mode === "inline";
   const collapsible = isInline && props.open !== undefined;
@@ -93,7 +94,8 @@ function PreviewPanelShellFrame(
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
   const pressedToggle = useRef<HTMLElement | null>(null);
-  const { width, handlers, observeRow, resetWidth } = props.inlineSize;
+  const { width, minWidth, maxWidth, setWidth, handlers, observeRow, resetWidth } =
+    props.inlineSize;
   // Width animates only for an open or close. Any other width change disables
   // the transition in the same commit that changes the width, so the browser
   // never starts one; the next open or close re-enables it in its own commit,
@@ -188,7 +190,7 @@ function PreviewPanelShellFrame(
       onMouseDown={props.onMouseDown}
       onMouseUp={props.onMouseUp}
       className={cn(
-        "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background",
+        "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background dark:bg-card/60",
         isInline
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
@@ -217,7 +219,39 @@ function PreviewPanelShellFrame(
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
       {isInline && !maximized ? (
-        <RightPanelResizeHandle handlers={handlers} onDoubleClick={resetWidth} />
+        <RightPanelResizeHandle
+          handlers={handlers}
+          label={resizeLabel}
+          tabIndex={0}
+          aria-valuenow={width}
+          aria-valuemin={minWidth}
+          aria-valuemax={maxWidth}
+          onDoubleClick={resetWidth}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const step = event.shiftKey ? 48 : 24;
+            let nextWidth: number;
+            switch (event.key) {
+              case "ArrowLeft":
+                nextWidth = width + step;
+                break;
+              case "ArrowRight":
+                nextWidth = width - step;
+                break;
+              case "Home":
+                nextWidth = minWidth;
+                break;
+              case "End":
+                nextWidth = maxWidth;
+                break;
+              default:
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            setWidth(nextWidth);
+          }}
+        />
       ) : null}
       {/* Content stays pinned to the right edge, so closing uncovers the chat
           instead of sliding the tab bar under the title bar controls. The width

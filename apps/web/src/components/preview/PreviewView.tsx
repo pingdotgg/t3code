@@ -1189,6 +1189,7 @@ export function PreviewView({
           <PreviewEmptyState
             threadRef={threadRef}
             environmentId={threadRef.environmentId}
+            addressBarDisabled={serverInputDisabled}
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
             onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}

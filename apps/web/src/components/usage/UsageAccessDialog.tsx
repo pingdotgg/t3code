@@ -13,8 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
+import { ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -109,12 +111,17 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     onAnswered();
   };
 
+  const totalCount = prompts.length;
+  const allowedCount = prompts.filter((prompt) => !declined.has(promptKey(prompt))).length;
+
   return {
     declined,
     toggle,
     saving,
     answer,
-    noneSelected: prompts.every((prompt) => declined.has(promptKey(prompt))),
+    totalCount,
+    allowedCount,
+    noneSelected: allowedCount === 0,
   };
 }
 
@@ -163,27 +170,41 @@ function UsageAccessRows({
               </h3>
             ) : null}
             <SettingsGroup>
-              {group.map(({ prompt, key, label, accentColor }) => (
-                <div key={key} className="flex items-center gap-3 px-3.5 py-3">
-                  <ProviderInstanceIcon
-                    driverKind={prompt.driver}
-                    displayName={label}
-                    accentColor={accentColor}
-                  />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-medium">{label}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {usageAccessReadsLabel(prompt.driver, m)}
-                    </span>
+              {group.map(({ prompt, key, label, accentColor }) => {
+                const allowed = !declined.has(key);
+                return (
+                  <div key={key} className="flex items-center gap-3 px-3.5 py-3">
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-3 transition-opacity",
+                        !allowed && "opacity-60",
+                      )}
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60">
+                        <ProviderInstanceIcon
+                          driverKind={prompt.driver}
+                          displayName={label}
+                          accentColor={accentColor}
+                        />
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {label}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {usageAccessReadsLabel(prompt.driver, m)}
+                        </span>
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label={label}
+                      checked={allowed}
+                      disabled={disabled}
+                      onCheckedChange={(checked) => onToggle(prompt, Boolean(checked))}
+                    />
                   </div>
-                  <Switch
-                    aria-label={label}
-                    checked={!declined.has(key)}
-                    disabled={disabled}
-                    onCheckedChange={(checked) => onToggle(prompt, Boolean(checked))}
-                  />
-                </div>
-              ))}
+                );
+              })}
             </SettingsGroup>
           </section>
         );
@@ -201,6 +222,12 @@ function UsageAccessIntro() {
 }
 
 function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices }) {
+  const gt = useGT();
+  const declineLabel = choices.totalCount > 1 ? gt`Decline all` : gt`Decline`;
+  const allowLabel =
+    choices.totalCount > 1 && choices.allowedCount > 0
+      ? gt`Save & allow (${{ allowed: choices.allowedCount }}/${{ total: choices.totalCount }})`
+      : gt`Save & allow`;
   return (
     <>
       <Button
@@ -208,13 +235,13 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
         disabled={choices.saving}
         onClick={() => void choices.answer(false)}
       >
-        <T>Don't allow</T>
+        {declineLabel}
       </Button>
       <Button
         disabled={choices.saving || choices.noneSelected}
         onClick={() => void choices.answer(true)}
       >
-        <T>Allow</T>
+        {allowLabel}
       </Button>
     </>
   );
@@ -226,19 +253,31 @@ export function UsageAccessQuestion({
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
 }) {
+  const gt = useGT();
   const choices = useUsageAccessChoices(prompts, () => {});
   return (
     <section
       aria-labelledby="usage-access-title"
-      className="mx-auto flex min-h-[min(34rem,70vh)] w-full max-w-sm flex-col justify-center gap-5"
+      className="mx-auto flex min-h-[min(34rem,70vh)] w-full max-w-md flex-col justify-center gap-5"
     >
-      <div className="flex flex-col gap-1">
-        <h2 id="usage-access-title" className="text-xl leading-snug font-semibold">
-          <UsageAccessTitle />
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          <UsageAccessIntro />
-        </p>
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground shadow-2xs"
+        >
+          <ShieldCheckIcon className="size-4.5" strokeWidth={1.75} />
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2
+            id="usage-access-title"
+            className="text-lg leading-snug font-semibold text-foreground"
+          >
+            <UsageAccessTitle />
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            <UsageAccessIntro />
+          </p>
+        </div>
       </div>
       <UsageAccessRows
         prompts={prompts}
@@ -246,8 +285,15 @@ export function UsageAccessQuestion({
         disabled={choices.saving}
         onToggle={choices.toggle}
       />
-      <div className="flex justify-end gap-2">
-        <UsageAccessActions choices={choices} />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+        {choices.totalCount > 1 ? (
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {gt`${{ allowed: choices.allowedCount }} of ${{ total: choices.totalCount }} selected`}
+          </span>
+        ) : null}
+        <div className="ms-auto flex items-center gap-2">
+          <UsageAccessActions choices={choices} />
+        </div>
       </div>
     </section>
   );

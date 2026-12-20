@@ -19,24 +19,39 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ExternalLinkIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  CheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  ClipboardCopyIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+} from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
 import { isElectron } from "../../env";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { FileReadResult } from "./FileReadResult";
 import { FileSearchResults } from "./FileSearchResults";
-import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import {
+  CommandOutputPanel,
+  useCommandOutputQuery,
+  useCommandOutputStreaming,
+} from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -367,6 +382,190 @@ function ToolCallBody(
   );
 }
 
+function CommandExecutionCard(
+  props: ToolOutputState & {
+    readonly command: string;
+    readonly exitCode?: number | undefined;
+    readonly streamsOutput: boolean;
+    readonly threadId: OrchestrationV2ProjectedTurnItem["sourceThreadId"];
+    readonly itemId: OrchestrationV2ProjectedTurnItem["sourceItemId"];
+    readonly commandOutputSource?: TurnItemSource["commandOutput"] | undefined;
+  },
+) {
+  const t = useUiTranslation();
+  const gt = useGT();
+  const call = toolCallLines({ command: props.command });
+  const commandText = call.command ?? props.command.trim();
+  const streamedQuery = useCommandOutputQuery({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: props.itemId,
+    enabled: props.streamsOutput,
+    source: props.commandOutputSource,
+  });
+  const copyableOutput = props.streamsOutput
+    ? (streamedQuery.data?.output.text ?? "")
+    : (props.output ?? "");
+  const { copyToClipboard: copyCommand, isCopied: commandCopied } = useCopyToClipboard({
+    timeout: 1200,
+  });
+  const { copyToClipboard: copyOutput, isCopied: outputCopied } = useCopyToClipboard({
+    timeout: 1200,
+  });
+  const copyCommandLabel = commandCopied ? gt`Copied` : gt`Copy command`;
+  const copyOutputLabel = outputCopied ? gt`Copied` : gt`Copy output`;
+  const hasOutputBody =
+    props.streamsOutput ||
+    props.images.length > 0 ||
+    Boolean(props.output) ||
+    props.pending ||
+    Boolean(props.error) ||
+    props.empty;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/20">
+      <div
+        className={cn(
+          "flex items-center gap-2 bg-muted/35 px-2.5 py-1.5",
+          hasOutputBody && "border-b border-border/50",
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-1.5",
+            "font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text",
+          )}
+        >
+          <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground">
+            $
+          </span>
+          {commandText ? <ShellCommandBlock command={commandText} singleLine /> : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {props.exitCode !== undefined ? (
+            <Badge variant={props.exitCode === 0 ? "success" : "error"} size="sm">
+              {t("exit {code}", { code: props.exitCode })}
+            </Badge>
+          ) : null}
+          {commandText ? (
+            <SharedTooltipTrigger
+              label={copyCommandLabel}
+              render={
+                <Button
+                  type="button"
+                  variant="ghost-muted"
+                  size="icon-micro"
+                  aria-label={copyCommandLabel}
+                  onClick={() => copyCommand(commandText)}
+                />
+              }
+            >
+              {commandCopied ? <CheckIcon /> : <CopyIcon />}
+            </SharedTooltipTrigger>
+          ) : null}
+          {copyableOutput.length > 0 ? (
+            <SharedTooltipTrigger
+              label={copyOutputLabel}
+              render={
+                <Button
+                  type="button"
+                  variant="ghost-muted"
+                  size="icon-micro"
+                  aria-label={copyOutputLabel}
+                  onClick={() => copyOutput(copyableOutput)}
+                />
+              }
+            >
+              {outputCopied ? <CheckIcon /> : <ClipboardCopyIcon />}
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
+      </div>
+      {hasOutputBody ? (
+        <div className={cn("space-y-1.5 px-2.5 py-2", monoClassName)}>
+          <ToolOutputImages {...props} />
+          {props.streamsOutput ? (
+            <CommandOutputPanel
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              itemId={props.itemId}
+              source={props.commandOutputSource}
+              queryResult={streamedQuery}
+            />
+          ) : (
+            <ToolOutput {...props} />
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TodoListInspector({
+  steps,
+}: {
+  readonly steps: Extract<OrchestrationV2TurnItem, { type: "todo_list" }>["steps"];
+}) {
+  const gt = useGT();
+  const total = steps.length;
+  const completed = steps.filter((step) => step.status === "completed").length;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  return (
+    <div className="space-y-2 rounded-lg border border-border/55 bg-muted/15 p-2.5 font-sans select-text">
+      {total > 0 ? (
+        <div className="flex items-center gap-2">
+          <div
+            role="progressbar"
+            aria-label={gt`Task progress`}
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={completed}
+            className="h-1 flex-1 overflow-hidden rounded-full bg-border/60"
+          >
+            <div
+              className="h-full rounded-full bg-success transition-[width] duration-200"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <span className="shrink-0 font-medium text-2xs text-muted-foreground tabular-nums">
+            {completed}/{total}
+          </span>
+        </div>
+      ) : null}
+      <ul className="space-y-1.5">
+        {steps.map((step) => (
+          <li key={step.id} className="flex items-start gap-2 text-xs leading-relaxed">
+            <span
+              className="mt-0.5 flex size-4 shrink-0 items-center justify-center"
+              aria-hidden="true"
+            >
+              {step.status === "completed" ? (
+                <CheckCircle2Icon className="size-3.5 text-success-foreground" />
+              ) : step.status === "running" ? (
+                <CircleDotIcon className="size-3.5 text-primary" />
+              ) : (
+                <CircleIcon className="size-3.5 text-muted-foreground/60" />
+              )}
+            </span>
+            <span
+              className={cn(
+                "min-w-0 flex-1 wrap-anywhere",
+                step.status === "completed"
+                  ? "text-muted-foreground line-through decoration-muted-foreground/45"
+                  : step.status === "running"
+                    ? "font-medium text-foreground"
+                    : "text-foreground/80",
+              )}
+            >
+              {step.text}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -417,21 +616,15 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "command_execution" ? (
-        <ToolCallBody
+        <CommandExecutionCard
           command={item.input}
           exitCode={item.exitCode}
+          streamsOutput={streamsOutput}
+          threadId={props.projectedItem.sourceThreadId}
+          itemId={props.projectedItem.sourceItemId}
+          commandOutputSource={props.source?.commandOutput}
           {...outputState}
           onImageExpand={props.onImageExpand}
-          outputSlot={
-            streamsOutput ? (
-              <CommandOutputPanel
-                environmentId={props.environmentId}
-                threadId={props.projectedItem.sourceThreadId}
-                itemId={props.projectedItem.sourceItemId}
-                source={props.source?.commandOutput}
-              />
-            ) : undefined
-          }
         />
       ) : null}
 
@@ -566,16 +759,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
-      {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
-        />
-      ) : null}
+      {item.type === "todo_list" ? <TodoListInspector steps={item.steps} /> : null}
     </div>
   );
 });

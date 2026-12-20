@@ -61,6 +61,7 @@ import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/provide
 import type { TimelineRow } from "../chat/timelineRowContext";
 import { GuestHtmlRender } from "./GuestHtmlRender";
 import { Button } from "../ui/button";
+import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { toastManager } from "../ui/toast";
 import { Input } from "../ui/input";
 import {
@@ -396,11 +397,11 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 }
 
 function Notice({ title, detail }: { readonly title: string; readonly detail?: string }) {
+  const gt = useGT();
   return (
-    <div className="m-auto flex max-w-sm flex-col gap-1 p-6 text-center">
-      <p className="text-sm font-medium">{title}</p>
-      {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
-    </div>
+    <StandalonePage>
+      <StandalonePageHeader context={gt`Shared thread`} title={title} description={detail} />
+    </StandalonePage>
   );
 }
 

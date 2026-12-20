@@ -432,14 +432,7 @@ export default function SideThreadPane(props: {
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;
 
-  const title =
-    thread === null
-      ? isSideChat
-        ? gt`Side chat`
-        : gt`Subagent`
-      : isSideChat
-        ? thread.title
-        : formatSubagentDisplayTitle(thread.title);
+  const subagentTitle = thread === null ? gt`Subagent` : formatSubagentDisplayTitle(thread.title);
 
   return (
     <div
@@ -448,96 +441,86 @@ export default function SideThreadPane(props: {
       className="flex h-full min-h-0 flex-col"
     >
       {isSideChat ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2
-            className="min-w-0 flex-1 truncate text-xs font-medium"
-            data-privacy="title"
-            dir={textDirection(title)}
-          >
-            {title}
-          </h2>
+        <div
+          data-surface-subheader
+          className="flex h-8 shrink-0 items-center justify-between gap-1.5 border-b border-border/60 px-2"
+        >
           <SharedTooltipTrigger
             render={
-              <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                <LockKeyholeIcon size={12} />
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-2xs text-muted-foreground">
+                <LockKeyholeIcon className="size-3 shrink-0" aria-hidden />
                 {t("Read only")}
               </span>
             }
             label={t("Files may change while the main thread works.")}
             side="bottom"
           />
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("Continue in isolated worktree")}
-                disabled={!canOperate || !thread || !mergeRun || continuing}
-                onClick={() => void continueTask()}
-              >
-                <GitForkIcon />
-              </Button>
-            }
-            label={t(
-              mergeRun ? "Continue in isolated worktree" : "Available after a finished reply.",
-            )}
-            side="bottom"
-          />
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
-                onClick={() => void bringBack()}
-              >
-                <T>Bring back</T>
-              </Button>
-            }
-            label={
-              bringBackBlockedReason ?? gt`Adds this side chat to the main thread's next message.`
-            }
-            side="bottom"
-          />
-          <SharedTooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-disabled={!canAddToChat || undefined}
-                onClick={addToChat}
-              >
-                {t("Add to chat")}
-              </Button>
-            }
-            label={
-              canAddToChat
-                ? t("Adds a link to this side chat to the main thread's draft.")
-                : t("Available after the first message.")
-            }
-            side="bottom"
-          />
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
-            onClick={() => void deleteSideChat()}
-          >
-            <Trash2Icon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Close side chat`}
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
+          <div className="ms-auto flex shrink-0 items-center gap-1">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("Continue in isolated worktree")}
+                  disabled={!canOperate || !thread || !mergeRun || continuing}
+                  onClick={() => void continueTask()}
+                >
+                  <GitForkIcon />
+                </Button>
+              }
+              label={t(
+                mergeRun ? "Continue in isolated worktree" : "Available after a finished reply.",
+              )}
+              side="bottom"
+            />
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-disabled={bringBackBlockedReason !== null || bringingBack || undefined}
+                  onClick={() => void bringBack()}
+                >
+                  <T>Bring back</T>
+                </Button>
+              }
+              label={
+                bringBackBlockedReason ?? gt`Adds this side chat to the main thread's next message.`
+              }
+              side="bottom"
+            />
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-disabled={!canAddToChat || undefined}
+                  onClick={addToChat}
+                >
+                  {t("Add to chat")}
+                </Button>
+              }
+              label={
+                canAddToChat
+                  ? t("Adds a link to this side chat to the main thread's draft.")
+                  : t("Available after the first message.")
+              }
+              side="bottom"
+            />
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={gt`Delete side chat`}
+              disabled={!canOperate || shell === null || deleting}
+              onClick={() => void deleteSideChat()}
+            >
+              <Trash2Icon />
+            </Button>
+          </div>
         </div>
       ) : (
         <SubagentPaneHeader
-          title={title}
+          title={subagentTitle}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}

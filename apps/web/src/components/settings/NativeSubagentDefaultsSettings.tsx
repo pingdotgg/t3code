@@ -76,11 +76,7 @@ export function NativeSubagentDefaultsSettings({
       (entry.driverKind === "codex" || entry.driverKind === "claudeAgent"),
   );
   return (
-    <SettingsSection
-      id="native-subagent-defaults"
-      variant="plain"
-      title={gt`Native subagent defaults`}
-    >
+    <SettingsSection id="native-subagent-defaults" title={gt`Native subagent defaults`}>
       <div className="divide-y divide-border">
         {entries.length === 0 ? (
           <p className="px-3 py-6 text-sm text-muted-foreground sm:px-4">

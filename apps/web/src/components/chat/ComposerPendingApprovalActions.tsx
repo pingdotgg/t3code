@@ -64,11 +64,15 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
     providerOptions ??
     DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const primaryOptions = options.filter(
-    (option) => option.decision === "decline" || option.decision === "accept",
+    (option) =>
+      option.decision === "decline" ||
+      option.decision === "acceptForSession" ||
+      option.decision === "accept",
   );
   const moreOptions = options.filter(
     (option) =>
       option.decision !== "decline" &&
+      option.decision !== "acceptForSession" &&
       option.decision !== "accept" &&
       (option.scope !== "project" || canRememberApproval),
   );
@@ -96,7 +100,13 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             key={option.decision}
             {...buttonProps}
             size="sm-multiline"
-            variant={option.decision === "accept" ? "default" : "outline"}
+            variant={
+              option.decision === "accept"
+                ? "default"
+                : option.decision === "acceptForSession"
+                  ? "secondary"
+                  : "outline"
+            }
           >
             {content}
           </Button>

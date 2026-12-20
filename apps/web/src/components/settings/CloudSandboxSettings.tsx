@@ -154,13 +154,13 @@ export function CloudSandboxSettings({
   };
 
   return (
-    <div id="cloud-sandbox" className="border-b">
-      <div className="flex min-h-20 items-center gap-3">
+    <div id="cloud-sandbox" className="px-3 sm:px-4">
+      <div className="flex min-h-18 items-center gap-3">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={formId}
-          className="flex min-h-20 min-w-0 flex-1 items-center gap-3 py-4 text-start hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring"
+          className="-mx-3 flex min-h-18 min-w-0 flex-1 items-center gap-3 px-3 py-3.5 text-start transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:outline-ring sm:-mx-4 sm:px-4"
           onClick={() => {
             setOpen(!open);
             if (open) {

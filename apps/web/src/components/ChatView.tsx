@@ -2618,8 +2618,8 @@ export default function ChatView(props: ChatViewProps) {
   const threadDetailsVisibility = resolveThreadDetailsVisibility(settings);
   const botDetailsVisibility = resolveBotDetailsVisibility(settings);
   const inlineDetailsPanelOpen = threadPanelPresentation === "inline" && threadPanelOpen;
-  const inlineDetailsPanelCoversControls =
-    inlineDetailsPanelOpen &&
+  const detailsPanelCoversControls =
+    threadPanelOpen &&
     (!isGitRepo || threadDetailsVisibility.branch) &&
     (!showComposerEnvironmentIndicator || threadDetailsVisibility.environment);
   const showComposerContextStrip =
@@ -2631,7 +2631,7 @@ export default function ChatView(props: ChatViewProps) {
       hasActiveProject: activeProject !== null && !isProviderSubagent,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
-      inlineDetailsPanelCoversControls,
+      inlineDetailsPanelCoversControls: detailsPanelCoversControls,
     });
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -4288,6 +4288,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Globe2 className="size-4" />,
         shortcut: "B",
         available: canOperatePreview && browserAvailable,
+        active: activeRightPanelSurface?.kind === "preview",
         onClick: () => {
           void createBrowserSurface();
         },
@@ -4298,6 +4299,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <TerminalSquare className="size-4" />,
         shortcut: "T",
         available: activeProject !== null && canOperateTerminal,
+        active: activeRightPanelSurface?.kind === "terminal" || terminalUiState.terminalOpen,
         onClick: addTerminalSurfaceStable,
       },
       {
@@ -4306,6 +4308,8 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Files className="size-4" />,
         shortcut: "F",
         available: activeProject !== null,
+        active:
+          activeRightPanelSurface?.kind === "files" || activeRightPanelSurface?.kind === "file",
         onClick: addFilesSurfaceStable,
       },
       {
@@ -4314,6 +4318,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <FileDiff className="size-4" />,
         shortcut: "D",
         available: diffAvailable,
+        active: activeRightPanelSurface?.kind === "diff",
         onClick: addDiffSurfaceStable,
       },
       {
@@ -4322,6 +4327,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <PullRequestGlyph.pullRequest className="size-4" />,
         shortcut: "P",
         available: pullRequestSurfaceAvailable,
+        active: activeRightPanelSurface?.kind === "pull-request",
         onClick: addPullRequestSurfaceStable,
       },
       {
@@ -4330,6 +4336,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Link className="size-4" />,
         shortcut: "L",
         available: linkedItemsSurfaceAvailable,
+        active: activeRightPanelSurface?.kind === "pull-requests",
         onClick: addPullRequestsSurfaceStable,
       },
       {
@@ -4338,6 +4345,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Smartphone className="size-4" />,
         shortcut: "M",
         available: activeProject !== null && activeThreadRef !== null,
+        active: activeRightPanelSurface?.kind === "device",
         onClick: addDeviceSurfaceStable,
       },
       ...(sideChatsOffered
@@ -4348,6 +4356,7 @@ export default function ChatView(props: ChatViewProps) {
               icon: <MessagesSquare className="size-4" />,
               shortcut: "S",
               available: sideChat.available && !sideChatDisabledReason,
+              active: activeRightPanelSurface?.kind === "thread",
               onClick: openSideChatStable,
             },
           ]
@@ -5266,9 +5275,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : (
                   <ThreadDetailsPanel
-                    {...(!showComposerContextStrip && inlineDetailsPanelOpen
-                      ? { branchToolbarRef }
-                      : {})}
+                    {...(!showComposerContextStrip && threadPanelOpen ? { branchToolbarRef } : {})}
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
                     forceNewWorktree={multipleModelSelections !== null || isAdhocGroupDraft}

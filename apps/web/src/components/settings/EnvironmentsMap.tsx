@@ -890,7 +890,7 @@ function FleetCanvas({
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-t-xl border-b border-border/60 bg-background/50 px-3 py-1.5">
-        <div className="w-48">
+        <div className="min-w-36 max-w-52 flex-1 sm:w-48 sm:flex-none">
           <InputGroup>
             <InputGroupAddon>
               <SearchIcon aria-hidden />
@@ -938,7 +938,7 @@ function FleetCanvas({
                   },
                 )}`}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ms-auto flex shrink-0 flex-wrap items-center gap-2">
           {selected.size > 0 ? (
             <span className="flex items-center gap-1 text-2xs text-foreground">
               <span role="status" className="tabular-nums">
@@ -959,7 +959,7 @@ function FleetCanvas({
             <SharedTooltipTrigger
               render={
                 <Button size="xs" variant="outline" onClick={() => onLinkSeveral(source.id)}>
-                  {gt`Link several…`}
+                  {gt`Link multiple machines`}
                 </Button>
               }
               label={selectSeveral}
@@ -971,7 +971,7 @@ function FleetCanvas({
                   <MenuTrigger
                     render={
                       <Button size="xs" variant="outline">
-                        {gt`Link several…`}
+                        {gt`Link multiple machines`}
                       </Button>
                     }
                   />

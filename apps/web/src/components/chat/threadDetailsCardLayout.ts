@@ -4,6 +4,7 @@ import { DETAILS_CARD_CLEARANCE } from "./chatCanvasLayout";
 export const THREAD_DETAILS_CARD_GAP = 12;
 // Keep in sync with --thread-details-panel-width.
 export const THREAD_DETAILS_CARD_WIDTH = 280;
+const MIN_DOCKED_CHAT_WIDTH = 768;
 
 export function resolveThreadDetailsCardDensity(
   height: number,
@@ -38,7 +39,10 @@ export function resolveThreadDetailsCardLayout({
   // The transition ends are sampled once, so a resize mid-animation can leave them
   // wider than the container is now.
   const fitWidth = Math.min(narrowestWidth, container.width);
-  if (fitWidth - width - gap - DETAILS_CARD_CLEARANCE - lane.padding < lane.minChatWidth)
+  if (
+    fitWidth - width - gap - DETAILS_CARD_CLEARANCE - lane.padding <
+    Math.max(lane.minChatWidth, MIN_DOCKED_CHAT_WIDTH)
+  )
     return null;
   const y = gap + topInset;
   const height =
