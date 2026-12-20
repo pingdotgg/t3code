@@ -89,6 +89,7 @@ export function useComposerMenuItems({
   secretAvailable,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
+  voiceSlashCommand,
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
@@ -112,6 +113,8 @@ export function useComposerMenuItems({
   readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
+  /** Whether /voice starts or stops a conversation; null hides it. */
+  readonly voiceSlashCommand: "start" | "stop" | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
@@ -338,6 +341,20 @@ export function useComposerMenuItems({
                 command: "clear",
                 label: "/clear",
                 description: messages(CLEAR_COMMAND_DESCRIPTION),
+              },
+            ] as const)
+          : []),
+        ...(voiceSlashCommand !== null
+          ? ([
+              {
+                id: "slash:voice",
+                type: "slash-command",
+                command: "voice",
+                label: "/voice",
+                description:
+                  voiceSlashCommand === "stop"
+                    ? gt`Stop the voice conversation`
+                    : gt`Start a voice conversation`,
               },
             ] as const)
           : []),
