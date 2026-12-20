@@ -83,7 +83,8 @@ import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
-import type * as EffectAcpProtocol from "effect-acp/protocol";
+import * as EffectAcpProtocol from "effect-acp/protocol";
+import { CancelRequestNotification } from "effect-acp/schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
@@ -9380,6 +9381,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             [...current.values()],
             new Map<string, PendingRuntimeRequest>(),
           ]);
+          yield* cancelRuntimeRequests(requests);
+        });
+
+        const cancelRuntimeRequests = Effect.fnUntraced(function* (
+          requests: ReadonlyArray<PendingRuntimeRequest>,
+        ) {
           if (requests.length === 0) return;
 
           const now = yield* DateTime.now;
@@ -10122,6 +10129,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               projectAcpRuntimeSessionUpdate(handlerGeneration, rawNotification),
             );
           }
+          yield* targetRuntime.handleExtNotification(
+            "$/cancel_request",
+            CancelRequestNotification,
+            ({ requestId }) =>
+              runRuntimeCallbackAtGeneration(
+                handlerGeneration,
+                Effect.gen(function* () {
+                  if (requestId === null) return;
+                  const id = EffectAcpProtocol.acpRequestIdentity(requestId);
+                  for (const request of (yield* Ref.get(pendingRuntimeRequests)).values()) {
+                    if (
+                      request.generation === handlerGeneration &&
+                      request.transportRequestId === id
+                    ) {
+                      return yield* cancelRuntimeRequests([request]);
+                    }
+                  }
+                }),
+              ).pipe(Effect.asVoid),
+          );
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
             Effect.gen(function* () {
               if (
