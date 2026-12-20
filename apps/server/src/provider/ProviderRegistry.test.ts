@@ -3721,6 +3721,45 @@ it.layer(
       ),
     );
 
+    it.effect("labels Claude OAuth token authentication unless an API key is also present", () =>
+      Effect.gen(function* () {
+        const oauthStatus = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            tokenSource: "CLAUDE_CODE_OAUTH_TOKEN",
+            apiProvider: "firstParty",
+          }),
+          { ANTHROPIC_BASE_URL: "" },
+        );
+        assert.strictEqual(oauthStatus.status, "ready");
+        assert.strictEqual(oauthStatus.auth.status, "authenticated");
+        assert.strictEqual(oauthStatus.auth.type, "oauthToken");
+        assert.strictEqual(oauthStatus.auth.label, "Claude OAuth Token");
+
+        const apiKeyStatus = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            tokenSource: "CLAUDE_CODE_OAUTH_TOKEN",
+            apiKeySource: "ANTHROPIC_API_KEY",
+            apiProvider: "firstParty",
+          }),
+          { ANTHROPIC_BASE_URL: "" },
+        );
+        assert.strictEqual(apiKeyStatus.status, "ready");
+        assert.strictEqual(apiKeyStatus.auth.status, "authenticated");
+        assert.strictEqual(apiKeyStatus.auth.type, "apiKey");
+        assert.strictEqual(apiKeyStatus.auth.label, "Claude API Key");
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
     it.effect("keeps a CLI that says nothing about its account authenticated", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(

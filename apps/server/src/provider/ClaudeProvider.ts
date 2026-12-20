@@ -201,6 +201,13 @@ function claudeAuthMetadata(input: {
     };
   }
 
+  if (input.authMethod === "CLAUDE_CODE_OAUTH_TOKEN") {
+    return {
+      type: "oauthToken",
+      label: "Claude OAuth Token",
+    };
+  }
+
   return undefined;
 }
 
