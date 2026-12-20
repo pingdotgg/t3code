@@ -73,3 +73,23 @@ it("keeps version, amount and punctuated numbers before a timezone", () => {
     "keep the price at 2.30 through 5:15 UTC",
   );
 });
+
+it("formats bare military time ranges anchored by a timezone or local time", () => {
+  expect(format("1830 to 1930 UTC")).toBe("18:30 to 19:30 UTC");
+  expect(format("1930 to 2030 UTC")).toBe("19:30 to 20:30 UTC");
+  expect(format("0900 to 1700 local time")).toBe("09:00 to 17:00 local time");
+  expect(format("Done. 1830 to 1930 UTC.")).toBe("Done. 18:30 to 19:30 UTC.");
+});
+
+it("keeps guarded or unanchored bare military time ranges unformatted at the start", () => {
+  expect(format("port 1830 to 1930 UTC")).toBe("port 1830 to 19:30 UTC");
+  expect(format("in 1930 to 2030 UTC")).toBe("in 1930 to 20:30 UTC");
+  expect(format("version 1830 to 1930 UTC")).toBe("version 1830 to 19:30 UTC");
+  expect(format("priced 1830 to 1930 UTC")).toBe("priced 1830 to 19:30 UTC");
+  expect(format("from 1830 to 1840. UTC is the default.")).toBe(
+    "from 1830 to 1840. UTC is the default.",
+  );
+  expect(format("1830 to 1930")).toBe("1830 to 1930");
+  expect(format("1800 to 1900 hours")).toBe("1800 to 1900 hours");
+  expect(format("we logged 1200 to 1500 hours")).toBe("we logged 1200 to 1500 hours");
+});

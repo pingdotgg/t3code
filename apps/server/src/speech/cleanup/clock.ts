@@ -132,15 +132,18 @@ function timeContext(
   before: string,
   lead: string,
   [next = "", following = ""]: ReadonlyArray<string>,
+  anchored = false,
 ) {
   const bareLead = norm(lead);
   return (
     !NON_TIME_LEADS.includes(bareLead) &&
+    !AMOUNT_LEADS.includes(bareLead) &&
+    !VERSION_LEADS.includes(bareLead) &&
     !NON_TIME_LEADS.includes(norm(before)) &&
     !AMOUNT_LEADS.includes(norm(before)) &&
     !VERSION_LEADS.includes(norm(before)) &&
     !amount(next) &&
-    (TIME_LEADS.includes(bareLead) || timeAnchor(next, following))
+    (TIME_LEADS.includes(bareLead) || anchored || timeAnchor(next, following))
   );
 }
 
@@ -213,6 +216,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       timeAnchor(next, following) ||
       (RANGE_WORDS.includes(norm(next)) &&
         /^[0-9]{4}$/.test(norm(following)) &&
+        !amount(ahead[2] ?? "") &&
         timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
     const meeting =
       norm(beforeLead) === "meet" && norm(lead) === "at" && (next === "" || CLOCK_DOT.test(word));
@@ -226,7 +230,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       !/\d(?:am|pm)\b/i.test(word)
     )
       return;
-    const military = timeContext(beforeLead, lead, ahead)
+    const military = timeContext(beforeLead, lead, ahead, anchored)
       ? militaryTime(word, anchored)
       : undefined;
     const written = military ?? rangeStart ?? clockTime(beforeLead, lead, word, ahead);
