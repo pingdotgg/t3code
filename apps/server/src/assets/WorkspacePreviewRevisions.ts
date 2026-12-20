@@ -59,7 +59,9 @@ const make = Effect.gen(function* () {
       if (state.files.size >= MAX_TRACKED_FILES_PER_DOCUMENT) {
         state.overflowed = true;
         state.files.clear();
-      } else state.files.set(relativePath, revision);
+      } else {
+        state.files.set(relativePath, revision);
+      }
       return;
     }
     if (state.files.get(relativePath) === revision) return;
