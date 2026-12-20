@@ -590,6 +590,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "my dir/a.cc:2:  Line ends in whitespace.  Consider deleting these extra spaces.  [whitespace/end_of_line] [4]",
+      "my dir/a.cc:2",
+    ],
+    ["./my dir/a.cc:3:  Missing space after ,  [whitespace/comma] [3]", "./my dir/a.cc:3"],
+    ["/tmp/my dir/a.cc:3:  Missing space before {  [whitespace/braces] [5]", "/tmp/my dir/a.cc:3"],
+  ])("opens the spaced file of the cpplint error %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["a_test.cc:3: Failure", "a_test.cc:3"],
     ["c_test.cpp:2", "c_test.cpp:2"],
     ["d_test.cpp:3:", "d_test.cpp:3"],
