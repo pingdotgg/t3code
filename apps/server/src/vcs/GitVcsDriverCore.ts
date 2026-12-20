@@ -4665,6 +4665,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return false;
   });
 
+  const isDefaultRefName = (name: string | null, base: string | null) =>
+    name !== null && (name === base || (base === null && (name === "main" || name === "master")));
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -5124,10 +5127,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
     });
 
-    const isDefaultBranch =
-      refName !== null &&
-      (refName === defaultBranch ||
-        (defaultBranch === null && (refName === "main" || refName === "master")));
+    const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
     const currentFailedTotals = options?.includeBranchChanges
@@ -5200,6 +5200,66 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "statusDetailsLocal",
   )(function* (cwd, options) {
     return yield* readStatusDetailsLocal(cwd, options);
+  });
+
+  // PR discovery needs HEAD and the primary remote's default, never file contents.
+  // Keep the checkout and index path in the same Git invocation, including in linked worktrees.
+  const readNonDefaultBranch = Effect.fn("GitVcsDriver.readNonDefaultBranch")(function* (
+    cwd: string,
+  ) {
+    const result = yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.discoveryHead",
+      cwd,
+      [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+        "--show-toplevel",
+        "--symbolic-full-name",
+        "--verify",
+        "--quiet",
+        "HEAD",
+      ],
+      { allowNonZeroExit: true },
+    );
+    if (result.exitCode !== 0 && isNonRepositoryGitStderr(result.stderr)) return null;
+    const fields = result.stdout.replace(/\n$/, "").split("\n");
+    const [index, commonDir, root, head] = fields;
+    if (
+      result.exitCode !== 0 ||
+      fields.length !== 4 ||
+      !index ||
+      !commonDir ||
+      !root ||
+      !head ||
+      !path.isAbsolute(index) ||
+      !path.isAbsolute(commonDir) ||
+      !path.isAbsolute(root)
+    ) {
+      // Unborn HEAD, older Git or newline in a path. Reuse the existing parser and lock checks.
+      const details = yield* statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeNumstat: false,
+      });
+      return details.isRepo && !details.isDefaultBranch ? details.branch : null;
+    }
+    const branch = branchNameFromHeadRef(head);
+    if (branch === null) return null;
+    if (yield* fileSystem.exists(index + ".lock").pipe(Effect.orElseSucceed(() => true))) {
+      return null;
+    }
+    const key = yield* fileSystem
+      .realPath(commonDir)
+      .pipe(Effect.orElseSucceed(() => path.normalize(commonDir)));
+    const hasRemote = yield* Cache.get(primaryRemoteExistsCache, key).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    const defaultBranch = hasRemote
+      ? yield* Cache.get(defaultBranchCache, key).pipe(Effect.orElseSucceed(() => null))
+      : null;
+    return isDefaultRefName(branch, defaultBranch) ? null : branch;
   });
 
   const refreshStatusUpstream = (cwd: string) =>
@@ -11558,6 +11618,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
     }),
     statusDetails,
+    readNonDefaultBranch,
     statusDetailsLocal,
     statusDetailsRemote,
     readStatusPoll,
