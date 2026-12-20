@@ -11,6 +11,7 @@ const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
 describe("createThreadRuntimeModeSync", () => {
   function harness() {
     const log: Array<string> = [];
+    const sequences: Array<number> = [];
     // What the client's snapshot shows; the server's acknowledgements can run ahead of it.
     const snapshot = { runtimeMode: "approval-required" as RuntimeMode, sequence: 1 };
     const saveReplies: Array<() => void> = [];
@@ -27,13 +28,27 @@ describe("createThreadRuntimeModeSync", () => {
           await new Promise<void>((resolve) => saveReplies.push(resolve));
           return AsyncResult.success({ sequence: ++serverSequence });
         },
-        run: async (mode) => {
+        run: async (mode, sequence) => {
+          sequences.push(sequence);
           log.push(`${name} ${mode}`);
           return AsyncResult.success(undefined);
         },
       });
-    return { log, snapshot, saveReplies, send };
+    return { log, sequences, snapshot, saveReplies, send };
   }
+
+  it("reports the acknowledged sequence until the snapshot catches up", async () => {
+    const { sequences, snapshot, saveReplies, send } = harness();
+    const first = send("a", "full-access");
+    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    saveReplies.shift()?.();
+    await first;
+    await send("b", "full-access");
+    snapshot.sequence = 5;
+    snapshot.runtimeMode = "approval-required";
+    await send("c", undefined);
+    expect(sequences).toEqual([2, 2, 5]);
+  });
 
   it("does not send when the server rejects the permission change", async () => {
     const { log, send } = harness();

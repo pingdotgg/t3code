@@ -38,25 +38,27 @@ export function createThreadRuntimeModeSync() {
     readonly setRuntimeMode: (
       runtimeMode: RuntimeMode,
     ) => Promise<AtomCommandResult<{ readonly sequence: number }, E>>;
-    readonly run: (runtimeMode: RuntimeMode) => Promise<AtomCommandResult<A, E>>;
+    readonly run: (runtimeMode: RuntimeMode, sequence: number) => Promise<AtomCommandResult<A, E>>;
   }): Promise<AtomCommandResult<A, E>> => {
     const key = `${input.thread.environmentId}:${input.thread.id}`;
     const step = async (): Promise<AtomCommandResult<A, E>> => {
       const current = input.current();
       const pending = saved.get(key);
       let threadMode = current.runtimeMode;
+      let sequence = current.sequence;
       if (pending !== undefined && current.sequence < pending.sequence) {
         threadMode = pending.runtimeMode;
+        sequence = pending.sequence;
       } else {
         saved.delete(key);
       }
       if (input.runtimeMode === undefined || input.runtimeMode === threadMode) {
-        return input.run(threadMode);
+        return input.run(threadMode, sequence);
       }
       const result = await input.setRuntimeMode(input.runtimeMode);
       if (result._tag === "Failure") return AsyncResult.failure(result.cause);
       saved.set(key, { runtimeMode: input.runtimeMode, sequence: result.value.sequence });
-      return input.run(input.runtimeMode);
+      return input.run(input.runtimeMode, result.value.sequence);
     };
     const sent = (tails.get(key) ?? Promise.resolve()).then(step);
     const tail = sent.then(

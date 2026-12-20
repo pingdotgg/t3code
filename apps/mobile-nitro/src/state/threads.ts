@@ -350,11 +350,35 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
-/** Drops the composer's permission pick once the thread holds it, so other clients' later changes show. */
-export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
-  updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
-    current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
-  );
+/** Keep the acknowledged pick visible until the live shell has observed the save. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode, sequence?: number) {
+  const outcome = Atom.make((get) => {
+    if (get(composerSettingsAtom(ref)).runtimeMode !== saved) return "superseded";
+    const shell = get(environmentShell.stateValueAtom(ref.environmentId));
+    const snapshot = Option.getOrNull(shell.snapshot);
+    if (
+      shell.status !== "live" ||
+      !snapshot ||
+      (sequence !== undefined && snapshot.snapshotSequence < sequence) ||
+      get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
+    )
+      return "pending";
+    const thread = snapshot.threads.find((candidate) => candidate.id === ref.threadId);
+    if (!thread || (sequence === undefined && thread.runtimeMode !== saved)) return "pending";
+    return "saved";
+  });
+  const reconcile = () => {
+    const state = appAtomRegistry.get(outcome);
+    if (state === "pending") return;
+    unsubscribe();
+    if (state === "saved") {
+      updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
+        current === saved ? rest : { ...rest, ...(current ? { runtimeMode: current } : {}) },
+      );
+    }
+  };
+  const unsubscribe = appAtomRegistry.subscribe(outcome, reconcile);
+  reconcile();
 }
 
 const sendWithRuntimeMode = createThreadRuntimeModeSync();
@@ -469,9 +493,9 @@ export function sendMessage(
         environmentId: input.environmentId,
         input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
       }),
-    run: (runtimeMode) => {
-      // The thread now runs with the pick; drop it so later changes from other clients show.
-      if (runtimeModePick !== undefined) releaseSavedRuntimeModePick(input, runtimeModePick);
+    run: (runtimeMode, sequence) => {
+      if (runtimeModePick !== undefined)
+        releaseSavedRuntimeModePick(input, runtimeModePick, sequence);
       const compaction = sendCompaction(runtimeMode);
       return compaction === null
         ? send(runtimeMode)
