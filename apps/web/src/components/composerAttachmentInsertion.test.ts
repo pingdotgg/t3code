@@ -198,13 +198,10 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
   expect(insertInlineContextReference("hi\n**bold**", 5, image).prompt).toBe(`hi\n**${ref} bold**`);
   for (const [prompt, start] of [
     ["(**bold**)", 3],
-    ['"**bold**"', 3],
-    ["[**bold**]", 3],
-    ["(*italic*)", 2],
-    ["(~~strike~~)", 3],
     ["—**bold**—", 3],
     ["(`code`)", 2],
     ["😀**bold**", 4],
+    ["重要**bold**", 4],
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe("");
   }

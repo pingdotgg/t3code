@@ -5,7 +5,7 @@ import {
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { inlineMarkdownUnitMarks } from "./richText.ts";
+import { flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -41,8 +41,6 @@ export function stripInlineContextReferences(prompt: string): string {
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
 const STYLED_DELIMITER = /[*~`]/;
-// CommonMark punctuation/symbols (U+FFFC stands in for a chip, which reads as a word).
-const BEFORE_OPEN_DELIMITER = /^(?:\s|(?!\uFFFC)[\p{P}\p{S}])$/u;
 
 export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
   // Text after a closing fence on its line keeps the code block open and swallows the chip.
@@ -65,14 +63,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
       let before = at - 1;
       while (before >= 0 && marks[before] === null) before -= 1;
       const outer = marks[before] ?? [];
-      const beforeChar =
-        before < 0
-          ? " "
-          : (Array.from(
-              prompt.slice(Math.max(lineStart, lineStart + before - 1), lineStart + before + 1),
-            ).at(-1) ?? " ");
+      // A reference starts with punctuation, so the run stays an opener only after the same flanking.
+      const beforeUnits = prompt.slice(lineStart + Math.max(0, before - 1), lineStart + before + 1);
       if (
-        BEFORE_OPEN_DELIMITER.test(beforeChar) &&
+        flanksPunctuation(Array.from(beforeUnits).at(-1) ?? "") &&
         marks[at].some((mark) => !outer.includes(mark)) &&
         !isInsideMarkdownCode(prompt, lineStart)
       ) {
