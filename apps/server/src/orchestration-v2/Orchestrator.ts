@@ -8594,7 +8594,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItems.every(
             (item) =>
               (item.type === "user_message" && item.messageId === prompt.id) ||
-              (item.type === "system_notice" && item.providerTurnId === null),
+              (item.type === "system_notice" && item.providerTurnId === null) ||
+              (item.type === "command_execution" &&
+                item.providerTurnId === null &&
+                item.input === WORKSPACE_PREPARATION_INPUT),
           )
         ) {
           command = {
@@ -8716,6 +8719,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
+      command.restartContinuationOfRunId !== undefined ||
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
