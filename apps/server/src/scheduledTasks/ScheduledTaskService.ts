@@ -1341,23 +1341,6 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
-    const hasAcceptedWebhookCommand = (taskId: ScheduledTaskId, deliveryId: string) =>
-      sql<{ readonly command_id: string }>`
-        SELECT command_id FROM orchestration_command_receipts
-        WHERE status = 'accepted' AND command_id = ${`scheduled-task:${taskId}:webhook:${deliveryId}`}
-      `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError((cause) =>
-          taskError("Could not check webhook command receipt.", { taskId, cause }),
-        ),
-      );
-
-    const completePendingWebhook = (deliveryId: string) =>
-      sql`UPDATE scheduled_task_webhook_pending SET state = 'completed' WHERE delivery_id = ${deliveryId} AND state = 'running'`.pipe(
-        Effect.mapError(dedupeError),
-      );
-
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1514,18 +1497,7 @@ export const layer = Layer.effect(
                   : !active.enabled
                     ? "The task was paused before this delivery ran."
                     : null;
-          if (reason !== null) {
-            if (yield* hasAcceptedWebhookCommand(task.id, webhook.deliveryId)) {
-              yield* Ref.set(webhook.dispatched, true);
-              yield* completePendingWebhook(webhook.deliveryId);
-              return {
-                task: { ...active, lastRunStatus: "succeeded" as const },
-                threadId: null,
-                dispatchFailed: false,
-              };
-            }
-            return yield* new WebhookDeliverySkipped({ reason });
-          }
+          if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -3219,6 +3191,45 @@ export const layer = Layer.effect(
                 yield* remove;
                 continue;
               }
+              // An accepted command belongs to its original thread, even if the task was rebound.
+              // Finish its bookkeeping before parsing or dispatching the pending request again.
+              if (entry.state === "running") {
+                const fireKey = `${taskId}:webhook:${entry.delivery_id}`;
+                const [receipt] = yield* sql<{ aggregate_id: ThreadId; command_type: string }>`
+                  SELECT aggregate_id, command_type FROM orchestration_command_receipts
+                  WHERE command_id = ${`scheduled-task:${fireKey}`} AND status = 'accepted'
+                `.pipe(NodeSqliteClient.readOnly);
+                if (receipt !== undefined) {
+                  const threadId = receipt.aggregate_id;
+                  const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
+                  if (receipt.command_type === "thread.create") {
+                    const task = yield* decodePendingTask(entry.task_json).pipe(
+                      Effect.orElseSucceed(() => null),
+                    );
+                    if (task !== null && scheduledTaskThreadMode(task) !== "new_thread")
+                      yield* bindThread(task, threadId);
+                  }
+                  const [recorded] = yield* sql.withTransaction(
+                    Effect.gen(function* () {
+                      yield* sql`UPDATE scheduled_task_webhook_deliveries SET outcome = 'accepted', error = NULL
+                      WHERE delivery_id = ${entry.delivery_id}`;
+                      yield* remove;
+                      return yield* sql<{ last_run_at: string }>`
+                        UPDATE scheduled_tasks SET last_run_status = 'succeeded', last_run_error = NULL,
+                          run_count = run_count + 1, pending_outcome_thread_id = ${threadId},
+                          pending_outcome_message_id = ${messageId}
+                        WHERE task_id = ${taskId} AND last_run_webhook_delivery_id = ${entry.delivery_id}
+                        RETURNING last_run_at
+                      `;
+                    }),
+                  );
+                  if (recorded !== undefined) {
+                    yield* notifyChanged;
+                    yield* watchRunOutcome(taskId, recorded.last_run_at, threadId, messageId);
+                  }
+                  continue;
+                }
+              }
               const prepared = yield* Effect.gen(function* () {
                 // A running row was already sent, so recovery keeps the prompt it was sent with.
                 const current = entry.state === "dispatching" ? yield* findTask(taskId) : null;
@@ -3239,14 +3250,6 @@ export const layer = Layer.effect(
               if (Exit.isFailure(prepared)) {
                 if (Cause.hasInterruptsOnly(prepared.cause))
                   return yield* Effect.failCause(prepared.cause);
-                if (
-                  entry.state === "running" &&
-                  (yield* hasAcceptedWebhookCommand(taskId, entry.delivery_id))
-                ) {
-                  yield* completePendingWebhook(entry.delivery_id);
-                  yield* remove;
-                  continue;
-                }
                 yield* markDeliveryFailed(
                   entry.delivery_id,
                   "The pending webhook payload could not be prepared.",
@@ -3257,15 +3260,8 @@ export const layer = Layer.effect(
               }
               const { task, taskJson, rendered } = prepared.value;
               if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
-                if (
-                  entry.state === "running" &&
-                  (yield* hasAcceptedWebhookCommand(taskId, entry.delivery_id))
-                ) {
-                  yield* completePendingWebhook(entry.delivery_id);
-                } else {
-                  yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
-                  yield* releaseFailedDelivery(entry.delivery_id);
-                }
+                yield* markDeliveryFailed(entry.delivery_id, PROMPT_TOO_LONG);
+                yield* releaseFailedDelivery(entry.delivery_id);
               } else {
                 if (taskJson !== null)
                   yield* sql`UPDATE scheduled_task_webhook_pending SET task_json = ${taskJson} WHERE delivery_id = ${entry.delivery_id}`;
