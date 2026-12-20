@@ -376,8 +376,8 @@ export function indexOfStandaloneTerminalLabel(text: string, label: string): num
   // BMP, so `𐐀@build:7` would become a chip.
   while (
     at !== -1 &&
-    (/(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
-      /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)))
+    (/(?:\p{L}|\p{N}|\p{M}|[_@.:/\\-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
+      /^(?:[\p{L}\p{N}\p{M}_/\\-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)))
   ) {
     at = text.indexOf(label, at + 1);
   }
