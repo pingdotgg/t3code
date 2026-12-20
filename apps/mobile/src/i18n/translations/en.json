@@ -7503,6 +7503,7 @@
   "0c2ec130fcde3ee4": [["host"], " sent an incompatible server configuration."],
   "e64a058cde21bcdc": "Update the client and server to compatible versions.",
   "5fb7334533a92221": "File too large. Try a smaller file.",
+  "f94e2ce86608211f": "The server couldn't prepare the upload. Try again later.",
   "34a48077ac17fa02": "Not enough disk space. Free up space on the server and retry.",
   "c84b0caa66de24e4": ["Upload failed (", ["status"], "). Retry or remove the attachment."],
   "2682ac8c9cb59733": "Upload failed. Tap to retry.",

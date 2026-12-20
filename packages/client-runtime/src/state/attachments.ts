@@ -16,6 +16,10 @@ import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableMessage } from "../errors/translatable.ts";
+import { isAuthorizationFailure } from "../rpc/client.ts";
+import { AttachmentUploadError } from "./attachmentUploads.ts";
+import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -125,7 +129,6 @@ export type AttachmentUploadCycleResult =
   | {
       readonly status: "failed";
       readonly step: "mint" | "resolve-url" | "transfer";
-      readonly interrupted?: boolean;
       readonly attachmentId: string | null;
       readonly error: unknown;
     };
@@ -154,12 +157,18 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
         }),
       );
       if (Exit.isFailure(minted)) {
+        const cause = Cause.squash(minted.cause);
+        const advice =
+          Cause.hasInterruptsOnly(minted.cause) || shouldRetryThreadOutboxDelivery(cause)
+            ? msg("Check the connection and try again.")
+            : isAuthorizationFailure(minted.cause)
+              ? msg("This connection cannot upload attachments.")
+              : msg("The server couldn't prepare the upload. Try again later.");
         return {
           status: "failed",
           step: "mint",
-          interrupted: Cause.hasInterruptsOnly(minted.cause),
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: new AttachmentUploadError({ ...translatableMessage(advice), advice, cause }),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;

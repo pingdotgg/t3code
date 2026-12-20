@@ -3123,6 +3123,7 @@
   "0c2ec130fcde3ee4": [["host"], " skickade en inkompatibel serverkonfiguration."],
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
   "5fb7334533a92221": "Filen är för stor. Prova med en mindre fil.",
+  "f94e2ce86608211f": "Servern kunde inte förbereda uppladdningen. Försök igen senare.",
   "34a48077ac17fa02": "Det finns inte tillräckligt med diskutrymme. Frigör utrymme på servern och försök igen.",
   "c84b0caa66de24e4": [
     "Uppladdningen misslyckades (",
@@ -8961,7 +8962,6 @@
   "50d83de7f5d5a352": "Den uppladdade filen kunde inte verifieras. Försök igen när servern återansluter.",
   "a00152beb1dfb9b0": "Bildtypen stöds inte",
   "945fc37af717d8d2": "Originalfilen är inte längre tillgänglig",
-  "9b2c37550a7641c3": "Uppladdningen kunde inte starta",
   "aa7388bbde62cd14": "Den uppladdade bilagan kunde inte verifieras. Bifoga filen igen.",
   "62fa1bcd43970758": "Den uppladdade bilagan har gått ut. Ta bort den och bifoga den igen.",
   "e64864f32abc0e2c": "Den uppladdade bilagan kunde inte verifieras. Försök igen när servern återansluter.",

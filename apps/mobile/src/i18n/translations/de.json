@@ -7653,6 +7653,7 @@
   "0c2ec130fcde3ee4": [["host"], " hat eine inkompatible Serverkonfiguration gesendet."],
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "5fb7334533a92221": "Datei zu groß. Versuche es mit einer kleineren Datei.",
+  "f94e2ce86608211f": "Der Server konnte den Upload nicht vorbereiten. Versuche es später erneut.",
   "34a48077ac17fa02": "Nicht genug Speicherplatz. Gib auf dem Server Speicherplatz frei und versuche es erneut.",
   "c84b0caa66de24e4": [
     "Upload fehlgeschlagen (",

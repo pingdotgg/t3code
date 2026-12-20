@@ -7583,6 +7583,7 @@
   "0c2ec130fcde3ee4": [["host"], " skickade en inkompatibel serverkonfiguration."],
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
   "5fb7334533a92221": "Filen är för stor. Prova med en mindre fil.",
+  "f94e2ce86608211f": "Servern kunde inte förbereda uppladdningen. Försök igen senare.",
   "34a48077ac17fa02": "Det finns inte tillräckligt med diskutrymme. Frigör utrymme på servern och försök igen.",
   "c84b0caa66de24e4": [
     "Uppladdningen misslyckades (",

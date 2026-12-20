@@ -3140,6 +3140,7 @@
   "0c2ec130fcde3ee4": [["host"], " envió una configuración del servidor incompatible."],
   "e64a058cde21bcdc": "Actualiza el cliente y el servidor a versiones compatibles.",
   "5fb7334533a92221": "El archivo es demasiado grande. Prueba con uno más pequeño.",
+  "f94e2ce86608211f": "El servidor no pudo preparar la subida. Vuelve a intentarlo más tarde.",
   "34a48077ac17fa02": "No hay suficiente espacio en disco. Libera espacio en el servidor y vuelve a intentarlo.",
   "c84b0caa66de24e4": [
     "Error al subir el archivo (",
@@ -9007,7 +9008,6 @@
   "50d83de7f5d5a352": "No se pudo verificar el archivo subido. Vuelve a intentarlo cuando el servidor se reconecte.",
   "a00152beb1dfb9b0": "Tipo de imagen no compatible",
   "945fc37af717d8d2": "El archivo original ya no está disponible",
-  "9b2c37550a7641c3": "No se pudo iniciar la subida",
   "aa7388bbde62cd14": "No se pudo verificar el adjunto subido. Vuelve a adjuntar el archivo.",
   "62fa1bcd43970758": "El adjunto subido caducó. Quítalo y vuelve a adjuntarlo.",
   "e64864f32abc0e2c": "No se pudo verificar el adjunto subido. Vuelve a intentarlo cuando el servidor se reconecte.",

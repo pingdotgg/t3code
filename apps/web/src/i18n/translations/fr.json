@@ -3169,6 +3169,7 @@
   "0c2ec130fcde3ee4": [["host"], " a envoyé une configuration de serveur incompatible."],
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "5fb7334533a92221": "Fichier trop volumineux. Essayez un fichier plus petit.",
+  "f94e2ce86608211f": "Le serveur n’a pas pu préparer l’envoi. Réessayez plus tard.",
   "34a48077ac17fa02": "Espace disque insuffisant. Libérez de l’espace sur le serveur et réessayez.",
   "c84b0caa66de24e4": [
     "Échec de l’envoi (",
@@ -9064,7 +9065,6 @@
   "50d83de7f5d5a352": "Le fichier envoyé n’a pas pu être vérifié. Réessayez quand le serveur sera reconnecté.",
   "a00152beb1dfb9b0": "Type d’image non pris en charge",
   "945fc37af717d8d2": "Le fichier d’origine n’est plus disponible",
-  "9b2c37550a7641c3": "L’envoi n’a pas pu démarrer",
   "aa7388bbde62cd14": "La pièce jointe envoyée n’a pas pu être vérifiée. Joignez à nouveau le fichier.",
   "62fa1bcd43970758": "La pièce jointe envoyée a expiré. Retirez-la et joignez-la à nouveau.",
   "e64864f32abc0e2c": "La pièce jointe envoyée n’a pas pu être vérifiée. Réessayez quand le serveur sera reconnecté.",
