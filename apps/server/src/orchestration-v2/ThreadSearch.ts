@@ -262,7 +262,8 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|(?<=^ {0,3})~{3,}|\*\*|\n[^\S\n]*\n/gm;
+const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)/gm;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -277,8 +278,44 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 }
 
 /**
+ * Fenced code blocks that open before the line holding `upTo`. A block keeps its text literal
+ * from the opening line to the closing line, or to the end of the text when never closed.
+ */
+function fencedBlocks(text: string, upTo: number) {
+  const lineEnd = text.indexOf("\n", upTo);
+  const blocks: Array<{ start: number; end: number; fences: Array<[number, number]> }> = [];
+  let open: { start: number; run: string; at: number } | undefined;
+  for (const found of (lineEnd === -1 ? text : text.slice(0, lineEnd)).matchAll(FENCE_LINE)) {
+    const [line, run = "", rest = ""] = found;
+    const at = found.index + line.indexOf(run);
+    if (open === undefined) {
+      if (!(run.startsWith("`") && rest.includes("`"))) open = { start: found.index, run, at };
+    } else if (run[0] === open.run[0] && run.length >= open.run.length && !/\S/.test(rest)) {
+      const end = found.index + line.length;
+      blocks.push({
+        start: open.start,
+        end,
+        fences: [
+          [open.at, open.at + open.run.length],
+          [at, at + run.length],
+        ],
+      });
+      open = undefined;
+    }
+  }
+  if (open !== undefined) {
+    blocks.push({
+      start: open.start,
+      end: text.length,
+      fences: [[open.at, open.at + open.run.length]],
+    });
+  }
+  return blocks;
+}
+
+/**
  * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
- * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * not a bold pair stay: inside code, with a space on the wrong side, or unpaired.
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
@@ -291,42 +328,52 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
-  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
-    at: found.index,
-    mark: found[0],
-  }));
+  const blocks = fencedBlocks(text, to).filter((block) => block.end > from);
+  const inBlock = (at: number) =>
+    blocks.some((block) => from + at >= block.start && from + at < block.end);
+  // A block ends the paragraph around it, so inline marks never pair across one.
+  const marks = [
+    ...Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
+      at: found.index,
+      mark: found[0],
+    })).filter(({ at }) => !inBlock(at)),
+    ...blocks.map((block) => ({ at: Math.max(0, block.start - from), mark: "\n" })),
+  ].sort((a, b) => a.at - b.at);
   const codeClosers = new Map<number, number>();
   const laterRuns = new Map<string, number>();
   for (let index = marks.length - 1; index >= 0; index--) {
     const mark = marks[index]!.mark;
     if (mark.startsWith("\n")) {
       laterRuns.clear();
-    } else if (mark.startsWith("`") || mark.startsWith("~")) {
+    } else if (mark.startsWith("`")) {
       const closer = laterRuns.get(mark);
       if (closer !== undefined) codeClosers.set(index, closer);
       laterRuns.set(mark, index);
     }
   }
-  const hidden = new Set<number>();
+  const hidden = blocks.flatMap((block) =>
+    block.fences.map(([fenceStart, fenceEnd]) => [fenceStart - from, fenceEnd - from] as const),
+  );
+  const hide = (index: number) => {
+    const { at, mark } = marks[index]!;
+    hidden.push([at, at + mark.length]);
+  };
   let opener: number | undefined;
   for (let index = 0; index < marks.length; index++) {
     const { at, mark } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
-    } else if (mark.startsWith("`") || mark.startsWith("~")) {
+    } else if (mark.startsWith("`")) {
+      // An unpaired inline mark is literal text.
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
-        hidden.add(index).add(closer);
+        hide(index);
+        hide(closer);
         index = closer;
-      } else if (
-        mark.length >= 3 &&
-        /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
-      ) {
-        // A fence may run to the end of a block; an unmatched inline mark is literal text.
-        hidden.add(index);
       }
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
-      hidden.add(opener).add(index);
+      hide(opener);
+      hide(index);
       opener = undefined;
     } else if (/\S/.test(context[at + 2] ?? " ")) {
       opener = index;
@@ -335,12 +382,11 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const last = end - from;
   let cursor = start - from;
   let shown = "";
-  for (const index of Array.from(hidden).sort((a, b) => a - b)) {
-    const { at, mark } = marks[index]!;
+  for (const [at, after] of hidden.sort((a, b) => a[0] - b[0])) {
     if (at >= last) break;
-    if (at + mark.length <= cursor) continue;
+    if (after <= cursor) continue;
     shown += context.slice(cursor, Math.max(cursor, at));
-    cursor = at + mark.length;
+    cursor = after;
   }
   return shown + context.slice(cursor, last);
 }

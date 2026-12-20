@@ -1170,6 +1170,16 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "Press ` then ``` to open the console",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Run:\n   ```sh\nls -la", 0), "Run: sh ls -la");
+    // Tilde fences hold code too, across blank lines, until a bare fence at least as long.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("~~~py\nprint('**a**')\n\n~~~x\n~~~\r\n**b**", 0),
+      "py print('**a**') ~~~x b",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("````\n```\n**a**\n`````\n**b**", 0),
+      "``` **a** b",
+    );
+    assert.equal(ThreadSearch.buildSearchSnippet("~~~\n**a**", 0), "**a**");
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);
