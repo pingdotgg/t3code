@@ -44,6 +44,35 @@ it("keeps pinned models first, filters incompatible models and preserves exact I
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discovery", (it) => {
+  it.effect(
+    "preserves healthy probes when discovery cannot run and warns on configured failures",
+    () =>
+      Effect.gen(function* () {
+        const healthy = { status: "ready", models: [{ slug: "configured" }] };
+        let requests = 0;
+        for (const [modelCatalogUrl, launchOverride, expected] of [
+          ["", "", "ready"],
+          [config.modelCatalogUrl, "--profile work", "ready"],
+          [config.modelCatalogUrl, "", "warning"],
+        ] as const) {
+          const settings = { ...config, modelCatalogUrl: modelCatalogUrl ?? "" };
+          const discovery = yield* makeCodexDiscovery({
+            ...options,
+            config: settings,
+            environment: { T3CODE_CODEX_LAUNCH_ARGS: launchOverride },
+            request: async () => {
+              requests++;
+              return new Response(null, { status: 503 });
+            },
+          });
+          const result = yield* probeDiscoveredCatalog(discovery, () => Effect.succeed(healthy));
+          assert.strictEqual(result.settings, settings);
+          assert.strictEqual(result.draft.status, expected);
+          if (expected === "ready") assert.strictEqual(result.draft, healthy);
+        }
+        assert.strictEqual(requests, 1);
+      }).pipe(Effect.scoped),
+  );
   it.effect("makes no requests when disabled, managed, or missing its configured credential", () =>
     Effect.gen(function* () {
       let requests = 0;

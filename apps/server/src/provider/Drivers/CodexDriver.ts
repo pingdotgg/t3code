@@ -325,7 +325,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
-            ...(config.autoDiscoverModels
+            ...(discovery.enabled
               ? {
                   sessionSettings: Effect.suspend(() => snapshot.getSnapshot).pipe(
                     Effect.map((value) => sessionSettings.get(value.models) ?? effectiveConfig),
@@ -351,7 +351,7 @@ export const CodexDriver: ProviderDriver<
           currentCatalog,
           ({ draft, settings }, catalog) => {
             const provider = stampIdentity(applyCodexModelCatalog(draft, catalog));
-            if (config.autoDiscoverModels) sessionSettings.set(provider.models, settings);
+            if (discovery.enabled) sessionSettings.set(provider.models, settings);
             return provider;
           },
           { concurrent: true },
@@ -375,8 +375,7 @@ export const CodexDriver: ProviderDriver<
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-      refreshOnInterval:
-        config.autoDiscoverModels && enabled ? true : shouldRefreshCodexProviderOnInterval,
+      refreshOnInterval: discovery.enabled ? true : shouldRefreshCodexProviderOnInterval,
       initialSnapshot: (settings) =>
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),
@@ -581,7 +580,7 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      ownsModelCache: config.autoDiscoverModels === true,
+      ownsModelCache: discovery.enabled,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

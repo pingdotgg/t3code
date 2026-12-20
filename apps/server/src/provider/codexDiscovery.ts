@@ -86,15 +86,15 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
 }) {
   const { config, environment } = input;
   const fallback = (warning?: string) => ({ settings: config, warning, candidate: undefined });
-  const disabled = (warning?: string) => ({ refresh: Effect.succeed(fallback(warning)) });
-  if (!config.enabled || !config.autoDiscoverModels || config.setupMode === "managed")
-    return disabled();
-  if (!config.modelCatalogUrl || environment.T3CODE_CODEX_LAUNCH_ARGS?.trim())
-    return disabled(
-      !config.modelCatalogUrl
-        ? "Set a model catalog URL to enable discovery."
-        : "Codex launch arguments are overridden by the environment. Model discovery is disabled.",
-    );
+  if (
+    !config.enabled ||
+    !config.autoDiscoverModels ||
+    config.setupMode === "managed" ||
+    !config.modelCatalogUrl ||
+    environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()
+  ) {
+    return { enabled: false, refresh: Effect.succeed(fallback()) };
+  }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -113,7 +113,11 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
   const directory = yield* fs
     .makeTempDirectoryScoped({ prefix: "t3-codex-models-" })
     .pipe(Effect.orElseSucceed(() => undefined));
-  if (!directory) return disabled("Cannot create the Codex catalog directory.");
+  if (!directory)
+    return {
+      enabled: false,
+      refresh: Effect.succeed(fallback("Cannot create the Codex catalog directory.")),
+    };
   const stage = Effect.fn("CodexDiscovery.stage")(function* (contents: string) {
     const revision = Hex.encode(
       yield* digest.digest(Digest.sha256, new TextEncoder().encode(contents)),
@@ -207,7 +211,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
       }),
     ),
   );
-  return { refresh };
+  return { enabled: true, refresh };
 });
 
 type Discovery = Effect.Success<ReturnType<typeof makeCodexDiscovery>>;
