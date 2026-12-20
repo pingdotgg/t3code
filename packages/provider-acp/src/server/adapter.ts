@@ -14343,7 +14343,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           return undefined;
                         }
                       }
-                      // Steering may already have cancelled the prompt while its children still run.
+                      // Children can outlive a cancelled prompt even if its replacement failed.
                       let context = interruptContext;
                       if (
                         context === null &&
@@ -14353,7 +14353,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ) {
                         const last = yield* Ref.get(lastPromptedTurn);
                         if (
-                          last?.finalizedStatus === "interrupted" &&
+                          (last?.finalizedStatus === "interrupted" ||
+                            last?.finalizedStatus === "failed") &&
                           last.nativeThreadId === (yield* Ref.get(activeSessionId))
                         ) {
                           context = last;
@@ -14545,7 +14546,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       } else {
                         // Settled soft interrupts have no prompt to cancel; cancel could kill background subagents.
                         if (!settledSoftInterrupt && (yield* promptStillRunsAfterHold(context))) {
-                          yield* runtime.cancel;
+                          // Waiting for cancellation can surface the prompt's own rejection.
+                          // The prompt has ended, but Stop still needs to close the session.
+                          yield* runtime.cancel.pipe(
+                            Effect.catchIf(
+                              (error) =>
+                                restartRuntime &&
+                                flavor.closeSessionOnStop === true &&
+                                error._tag === "AcpRequestError" &&
+                                error.method === "session/prompt",
+                              () => Effect.void,
+                            ),
+                          );
                         }
                         if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
                           yield* requireRuntimeRestart;

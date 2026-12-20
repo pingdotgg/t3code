@@ -16482,13 +16482,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...run, status: "interrupted", completedAt: now },
       });
-      // These turns belong to the stopped run. A steering restart may already have
-      // cancelled its previous prompt without stopping the session's children.
-      const supersededTurn =
-        providerTurns.findLast((candidate) => candidate.status === "running") ??
-        (attempt.reason === "steering_restart"
-          ? providerTurns.findLast((candidate) => candidate.status === "interrupted")
-          : undefined);
+      let supersededTurn = providerTurns.findLast((candidate) => candidate.status === "running");
+      if (supersededTurn === undefined && attempt.reason === "steering_restart") {
+        // Steering can leave children alive. After a provider switch only attempts are chronological.
+        const interruptedByAttempt = new Map(
+          providerTurns
+            .filter((turn) => turn.status === "interrupted")
+            .map((turn) => [turn.runAttemptId, turn]),
+        );
+        const previous = projection.attempts.findLast(
+          (candidate) =>
+            candidate.runId === run.id &&
+            candidate.attemptOrdinal < attempt.attemptOrdinal &&
+            interruptedByAttempt.has(candidate.id),
+        );
+        if (previous !== undefined) supersededTurn = interruptedByAttempt.get(previous.id);
+      }
       const supersededOwner =
         supersededTurn === undefined
           ? undefined
