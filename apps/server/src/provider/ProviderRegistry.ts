@@ -1773,6 +1773,9 @@ export const layer = Layer.effect(
         catalogSemaphore.withPermitsIfAvailable(1),
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
+        // Other pickers rely on the streamed result even if the first client disconnects.
+        Effect.forkIn(serviceScope, { startImmediately: true }),
+        Effect.flatMap(Fiber.join),
       ),
       refreshUsageLimits: (instanceId, options) =>
         refreshUsageLimits(instanceId, options).pipe(
