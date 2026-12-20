@@ -147,6 +147,8 @@ export default function SideThreadPane(props: {
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
   const view = useOwnerWindow();
   const popoutHost = useOtherThreadPopout(threadRef);
+  // A pop-out's panel drops the chat as it starts to close, since the main window may mount it.
+  const releasing = !props.visible && view !== window;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
     // A popped-out thread is not shown here, so its panel actions stay its own.
@@ -473,7 +475,7 @@ export default function SideThreadPane(props: {
           <T>Could not load this thread</T>
         </p>
       ) : (renderState === "loading" || renderState === "failed") &&
-        thread === null ? null : !props.visible ? null : popoutHost ? (
+        thread === null ? null : releasing ? null : popoutHost ? (
         <PoppedOutThreadState threadRef={threadRef} hostRef={popoutHost} />
       ) : (
         <BackgroundThreadContext value>
