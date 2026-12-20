@@ -1258,6 +1258,9 @@ class Terminal {
         printable = end;
       } else if (code === 0x85) {
         this.newline(); // NEL is the C1 form of ESC E.
+      } else if (code === 0x84 || code === 0x8d) {
+        // IND and RI are the C1 forms of ESC D and ESC M.
+        this.escape(`${ESC}${code === 0x84 ? "D" : "M"}`);
       } else {
         this.control(code);
       }
@@ -1928,7 +1931,8 @@ function replaySavedLine(
           // As in live output, an erased cell or a cursor splitting a wide glyph repeats a space.
           const split = columns[col] === 1;
           if (at < 0 || at >= length) continue;
-          const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
+          const cell = columns[at] ?? 0;
+          const repeated = split || cell === 0 ? 0x20 : cell - 2;
           plainParts = undefined;
           const marks = split ? undefined : suffixes.get(at);
           const cost = width + (marks?.length ?? 0);

@@ -202,7 +202,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
+import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -700,6 +700,11 @@ export interface OrchestratorV2Shape {
   /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
+  ) => Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  /** `streamDomainEvents` for background reactors, without the streaming progress they skip. */
+  readonly streamReactorEvents: (
+    reactor: ReactorEventStream,
+    afterSequence?: number,
   ) => Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
 }
 
@@ -20513,10 +20518,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
-  const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
-    eventSink.stream({ afterSequence }).pipe(
+  const domainEventsFrom = (afterSequence: number, reactor?: ReactorEventStream) =>
+    eventSink.stream(reactor === undefined ? { afterSequence } : { afterSequence, reactor }).pipe(
       Stream.map((stored) => stored.event),
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
+    );
+  const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
+    domainEventsFrom(afterSequence);
+  // Start at the latest sequence; reactors need no historical replay.
+  const domainEventsFromLatest = (reactor?: ReactorEventStream) =>
+    Stream.unwrap(
+      eventSink.latestSequence().pipe(
+        Effect.map((afterSequence) => domainEventsFrom(afterSequence, reactor)),
+        Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
+      ),
     );
 
   return OrchestratorV2.of({
@@ -20853,14 +20868,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       ),
-    // Start at the latest sequence; awareness needs no historical replay.
-    streamDomainEvents: Stream.unwrap(
-      eventSink.latestSequence().pipe(
-        Effect.map(streamDomainEventsFrom),
-        Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
-      ),
-    ),
+    streamDomainEvents: domainEventsFromLatest(),
     streamDomainEventsFrom,
+    streamReactorEvents: (reactor, afterSequence) =>
+      afterSequence === undefined
+        ? domainEventsFromLatest(reactor)
+        : domainEventsFrom(afterSequence, reactor),
   });
 });
 
