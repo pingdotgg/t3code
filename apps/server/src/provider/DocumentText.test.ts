@@ -593,6 +593,14 @@ describe("DocumentText", () => {
           "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
         ],
         [
+          "drop-down-fields",
+          String.raw`{\rtf1\ansi Colour {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffhaslistbox1\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}, ` +
+            String.raw`size {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl Small}{\*\ffl Large}}}}}{\fldrslt }}, ` +
+            String.raw`cached {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl Old}{\*\ffl New}}}}}{\fldrslt {\b New}}}, ` +
+            String.raw`hidden {\v{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl secret}}}}}{\fldrslt }}}end\par}`,
+          "Colour Grün, size Large, cached New, hidden end",
+        ],
+        [
           "raised-and-lowered",
           String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, Fe{\super 3 +}, m{\super 2 }area, 10{\super  2}, H{\sub 2}O, H{\sub 2 }gas, 1{\super st }floor, x{\super n-1} and 10{\up6 -3}; E = mc\super 2 \nosupersub exactly\par}`,
           "Area 10⁶ m, Ca²⁺, Fe³ ⁺, m² area, 10 ², H₂O, H₂ gas, 1st floor, xn-1 and 10⁻³; E = mc² exactly",
@@ -635,6 +643,12 @@ describe("DocumentText", () => {
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
           NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12 \uf061\uf061");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        // Text cached before drop-down choices were kept is extracted again.
+        if (name === "drop-down-fields") {
+          const stale = path + "-v14.txt";
+          NodeFS.writeFileSync(stale, "Colour , size , cached New, hidden end");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         if (name === "character-style") {
