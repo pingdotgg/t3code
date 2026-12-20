@@ -4118,7 +4118,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
+      let timeline = yield* threadManagement
         .getTimelinePage(shell.id, {
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
           ...(newestFirst
@@ -4129,6 +4129,38 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
+      // Side chats hide the fork prefix, but a mixed handoff names the side chat for every omission.
+      const { itemId } = input;
+      const fork = target.thread.forkedFrom;
+      if (
+        view === "activity" &&
+        itemId !== undefined &&
+        timeline.items.length === 0 &&
+        target.thread.lineage.sideChat &&
+        fork?.type === "run"
+      ) {
+        const { contextHandoffs } = yield* threadManagement
+          .getThreadRecords(shell.id, ["contextHandoffs"])
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (
+          contextHandoffs.some(
+            (handoff) =>
+              handoff.strategy === "full_thread_summary" &&
+              (handoff.delivery?.omittedItemIds ?? handoff.history?.omittedItemIds)?.includes(
+                itemId,
+              ),
+          )
+        ) {
+          yield* loadTargetThread(scope, fork.threadId);
+          const source = yield* threadManagement
+            .getTimelinePage(fork.threadId, { itemId, view, limit: 1 })
+            .pipe(Effect.mapError(threadManagementFailure));
+          timeline = {
+            ...timeline,
+            items: source.items.map((row) => ({ ...row, visibility: "inherited" as const })),
+          };
+        }
+      }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
