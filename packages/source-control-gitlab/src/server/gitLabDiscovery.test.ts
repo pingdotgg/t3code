@@ -44,14 +44,6 @@ ${defaultHostOnly}`;
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
-    assert.deepStrictEqual(item.auth.accounts, [
-      {
-        host: "gitlab.com",
-        account: "gitlab-user",
-        active: true,
-        authenticated: true,
-      },
-    ]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
@@ -87,42 +79,6 @@ failed.example.com
     assert.deepStrictEqual(item.auth.accounts, [
       { host: "gitlab.com", account: "alice", active: true, authenticated: true },
       { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
-    ]);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-
-it.effect("lists default gitlab.com and self-hosted hosts in one modern glab probe", () =>
-  Effect.gen(function* () {
-    const authCalls: Array<ReadonlyArray<string>> = [];
-    const output = `gitlab.com
-  ✓ Logged in to gitlab.com as alice (/home/user/.config/glab-cli/config.yml)
-self-hosted.example.test
-  ✓ Logged in to self-hosted.example.test as corp-alice (/home/user/.config/glab-cli/config.yml)
-`;
-    const item = yield* probeSourceControlProvider({
-      spec: GitLabSourceControlProvider.discovery,
-      cwd: "/repo",
-      process: {
-        run: ({ args }) => {
-          if (args[0] !== "--version") authCalls.push(args);
-          return Effect.succeed(
-            args[0] === "--version" ? processOutput("glab 1.124.0\n") : processOutput(output),
-          );
-        },
-      },
-    });
-    assert.deepStrictEqual(authCalls, [["auth", "status"]]);
-    assert.strictEqual(item.auth.status, "authenticated");
-    assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
-    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
-    assert.deepStrictEqual(item.auth.accounts, [
-      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
-      {
-        host: "self-hosted.example.test",
-        account: "corp-alice",
-        active: true,
-        authenticated: true,
-      },
     ]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );

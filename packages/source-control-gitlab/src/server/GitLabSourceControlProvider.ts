@@ -67,54 +67,36 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
 
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 
-function parseGitLabAuthHosts(
-  input: SourceControlAuthProbeInput,
-): ReadonlyArray<GitLabAuthStatusHost> {
-  const stdoutTruncated = input.stdout.endsWith(OUTPUT_TRUNCATED_MARKER);
-  const stderrTruncated = input.stderr.endsWith(OUTPUT_TRUNCATED_MARKER);
-  if (!stdoutTruncated && !stderrTruncated) {
-    return parseGitLabAuthStatusHosts(combinedAuthOutput(input));
+/** A capped stream can stop mid-block, so its last host block may hold a cut-off account name. */
+function parseGitLabAuthHosts(input: SourceControlAuthProbeInput) {
+  const streams = [input.stdout, input.stderr];
+  if (!streams.some((text) => text.endsWith(OUTPUT_TRUNCATED_MARKER))) {
+    return { truncated: false, hosts: parseGitLabAuthStatusHosts(combinedAuthOutput(input)) };
   }
-
-  const parseStream = (text: string, truncated: boolean) => {
-    if (text.trim().length === 0) return [];
-    const body = truncated ? text.slice(0, -OUTPUT_TRUNCATED_MARKER.length) : text;
-    const hosts = parseGitLabAuthStatusHosts(body);
-    return truncated ? hosts.slice(0, -1) : hosts;
-  };
-
-  return [
-    ...parseStream(input.stdout, stdoutTruncated),
-    ...parseStream(input.stderr, stderrTruncated),
-  ];
+  const hosts = streams.flatMap((text) =>
+    text.endsWith(OUTPUT_TRUNCATED_MARKER)
+      ? parseGitLabAuthStatusHosts(text.slice(0, -OUTPUT_TRUNCATED_MARKER.length)).slice(0, -1)
+      : parseGitLabAuthStatusHosts(text),
+  );
+  return { truncated: true, hosts };
 }
 
 function authenticatedGitLabAccounts(hosts: ReadonlyArray<GitLabAuthStatusHost>) {
-  const seenHosts = new Set<string>();
-  const accounts: Array<{
-    readonly host: string;
-    readonly account: string;
-    readonly active: true;
-    readonly authenticated: true;
-  }> = [];
-
-  for (const entry of hosts) {
-    if (entry.account === null) continue;
-    const host = entry.host.toLowerCase();
-    if (seenHosts.has(host)) continue;
-    seenHosts.add(host);
-    accounts.push({ host, account: entry.account, active: true, authenticated: true });
+  const accounts = new Map<string, string>();
+  for (const { host, account } of hosts) {
+    if (account !== null && !accounts.has(host)) accounts.set(host, account);
   }
-
-  return accounts;
+  return [...accounts].map(([host, account]) => ({
+    host,
+    account,
+    active: true,
+    authenticated: true,
+  }));
 }
 
 function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const output = combinedAuthOutput(input);
-  const truncated =
-    input.stdout.endsWith(OUTPUT_TRUNCATED_MARKER) ||
-    input.stderr.endsWith(OUTPUT_TRUNCATED_MARKER);
-  const parsedHosts = parseGitLabAuthHosts(input);
+  const { truncated, hosts: parsedHosts } = parseGitLabAuthHosts(input);
   const accounts = authenticatedGitLabAccounts(parsedHosts);
   const authenticatedHost = findAuthenticatedGitLabHost(parsedHosts);
   const account =
