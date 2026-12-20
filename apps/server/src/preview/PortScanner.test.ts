@@ -747,6 +747,77 @@ effectIt.effect.each(["linux", "darwin"] as const)(
 );
 
 effectIt.effect.each(["linux", "darwin"] as const)(
+  "requires a listening parent before inheriting terminal ownership on %s",
+  (platform) => {
+    const terminalPort = 43_130;
+    const shellChildPort = 43_131;
+    const sharedPort = 43_132;
+    // 7000 is a non-listening registered terminal shell; 7001 is a listening registered terminal
+    // server. 7003 forks from 7001 and inherits its owner; 7002 and 7004 descend from 7000 and
+    // must stay unowned, keeping shellChildPort hidden and vetoing sharedPort.
+    const lsof =
+      `p7001\ncruby\nn*:${terminalPort}\np7003\ncruby\nn*:${terminalPort}\n` +
+      `p7002\ncnode\nn127.0.0.1:${shellChildPort}\n` +
+      `p7010\ncnode\nn127.0.0.1:${sharedPort}\np7004\ncnode\nn127.0.0.1:${sharedPort}\n`;
+    const env = `PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent`;
+    const ps =
+      "  7002 7000 7002 node child.js PATH=/usr/bin\n" +
+      "  7003 7001 7001 solid-queue-worker: waiting for jobs\n" +
+      "  7004 7000 7004 node shared-child.js PATH=/usr/bin\n" +
+      `  7010 1 7010 node agent-server.js ${env}\n`;
+    const agentEnvironment = `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`;
+    const procFiles: Record<string, string> = {
+      "/proc/7002/environ": "PATH=/usr/bin\0",
+      "/proc/7002/stat": "7002 (node) S 7000 7002 7002 0",
+      "/proc/7003/environ": "",
+      "/proc/7003/stat": "7003 (ruby) S 7001 7001 7001 0",
+      "/proc/7004/environ": "PATH=/usr/bin\0",
+      "/proc/7004/stat": "7004 (node) S 7000 7004 7004 0",
+      "/proc/7010/environ": agentEnvironment,
+      "/proc/7010/stat": "7010 (node) S 1 7010 7010 0",
+    };
+    const missing = FileSystem.makeNoop({});
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => Effect.succeed(processOutput(isLsofProbe(input) ? lsof : ps)),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, () => Promise.reject(new Error()))),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.registerTerminalProcesses({
+        threadId: "thread-terminal",
+        terminalId: "term-1",
+        processIds: [7000, 7001],
+      });
+      scanner.trackAgent();
+      expect(yield* scanner.scan()).toMatchObject([
+        {
+          port: terminalPort,
+          pid: 7001,
+          terminal: { threadId: "thread-terminal", terminalId: "term-1" },
+          agent: null,
+        },
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.each(["linux", "darwin"] as const)(
   "attributes listeners to the agent thread in their environment on %s, after the agent exits",
   (platform) => {
     const agentPort = 43_124;

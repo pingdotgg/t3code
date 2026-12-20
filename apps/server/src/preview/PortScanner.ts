@@ -457,6 +457,7 @@ const inheritedOwner = (
   pid: number,
   processes: ReadonlyMap<number, AgentProcess>,
   owners: ReadonlyMap<number, ServerOwner>,
+  listenerPids: ReadonlySet<number>,
 ): ServerOwner | undefined => {
   const visited = new Set<number>();
   let current = processes.get(pid);
@@ -464,6 +465,7 @@ const inheritedOwner = (
     const parentPid = current.parentPid;
     if (visited.has(parentPid)) return undefined;
     visited.add(parentPid);
+    if (!listenerPids.has(parentPid)) return undefined;
     const owner = owners.get(parentPid);
     if (owner) return owner;
     current = processes.get(parentPid);
@@ -941,8 +943,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         owners.set(pid, { terminal: null, agent: { threadId: listener.threadId } });
       }
     }
+    const listenerPids = new Set(pids);
     const inherited = [...threads.keys()].flatMap((pid) => {
-      const owner = owners.has(pid) ? undefined : inheritedOwner(pid, threads, owners);
+      const owner = owners.has(pid)
+        ? undefined
+        : inheritedOwner(pid, threads, owners, listenerPids);
       return owner ? [[pid, owner] as const] : [];
     });
     for (const [pid, owner] of inherited) owners.set(pid, owner);
