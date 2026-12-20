@@ -62,6 +62,8 @@ const withEnvironmentThemes = <A, E>(
     /** Receives each theme and appearance the service makes the environment default. */
     selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
     wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+    /** When returning true, `updateSettings` fails so `apply` exercises its rollback path. */
+    failSelect?: () => boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -81,7 +83,7 @@ const withEnvironmentThemes = <A, E>(
           Layer.provideMerge(
             Layer.mock(ServerSettingsService)({
               updateSettings: (patch) =>
-                patch.defaultTheme === REFUSED_THEME_ID
+                patch.defaultTheme === REFUSED_THEME_ID || options.failSelect?.() === true
                   ? Effect.fail(
                       new ServerSettingsError({
                         settingsPath: "settings.json",
@@ -746,5 +748,59 @@ describe("environment theme", () => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "does not broadcast a refused publish, and still broadcasts updates and reverts",
+    () => {
+      let failSelect = false;
+      const seeds = Object.fromEntries(
+        Array.from({ length: 32 }, (_, index) => [
+          `t${String(index).padStart(2, "0")}.json`,
+          encodeThemeFile(NIGHTFALL_THEME),
+        ]),
+      );
+      const expectedIds = Object.keys(seeds).map((name) => name.slice(0, -5));
+      return withEnvironmentThemes(
+        seeds,
+        Effect.gen(function* () {
+          const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+          const seen =
+            yield* Queue.unbounded<ReadonlyArray<{ readonly id: string; readonly name: string }>>();
+          yield* Stream.runForEach(themes.streamChanges, (next) => Queue.offer(seen, next)).pipe(
+            Effect.forkScoped,
+          );
+          assert.deepEqual(
+            (yield* Queue.take(seen)).map((theme) => theme.id),
+            expectedIds,
+          );
+
+          const refused = yield* themes
+            .apply({ themeId: "a-overflow", theme: SHARED_THEME })
+            .pipe(Effect.flip);
+          assert.equal(refused._tag, "EnvironmentThemeRefusedError");
+
+          // The next broadcast is the valid update, so the refused set never reached subscribers.
+          yield* themes.apply({ themeId: "t00", theme: SHARED_THEME });
+          const updated = yield* Queue.take(seen);
+          assert.deepEqual(
+            updated.map((theme) => theme.id),
+            expectedIds,
+          );
+          assert.equal(updated.find((theme) => theme.id === "t00")?.name, "Shared Light");
+
+          failSelect = true;
+          const unselected = yield* themes
+            .apply({ themeId: "t00", theme: NIGHTFALL_THEME })
+            .pipe(Effect.flip);
+          assert.equal(unselected._tag, "EnvironmentThemeNotSelectedError");
+          assert.equal(
+            (yield* themes.current).find((theme) => theme.id === "t00")?.name,
+            "Shared Light",
+          );
+        }),
+        { failSelect: () => failSelect },
+      );
+    },
   );
 });
