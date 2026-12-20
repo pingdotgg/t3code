@@ -352,6 +352,7 @@ export const DevicesSettings = Html.component({
             devicesEnabled:
               AsyncResult.isSuccess(h.queries.environment) &&
               h.queries.environment.value.enableDeviceSupport,
+            locked: (h.props.projectScope ?? null) !== null,
           },
         }),
         model.error === null

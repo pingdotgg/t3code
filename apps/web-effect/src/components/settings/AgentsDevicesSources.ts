@@ -2310,6 +2310,8 @@ export const AgentsDeviceSources = Html.component({
   props: Schema.Struct({
     environmentId: Schema.NullOr(EnvironmentId),
     devicesEnabled: Schema.Boolean,
+    /** A project is in scope: sources are environment-wide, so they show read-only. */
+    locked: Schema.optional(Schema.Boolean),
   }),
   model: DeviceSourcesModel,
   message: DeviceSourcesMessage,
@@ -2734,8 +2736,11 @@ export const AgentsDeviceSources = Html.component({
       CompletedRetryHost: ($, { error }) => $.evolve({ error }),
       DismissedError: ($) => $.evolve({ error: null }),
     },
-    view: (h, model) => {
+    view: (h, state) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const locked = h.props.locked === true;
+      // Every source control already waits while busy, so a locked list reads as busy too.
+      const model = locked ? { ...state, busy: true } : state;
       return AsyncResult.match(h.queries.hosts, {
         onInitial: () =>
           Settings.Section(h, {
@@ -2799,13 +2804,22 @@ export const AgentsDeviceSources = Html.component({
               id: "device-sources",
               title: m(msg("Device sources")),
               headerAction: addMenu,
-              children: sourceRows(
-                members,
-                AsyncResult.isSuccess(h.queries.states) ? h.queries.states.value : [],
-                hosts,
-                model,
-                m,
-              ).map((row) => HostRow(h, row, model, m)),
+              children: [
+                locked
+                  ? h.p
+                      .class("px-3 py-2.5 text-xs text-muted-foreground sm:px-4")
+                      .children(
+                        m(msg("Environment-wide setting. Select All projects to change it.")),
+                      )
+                  : null,
+                ...sourceRows(
+                  members,
+                  AsyncResult.isSuccess(h.queries.states) ? h.queries.states.value : [],
+                  hosts,
+                  model,
+                  m,
+                ).map((row) => HostRow(h, row, model, m)),
+              ],
             }),
             model.draft === null
               ? null

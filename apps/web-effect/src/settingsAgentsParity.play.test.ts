@@ -67,6 +67,22 @@ const saveHost = Locator.inside(
   HtmlLocator.role("button", { name: "Save host" }),
 );
 
+it.effect(
+  "devices: sources say why they are locked while a project is selected, as apps/web (#60418)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedSection, {
+        section: "devices",
+        ...props,
+        projectScope: "github.com/acme/app",
+      });
+      yield* play
+        .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Add source" })).toBeDisabled();
+    }).pipe(Effect.provide(testLayer())),
+);
+
 it.effect("devices: the SSH editor saves only a complete host and reports its check", () =>
   Effect.gen(function* () {
     const play = yield* mount("devices");
