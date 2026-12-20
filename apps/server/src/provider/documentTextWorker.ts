@@ -1267,6 +1267,8 @@ function xml(
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
   const odtCheckBoxes = new Map<string, string>();
+  // Every control repeats its box's label, so the copies share one budget before output limits apply.
+  let odtCheckBoxChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -2068,7 +2070,12 @@ function xml(
       odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
     const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
-    if (checkBox && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
+    if (
+      checkBox &&
+      odtCheckBoxChars + checkBox.length <= MAX_OUTPUT &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+    ) {
+      odtCheckBoxChars += checkBox.length;
       node.children.unshift(` ${checkBox} `);
       node.hasText = true;
     }
