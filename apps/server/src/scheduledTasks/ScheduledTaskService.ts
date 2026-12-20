@@ -1594,7 +1594,7 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
+        const dispatch =
           boundThreadId === null
             ? yield* Effect.exit(
                 resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
@@ -1636,6 +1636,22 @@ export const layer = Layer.effect(
                 ),
               );
 
+        // Launch can fail reading the reply after the command committed. Keep the window
+        // and its replay key for recovery if the receipt cannot be read either.
+        const [receipt] =
+          persistedWebhook && webhook !== undefined && dispatch._tag === "Failure"
+            ? yield* sql<{ aggregate_id: ThreadId }>`
+                SELECT aggregate_id FROM orchestration_command_receipts
+                WHERE command_id = ${commandId} AND status = 'accepted'
+              `.pipe(
+                NodeSqliteClient.readOnly,
+                Effect.onError(() => Ref.set(webhook.dispatched, true)),
+              )
+            : [];
+        const result =
+          receipt === undefined
+            ? dispatch
+            : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
