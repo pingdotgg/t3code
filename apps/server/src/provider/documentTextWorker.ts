@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -145,6 +146,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const MICROSOFT_OFFICE_NS = "urn:schemas-microsoft-com:office:office";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
@@ -188,6 +190,7 @@ const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_FO_NS = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+const ODF_FORM_NS = "urn:oasis:names:tc:opendocument:xmlns:form:1.0";
 const ODF_SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
@@ -1265,6 +1268,10 @@ function xml(
   // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
+  const odtControls = new Map<string, string>();
+  const odtListOptions = new WeakMap<XmlNode, string>();
+  // Every control repeats its field's text, so the copies share one budget before output limits apply.
+  let odtControlChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1679,7 +1686,7 @@ function xml(
         const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        if (/^[\d+−\s-]+$/u.test(number))
           node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
@@ -1807,7 +1814,10 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
+      (extension === ".docx" &&
+        (node.name === "del" ||
+          (node.name === "OLEObject" &&
+            namespaceOf(tag.name, [...stack, node]) === MICROSOFT_OFFICE_NS))) ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
@@ -2053,6 +2063,45 @@ function xml(
       !INLINE_HIDDEN_STYLE.test(String(tag.attributes.style ?? ""))
     ) {
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
+      node.hasText = true;
+    }
+    // Writer draws a form check box with its label; the control in the text names the box by id.
+    if (
+      extension === ".odt" &&
+      node.name === "checkbox" &&
+      node.attrs.id &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
+      odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+    }
+    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
+    if (
+      extension === ".odt" &&
+      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      if (node.name === "option" && parent.name === "listbox") {
+        const label = XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+          ? node.attrs.label?.trim()
+          : undefined;
+        const prev = odtListOptions.get(parent);
+        if (label && (prev ? prev.length + label.length + 2 : label.length) <= MAX_OUTPUT)
+          odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
+      } else if (node.name !== "option" && node.attrs.id) {
+        const choice =
+          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
+        if (choice) odtControls.set(node.attrs.id, choice);
+      }
+    }
+    const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
+    if (
+      control &&
+      odtControlChars + control.length <= MAX_OUTPUT &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+    ) {
+      odtControlChars += control.length;
+      node.children.unshift(` ${control} `);
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
@@ -2389,7 +2438,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
       );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
     const number = value.trim();
-    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^[\d+−\s-]+$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
@@ -2972,10 +3021,14 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
-// Node leaves the intermediate and final bytes of controls such as CSI Ps SP q (cursor style).
-const NOTEBOOK_INTERMEDIATE_CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]+[@-~]/gu;
+// Node's stripper eats the text after a charset switch such as ESC ( 0, so strip ESC
+// sequences as the preview does first. That helper skips C1 CSI, which Node leaves the
+// intermediate and final bytes of (CSI Ps SP q, cursor style).
+const NOTEBOOK_C1_INTERMEDIATE_CSI = /\u009b[0-?]*[ -/]+[@-~]/gu;
 const stripNotebookControls = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text.replace(NOTEBOOK_INTERMEDIATE_CSI, ""));
+  NodeUtil.stripVTControlCharacters(
+    terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
+  );
 
 function* notebook(source: string): Generator<TextPart, void> {
   const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
@@ -3258,7 +3311,7 @@ const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 // \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
 const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
-const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
+const RTF_SCRIPT_TEXT = /^[\d+\u2212\s-]+$/u;
 
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
@@ -3278,13 +3331,13 @@ function isRtfScriptNumber(run: string, uc: number) {
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
-      return RTF_SCRIPT_TEXT.test(text);
+      return RTF_SCRIPT_TEXT.test(text.trim());
     else if (control) {
       // Font and formatting controls print nothing, so only text-producing ones split the number.
       if (text && (RTF_TEXT_CONTROL.test(control) || RTF_SYMBOLS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
-  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text);
+  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text.trim());
 }
 
 function* rtf(source: string): Generator<TextPart, void> {
@@ -4073,6 +4126,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       } catch {}
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
+      const packageDir = NodePath.posix.dirname(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].flatMap((item) => {
           const id = item.attrs.id?.trim();
@@ -4102,16 +4156,22 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`chapter ${index}`);
           continue;
         }
-        let decoded: string;
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        let name: string;
         try {
-          decoded = decodeURIComponent(href.split(/[?#]/, 1)[0]!);
+          name = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
         } catch {
-          skip(`chapter ${index}`);
-          continue;
+          if (!available(literal)) {
+            skip(`chapter ${index}`);
+            continue;
+          }
+          name = literal;
         }
-        const name = NodePath.posix.normalize(
-          NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
-        );
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        if (name !== literal && !available(name) && available(literal)) name = literal;
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));

@@ -25,7 +25,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
@@ -74,7 +74,7 @@ export function LabsScreen() {
 function LabsWarning() {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const footerBottom = useFloatingBottom(6, 18);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
@@ -115,7 +115,7 @@ function LabsWarning() {
           paddingTop: 12,
           paddingLeft: 24,
           paddingRight: 24,
-          paddingBottom: Math.max(insets.bottom, 18) + 6,
+          paddingBottom: footerBottom,
         }}
       >
         <Button
