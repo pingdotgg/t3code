@@ -677,10 +677,12 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["bad.v:3: syntax error", "bad.v:3"],
     ["top.sv:2: error: Could not find variable ``x'' in ``top''", "top.sv:2"],
+    ["my dir/bad.v:3: syntax error", "my dir/bad.v:3"],
+    ["my dir/undecl.sv:2: error: Could not find variable ``y'' in ``t''", "my dir/undecl.sv:2"],
   ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
+    expect(
+      extractTerminalLinks(line).map(({ kind, text, start, end }) => ({ kind, text, start, end })),
+    ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
   });
 
   it.each([
