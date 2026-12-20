@@ -629,6 +629,43 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
   ),
 );
 
+it.effect("issues: a list that cannot load names issues, not pull requests, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.expect(Locator.text("Could not load issues")).toExist();
+    yield* play.expect(Locator.text("Could not load pull requests")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.mergeAll(
+          ListIssues.layer.pipe(
+            Layer.provideMerge(
+              Layer.effect(
+                SourceControlApi.SourceControlApi,
+                Effect.map(SourceControlApi.SourceControlApi, (api) =>
+                  SourceControlApi.SourceControlApi.of({
+                    ...api,
+                    listIssues: () =>
+                      Effect.fail(
+                        new SourceControlApi.SourceControlRequestError({
+                          operation: "listIssues",
+                          cause: new Error("tracker offline"),
+                        }),
+                      ),
+                  }),
+                ),
+              ).pipe(Layer.provide(SourceControlApiFixtures.layerMemory)),
+            ),
+          ),
+          ImageLightbox.layer,
+          Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
+        ),
+      ),
+    ),
+  ),
+);
+
 // The memory host, where the viewer lacks write access, so an approval is only advisory.
 const advisoryApproval = Layer.effect(
   SourceControlApi.SourceControlApi,

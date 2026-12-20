@@ -40,6 +40,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   ExternalLink,
   MessageSquare,
   Pencil,
@@ -977,6 +978,7 @@ export const IssueDetailPanel = Html.component({
         return !AsyncResult.isFailure(result) || result.waiting
           ? IssueDetailGhost(h, h.props.seed ?? null, m)
           : Empty(h, {
+              icon: LucideIcon(h, CircleDot, { size: 18 }),
               title: m(msg("Could not load this issue")),
               description: error ?? undefined,
               children: [
