@@ -26,6 +26,8 @@ import * as T3Connect from "./T3Connect.ts";
 import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
+import * as Microphone from "./Microphone.ts";
+import * as UploadTransport from "./UploadTransport.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
@@ -45,8 +47,17 @@ import { AccountPageRoots } from "../components/clerk/accountPages.ts";
  */
 const settingsCore = SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSettingsApi.layer));
 
-/** `layer` over a given `Environments` layer; Play tests pass one over fake hosts. */
-export const layerWith = <A, E, R>(environments: Layer.Layer<A, E, R>) =>
+/** The browser pieces the services use: the microphone and the XHR that uploads attachments. */
+const browserPlatform = Layer.merge(Microphone.layerBrowser, UploadTransport.layerXhr);
+
+/**
+ * `layer` over a given `Environments` layer and browser platform; Play tests pass fake hosts
+ * and a fake platform.
+ */
+export const layerWith = <A, E, R, P, PE, PR>(
+  environments: Layer.Layer<A, E, R>,
+  platform: Layer.Layer<P, PE, PR>,
+) =>
   Layer.mergeAll(
     T3Server.layer,
     ThreadApi.layer,
@@ -85,7 +96,8 @@ export const layerWith = <A, E, R>(environments: Layer.Layer<A, E, R>) =>
     Layer.provideMerge(EnvironmentServices.layer),
     Layer.provideMerge(AttachmentUploads.layer),
     Layer.provideMerge(environments),
+    Layer.provideMerge(platform),
     Layer.provideMerge(CloudAuth.layer),
   );
 
-export const layer = layerWith(Environments.layer);
+export const layer = layerWith(Environments.layer, browserPlatform);

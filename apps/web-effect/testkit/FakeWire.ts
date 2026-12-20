@@ -13,7 +13,19 @@ export type WsPayload<T extends WsTag> = Rpc.Payload<RpcOf<T>>;
 export type WsSuccess<T extends WsTag> = Rpc.Success<RpcOf<T>>;
 export type WsChunk<T extends WsTag> = Rpc.SuccessChunk<RpcOf<T>>;
 
+const compiled = new Map<string, ReturnType<typeof compile>>();
+
+// Compiled once per method: every Play answers the same methods.
 const codecs = (tag: string) => {
+  let codec = compiled.get(tag);
+  if (codec === undefined) {
+    codec = compile(tag);
+    compiled.set(tag, codec);
+  }
+  return codec;
+};
+
+const compile = (tag: string) => {
   const rpc = WsRpcGroup.requests.get(tag);
   if (rpc === undefined) throw new Error(`Unknown RPC ${tag}`);
   const success: Schema.Top = RpcSchema.isStreamSchema(rpc.successSchema)
@@ -89,4 +101,26 @@ export const subscription = <T extends WsTag>(
       for (const { socket, id } of open) socket.sendChunk(id, items.map(encodeSuccess));
     },
   };
+};
+
+export interface HttpRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly headers: Headers;
+  readonly body: string | null;
+}
+
+/** Serves `pathname` on `host` with `reply` and returns the requests it got, in order. */
+export const route = (
+  host: FakeHost,
+  pathname: string,
+  reply: (request: HttpRequest) => Effect.Effect<Response>,
+): Array<HttpRequest> => {
+  const received: Array<HttpRequest> = [];
+  host.setHttpHandler(pathname, ({ url, method, headers, body }) => {
+    const request = { method, url, headers, body };
+    received.push(request);
+    return reply(request);
+  });
+  return received;
 };

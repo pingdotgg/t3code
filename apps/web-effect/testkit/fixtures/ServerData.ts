@@ -177,3 +177,18 @@ export const PULL_REQUESTS = [
     headBranch: "feat/effect-ui",
   }),
 ];
+
+/** A local speech model, downloaded and ready, as `/api/voice/status` answers. */
+export const READY_SPEECH_STATUS = {
+  supported: true,
+  state: "ready",
+  modelId: "base-en",
+  model: "Base (English)",
+  size: 150_000_000,
+  supportsStreaming: false,
+  supportsTranslation: false,
+  supportsConcurrentPreparation: true,
+  acceleration: "auto",
+  modelUnloadTimeout: "min_15",
+  gpuDevices: [],
+};

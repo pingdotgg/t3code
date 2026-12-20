@@ -1,99 +1,69 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 
-interface FakeProcessor {
-  onaudioprocess: ((event: { readonly inputBuffer: AudioBuffer }) => void) | null;
-}
+import type { BrowserMicrophone } from "../src/domain/composer/microphones.ts";
+import { Microphone, MicrophoneError } from "../src/services/Microphone.ts";
 
-/**
- * The browser's microphone in a Play: `navigator.mediaDevices` and `AudioContext`, which a test
- * host has neither of. A test makes the next open fail, or says samples into an open recording.
- */
+const SAMPLE_RATE = 16_000;
+
+/** Drives the app's `Microphone`: which inputs exist, opens that fail, what a recording hears. */
 export class FakeMicrophone extends Context.Service<
   FakeMicrophone,
   {
-    /** Fails the next `getUserMedia`, as a browser does with no microphone (`NotFoundError`). */
+    /** Fails the next recording's open, as a browser does (`NotFoundError`, `NotAllowedError`). */
     readonly failNextOpen: (name: string) => void;
-    /** Delivers `samples` to every recording open now, as one processed audio buffer. */
+    /** Replaces the connected inputs and fires a device change. */
+    readonly setDevices: (devices: ReadonlyArray<BrowserMicrophone>) => Effect.Effect<void>;
+    /** Delivers `samples` to every recording open now. */
     readonly say: (samples: Float32Array) => void;
-    /** How many recordings are open. */
+    /** The recordings open now. */
     readonly open: () => number;
   }
 >()("@t3tools/web-effect/testkit/FakeMicrophone") {}
 
-const install = () => {
-  let nextFailure: string | null = null;
-  const processors = new Set<FakeProcessor>();
-  const mediaDevices = {
-    enumerateDevices: async () => [{ kind: "audioinput", deviceId: "mic-1", label: "Mic" }],
-    getUserMedia: async () => {
-      const failure = nextFailure;
-      nextFailure = null;
-      if (failure !== null) throw Object.assign(new Error(failure), { name: failure });
-      return { getTracks: () => [{ stop: () => {} }] };
-    },
-  };
-  class FakeAudioContext {
-    readonly sampleRate: number;
-    readonly destination = {};
-    private readonly owned = new Set<FakeProcessor>();
-    constructor(options?: { readonly sampleRate?: number }) {
-      this.sampleRate = options?.sampleRate ?? 48_000;
-    }
-    createScriptProcessor() {
-      const processor: FakeProcessor & { connect: () => void; disconnect: () => void } = {
-        onaudioprocess: null,
-        connect: () => {},
-        disconnect: () => {},
-      };
-      processors.add(processor);
-      this.owned.add(processor);
-      return processor;
-    }
-    createMediaStreamSource() {
-      return { connect: () => {}, disconnect: () => {} };
-    }
-    async close() {
-      for (const processor of this.owned) processors.delete(processor);
-    }
-  }
-  const saved = {
-    navigator: Object.getOwnPropertyDescriptor(globalThis.navigator, "mediaDevices"),
-    audio: Object.getOwnPropertyDescriptor(globalThis, "AudioContext"),
-  };
-  Object.defineProperty(globalThis.navigator, "mediaDevices", {
-    value: mediaDevices,
-    configurable: true,
-  });
-  Object.defineProperty(globalThis, "AudioContext", {
-    value: FakeAudioContext,
-    configurable: true,
-    writable: true,
-  });
-  const service = FakeMicrophone.of({
-    failNextOpen: (name) => {
-      nextFailure = name;
-    },
-    say: (samples) => {
-      const inputBuffer = { getChannelData: () => samples } as unknown as AudioBuffer;
-      for (const processor of processors) processor.onaudioprocess?.({ inputBuffer });
-    },
-    open: () => processors.size,
-  });
-  const restore = () => {
-    if (saved.navigator === undefined) Reflect.deleteProperty(globalThis.navigator, "mediaDevices");
-    else Object.defineProperty(globalThis.navigator, "mediaDevices", saved.navigator);
-    if (saved.audio === undefined) Reflect.deleteProperty(globalThis, "AudioContext");
-    else Object.defineProperty(globalThis, "AudioContext", saved.audio);
-  };
-  return { service, restore };
-};
-
-/** Installs the fake microphone while the layer is in scope. */
-export const layer = Layer.effect(
-  FakeMicrophone,
-  Effect.acquireRelease(Effect.sync(install), ({ restore }) => Effect.sync(restore)).pipe(
-    Effect.map(({ service }) => service),
-  ),
+/** A microphone with one input that hears nothing until a test says something. */
+export const layer = Layer.effectContext(
+  Effect.gen(function* () {
+    const changes = yield* PubSub.unbounded<void>();
+    let devices: ReadonlyArray<BrowserMicrophone> = [{ deviceId: "mic-1", label: "Microphone" }];
+    let nextFailure: string | null = null;
+    const listeners = new Set<(samples: Float32Array, sampleRate: number) => void>();
+    const microphone = Microphone.of({
+      devices: Effect.sync(() => devices),
+      changes: Stream.fromPubSub(changes),
+      record: (_order, onSamples) =>
+        Effect.suspend(() => {
+          const failure = nextFailure;
+          nextFailure = null;
+          if (failure !== null) {
+            return Effect.fail(
+              new MicrophoneError({
+                stage: "microphone",
+                cause: Object.assign(new Error(failure), { name: failure }),
+              }),
+            );
+          }
+          listeners.add(onSamples);
+          return Effect.succeed({ stop: Effect.sync(() => void listeners.delete(onSamples)) });
+        }),
+    });
+    const control = FakeMicrophone.of({
+      failNextOpen: (name) => {
+        nextFailure = name;
+      },
+      setDevices: (next) =>
+        Effect.suspend(() => {
+          devices = next;
+          return PubSub.publish(changes, undefined);
+        }),
+      say: (samples) => {
+        for (const listener of listeners) listener(samples, SAMPLE_RATE);
+      },
+      open: () => listeners.size,
+    });
+    return Context.make(Microphone, microphone).pipe(Context.add(FakeMicrophone, control));
+  }),
 );

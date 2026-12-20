@@ -123,7 +123,6 @@ import {
   isPastedTextAttachment,
   snapShotSourceOf,
 } from "../domain/composer/composerLogic.ts";
-import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
 import { storedJson, storedString } from "../lib/storage.ts";
 import {
   draftStorageKey,
@@ -138,6 +137,7 @@ import { welcomeGuidesInstance } from "../components/onboarding/welcomeLogic.ts"
 import { welcomeSetupFor } from "../components/onboarding/welcomeSetupLogic.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
+import * as Microphone from "./Microphone.ts";
 import type { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import { discardUnusedSideChat } from "../components/sideChat/sideChatApi.ts";
 
@@ -1137,9 +1137,8 @@ export function messageContext(
 }
 
 interface VoiceCapture {
-  readonly stream: MediaStream;
-  readonly context: AudioContext;
-  readonly processor: ScriptProcessorNode;
+  /** Null only while the microphone opens. */
+  recording: Microphone.MicrophoneRecording | null;
   readonly chunks: Array<Float32Array>;
   readonly transcription: SpeechTranscriptionOptions;
   /** The environment that transcribes it; null is this service's own. */
@@ -1158,12 +1157,7 @@ interface KeptRecording {
   readonly cloud: CloudVoiceTarget | null;
 }
 
-const stopCapture = (capture: VoiceCapture) =>
-  Effect.sync(() => {
-    capture.processor.disconnect();
-    for (const track of capture.stream.getTracks()) track.stop();
-    capture.context.close().catch(() => undefined);
-  });
+const stopCapture = (capture: VoiceCapture) => capture.recording?.stop ?? Effect.void;
 
 /** apps/web's PCM worklet meter: RMS ×4, rising fast and falling slower. */
 const nextLevel = (level: number, samples: Float32Array, sampleRate: number) => {
@@ -1246,6 +1240,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
+  const microphone = yield* Microphone.Microphone;
   // Held sends outlive their composer, so they run in the service's own scope.
   const scope = yield* Effect.scope;
   const environments = yield* Environments.Environments;
@@ -2041,59 +2036,32 @@ const make = Effect.gen(function* () {
     prewarm,
     requireCloudKey,
     start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
-      const stream = yield* Effect.tryPromise({
-        try: async () => {
-          // Rejects where the browser has no media devices, such as plain HTTP.
-          const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-          const deviceId = preferredMicrophoneId(
-            microphones,
-            devices.filter((device) => device.kind === "audioinput"),
-          );
-          return navigator.mediaDevices.getUserMedia({
-            audio: deviceId
-              ? { channelCount: 1, deviceId: { exact: deviceId } }
-              : { channelCount: 1 },
+      const capture = yield* Effect.sync((): VoiceCapture => ({
+        recording: null,
+        chunks: [],
+        transcription: options?.transcription ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        transcriber: options?.environmentId ?? null,
+        cloud: options?.cloud ?? null,
+        abort: new AbortController(),
+        live: null,
+      }));
+      let level = 0;
+      capture.recording = yield* microphone
+        .record(microphones, (chunk, sampleRate) => {
+          capture.chunks.push(chunk);
+          capture.live?.feed(chunk);
+          level = nextLevel(level, chunk, sampleRate);
+          publishActivity({
+            ...activityNow,
+            level: Math.round(level * 50) / 50,
+            levels: activityNow.levels + 1,
           });
-        },
-        catch: (cause) => new VoiceCaptureError({ stage: "microphone", cause }),
-      });
-      const capture = yield* Effect.try({
-        try: (): VoiceCapture => {
-          const context = new AudioContext({ sampleRate: 16_000 });
-          // Small buffers keep the level meter close to the voice.
-          const processor = context.createScriptProcessor(1024, 1, 1);
-          const created: VoiceCapture = {
-            stream,
-            context,
-            processor,
-            chunks: [],
-            transcription: options?.transcription ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            transcriber: options?.environmentId ?? null,
-            cloud: options?.cloud ?? null,
-            abort: new AbortController(),
-            live: null,
-          };
-          let level = 0;
-          processor.onaudioprocess = (event) => {
-            // The browser's resampler can overshoot ±1, which the server rejects (apps/web).
-            const chunk = event.inputBuffer
-              .getChannelData(0)
-              .map((sample) => Math.max(-1, Math.min(1, sample)));
-            created.chunks.push(chunk);
-            created.live?.feed(chunk);
-            level = nextLevel(level, chunk, context.sampleRate);
-            publishActivity({
-              ...activityNow,
-              level: Math.round(level * 50) / 50,
-              levels: activityNow.levels + 1,
-            });
-          };
-          context.createMediaStreamSource(stream).connect(processor);
-          processor.connect(context.destination);
-          return created;
-        },
-        catch: (cause) => new VoiceCaptureError({ stage: "record", cause }),
-      });
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new VoiceCaptureError({ stage: error.stage, cause: error.cause }),
+          ),
+        );
       yield* Ref.set(keptRef, null);
       const previous = yield* Ref.getAndSet(captureRef, capture);
       if (previous) {

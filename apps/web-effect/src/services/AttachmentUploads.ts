@@ -11,7 +11,7 @@ import {
   type QueuedAttachmentUploadStates,
   type QueuedUploadedAttachment,
 } from "@t3tools/client-runtime/state/attachment-upload-queue";
-import { type Marked, translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,8 +25,7 @@ import { msg } from "gt-i18n";
 
 import { forgetVoiceRecording, readVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import * as Environments from "./Environments.ts";
-
-const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+import * as UploadTransport from "./UploadTransport.ts";
 
 /** Every upload this page runs, by the composer's attachment id. */
 const statesAtom = Atom.make<QueuedAttachmentUploadStates>({}).pipe(Atom.keepAlive);
@@ -91,40 +90,6 @@ export interface SendAttachment {
   readonly mimeType: string;
   readonly sizeBytes: number;
 }
-
-/** apps/web's uploadBytes: an XHR, for its upload progress; interrupting it aborts. */
-const postBytes = (
-  url: string,
-  upload: {
-    readonly file: Blob;
-    readonly mimeType: string;
-    readonly onProgress: (progress: number) => void;
-  },
-) =>
-  Effect.callback<void, AttachmentUploadError>((resume) => {
-    const fail = (text: Marked) =>
-      resume(Effect.fail(new AttachmentUploadError({ ...translatableMessage(text), cause: null })));
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url, true);
-    xhr.timeout = UPLOAD_STALL_TIMEOUT_MS;
-    xhr.setRequestHeader("Content-Type", upload.mimeType);
-    const startedAt = performance.now();
-    xhr.upload.addEventListener("progress", (event) => {
-      // `timeout` counts from the start of the request. Moving it forward with each progress
-      // event lets a large file take as long as it needs and still ends one that stops moving.
-      xhr.timeout = Math.ceil(performance.now() - startedAt) + UPLOAD_STALL_TIMEOUT_MS;
-      if (event.lengthComputable && event.total > 0) upload.onProgress(event.loaded / event.total);
-    });
-    xhr.addEventListener("load", () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resume(Effect.void)
-        : fail(msg`Upload rejected (${{ status: xhr.status }})`),
-    );
-    xhr.addEventListener("error", () => fail(msg("Upload failed")));
-    xhr.addEventListener("timeout", () => fail(msg("Upload timed out")));
-    xhr.send(upload.file);
-    return Effect.sync(() => xhr.abort());
-  });
 
 /** The service over `environment`; tests give it a memory one. */
 export const make = Effect.fn("AttachmentUploads.make")(function* (
@@ -252,6 +217,7 @@ export const layer = Layer.effect(
   AttachmentUploads,
   Effect.gen(function* () {
     const environments = yield* Environments.Environments;
+    const transport = yield* UploadTransport.UploadTransport;
     const client = (environmentId: EnvironmentId) =>
       environments.rpc(environmentId).client.pipe(Effect.mapError(attachmentUploadError));
     const remove = (environmentId: EnvironmentId, attachmentId: string) =>
@@ -287,7 +253,7 @@ export const layer = Layer.effect(
           .resolveUrl(relativeUrl)
           .pipe(
             Effect.mapError(attachmentUploadError),
-            Effect.flatMap((url) => postBytes(url, upload)),
+            Effect.flatMap((url) => transport.post(url, upload)),
           ),
     };
     const { queue, service } = yield* make(environment);

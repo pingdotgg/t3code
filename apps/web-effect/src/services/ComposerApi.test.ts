@@ -37,6 +37,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import * as FakeMicrophone from "../../testkit/FakeMicrophone.ts";
 import * as ComposerApi from "./ComposerApi.ts";
 import {
   APPS_WEB_STASH_KEY,
@@ -164,6 +165,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
         Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
         ThreadOpens.layer,
         uploads,
+        FakeMicrophone.layer,
       ]),
     ),
   );

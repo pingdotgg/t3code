@@ -323,6 +323,8 @@ export interface FakeHost {
   readonly revokedPairingLinks: Array<string>;
   /** Requests no handler answered, in arrival order; a test reads them to find a missing answer. */
   readonly unansweredRequests: Array<FakeRpcRequestFrame>;
+  /** HTTP requests no route or handler served; they got a 404. */
+  readonly unhandledHttpRequests: Array<{ readonly method: string; readonly pathname: string }>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -550,6 +552,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const activityReports: Array<ClientActivityReportInput> = [];
   const revokedPairingLinks: Array<string> = [];
   const unansweredRequests: Array<FakeRpcRequestFrame> = [];
+  const unhandledHttpRequests: FakeHost["unhandledHttpRequests"] = [];
   const customHttpHandlers = new Map<string, HostHttpHandler>();
   const customHttpPatternHandlers = new Map<
     string,
@@ -791,6 +794,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return Response.json({ revoked: true });
       }
 
+      unhandledHttpRequests.push({ method, pathname: url.pathname });
       return new Response(`Unhandled FakeHost path: ${url.pathname}`, { status: 404 });
     });
 
@@ -1028,6 +1032,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     activityReports,
     revokedPairingLinks,
     unansweredRequests,
+    unhandledHttpRequests,
     get descriptor() {
       return descriptor;
     },

@@ -16,14 +16,17 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../src/authorization/tokenStore.ts";
-import type {
-  ConnectionCredential,
-  ConnectionProfile,
-  ConnectionRegistration,
-  PlatformConnectionRegistration,
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  type ConnectionCredential,
+  type ConnectionProfile,
+  type ConnectionRegistration,
+  type PlatformConnectionRegistration,
 } from "../src/connection/catalog.ts";
 import * as ConnectionCredentialStore from "../src/connection/credentialStore.ts";
 import {
+  BearerConnectionTarget,
   type ConnectionAttemptError,
   type ConnectionTarget,
   type NetworkStatus,
@@ -530,6 +533,41 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   };
 
   return storage;
+};
+
+/** A bearer connection this client saved earlier, stored as registering it would leave it. */
+export const seedBearerConnection = (
+  storage: InMemoryStorage,
+  options: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly httpBaseUrl: string;
+    readonly wsBaseUrl: string;
+    readonly token?: string;
+  },
+) => {
+  const connectionId = `bearer:${options.environmentId}:${new URL(options.httpBaseUrl).origin}`;
+  storage.targetsByEnv.set(options.environmentId, [
+    new BearerConnectionTarget({
+      environmentId: options.environmentId,
+      label: options.label,
+      connectionId,
+    }),
+  ]);
+  storage.profiles.set(
+    connectionId,
+    new BearerConnectionProfile({
+      connectionId,
+      environmentId: options.environmentId,
+      label: options.label,
+      httpBaseUrl: options.httpBaseUrl,
+      wsBaseUrl: options.wsBaseUrl,
+    }),
+  );
+  storage.credentials.set(
+    connectionId,
+    new BearerConnectionCredential({ token: options.token ?? "bearer-token-1" }),
+  );
 };
 
 export interface FakePlatform {

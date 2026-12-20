@@ -105,6 +105,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import * as Environments from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
+import * as Microphone from "./Microphone.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { keybindingOverridesReply, keybindingsOfReply } from "./serverSettingsWire.ts";
@@ -695,23 +696,6 @@ export const requestNotificationPermission: Effect.Effect<NotificationPermission
   },
 );
 
-export const listMicrophones: Effect.Effect<ReadonlyArray<CoreMicrophone>> = Effect.suspend(() => {
-  if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) {
-    return Effect.succeed([]);
-  }
-  return Effect.tryPromise({
-    try: () => navigator.mediaDevices.enumerateDevices(),
-    catch: () => "unavailable" as const,
-  }).pipe(
-    Effect.map((devices) =>
-      devices
-        .filter((device) => device.kind === "audioinput")
-        .map((device) => ({ deviceId: device.deviceId, label: device.label })),
-    ),
-    Effect.orElseSucceed(() => []),
-  );
-});
-
 /** The stored theme as it resolves now, so the first paint matches what the theme store applies. */
 export const readResolvedTheme = () =>
   resolveCoreTheme(
@@ -1209,6 +1193,7 @@ const environmentServerSettings = Effect.gen(function* () {
 });
 
 const make = Effect.gen(function* () {
+  const microphone = yield* Microphone.Microphone;
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, themeReadFailed, ...stores } = yield* makeDeviceStores;
@@ -1364,7 +1349,7 @@ const make = Effect.gen(function* () {
     ),
     copyText,
     requestNotificationPermission,
-    listMicrophones,
+    listMicrophones: microphone.devices,
     systemDark: systemDarkChanges,
     checkFontFamily,
     readTextFile,

@@ -119,7 +119,6 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as ThreadApi from "../services/ThreadApi.ts";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -162,6 +161,7 @@ import {
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
+import * as Microphone from "../services/Microphone.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
@@ -4496,16 +4496,9 @@ const voiceModelProgress = (modelId: string) =>
     }),
   );
 
-const microphoneChanges = Stream.callback<ComposerMessage>((queue) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const devices = typeof navigator === "undefined" ? undefined : navigator.mediaDevices;
-      const listener = () =>
-        Queue.offerUnsafe(queue, ComposerMessage.PressedRefreshVoiceMicrophones());
-      devices?.addEventListener?.("devicechange", listener);
-      return () => devices?.removeEventListener?.("devicechange", listener);
-    }),
-    (remove) => Effect.sync(remove),
+const microphoneChanges = Stream.unwrap(
+  Effect.map(Microphone.Microphone, (microphone) =>
+    microphone.changes.pipe(Stream.map(() => ComposerMessage.PressedRefreshVoiceMicrophones())),
   ),
 );
 

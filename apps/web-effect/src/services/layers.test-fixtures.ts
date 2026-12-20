@@ -4,6 +4,7 @@ import { Router } from "effect/ui";
 import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 import { AppRoute } from "../routes.ts";
+import * as FakeMicrophone from "../../testkit/FakeMicrophone.ts";
 import * as T3ServerFixtures from "./T3Server.test-fixtures.ts";
 import * as AttachmentUploadsFixtures from "./AttachmentUploads.test-fixtures.ts";
 import * as SettingsDataAcrossEnvironments from "./SettingsDataAcrossEnvironments.ts";
@@ -108,6 +109,7 @@ export const makeMemory = (
     UpdateEverything.layerFor(UpdateFleet.layerEmpty, DesktopHost.layerUnavailable),
     T3RpcFixtures.layerUnavailable,
     AttachmentUploadsFixtures.makeMemory(),
+    FakeMicrophone.layer,
   ).pipe(
     Layer.provideMerge(RelayClientInstall.layer),
     // The app's one registry: services and components share it.

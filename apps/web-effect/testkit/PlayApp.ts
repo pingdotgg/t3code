@@ -11,7 +11,11 @@ import {
   type FakeHostOptions,
   makeFakeHost,
 } from "@t3tools/client-runtime/testkit/FakeHost";
-import { makeFakePlatform } from "@t3tools/client-runtime/testkit/FakePlatform";
+import {
+  makeFakePlatform,
+  makeInMemoryStorage,
+  seedBearerConnection,
+} from "@t3tools/client-runtime/testkit/FakePlatform";
 import {
   makeFakeDpopSigner,
   makeFakeRelay,
@@ -31,7 +35,7 @@ import { AppRoute } from "../src/routes.ts";
 import { analyticsDevice } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
-import { layerStorage, layerXmlHttpRequest } from "./FakeBrowser.ts";
+import { layerStorage, layerUploadTransport } from "./FakeBrowser.ts";
 import * as FakeMicrophone from "./FakeMicrophone.ts";
 import {
   codex,
@@ -41,7 +45,8 @@ import {
   replay,
 } from "./FakeServer.ts";
 
-const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
+/** The page's own server, the primary environment. */
+export const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
 
 /** The fake servers behind a Play, one per environment; the primary serves the page. */
 export class PlayServers extends Context.Service<
@@ -56,7 +61,7 @@ export interface PlayHost extends FakeServerOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
   readonly serverConfig?: FakeHostOptions["serverConfig"];
-  /** Replaces the default capabilities: uploads up to 50 MiB, fresh context, worktree bootstrap. */
+  /** Replaces the default capabilities: uploads up to 50 MiB, fresh context, worktree bootstrap, voice. */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /** Answers more of this server's RPCs and HTTP routes before the Play mounts. */
   readonly setup?: (server: FakeServer) => void;
@@ -66,12 +71,15 @@ export interface PlayHost extends FakeServerOptions {
  * Requests no fake server answered fail the Play: a missing answer leaves the app waiting, which
  * reads as an element missing. A failing Play lists them beside its own error.
  */
-const reportUnanswered = (hosts: ReadonlyArray<FakeHost>) =>
+const failOnUnanswered = (hosts: ReadonlyArray<FakeHost>) =>
   Effect.addFinalizer((exit) =>
     Effect.suspend(() => {
-      const unanswered = hosts.flatMap((host) =>
-        host.unansweredRequests.map((request) => `${host.environmentId}: ${request.tag}`),
-      );
+      const unanswered = hosts.flatMap((host) => [
+        ...host.unansweredRequests.map((request) => `${host.environmentId}: ${request.tag}`),
+        ...host.unhandledHttpRequests.map(
+          (request) => `${host.environmentId}: HTTP ${request.method} ${request.pathname}`,
+        ),
+      ]);
       if (unanswered.length === 0) return Effect.void;
       const message = `Requests the fake servers never answered:\n  ${unanswered.join("\n  ")}`;
       return exit._tag === "Success" ? Effect.die(new Error(message)) : Effect.logError(message);
@@ -89,7 +97,10 @@ const DEFAULT_CAPABILITIES = {
 export interface PlayAppOptions {
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
+  /** The page's own server. */
   readonly primary?: Omit<PlayHost, "environmentId">;
+  /** Machines this browser saved a connection to before, connected over bearer tokens. */
+  readonly saved?: ReadonlyArray<PlayHost>;
 }
 
 const originOf = (url: string) => {
@@ -99,32 +110,43 @@ const originOf = (url: string) => {
   return parsed.origin;
 };
 
+const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost, httpBaseUrl: string) {
+  const fake = yield* makeFakeHost({
+    environmentId: host.environmentId,
+    label: host.label ?? host.environmentId,
+    httpBaseUrl,
+    capabilities: host.capabilities ?? DEFAULT_CAPABILITIES,
+    // A real server resolves the default keybindings into every config it sends.
+    serverConfig: {
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      providers: [replay, codex],
+      ...host.serverConfig,
+    },
+  });
+  const server = makeFakeServer(fake, host);
+  host.setup?.(server);
+  return server;
+});
+
 const servers = (options: PlayAppOptions) =>
   Effect.gen(function* () {
-    const primary = yield* makeFakeHost({
-      environmentId: PRIMARY_ENVIRONMENT_ID,
-      label: options.primary?.label ?? "Local",
-      httpBaseUrl: "http://local.test",
-      capabilities: options.primary?.capabilities ?? DEFAULT_CAPABILITIES,
-      // A real server resolves the default keybindings into every config it sends.
-      serverConfig: {
-        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-        providers: [replay, codex],
-        ...options.primary?.serverConfig,
-      },
-    });
-    const primaryServer = makeFakeServer(primary, options.primary);
-    options.primary?.setup?.(primaryServer);
-    const hosts = [primary];
-    yield* reportUnanswered(hosts);
+    const primary = yield* makeServer(
+      { label: "Local", ...options.primary, environmentId: PRIMARY_ENVIRONMENT_ID },
+      "http://local.test",
+    );
+    const saved = yield* Effect.forEach(options.saved ?? [], (host) =>
+      makeServer(host, `http://${host.environmentId}.test`),
+    );
+    const all = [primary, ...saved];
+    yield* failOnUnanswered(all.map((server) => server.host));
     const byOrigin = new Map<string, FakeHost>();
-    for (const host of hosts) for (const origin of host.origins) byOrigin.set(origin, host);
+    for (const { host } of all) for (const origin of host.origins) byOrigin.set(origin, host);
     const relay = yield* makeFakeRelay(TEST_RELAY_URL);
 
     // The page's own requests are relative; they go to the primary, the page's server.
     const fetch: typeof globalThis.fetch = (input, init) => {
       const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const url = new URL(raw, primary.httpBaseUrl);
+      const url = new URL(raw, primary.host.httpBaseUrl);
       if (url.origin === relay.origin) return relay.handleFetch(url, init ?? {});
       const host = byOrigin.get(url.origin);
       if (host === undefined) return Promise.reject(new TypeError(`No fake server for ${raw}`));
@@ -136,14 +158,24 @@ const servers = (options: PlayAppOptions) =>
       return host.openSocket(url) as unknown as globalThis.WebSocket;
     };
 
+    const storage = makeInMemoryStorage();
+    for (const { host } of saved) {
+      seedBearerConnection(storage, {
+        environmentId: host.environmentId,
+        label: host.descriptor.label,
+        httpBaseUrl: host.httpBaseUrl,
+        wsBaseUrl: host.wsBaseUrl,
+      });
+    }
     const platform = yield* makeFakePlatform({
+      storage,
       initialPlatformRegistrations: [
         new PrimaryConnectionRegistration({
           target: new PrimaryConnectionTarget({
-            environmentId: primary.environmentId,
-            label: primary.descriptor.label,
-            httpBaseUrl: primary.httpBaseUrl,
-            wsBaseUrl: primary.wsBaseUrl,
+            environmentId: primary.host.environmentId,
+            label: primary.host.descriptor.label,
+            httpBaseUrl: primary.host.httpBaseUrl,
+            wsBaseUrl: primary.host.wsBaseUrl,
           }),
         }),
       ],
@@ -162,12 +194,12 @@ const servers = (options: PlayAppOptions) =>
       connectionPlatform,
       FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
     );
-    return Layers.layerWith(environments).pipe(
-      Layer.merge(layerXmlHttpRequest(fetch)),
+    const browserPlatform = Layer.merge(FakeMicrophone.layer, layerUploadTransport(fetch));
+    return Layers.layerWith(environments, browserPlatform).pipe(
       Layer.merge(
         Layer.succeed(PlayServers, {
-          primary: primaryServer,
-          byId: new Map([[primary.environmentId, primaryServer]]),
+          primary,
+          byId: new Map(all.map((server) => [server.host.environmentId, server])),
         }),
       ),
     );
@@ -184,5 +216,5 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
-    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, FakeMicrophone.layer)),
+    Layer.provideMerge(Layer.merge(testHost, layerStorage)),
   );
