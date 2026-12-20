@@ -183,13 +183,19 @@ export function resolveTranscriptCommit(
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
+  // A select-all is usually left over from copying the draft, not a request to replace it.
+  const keepsDraft =
+    unchanged &&
+    text.length > 0 &&
+    captured.selection.start === 0 &&
+    captured.selection.end === text.length;
   const end = unchanged
     ? captured.selection.end
     : Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
       );
-  const start = unchanged ? captured.selection.start : end;
+  const start = unchanged && !keepsDraft ? captured.selection.start : end;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
