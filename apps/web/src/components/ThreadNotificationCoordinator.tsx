@@ -255,7 +255,10 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
+      getClientSettings();
+    // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
+    const mode = kind === "completion" && notificationsOnlyWhenNeeded ? "off" : notificationMode;
     const title =
       kind === "completion"
         ? m(msg("Thread completed"))
