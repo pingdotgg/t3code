@@ -691,6 +691,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!statusKnown || (currentStatus?.supported && currentStatus.state === "missing-model")) {
       // Setup must remain usable without opening the microphone.
       setStartingOwner(owner);
+      const pressedAt = performance.now();
       const target = destinationSession.getSnapshot().target;
       const probeCurrent = () =>
         stillCurrent() && destinationSession.getSnapshot().target === target;
@@ -712,6 +713,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await handleStatus(latestStatus);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
         return;
+      // A slow check may still lead to setup, but never to a late recording.
+      if (performance.now() - pressedAt > GRANT_RESUME_WINDOW_MS) return;
     }
 
     await destinationSession.start(
@@ -731,8 +734,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       (!grantId || !destinationSession || !prepared || status?.prepared !== prepared)
     )
       return;
-    grantedPressRef.current = null;
     setStartingOwner(null);
+    grantedPressRef.current = null;
     if (canResume) void start().finally(press.settle);
     else press.settle();
   }, [
