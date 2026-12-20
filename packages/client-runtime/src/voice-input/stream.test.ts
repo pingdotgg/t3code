@@ -22,6 +22,7 @@ function connect(
   bufferedAudio?: Float32Array,
   canSend = () => true,
   wire: { readonly audioEncoding?: "pcm16"; readonly partialText?: boolean } = {},
+  ready = true,
 ) {
   const socket = new TestSocket();
   const abort = new AbortController();
@@ -47,7 +48,7 @@ function connect(
     stream.feed(bufferedAudio);
     expect(socket.sent).toHaveLength(0);
   }
-  socket.receive({ type: "ready" });
+  if (ready) socket.receive({ type: "ready" });
   return { socket, abort, onText, onError, stream };
 }
 
@@ -144,4 +145,28 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   socket.receive({ type: "finished", text: "hello" });
   await expect(final).resolves.toBe("hello");
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("waits for a cold load past 120s, completes after ready, and expires at 300s", async () => {
+  vi.useFakeTimers();
+  try {
+    const loaded = connect(new Float32Array([0.1]), undefined, {}, false);
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(loaded.onError).not.toHaveBeenCalled();
+    expect(loaded.socket.closed).toBe(false);
+    loaded.socket.receive({ type: "ready" });
+    loaded.socket.receive({ type: "update", revision: 1, text: null });
+    const final = loaded.stream.finish();
+    loaded.socket.receive({ type: "finished", text: "hello" });
+    await expect(final).resolves.toBe("hello");
+
+    const neverReady = connect(undefined, undefined, {}, false);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(neverReady.onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(neverReady.stream.finish()).rejects.toThrow("stopped responding");
+    expect(neverReady.socket.closed).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

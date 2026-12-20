@@ -12,6 +12,9 @@ import * as Schema from "effect/Schema";
 import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
+// Cold model loads can exceed the per-frame inference deadline on slow GPU/CPU backends.
+const SPEECH_STREAM_STARTUP_TIMEOUT_MS = 300_000;
+const SPEECH_STREAM_RESPONSE_TIMEOUT_MS = 120_000;
 
 /** Audio stays bounded while the environment acknowledges a small send window. */
 export function openSpeechStream(input: {
@@ -87,11 +90,11 @@ export function openSpeechStream(input: {
     socket.close();
     if (notify) input.onError(error);
   };
-  const armTimeout = () => {
+  const armTimeout = (durationMs = SPEECH_STREAM_RESPONSE_TIMEOUT_MS) => {
     clearTimeout(timer);
     timer = setTimeout(
       () => fail(translatableError(msg("Live transcription stopped responding."))),
-      120_000,
+      durationMs,
     );
   };
   const abort = () => fail(translatableError(msg("Voice transcription was cancelled.")), false);
@@ -169,7 +172,7 @@ export function openSpeechStream(input: {
     fail(translatableError(msg("Could not connect to live transcription."))),
   );
   input.signal.addEventListener("abort", abort, { once: true });
-  armTimeout();
+  armTimeout(SPEECH_STREAM_STARTUP_TIMEOUT_MS);
   if (input.signal.aborted) abort();
   return {
     feed: (pcm: Float32Array) => {

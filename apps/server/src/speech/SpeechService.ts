@@ -684,7 +684,7 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Effect.timeoutOrElse({
-        duration: "2 minutes",
+        duration: "5 minutes",
         orElse: () =>
           Effect.sync(() => stall.abort()).pipe(
             Effect.andThen(

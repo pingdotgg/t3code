@@ -223,7 +223,7 @@ it.effect.each(["timeout", "abandoned request timeout", "manual unload"])(
       try {
         if (reason === "abandoned request timeout") yield* Fiber.interrupt(request);
         if (reason === "manual unload") yield* speech.unloadModel();
-        else yield* TestClock.adjust("2 minutes");
+        else yield* TestClock.adjust("5 minutes");
         expect(signal.aborted).toBe(true);
         if (reason === "timeout") {
           const exit = yield* Fiber.await(request);
@@ -269,6 +269,8 @@ it.effect("a recording joins a prewarm in flight, even after its request is aban
       const stream = yield* speech
         .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
         .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("135 seconds");
+      expect(signal.aborted).toBe(false);
       loaded.resolve(native);
       yield* (yield* Fiber.join(stream)).feed(pcm());
     }).pipe(Effect.scoped);

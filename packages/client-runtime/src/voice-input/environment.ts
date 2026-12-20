@@ -430,7 +430,7 @@ const prewarmEnvironmentSpeechModel = Effect.fn(
     prepared,
     canSend,
     method: "POST",
-    timeoutMs: 2 * 60_000,
+    timeoutMs: 5 * 60_000,
     path: (urls) => urls.prepareModel(),
     run: ({ client, headers }) => client.prepareModel({ headers }),
   });

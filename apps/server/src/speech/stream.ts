@@ -20,6 +20,8 @@ import * as SpeechService from "./SpeechService.ts";
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
 const SPEECH_SOCKET_IDLE_TIMEOUT = "15 seconds";
+// Cold model loads can exceed two minutes on slow GPU/CPU backends; match the client's five-minute wait.
+const SPEECH_SOCKET_START_STALLED_PERIODS = 20;
 // A frame left unanswered this many idle periods (two minutes) means the engine is stuck;
 // the client gives up after the same time.
 const SPEECH_SOCKET_STALLED_PERIODS = 8;
@@ -91,7 +93,12 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         Effect.timeoutOption(SPEECH_SOCKET_IDLE_TIMEOUT),
       );
       if (Option.isSome(heard)) silentPeriods = 0;
-      else if (unanswered === 0 || ++silentPeriods >= SPEECH_SOCKET_STALLED_PERIODS) return;
+      else if (
+        unanswered === 0 ||
+        ++silentPeriods >=
+          (stream ? SPEECH_SOCKET_STALLED_PERIODS : SPEECH_SOCKET_START_STALLED_PERIODS)
+      )
+        return;
     }
   });
   const read = Effect.gen(function* () {
