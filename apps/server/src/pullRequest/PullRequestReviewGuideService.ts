@@ -38,7 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
-import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
+import { gitVersionAtLeast, PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
@@ -66,6 +66,21 @@ const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#
 const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((millis) => DateTime.formatIso(DateTime.makeUnsafe(millis))),
 );
+
+// Git fetches from the first configured URL; from Git 2.46 an empty value clears earlier ones.
+function selectConfiguredRemoteUrl(stdout: string, emptyClears: boolean): string {
+  const lines = stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+  let selected = "";
+  for (const rawLine of lines) {
+    const value = rawLine.trim();
+    if (value.length === 0) {
+      if (emptyClears) selected = "";
+    } else if (selected.length === 0) {
+      selected = value;
+    }
+  }
+  return withoutRemoteUrlCredentials(selected);
+}
 
 const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -100,6 +115,59 @@ const make = Effect.gen(function* () {
     return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
   });
 
+  let emptyUrlClears: boolean | undefined;
+  const configuredUrlEmptyClears = (workspaceRoot: string) =>
+    emptyUrlClears !== undefined
+      ? Effect.succeed(emptyUrlClears)
+      : git
+          .execute({
+            operation: "PullRequestReviewGuideService.gitVersion",
+            cwd: workspaceRoot,
+            args: ["version"],
+          })
+          .pipe(
+            Effect.map((result) => {
+              emptyUrlClears = gitVersionAtLeast(result.stdout, 46);
+              return emptyUrlClears;
+            }),
+            Effect.orElseSucceed(() => false),
+          );
+
+  const readFetchedRemoteUrl = (workspaceRoot: string, remote: string, operation: string) =>
+    git
+      .execute({
+        operation,
+        cwd: workspaceRoot,
+        args: ["remote", "get-url", "--", remote],
+      })
+      .pipe(
+        Effect.map((result) =>
+          withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? ""),
+        ),
+        Effect.orElseSucceed(() => ""),
+      );
+
+  const readConfiguredRemoteUrl = (workspaceRoot: string, remote: string, operation: string) =>
+    git
+      .execute({
+        operation,
+        cwd: workspaceRoot,
+        args: ["config", "--get-all", `remote.${remote}.url`],
+      })
+      .pipe(
+        Effect.flatMap((result) => {
+          const lines = result.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+          const hasEmpty = lines.some((line) => line.trim().length === 0);
+          const hasValue = lines.some((line) => line.trim().length > 0);
+          return hasEmpty && hasValue
+            ? configuredUrlEmptyClears(workspaceRoot).pipe(
+                Effect.map((emptyClears) => selectConfiguredRemoteUrl(result.stdout, emptyClears)),
+              )
+            : Effect.succeed(selectConfiguredRemoteUrl(result.stdout, false));
+        }),
+        Effect.orElseSucceed(() => ""),
+      );
+
   // The identity keeps a remote's URL from before `url.<base>.insteadOf`, but a remote rewritten
   // to a proxy or mirror is read from the rewritten host, so its pull requests carry that host.
   const rewrittenRepositories = Effect.fn("PullRequestReviewGuideService.rewrittenRepositories")(
@@ -119,19 +187,6 @@ const make = Effect.gen(function* () {
           Effect.map((result) => result.stdout.split("\n").filter((name) => name.length > 0)),
           Effect.orElseSucceed((): ReadonlyArray<string> => []),
         );
-      const readRemoteUrl = (args: ReadonlyArray<string>) =>
-        git
-          .execute({
-            operation: "PullRequestReviewGuideService.rewrittenRemoteUrl",
-            cwd: workspaceRoot,
-            args,
-          })
-          .pipe(
-            Effect.map((result) =>
-              withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? ""),
-            ),
-            Effect.orElseSucceed(() => ""),
-          );
       const {
         origin: _origin,
         displayName: _displayName,
@@ -148,12 +203,22 @@ const make = Effect.gen(function* () {
               ? [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)]
               : names;
             const remote = yield* Effect.findFirst(candidates, (name) =>
-              readRemoteUrl(["config", "--get-all", `remote.${name}.url`]).pipe(
-                Effect.map((configured) => configured === locator.remoteUrl),
+              readConfiguredRemoteUrl(
+                workspaceRoot,
+                name,
+                "PullRequestReviewGuideService.rewrittenRemoteUrl",
+              ).pipe(
+                Effect.map(
+                  (configured) => configured.length > 0 && configured === locator.remoteUrl,
+                ),
               ),
             ).pipe(Effect.map(Option.getOrUndefined));
             if (remote === undefined) return [];
-            const url = yield* readRemoteUrl(["remote", "get-url", "--", remote]);
+            const url = yield* readFetchedRemoteUrl(
+              workspaceRoot,
+              remote,
+              "PullRequestReviewGuideService.rewrittenRemoteUrl",
+            );
             if (
               url.length === 0 ||
               url === locator.remoteUrl ||
@@ -267,28 +332,15 @@ const make = Effect.gen(function* () {
     const remote = yield* Effect.findFirst(
       [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)],
       (name) =>
-        Effect.forEach(
+        Effect.all(
           [
-            ["remote", "get-url", "--", name],
-            ["config", "--get-all", `remote.${name}.url`],
+            readFetchedRemoteUrl(workspaceRoot, name, "PullRequestReviewGuideService.remoteUrl"),
+            readConfiguredRemoteUrl(workspaceRoot, name, "PullRequestReviewGuideService.remoteUrl"),
           ],
-          (args) =>
-            git
-              .execute({
-                operation: "PullRequestReviewGuideService.remoteUrl",
-                cwd: workspaceRoot,
-                args,
-              })
-              .pipe(
-                Effect.map(
-                  (result) =>
-                    withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? "") ===
-                    locator.remoteUrl,
-                ),
-                Effect.orElseSucceed(() => false),
-              ),
           { concurrency: "unbounded" },
-        ).pipe(Effect.map((matches) => matches.includes(true))),
+        ).pipe(
+          Effect.map((urls) => urls.some((url) => url.length > 0 && url === locator.remoteUrl)),
+        ),
     ).pipe(Effect.map(Option.getOrUndefined));
     if (remote === undefined) {
       return yield* new PullRequestOperationError({
