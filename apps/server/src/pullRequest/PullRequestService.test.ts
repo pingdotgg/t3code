@@ -2663,6 +2663,114 @@ it.effect("does not reuse an expired revision when the host omits a newly viewed
   }),
 );
 
+const makePartialViewedFixture = (omitted: ReadonlySet<string> = new Set()) =>
+  Effect.gen(function* () {
+    const revisions = new Map([
+      ["a.ts", "rev-a1"],
+      ["b.ts", "rev-b1"],
+    ]);
+    let apiCalls = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "on gitlab",
+          workspaceRoot: "/a",
+          repository: "group/project",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ],
+      providers: [
+        {
+          ...environmentViewedProvider(revisions, omitted),
+          getFileRevisions: (input) =>
+            Effect.sync(() => {
+              apiCalls += 1;
+              return {
+                revisions: new Map(
+                  input.paths.flatMap((filePath) =>
+                    omitted.has(filePath)
+                      ? []
+                      : [[filePath, revisions.get(filePath) ?? ""] as const],
+                  ),
+                ),
+              };
+            }),
+        },
+      ],
+    });
+    const reference = GITLAB_REFERENCE;
+    const flushRefresh = Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow));
+    const readFilesViewed = () =>
+      service.invalidate({ reference, filesViewedOnly: true }).pipe(
+        Effect.andThen(service.filesViewed(reference)),
+        Effect.tap(() => flushRefresh),
+      );
+    return { service, reference, revisions, readFilesViewed, calls: () => apiCalls };
+  });
+
+it.effect("stops refetching viewed-file revisions after unticking on a partial provider", () =>
+  Effect.gen(function* () {
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture();
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    yield* TestClock.adjust("5 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: false }] });
+    assert.strictEqual(calls(), 2);
+
+    yield* TestClock.adjust("50 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    for (let i = 0; i < 5; i += 1) {
+      yield* TestClock.adjust("5 seconds");
+      yield* readFilesViewed();
+    }
+    assert.strictEqual(calls(), 3);
+
+    revisions.set("a.ts", "rev-a2");
+    yield* TestClock.adjust("36 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual((yield* readFilesViewed()).files, [
+      { path: "a.ts", state: "dismissed" },
+    ]);
+  }),
+);
+
+it.effect("keeps retrying a still-ticked file omitted by a partial revision refresh", () =>
+  Effect.gen(function* () {
+    const omitted = new Set<string>();
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture(omitted);
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    assert.strictEqual(calls(), 2);
+
+    omitted.add("b.ts");
+    yield* TestClock.adjust("55 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    omitted.clear();
+    revisions.set("b.ts", "rev-b2");
+    yield* TestClock.adjust("10 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+
+    yield* TestClock.adjust("10 seconds");
+    const afterRefresh = yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual(afterRefresh.files, [
+      { path: "a.ts", state: "viewed" },
+      { path: "b.ts", state: "dismissed" },
+    ]);
+  }),
+);
+
 it.effect("keeps environment marks apart from another change request's", () =>
   Effect.gen(function* () {
     const service = yield* environmentViewedService(new Map([["src/a.ts", "blob-a"]]));
