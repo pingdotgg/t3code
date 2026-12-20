@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -276,7 +276,7 @@ export const CodexDriver: ProviderDriver<
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
     // The model array survives status enrichment. Bind each snapshot to its immutable catalog.
-    const sessionSettings = new WeakMap<object, CodexSettings>();
+    const catalogSettings = new WeakMap<object, CodexSettings>();
     const digest = yield* Digest.Digest;
     const discovery = makeCodexCatalogProbe({
       config: effectiveConfig,
@@ -304,6 +304,25 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const currentSnapshot: Effect.Effect<ServerProvider> = Effect.suspend(
+      () => snapshot.getSnapshot,
+    );
+    const currentLaunch = currentSnapshot.pipe(
+      Effect.map((provider) => ({
+        provider,
+        settings: discovery.enabled()
+          ? (catalogSettings.get(provider.models) ?? effectiveConfig)
+          : effectiveConfig,
+      })),
+    );
+    const currentSettings = currentLaunch.pipe(Effect.map(({ settings }) => settings));
+    const launchFor = (settings: CodexSettings) => ({
+      binaryPath: settings.binaryPath,
+      homePath: settings.homePath,
+      launchArgs: resolveCodexLaunchArgs(settings.launchArgs, processEnv),
+      environment: processEnv,
+    });
+
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -326,16 +345,8 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
-            sessionSettings: Effect.suspend(() => snapshot.getSnapshot).pipe(
-              Effect.map((value) =>
-                discovery.enabled()
-                  ? (sessionSettings.get(value.models) ?? effectiveConfig)
-                  : effectiveConfig,
-              ),
-            ),
-            models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-              Effect.map((value) => value.models),
-            ),
+            sessionSettings: currentSettings,
+            models: currentSnapshot.pipe(Effect.map((value) => value.models)),
             compatibility: installation.compatibility,
           },
         ),
@@ -357,7 +368,7 @@ export const CodexDriver: ProviderDriver<
           currentCatalog,
           ({ draft, settings, active }, catalog) => {
             const provider = stampIdentity(applyCodexModelCatalog(draft, catalog));
-            if (active) sessionSettings.set(provider.models, settings);
+            if (active) catalogSettings.set(provider.models, settings);
             return provider;
           },
           { concurrent: true },
@@ -370,11 +381,12 @@ export const CodexDriver: ProviderDriver<
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const checkUsageLimits = probeCodexUsageLimits({
-      helper: codexHelper,
-      codexSettings: effectiveConfig,
-      environment: processEnv,
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const checkUsageLimits = currentSettings.pipe(
+      Effect.flatMap((codexSettings) =>
+        probeCodexUsageLimits({ helper: codexHelper, codexSettings, environment: processEnv }),
+      ),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,
@@ -429,12 +441,7 @@ export const CodexDriver: ProviderDriver<
     const auth = yield* makeCodexCliAuth({
       instanceId,
       credentialKey: `codex:${accountKey}`,
-      launch: {
-        binaryPath: effectiveConfig.binaryPath,
-        homePath: effectiveConfig.homePath,
-        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-        environment: processEnv,
-      },
+      launch: launchFor(effectiveConfig),
       onChanged: codexHelper.invalidateAll.pipe(
         Effect.andThen(snapshot.refresh),
         Effect.ignoreCause({ log: true }),
@@ -443,7 +450,9 @@ export const CodexDriver: ProviderDriver<
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
-      snapshot.getSnapshot,
+      currentLaunch.pipe(
+        Effect.map(({ provider, settings }) => ({ ...provider, launchArgs: settings.launchArgs })),
+      ),
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -451,17 +460,13 @@ export const CodexDriver: ProviderDriver<
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
-        : Effect.all([
-            snapshot.getSnapshot,
-            probeSkills({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd,
-              environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
-          ]).pipe(
-            Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
+        : currentLaunch.pipe(
+            Effect.flatMap(({ provider, settings }) =>
+              probeSkills({ ...launchFor(settings), cwd }).pipe(
+                Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+                Effect.map((skills) => ({ ...provider, skills })),
+              ),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProviderDriverError({
@@ -480,11 +485,8 @@ export const CodexDriver: ProviderDriver<
         .redeem(accountKey, (idempotencyKey) =>
           Effect.gen(function* () {
             const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              ...launchFor(yield* currentSettings),
               cwd: process.cwd(),
-              environment: processEnv,
             });
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
               idempotencyKey,

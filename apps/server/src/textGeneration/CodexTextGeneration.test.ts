@@ -155,6 +155,7 @@ function setTempDirectory(directory: string): () => void {
 function withFakeCodexEnv<A, E, R>(
   input: FakeCodexInput & {
     launchArgs?: string;
+    snapshotArgs?: string;
     models?: ReadonlyArray<string>;
     defaultModel?: string;
     cliVersion?: string | null;
@@ -173,6 +174,7 @@ function withFakeCodexEnv<A, E, R>(
       config,
       undefined,
       Effect.succeed({
+        ...(input.snapshotArgs ? { launchArgs: input.snapshotArgs } : {}),
         version: input.cliVersion ?? null,
         models: (input.models ?? []).map((slug) => ({
           slug,
@@ -364,6 +366,23 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
           expect(result.title).toBe("Background title");
+        }),
+    ),
+  );
+
+  it.effect("launches exec with the catalog from the selected model snapshot", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Catalog title" }),
+        models: ["gateway-model"],
+        snapshotArgs: `-c 'model_catalog_json="accepted.json"'`,
+        requireArg: '-c model_catalog_json="accepted.json"',
+      },
+      (textGeneration) =>
+        textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Describe this change",
+          modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gateway-model"),
         }),
     ),
   );
