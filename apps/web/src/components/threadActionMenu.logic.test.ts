@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, KeybindingCommand } from "@t3tools/contracts";
 
 import {
   buildSidebarThreadMenuItems,
@@ -113,5 +113,28 @@ describe("buildSidebarThreadMenuItems", () => {
       "archive",
       "delete",
     ]);
+  });
+});
+
+describe("thread menu shortcut details", () => {
+  const labels: Partial<Record<KeybindingCommand, string>> = {
+    "thread.pin": "Ctrl+Shift+P",
+    "thread.toggleRead": "Ctrl+Shift+U",
+  };
+  const shortcutLabel = (command: KeybindingCommand) => labels[command] ?? null;
+
+  const expectReadToggleKey = (items: ReadonlyArray<ContextMenuItem>) => {
+    expect(items.find((item) => item.id === "pin")?.detail).toBe("Ctrl+Shift+P");
+    expect(items.find((item) => item.id === "mark-unread")?.detail).toBe("Ctrl+Shift+U");
+  };
+
+  it("shows the bound read toggle key on Mark unread in the sidebar menu", () => {
+    expectReadToggleKey(
+      buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: true, shortcutLabel }),
+    );
+  });
+
+  it("shows the bound read toggle key on Mark unread in the header menu", () => {
+    expectReadToggleKey(buildThreadActionMenuItems({ ...baseState, shortcutLabel }));
   });
 });
