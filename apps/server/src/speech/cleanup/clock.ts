@@ -159,16 +159,16 @@ function clockLookahead(words: ReadonlyArray<string>, at: number) {
   return words.slice(at + 1, end + 1);
 }
 
+/** A word that ends the previous sentence gives no context to the next one. */
+const sentenceWord = (word: string | undefined) =>
+  word === undefined || endsSentence(word) ? "" : word;
+
 function clockTimes(words: string[], terms: ProtectedTerms) {
   const read = [...words];
   read.forEach((word, at) => {
     if (!/\d/.test(word) || terms.contains(word)) return;
-    let lead = read[at - 1] ?? "";
-    let beforeLead = read[at - 2] ?? "";
-    if (lead !== "" && endsSentence(lead)) {
-      lead = "";
-      beforeLead = "";
-    }
+    const lead = sentenceWord(read[at - 1]);
+    const beforeLead = lead === "" ? "" : sentenceWord(read[at - 2]);
     const ahead = clockLookahead(read, at);
     const [next = "", following = ""] = ahead;
     // A preposition alone also introduces addresses, years, multipliers and versions.
@@ -213,7 +213,7 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
     const minute = trimEndChars(rawWords[i + 3]!, ",.?!;:");
     const mm = smallInt(minute);
     const lead = rawWords[i - 1] ?? "";
-    const before = rawWords[i - 2] ?? "";
+    const before = sentenceWord(rawWords[i - 2]);
     if (
       ["to", "until", "through"].includes(rawWords[i + 1]!) &&
       /^[0-9]{1,2}$/.test(first) &&

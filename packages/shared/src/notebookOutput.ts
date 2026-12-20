@@ -8,7 +8,7 @@ import {
 export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
 
 const LINE_EDIT =
-  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
+  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
 
 const CONTROL_STRING = /\u001b\0*[PX^_]|[\u0090\u0098\u009e\u009f]/u;
 // NEL and ESC E start a new line, as in live command output. A NEL inside a DCS, SOS, PM
