@@ -31,7 +31,7 @@ const REVIEW_OR_CONTEXT_BLOCK =
   /<review_comment\b([^<>]*)>|^<(terminal_context|element_context|preview_annotation)>\n[\s\S]*?\n<\/\2>/gm;
 // The value is optional so a name without one is consumed whole, not retried at each letter.
 const REVIEW_ATTRIBUTE = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
-const REVIEW_FENCE = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
+const REVIEW_FENCE = /^(`{3,})([^\r\n]*)(?:\r?\n|$)/gm;
 const REVIEW_TOKEN = "\uE000";
 const LEGACY_MARKERS =
   /<(?:terminal_context|element_context|preview_annotation|review_comment)\b|￼/;
@@ -226,6 +226,50 @@ function unescapeAttribute(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** The note and fenced excerpt of a legacy `<review_comment>` body. */
+export function parseLegacyReviewCommentBody(rawBody: string): {
+  text: string;
+  diff: string;
+  fenceLanguage: string;
+} {
+  // The excerpt fence is written last and longer than any backtick run inside it, so a closer
+  // pairs with the longest pending opener it can close, and a shorter block quoted inside leaves
+  // the outer opener pending. Inline runs like ```ts``` never open.
+  const openers = new Map<number, { start: number; bodyStart: number; language: string }>();
+  let fence: { start: number; diff: string; language: string } | null = null;
+  for (const match of rawBody.matchAll(REVIEW_FENCE)) {
+    const length = match[1]!.length;
+    const info = match[2]!;
+    const isCloser = /^[ \t]*$/.test(info);
+    const openLength = isCloser
+      ? Math.max(0, ...Array.from(openers.keys()).filter((key) => key <= length))
+      : 0;
+    const open = openers.get(openLength);
+    if (open) {
+      const stop = match.index - (rawBody[match.index - 2] === "\r" ? 2 : 1);
+      if (stop >= open.bodyStart) {
+        fence = {
+          start: open.start,
+          diff: rawBody.slice(open.bodyStart, stop),
+          language: open.language,
+        };
+      }
+      openers.delete(openLength);
+    } else if (!info.includes("`")) {
+      openers.set(length, {
+        start: match.index,
+        bodyStart: match.index + match[0].length,
+        language: info.trim().split(/\s/, 1)[0]!,
+      });
+    }
+  }
+  return {
+    text: rawBody.slice(0, fence?.start ?? rawBody.length).trim(),
+    diff: fence?.diff ?? "",
+    fenceLanguage: fence?.language || "diff",
+  };
+}
+
 function reviewRecord(
   rawAttributes: string,
   rawBody: string,
@@ -242,8 +286,6 @@ function reviewRecord(
   if (!filePath || !sectionId || !/^\d+$/.test(startIndex ?? "") || !/^\d+$/.test(endIndex ?? "")) {
     return null;
   }
-  const fences = Array.from(rawBody.matchAll(REVIEW_FENCE));
-  const fence = fences.at(-1);
   const rangeLabel = attributes.rangeLabel?.trim() || "line";
   const basename = filePath.split(/[\\/]/).at(-1) ?? filePath;
   return {
@@ -257,9 +299,7 @@ function reviewRecord(
     startIndex: Math.min(Number(startIndex), Number(endIndex)),
     endIndex: Math.max(Number(startIndex), Number(endIndex)),
     rangeLabel,
-    text: rawBody.slice(0, fence?.index ?? rawBody.length).trim(),
-    diff: fence?.[3] ?? "",
-    fenceLanguage: fence?.[2]?.trim() || "diff",
+    ...parseLegacyReviewCommentBody(rawBody),
   };
 }
 
@@ -294,7 +334,7 @@ function replaceReviewBlocks(
     let fenceLength = 0;
     for (let boundary = boundaries.exec(text); boundary; boundary = boundaries.exec(text)) {
       if (boundary[1]) {
-        if (fenceLength === 0) fenceLength = boundary[1].length;
+        if (fenceLength === 0) fenceLength = boundary[2]?.includes("`") ? 0 : boundary[1].length;
         else if (boundary[1].length >= fenceLength && !boundary[2]?.trim()) fenceLength = 0;
       } else if (fenceLength === 0) {
         parts.push(text.slice(consumed, opening.index));
@@ -326,6 +366,22 @@ export function legacyReviewCommentSpans(text: string): Array<{ start: number; e
     return whole;
   });
   return spans;
+}
+
+/** Where `label` first appears not glued to a word, path or address on either side, or -1. */
+export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
+  let at = text.indexOf(label);
+  // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
+  // directly before `$` with the `u` flag never matches a code point outside the
+  // BMP, so `𐐀@build:7` would become a chip.
+  while (
+    at !== -1 &&
+    (/(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
+      /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)))
+  ) {
+    at = text.indexOf(label, at + 1);
+  }
+  return at;
 }
 
 export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext {
@@ -422,17 +478,7 @@ export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext
   for (const record of terminals) {
     if (placedTerminals.has(record)) continue;
     const label = inlineTerminalLabel(record);
-    let at = body.indexOf(label);
-    // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
-    // directly before `$` with the `u` flag never matches a code point outside the
-    // BMP, so `𐐀@build:7` would become a chip.
-    while (
-      at !== -1 &&
-      (/(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u.test(body.slice(0, at)) ||
-        /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(body.slice(at + label.length)))
-    ) {
-      at = body.indexOf(label, at + 1);
-    }
+    const at = indexOfStandaloneTerminalLabel(body, label);
     if (at === -1) continue;
     body = `${body.slice(0, at)}${formatComposerContextReference(record)}${body.slice(at + label.length)}`;
     placedTerminals.add(record);
