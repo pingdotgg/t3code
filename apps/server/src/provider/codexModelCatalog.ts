@@ -1,4 +1,4 @@
-import type { ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
+import type { ServerProviderAuth, ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { codexModelFamily } from "@t3tools/shared/model";
@@ -8,6 +8,20 @@ import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 
 const CODEX_MATCHING: ModelCatalog.CatalogMatching = { family: codexModelFamily };
+
+// Plan labels and workspace IDs come from a separate, optional rate-limit read.
+export const sameCodexCatalog = (
+  previous: ServerProviderAuth,
+  next: ServerProviderAuth,
+  endpoint: string | null | undefined = next.endpoint,
+): boolean =>
+  previous.status === next.status &&
+  previous.type === next.type &&
+  previous.subscriptionSharing === next.subscriptionSharing &&
+  previous.profileId === next.profileId &&
+  previous.email?.toLowerCase() === next.email?.toLowerCase() &&
+  (!previous.workspaceId || !next.workspaceId || previous.workspaceId === next.workspaceId) &&
+  (endpoint === null || previous.endpoint === endpoint);
 
 const CodexModelAdapter = Schema.Struct({
   codex: Schema.optional(Schema.Struct({ minVersion: Schema.optional(TrimmedNonEmptyString) })),

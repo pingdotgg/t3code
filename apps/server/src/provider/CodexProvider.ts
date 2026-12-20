@@ -57,6 +57,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { sameCodexCatalog } from "./codexModelCatalog.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -164,7 +165,8 @@ const CODEX_PRESENTATION = {
 
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
-  readonly endpoint?: string | undefined;
+  // Null means config/read failed. A successful read with no custom endpoint means the default route.
+  readonly endpoint?: string | null | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -861,7 +863,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : undefined,
+    endpoint: config ? codexCustomEndpoint(config) : null,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
@@ -1348,12 +1350,13 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
-  const auth = snapshot.endpoint
-    ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
-    : accountStatus.auth;
   // The adapter reads this snapshot directly, before the registry restores missing models.
   const previous = snapshot.models === undefined ? yield* PreviousModelCatalog : undefined;
-  const sameCatalog = previous && Equal.equals(previous.auth, auth);
+  const sameCatalog =
+    previous && sameCodexCatalog(previous.auth, accountStatus.auth, snapshot.endpoint);
+  const endpoint =
+    sameCatalog && snapshot.endpoint === null ? previous.auth.endpoint : snapshot.endpoint;
+  const auth = endpoint ? { ...accountStatus.auth, endpoint } : accountStatus.auth;
   const catalogTimeoutStatus = sameCatalog && (yield* DeferringFailedCheck) ? "error" : "warning";
   const models = snapshot.models ?? (sameCatalog ? previous.models.filter((m) => !m.isCustom) : []);
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
