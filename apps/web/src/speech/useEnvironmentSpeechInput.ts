@@ -263,6 +263,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
     setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
     setSetup(INITIAL_SETUP);
+    setStartingOwner(null);
   }
 
   const { session, destinationSession } = useRetainedVoiceInputSession({
@@ -318,8 +319,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed props before an async completion can read them through the session
   useLayoutEffect(() => {
     // Let a download or an already open setup dialog finish loading in the background.
-    if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open)
+    if (rawAudio && !latestRef.current.rawAudio && !setup.downloading && !setup.open) {
       startRequestRef.current += 1;
+      setSetup(INITIAL_SETUP);
+      setStartingOwner(null);
+    }
     latestRef.current = latest;
     latestSetupRef.current = setup;
   });
@@ -836,6 +840,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }),
     cancel: useStableCallback(() => {
       dropGrantedPress();
+      setStartingOwner(null);
       if (!rawAudio) {
         startRequestRef.current += 1;
         setSetup(INITIAL_SETUP);
