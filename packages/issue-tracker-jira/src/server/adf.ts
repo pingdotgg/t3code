@@ -55,7 +55,9 @@ function paragraphText(node: AdfNode): string {
       const out = child.marks?.some((mark) => mark.type === "code")
         ? raw
         : referenceSpaces(raw, atLineStart);
-      if (raw.length > 0) atLineStart = raw.endsWith("\n");
+      if (raw.length > 0) {
+        atLineStart = /\n[ \t]*$/.test(raw) || (atLineStart && /^[ \t]+$/.test(raw));
+      }
       return out;
     })
     .join("");
