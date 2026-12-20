@@ -5459,10 +5459,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (unmergedPaths.length > 0) {
       const operation = "GitVcsDriver.commit.conflictMarkers";
       // check-attr reads paths from its own directory; unmerged paths start at the root.
-      const root = (yield* runGitStdout(operation, cwd, [
-        "rev-parse",
-        "--show-toplevel",
-      ])).replace(/\n$/, "");
+      const root = (yield* runGitStdout(operation, cwd, ["rev-parse", "--show-toplevel"])).replace(
+        /\n$/,
+        "",
+      );
       const attributes = (yield* runGitStdoutWithOptions(
         operation,
         root,
