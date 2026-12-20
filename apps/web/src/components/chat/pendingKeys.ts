@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { randomUUID } from "../../lib/utils";
 import type { PastedKey } from "./PastedSecretChips";
 
 type Keys = readonly PastedKey[];
@@ -24,9 +25,19 @@ export function isPendingKey(owner: string, key: PastedKey) {
   return useKeys.getState().get(owner)?.keys.includes(key) ?? false;
 }
 
-export function appendPendingKeys(current: Keys, incoming: readonly Omit<PastedKey, "id">[]): Keys {
+export function appendPendingKeys(
+  current: Keys,
+  incoming: readonly (Omit<PastedKey, "id" | "requestId"> & { readonly requestId?: string })[],
+): Keys {
   const firstId = (current.at(-1)?.id ?? 0) + 1;
-  return [...current, ...incoming.map((key, index) => ({ ...key, id: firstId + index }))];
+  return [
+    ...current,
+    ...incoming.map((key, index) => ({
+      ...key,
+      id: firstId + index,
+      requestId: key.requestId ?? randomUUID(),
+    })),
+  ];
 }
 
 export function movePendingKeys(source: string, target: string) {

@@ -17,6 +17,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
 export type PastedKey = {
   readonly id: number;
+  /** Sent with every save of this key, so a retry reuses the file the server already wrote. */
+  readonly requestId: string;
   readonly name: string;
   readonly value: string;
   readonly text: string;

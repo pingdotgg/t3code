@@ -36,6 +36,8 @@ export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 export const SecretStorePastedInput = Schema.Struct({
   threadId: ThreadId,
   value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  /** Stable per pasted key, so a retried save returns the file the first call wrote. */
+  requestId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 });
 export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
 
