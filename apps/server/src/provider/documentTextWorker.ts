@@ -4032,13 +4032,14 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         while (source) {
           const mime = source["media-type"]?.trim().toLowerCase();
           isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
-          if (!source.fallback || (source.href && (!mime || isTextDocument))) break;
-          if (seen.has(source.fallback)) {
+          const fallback = source.fallback?.trim();
+          if (!fallback || (source.href && (!mime || isTextDocument))) break;
+          if (seen.has(fallback)) {
             source = undefined;
             break;
           }
-          seen.add(source.fallback);
-          source = items.get(source.fallback.trim());
+          seen.add(fallback);
+          source = items.get(fallback);
         }
         const href = source?.href?.trim();
         if (!href) {
