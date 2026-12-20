@@ -4734,19 +4734,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const newline = entry.indexOf("\n");
           return newline === -1
             ? [entry, null]
-            : [entry.slice(0, newline), entry.slice(newline + 1).trim()];
+            : [entry.slice(0, newline), entry.slice(newline + 1)];
         }),
     );
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
-      configValues.get("status.showuntrackedfiles") || null,
+      configValues.get("status.showuntrackedfiles")?.trim() || null,
     );
     // With weaker stat checks, an in-place edit restoring size and mtime matches stats a skipped
     // refresh left behind, so only a full refresh keeps the index's stats current.
     const indexRefreshReusable =
       configLookupOk &&
-      /^true$/i.test(configValues.get("core.trustctime") ?? "true") &&
-      /^default$/i.test(configValues.get("core.checkstat") ?? "default");
+      /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
+      /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
     // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
     // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
     const useBuiltinMonitor =
@@ -5325,13 +5325,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (
     cwd: string,
     minor: number,
-    refresh = false,
+    bypassCache = false,
   ) {
-    if (refresh || gitVersionOutput === undefined) {
+    if (bypassCache || gitVersionOutput === undefined) {
       const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
         Effect.option,
       );
       if (Option.isNone(version)) return false;
+      if (bypassCache) return gitVersionAtLeast(version.value.stdout, minor);
       gitVersionOutput = version.value.stdout;
     }
     return gitVersionAtLeast(gitVersionOutput, minor);
