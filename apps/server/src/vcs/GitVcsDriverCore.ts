@@ -4671,15 +4671,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Nested status inherits -c even if the submodule opted out. A gitlink can outlive
   // .gitmodules, so check modes once per index version across the whole worktree.
   const indexWithoutGitlinks = yield* Cache.makeWith(
-    ({ root }: { root: string; stamp: string }) =>
+    ({ root, modesOnly }: { root: string; stamp: string; modesOnly: boolean }) =>
       executeGit(
         "GitVcsDriver.statusDetails.gitlinks",
         root,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--format=%(objectmode)", "-z"],
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "ls-files",
+          modesOnly ? "--format=%(objectmode)" : "--stage",
+          "-z",
+        ],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       ).pipe(
         Effect.map(
-          ({ stdout, stdoutTruncated }) => !stdoutTruncated && !stdout.includes("160000\0"),
+          ({ stdout, stdoutTruncated }) => !stdoutTruncated && !/(?:^|\0)160000[ \0]/.test(stdout),
         ),
       ),
     { capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY },
@@ -4807,17 +4812,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
     // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
-    const useBuiltinMonitor =
+    let useBuiltinMonitor = false;
+    if (
       !includeDivergence &&
       indexRefreshReusable &&
       /^true$/i.test(configValues.get("core.fsmonitor") ?? "") &&
       index !== undefined &&
-      root !== undefined &&
-      (yield* gitAtLeast(cwd, 37, true)) &&
-      (yield* readIndexStamp(cwd, index).pipe(
-        Effect.flatMap((stamp) => Cache.get(indexWithoutGitlinks, { root, stamp })),
-        Effect.orElseSucceed(() => false),
-      ));
+      root !== undefined
+    ) {
+      const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (version && gitVersionAtLeast(version.stdout, 37)) {
+        // Git 2.38 added --format, avoiding paths and hashes in the bounded listing.
+        const modesOnly = gitVersionAtLeast(version.stdout, 38);
+        useBuiltinMonitor = yield* readIndexStamp(cwd, index).pipe(
+          Effect.flatMap((stamp) => Cache.get(indexWithoutGitlinks, { root, stamp, modesOnly })),
+          Effect.orElseSucceed(() => false),
+        );
+      }
+    }
     const statusConfig = useBuiltinMonitor
       ? [
           "-c",
@@ -5345,17 +5359,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   let gitVersionOutput: string | undefined;
-  const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (
-    cwd: string,
-    minor: number,
-    bypassCache = false,
-  ) {
-    if (bypassCache || gitVersionOutput === undefined) {
+  const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (cwd: string, minor: number) {
+    if (gitVersionOutput === undefined) {
       const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
         Effect.option,
       );
       if (Option.isNone(version)) return false;
-      if (bypassCache) return gitVersionAtLeast(version.value.stdout, minor);
       gitVersionOutput = version.value.stdout;
     }
     return gitVersionAtLeast(gitVersionOutput, minor);
