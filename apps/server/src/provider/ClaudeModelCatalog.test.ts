@@ -394,6 +394,12 @@ describe("Claude model catalog", () => {
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-4-5"), "haiku");
     assert.strictEqual(apiModel(defaultBedrock, "claude-haiku-5-5"), "claude-haiku-5-5");
 
+    // Older Bedrock ids carry a release date that the catalog does not always list as an alias.
+    const datedBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { value: "opus", resolvedModel: "us.anthropic.claude-opus-4-5-20251101-v1:0" },
+    ]);
+    assert.strictEqual(apiModel(datedBedrock, "claude-opus-4-5"), "opus");
+
     // First-party ids already are what Claude Code runs, even when an alias points elsewhere.
     const firstParty = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
       { value: "default", resolvedModel: "claude-opus-5-5" },

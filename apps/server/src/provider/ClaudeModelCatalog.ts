@@ -298,7 +298,9 @@ export function withClaudeCodeModelRoutes(
     const wireModel = stripClaudeContextWindowSuffix(reported.resolvedModel ?? reported.value);
     const firstPartyModel = stripClaudeBackendDecoration(wireModel);
     if (firstPartyModel === wireModel) continue;
-    const entry = resolveClaudeCatalogModel(catalog, firstPartyModel);
+    const entry =
+      resolveClaudeCatalogModel(catalog, firstPartyModel) ??
+      resolveClaudeCatalogModel(catalog, firstPartyModel.replace(/-\d{8}$/, ""));
     if (!entry || apiModels.has(entry.model.slug)) continue;
     apiModels.set(entry.model.slug, stripClaudeContextWindowSuffix(reported.value));
   }
