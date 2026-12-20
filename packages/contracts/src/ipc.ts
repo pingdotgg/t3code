@@ -113,8 +113,11 @@ export interface FloatingBotStash {
   readonly y: "top" | "bottom" | null;
 }
 
-/** Where the bot shortcut landed: the main window's bot pane, or the floating panel. */
-export type BotShortcutTarget = "pane" | "floating";
+/**
+ * Where the bot shortcut landed: the main window's bot pane, or the floating panel.
+ * `floating-elsewhere`: the panel has the focus on a Space the user left.
+ */
+export type BotShortcutTarget = "pane" | "floating" | "floating-elsewhere";
 
 export interface FloatingBotGlassRect {
   readonly x: number;
@@ -153,6 +156,11 @@ export interface FloatingBotGlassFrame {
   readonly interactiveRect: FloatingBotInteractiveRect | null;
   /** The box's outline while the pointer is in it, filled behind the islands; null fades it out. */
   readonly backdrop: (FloatingBotInteractiveRect & { readonly cornerRadius: number }) | null;
+  /**
+   * How much of the box's height, from its bottom, the window shows: what the conversation fills
+   * once it settles. Null shows the whole box. Only frames with an `interactiveRect` set it.
+   */
+  readonly fitHeight: number | null;
   readonly isDark: boolean;
 }
 
@@ -1250,7 +1258,8 @@ export interface DesktopBridge {
   getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;
   /**
    * How far the panel's window reaches above its islands' box, in points: the room a top-edge drag
-   * holds there, and 0 at rest. The page draws the box below it.
+   * holds there. Negative while the window shows only the bottom of the box, which the page still
+   * draws whole, its top cut off above the window.
    */
   onFloatingBotHeadroom?: (listener: (headroom: number) => void) => () => void;
   /** A move released fast enough flew the panel against a screen edge, where it shows as a button. */

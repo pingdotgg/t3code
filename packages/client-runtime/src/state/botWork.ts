@@ -26,11 +26,16 @@ export const BOT_TODO_FILE = "TODO.json";
 export const BOT_QUESTIONS_FILE = "QUESTIONS.json";
 export const botTodoRunsFile = (todoId: string) => `workspace/tracking/${todoId}.json`;
 
+const BotTodoStatus = Schema.Literals(["open", "doing", "waiting", "done", "cancelled"]);
+export type BotTodoStatus = typeof BotTodoStatus.Type;
+
 const BotTodoRecord = Schema.Struct({
   id: Schema.String,
   parentId: Schema.NullOr(Schema.String),
+  /** A one-line name of at most 40 characters. The bot folder leaves the key out when there is none. */
+  title: Schema.optionalKey(Schema.String),
   text: Schema.String,
-  status: Schema.Literals(["open", "doing", "waiting", "done", "cancelled"]),
+  status: BotTodoStatus,
   dueAt: Schema.NullOr(Schema.String),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
@@ -38,56 +43,130 @@ type BotTodoRecord = typeof BotTodoRecord.Type;
 const decodeTodos = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(BotTodoRecord)));
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-export interface BotTodo extends BotTodoRecord {
-  /** 1 when it is listed right under its parent, which only happens in the parent's group. */
-  readonly depth: 0 | 1;
+export interface BotTodo {
+  readonly id: string;
+  /** The record's title, or its text when it has none. */
+  readonly title: string;
+  /** The text under the title, or null when the title already shows all of it. */
+  readonly content: string | null;
+  readonly status: BotTodoStatus;
+  readonly dueAt: string | null;
+  /** In the bot's order. */
+  readonly children: ReadonlyArray<BotTodo>;
 }
 
-export interface BotTodoGroups {
-  readonly waiting: ReadonlyArray<BotTodo>;
-  readonly active: ReadonlyArray<BotTodo>;
-  /** Done and cancelled, the last added first. The file records no completion time. */
+export interface BotTodoTree {
+  /** Trees with a to-do left to do, in the bot's order. */
+  readonly open: ReadonlyArray<BotTodo>;
+  /** Trees whose to-dos are all done or cancelled, the last added first. The file records no completion time. */
   readonly closed: ReadonlyArray<BotTodo>;
 }
 
-const todoGroup = (status: BotTodoRecord["status"]): keyof BotTodoGroups =>
-  status === "waiting" ? "waiting" : status === "open" || status === "doing" ? "active" : "closed";
+export const isBotTodoClosed = (status: BotTodoStatus) =>
+  status === "done" || status === "cancelled";
 
-/** Null when the contents are not the to-do list this build knows. */
-export function parseBotTodoGroups(contents: string): BotTodoGroups | null {
+const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "content"> =>
+  title === undefined
+    ? { title: text, content: null }
+    : { title, content: text === title ? null : text };
+
+/**
+ * Null when the contents are not the to-do list this build knows. A to-do whose parent left the
+ * list becomes a root, and a cycle is cut at its first to-do in the file, so each shows once.
+ */
+export function parseBotTodoTree(contents: string): BotTodoTree | null {
   const records = Option.getOrNull(decodeTodos(contents));
   if (records === null) return null;
-  const groups = {
-    waiting: [] as BotTodo[],
-    active: [] as BotTodo[],
-    closed: [] as BotTodo[],
-  };
-  const childrenOf = new Map<string, BotTodoRecord[]>();
   const ids = new Set(records.map((record) => record.id));
+  const isRoot = (record: BotTodoRecord) => record.parentId === null || !ids.has(record.parentId);
+  const childrenOf = new Map<string, BotTodoRecord[]>();
   for (const record of records) {
-    if (record.parentId === null || !ids.has(record.parentId)) continue;
-    const children = childrenOf.get(record.parentId);
-    if (children) children.push(record);
-    else childrenOf.set(record.parentId, [record]);
+    const { parentId } = record;
+    if (parentId === null || !ids.has(parentId)) continue;
+    const siblings = childrenOf.get(parentId);
+    if (siblings) siblings.push(record);
+    else childrenOf.set(parentId, [record]);
   }
   const placed = new Set<string>();
-  const place = (record: BotTodoRecord, parent: BotTodoRecord | null) => {
-    if (placed.has(record.id)) return;
+  const place = (record: BotTodoRecord): BotTodo[] => {
+    if (placed.has(record.id)) return [];
     placed.add(record.id);
-    const group = todoGroup(record.status);
-    groups[group].push({
-      ...record,
-      depth: parent !== null && todoGroup(parent.status) === group ? 1 : 0,
-    });
-    for (const child of childrenOf.get(record.id) ?? []) place(child, record);
+    return [
+      {
+        id: record.id,
+        ...todoHeading(record),
+        status: record.status,
+        dueAt: record.dueAt,
+        children: (childrenOf.get(record.id) ?? []).flatMap(place),
+      },
+    ];
   };
-  for (const record of records) {
-    if (record.parentId === null || !ids.has(record.parentId)) place(record, null);
-  }
-  // A cycle has no top-level entry; its to-dos still show.
-  for (const record of records) place(record, null);
-  groups.closed.reverse();
-  return groups;
+  const roots = [...records.filter(isRoot), ...records].flatMap(place);
+  const allClosed = (todo: BotTodo): boolean =>
+    isBotTodoClosed(todo.status) && todo.children.every(allClosed);
+  return {
+    open: roots.filter((root) => !allClosed(root)),
+    closed: roots.filter(allClosed).reverse(),
+  };
+}
+
+export type BotTodoCounts = Readonly<Record<BotTodoStatus, number>>;
+
+/** How many to-dos of each status the trees hold, at any depth. */
+export function countBotTodos(trees: ReadonlyArray<BotTodo>): BotTodoCounts {
+  const counts = { open: 0, doing: 0, waiting: 0, done: 0, cancelled: 0 };
+  const visit = (todo: BotTodo) => {
+    counts[todo.status] += 1;
+    todo.children.forEach(visit);
+  };
+  trees.forEach(visit);
+  return counts;
+}
+
+export const openBotTodoCount = (counts: BotTodoCounts) =>
+  counts.waiting + counts.doing + counts.open;
+
+export const totalBotTodoCount = (counts: BotTodoCounts) =>
+  openBotTodoCount(counts) + counts.done + counts.cancelled;
+
+/** The order a collapsed to-do lists its children's statuses in. */
+export const BOT_TODO_SUMMARY_ORDER = ["waiting", "doing", "open", "done", "cancelled"] as const;
+
+export interface BotTodoRow {
+  readonly todo: BotTodo;
+  readonly depth: number;
+  readonly parent: BotTodo | null;
+}
+
+/** The rows the trees show, depth first, without the children of collapsed to-dos. */
+export function visibleBotTodoRows(
+  trees: ReadonlyArray<BotTodo>,
+  collapsed: ReadonlySet<string>,
+): ReadonlyArray<BotTodoRow> {
+  const rows: BotTodoRow[] = [];
+  const visit = (todo: BotTodo, depth: number, parent: BotTodo | null) => {
+    rows.push({ todo, depth, parent });
+    if (!collapsed.has(todo.id)) for (const child of todo.children) visit(child, depth + 1, todo);
+  };
+  for (const tree of trees) visit(tree, 0, null);
+  return rows;
+}
+
+/** The collapsed set after toggling one to-do, without the ids that left the list. */
+export function toggleCollapsedBotTodo(
+  collapsed: ReadonlySet<string>,
+  id: string,
+  tree: BotTodoTree,
+): ReadonlyArray<string> {
+  const present = new Set<string>();
+  const visit = (todo: BotTodo) => {
+    present.add(todo.id);
+    todo.children.forEach(visit);
+  };
+  tree.open.forEach(visit);
+  tree.closed.forEach(visit);
+  const next = [...collapsed].filter((key) => key !== id && present.has(key));
+  return collapsed.has(id) ? next : [...next, id];
 }
 
 export interface BotTodoRun {
@@ -294,70 +373,70 @@ export type BotQuestionMessageStep =
   | { readonly _tag: "load"; readonly gapSeamItemId?: string }
   | { readonly _tag: "missing" };
 
+type BotHistory = {
+  readonly hasMoreHistory: boolean;
+  readonly gaps?:
+    | ReadonlyArray<{
+        readonly seamItemId: string;
+        readonly ordinal: number;
+        readonly afterOrdinal: number;
+      }>
+    | undefined;
+};
+
+// The bot's hook lets a message ask only within two minutes of adding a question, or when it cites
+// the question's number. Only `질문 25` counts as a citation here: the bot writes pull requests as `#25`.
+const ASKING_MESSAGE_WINDOW_MS = 2 * 60_000;
+const QUESTION_CITATION = /질문\s*#?(\d+)/g;
+const citesQuestion = (text: string, question: BotQuestion) =>
+  [...text.matchAll(QUESTION_CITATION)].some((match) => match[1] === String(question.id));
+
 /**
- * The bot message a question came from: the `send_message` call its `messageToolUseId` names, or
- * the one nearest `askedAt` in the run of the last row at or before it. Rows name that run, since a
- * snapshot lists only its newest rows' runs. History and gaps load before the message is missing.
+ * The bot message a question shows under: the `send_message` call its `messageToolUseId` names, else
+ * the first one after it was asked, while it waited, sent within the hook's window or citing it, else
+ * the bot's last message before it was asked. History and gaps load before the message is missing.
  */
 export function botQuestionMessageStep(input: {
   readonly question: BotQuestion;
   readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
-  readonly history: {
-    readonly hasMoreHistory: boolean;
-    readonly gaps?:
-      | ReadonlyArray<{
-          readonly seamItemId: string;
-          readonly ordinal: number;
-          readonly afterOrdinal: number;
-        }>
-      | undefined;
-  };
+  readonly history: BotHistory;
 }): BotQuestionMessageStep {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
+  const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
   const toolUseId = question.messageToolUseId;
   const named =
     toolUseId == null
       ? undefined
       : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
           ?.item;
-  const askingIndex = rows.findLastIndex(
-    ({ item }) => item.runId !== null && itemTime(item) <= askedAt,
-  );
-  const asking = rows[askingIndex]?.item;
-  const afterAsking = rows[askingIndex + 1]?.item;
-  const reached =
-    !input.history.hasMoreHistory ||
-    Number.isNaN(askedAt) ||
-    rows.some(
-      ({ item }) =>
-        item.runId !== null && item.runId !== asking?.runId && itemTime(item) <= askedAt,
-    );
+  const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
+  const asked = rows[askedIndex]?.item;
+  const afterAsked = rows[askedIndex + 1]?.item;
+  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || asked !== undefined;
   if (named === undefined && !reached) return { _tag: "load" };
   const gaps = input.history.gaps ?? [];
-  // Only two gaps can change the choice: one right after the asking row may hold the asking run,
-  // and one that ends inside the asking run holds its start.
+  // Only a gap that opens right after the last row before the ask can hold an earlier pick.
   const hiding =
-    asking === undefined
+    asked === undefined
       ? undefined
-      : gaps.find((gap) =>
-          gap.afterOrdinal >= asking.ordinal
-            ? afterAsking === undefined || gap.afterOrdinal < afterAsking.ordinal
-            : rows.find(({ item }) => item.ordinal >= gap.ordinal)?.item.runId === asking.runId,
+      : gaps.find(
+          (gap) =>
+            gap.afterOrdinal >= asked.ordinal &&
+            (afterAsked === undefined || gap.afterOrdinal < afterAsked.ordinal),
         );
-  const nearest = hiding
-    ? undefined
-    : rows
-        .filter(({ item }) => item.runId === asking?.runId && isSentMessage(item))
-        .reduce<OrchestrationV2TurnItem | undefined>(
-          (best, { item }) =>
-            best === undefined ||
-            Math.abs(itemTime(item) - askedAt) < Math.abs(itemTime(best) - askedAt)
-              ? item
-              : best,
-          undefined,
-        );
-  const sent = named ?? nearest;
+  const asking = rows.find(({ item }) => {
+    if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
+    const at = itemTime(item);
+    return (
+      at >= askedAt &&
+      at <= closedAt &&
+      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS ||
+        citesQuestion(sentMessageFromToolItem(item) ?? "", question))
+    );
+  })?.item;
+  const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
+  const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
   if (sent === undefined) {
     const gap = hiding ?? gaps[0];
     return gap === undefined
@@ -371,10 +450,31 @@ export function botQuestionMessageStep(input: {
   };
 }
 
+/**
+ * The bot's questions by the turn item of the message each one shows under, from the loaded rows
+ * only. A question whose message needs more history waits for it, so a week of closed questions does
+ * not pile up at the top of the loaded conversation.
+ */
+export function botQuestionsByMessage(input: {
+  readonly questions: ReadonlyArray<BotQuestion>;
+  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly history: BotHistory;
+}): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
+  const byMessage = new Map<string, BotQuestion[]>();
+  for (const question of input.questions) {
+    const step = botQuestionMessageStep({ question, rows: input.rows, history: input.history });
+    if (step._tag !== "found") continue;
+    const shown = byMessage.get(step.item.id);
+    if (shown === undefined) byMessage.set(step.item.id, [question]);
+    else shown.push(question);
+  }
+  return byMessage;
+}
+
 // ponytail: pages one older history page at a time; a question far back stops at this cap.
 const MAX_QUESTION_HISTORY_PAGES = 20;
 
-/** Loads the bot's history until the message a question came from is in it, or null. */
+/** Loads the bot's history until the message a question shows under is in it, or null. */
 export async function findBotQuestionMessage(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly details: Pick<

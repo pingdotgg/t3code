@@ -4,6 +4,7 @@ import {
   FLOATING_BOT_MIN_CONTENT_SIZE,
   type FloatingBotContentSize,
   type FloatingBotFeedMask,
+  type FloatingBotGesture,
   type FloatingBotGlassFrame,
   type FloatingBotGlassRect,
   type FloatingBotInteractiveRect,
@@ -28,6 +29,7 @@ export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
+  readonly isOnActiveSpace: () => boolean | null;
   readonly dispose: () => void;
 }
 
@@ -141,7 +143,8 @@ export function isPointOverFloatingBotMargin(
 
 /**
  * Whether the page measured the islands' box at the bottom of a window `viewHeight` tall, below
- * one of `headrooms`: then it has drawn the window's latest geometry.
+ * one of `headrooms`: then it has drawn the window's latest geometry. Under a cut-off top
+ * (a negative headroom) the page measures the part of the box the window shows.
  */
 export function floatingBotFrameFitsWindow(
   frame: Pick<FloatingBotGlassFrame, "interactiveRect">,
@@ -149,11 +152,55 @@ export function floatingBotFrameFitsWindow(
   headrooms: ReadonlySet<number>,
 ): boolean {
   const box = frame.interactiveRect;
-  return (
-    box !== null &&
-    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) < 1 &&
-    headrooms.has(Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top))
-  );
+  if (
+    box === null ||
+    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) >= 1
+  ) {
+    return false;
+  }
+  const top = Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top);
+  for (const headroom of headrooms) {
+    if (Math.max(0, headroom) === top) return true;
+  }
+  return false;
+}
+
+/**
+ * The headroom that shows only the bottom `fitHeight` of the islands' box: negative, the box's top
+ * cut off above the window. Zero when the box is no taller than that or nothing is fitted.
+ */
+export function floatingBotFitHeadroom(box: FloatingBotViewSize, fitHeight: number | null): number {
+  if (fitHeight === null) return 0;
+  const cut = box.height - INSET_HEIGHT - Math.ceil(fitHeight);
+  return cut > 0 ? -cut : 0;
+}
+
+/**
+ * The box grown upward to the minimum height, its bottom in place. A drag that began on the shown
+ * part of a box can end below the minimum, which the next open would restore anyway.
+ */
+export function floatingBotBoxWithMinimumHeight(box: FloatingBotRect): FloatingBotRect {
+  const minHeight = FLOATING_BOT_MIN_CONTENT_SIZE.height + INSET_HEIGHT;
+  if (box.height >= minHeight) return box;
+  return { x: box.x, y: box.y + box.height - minHeight, width: box.width, height: minHeight };
+}
+
+/** Whether a gesture drags the box's top or bottom edge, which sets the box's height. */
+export function floatingBotGestureResizesHeight(gesture: FloatingBotGesture): boolean {
+  return gesture !== "move" && (gesture.includes("n") || gesture.includes("s"));
+}
+
+/**
+ * The box a gesture starts from. A top or bottom edge starts from the part of the box the window
+ * shows, where the user took hold of it; the rest keep the whole box.
+ */
+export function floatingBotGestureStartBox(
+  gesture: FloatingBotGesture,
+  box: FloatingBotRect,
+  headroom: number,
+): FloatingBotRect {
+  if (headroom >= 0 || !floatingBotGestureResizesHeight(gesture)) return box;
+  return { x: box.x, y: box.y - headroom, width: box.width, height: box.height + headroom };
 }
 
 /**
@@ -236,7 +283,8 @@ export function computeFloatingBotDraggedPosition(
 /**
  * Moves the dragged edges with the cursor and leaves the opposite edges where they were. An edge
  * stops at the minimum size and at the area's border, but never jumps back inside an area the
- * panel already overhung when the drag began.
+ * panel already overhung when the drag began, nor out to a minimum height a box fitted to a short
+ * conversation began below.
  */
 export function computeFloatingBotEdgeResizedBounds(input: {
   readonly edge: FloatingBotResizeEdge;
@@ -265,12 +313,15 @@ export function computeFloatingBotEdgeResizedBounds(input: {
     );
   }
   if (edge.includes("n")) {
-    top = Math.max(Math.min(area.y, top), Math.min(top + deltaY, bottom - minHeight));
+    top = Math.max(
+      Math.min(area.y, top),
+      Math.min(top + deltaY, Math.max(top, bottom - minHeight)),
+    );
   }
   if (edge.includes("s")) {
     bottom = Math.min(
       Math.max(area.y + area.height, bottom),
-      Math.max(bottom + deltaY, top + minHeight),
+      Math.max(bottom + deltaY, Math.min(bottom, top + minHeight)),
     );
   }
 
@@ -646,12 +697,19 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     backdrop = { ...rect, cornerRadius: Math.max(0, cornerRadius) };
   }
 
+  let fitHeight: number | null = null;
+  if (value.fitHeight !== null && value.fitHeight !== undefined) {
+    fitHeight = parseFrameNumber(value.fitHeight);
+    if (fitHeight === null || fitHeight <= 0) return null;
+  }
+
   return {
     rects,
     feedRects,
     feedMask,
     interactiveRect,
     backdrop,
+    fitHeight,
     isDark: value.isDark,
   };
 }
@@ -694,6 +752,7 @@ interface MacObjcRuntime {
   ) => void;
   readonly decodeViewPointer: (handle: Buffer) => unknown;
   readonly setCursorInBackground: ((on: boolean) => void) | null;
+  readonly usePlainCollectionBehaviorSetter: (nsWindow: unknown) => boolean;
 }
 
 const NS_WINDOW_ABOVE = 1;
@@ -703,7 +762,20 @@ const NS_WINDOW_BELOW = -1;
 // for the feed container.
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
-const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
+// IgnoresCycle | FullScreenAuxiliary.
+const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
+const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
+
+/**
+ * The panel stays on the Space it was shown on; MoveToActiveSpace brings it to the Space it is shown
+ * from. AppKit throws when that bit meets CanJoinAllSpaces, which Electron's panel setter adds.
+ */
+export function floatingBotCollectionBehavior(plainSetter: boolean): bigint {
+  return plainSetter
+    ? NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING | NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE
+    : NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING;
+}
+
 const NS_VISUAL_EFFECT_MATERIAL_POPOVER = 6;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
@@ -792,6 +864,35 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         }
       };
 
+      const classGetInstanceMethod = objc.func(
+        "void* class_getInstanceMethod(void* cls, void* name)",
+      );
+      const methodGetImplementation = objc.func("void* method_getImplementation(void* method)");
+      const methodSetImplementation = objc.func(
+        "void* method_setImplementation(void* method, void* imp)",
+      );
+      const objectGetClass = objc.func("void* object_getClass(void* obj)");
+      const classGetSuperclass = objc.func("void* class_getSuperclass(void* cls)");
+      // ElectronNSPanel adds CanJoinAllSpaces to every collection behavior it is given
+      // (shell/browser/ui/cocoa/electron_ns_panel.mm). The class gets its superclass's setter back
+      // for the whole process; the picture-in-picture panel asks for every Space itself.
+      const usePlainCollectionBehaviorSetter = (nsWindow: unknown) => {
+        const setter = sel("setCollectionBehavior:");
+        const panelClass = objcGetClass("ElectronNSPanel");
+        if (!panelClass) return false;
+        const panelMethod = classGetInstanceMethod(panelClass, setter);
+        const superMethod = classGetInstanceMethod(classGetSuperclass(panelClass), setter);
+        if (!panelMethod || !superMethod) return false;
+        const plainSetter = methodGetImplementation(superMethod);
+        methodSetImplementation(panelMethod, plainSetter);
+        // The window's own class, a KVO subclass, could still put another setter in front.
+        const ownMethod = classGetInstanceMethod(objectGetClass(nsWindow), setter);
+        return (
+          !!ownMethod &&
+          koffi.address(methodGetImplementation(ownMethod)) === koffi.address(plainSetter)
+        );
+      };
+
       return {
         objcGetClass,
         sel,
@@ -822,6 +923,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         ),
         decodeViewPointer: (handle: Buffer) => koffi.decode(handle, "void*"),
         setCursorInBackground: bindCursorInBackground(),
+        usePlainCollectionBehaviorSetter,
       } satisfies MacObjcRuntime;
     })
     .catch(() => null);
@@ -833,6 +935,7 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
     kind,
     updateFrame: () => {},
     isPrimaryMouseButtonDown: () => null,
+    isOnActiveSpace: () => null,
     dispose: () => {},
   };
 }
@@ -952,7 +1055,7 @@ export async function attachFloatingBotNativeGlass(
     rt.msgSendVoidUInt64(
       nsWindow,
       rt.sel("setCollectionBehavior:"),
-      NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING,
+      floatingBotCollectionBehavior(rt.usePlainCollectionBehaviorSetter(nsWindow)),
     );
     if (nsColorClass) {
       const clearColor = rt.msgSendPtr(nsColorClass, rt.sel("clearColor"));
@@ -1331,6 +1434,8 @@ export async function attachFloatingBotNativeGlass(
           return null;
         }
       },
+      isOnActiveSpace: () =>
+        disposed ? null : rt.msgSendBool(nsWindow, rt.sel("isOnActiveSpace")),
       dispose: () => {
         if (disposed) return;
         disposed = true;

@@ -233,6 +233,8 @@ export interface Preferences {
   readonly botCleanView?: boolean;
   /** Unset means the Coding tab of the bot sheet's work drawer. */
   readonly botWorkLastTab?: BotWorkTab;
+  /** `<environment id>:<to-do id>` of each to-do the work drawer shows collapsed. */
+  readonly botCollapsedTodos?: readonly string[];
   /** Per thread key, where a feed that remembers its position was left before its end. */
   readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
@@ -353,6 +355,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     botEnvironmentId?: EnvironmentId;
     botCleanView?: boolean;
     botWorkLastTab?: BotWorkTab;
+    botCollapsedTodos?: readonly string[];
     threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -616,6 +619,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isBotWorkTab(parsed.botWorkLastTab)) {
     preferences.botWorkLastTab = parsed.botWorkLastTab;
+  }
+  if (Array.isArray(parsed.botCollapsedTodos)) {
+    preferences.botCollapsedTodos = uniqueKeys(parsed.botCollapsedTodos);
   }
   if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
     preferences.threadFeedPositions = Object.fromEntries(

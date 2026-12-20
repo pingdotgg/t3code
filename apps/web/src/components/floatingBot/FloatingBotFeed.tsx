@@ -7,6 +7,7 @@ import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
   type CSSProperties,
+  Fragment,
   type ReactNode,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
@@ -43,6 +44,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
+import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
 import {
   buildAttachmentVideoPreview,
@@ -274,6 +276,7 @@ export function FloatingBotFeed({
   const bubbles = pane
     ? derivedBubbles.filter((bubble) => bubble.kind !== "automation")
     : derivedBubbles;
+  const questionsByMessage = useBotQuestionsByMessage(threadRef);
   const firstBubbleId = bubbles[0]?.id ?? null;
   const firstItemId = visibleTurnItems[0]?.item.id ?? null;
   const lastBubble = bubbles.at(-1);
@@ -840,6 +843,8 @@ export function FloatingBotFeed({
         >
           <div
             ref={contentRef}
+            data-floating-bot-feed-content=""
+            data-loading-history={threadHistory.loading ? "" : undefined}
             className={cn(
               "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
               pane ? "chat-content-lane gap-3" : "gap-1.5",
@@ -885,17 +890,29 @@ export function FloatingBotFeed({
                 </div>
               </div>
             ) : (
-              bubbles.map((bubble) => (
-                <FloatingBotBubbleRow
-                  key={bubble.id}
-                  bubble={bubble}
-                  threadRef={threadRef}
-                  workspaceRoot={workspaceRoot}
-                  pane={pane}
-                  onExpandImage={onExpandImage}
-                  onOpenFile={onOpenFile}
-                />
-              ))
+              bubbles.map((bubble) => {
+                const questions =
+                  bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+                return (
+                  <Fragment key={bubble.id}>
+                    <FloatingBotBubbleRow
+                      bubble={bubble}
+                      threadRef={threadRef}
+                      workspaceRoot={workspaceRoot}
+                      pane={pane}
+                      onExpandImage={onExpandImage}
+                      onOpenFile={onOpenFile}
+                    />
+                    {questions === undefined ? null : (
+                      <BotQuestionCard
+                        botRef={threadRef}
+                        questions={questions}
+                        surface={pane ? "pane" : "floating"}
+                      />
+                    )}
+                  </Fragment>
+                );
+              })
             )}
             {showWorking ? <FloatingBotWorkingBubble /> : null}
             {hasDock ? (

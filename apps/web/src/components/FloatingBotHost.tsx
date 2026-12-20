@@ -31,6 +31,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { createBotThread, openBotPane, toggleBotPane, useBotPaneStore } from "../botPane";
+import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import {
   closeFloatingBot,
@@ -56,11 +57,14 @@ import {
   computeFloatingBotOpenVisuals,
   computeFloatingBotStashVisuals,
   emptyFloatingBotGlassFrame,
+  floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
   NO_FLOATING_BOT_FEED_FADE,
+  nextFloatingBotFit,
   stepSpring,
   type FloatingBotFeedFade,
+  type FloatingBotFit,
   type FloatingBotMeasuredElement,
   type FloatingBotPressTarget,
   type SpringState,
@@ -93,7 +97,6 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
-import { BotQuestionCards } from "./botWork/BotQuestions";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -126,6 +129,10 @@ const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 const BOX_OUTLINE_INSET_PX = 6;
 const BOX_OUTLINE_RADIUS_PX = 30;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
+// The panel lays the whole box out, but a window that shows only its bottom cuts its top off:
+// what the box shows, its outline and its drag bar start that much lower.
+const SHOWN_BOX_TOP = `calc(${FLOATING_BOT_CONTENT_INSETS.top}px + var(--floating-bot-cut, 0px))`;
+const SHOWN_BOX_INSET = `${SHOWN_BOX_TOP} ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 10px thick: 8px outside the islands' box, so it spans the outline 6px out, and
 // 2px over the box's edge. On the east the feed's scrollbar lies between the box and the outline,
 // so that edge has a handle from the outline out and a 2px one inside the box, which stays on
@@ -248,9 +255,14 @@ export function FloatingBotHost() {
   useEffect(() => {
     if (!isElectron) return;
     const stopToggle = window.desktopBridge?.onBotShortcut?.((shortcutTarget) => {
-      if (shortcutTarget === "floating") {
+      if (shortcutTarget === "floating" || shortcutTarget === "floating-elsewhere") {
         const { open, stash } = useFloatingBotStore.getState();
-        if (open && (stash !== null || focusedFloatingBotWindow() === undefined)) {
+        if (
+          open &&
+          (stash !== null ||
+            shortcutTarget === "floating-elsewhere" ||
+            focusedFloatingBotWindow() === undefined)
+        ) {
           unstashFloatingBot();
           void window.desktopBridge?.showFloatingBot?.();
           return;
@@ -470,6 +482,48 @@ function FloatingBotAirFloatShell({
   >({});
   const optimisticMessages = optimisticByThread[threadKey] ?? [];
 
+  const fitRef = useRef<FloatingBotFit | null>(null);
+  const fitTimerRef = useRef<number | null>(null);
+  // Counts the waits for the window to follow the conversation that ran out; each refits it.
+  const [fitWaitsDone, setFitWaitsDone] = useState(0);
+  const draftHasContent = useComposerDraftStore((store) =>
+    composerDraftHasUserContent(store.getComposerDraft(threadRef)),
+  );
+  const active =
+    status === "working" ||
+    status === "preparing" ||
+    optimisticMessages.length > 0 ||
+    draftHasContent;
+  // Previews open inside the panel's window, which only the whole box leaves them room in, and a
+  // stash button sits against the edge of the whole box.
+  const holdsWholeBox =
+    poppedOut || expandedImage !== null || openedFile !== null || buttonStash !== null;
+
+  /** How much of the box, from its bottom, the window shows; null for the whole box. */
+  const fitWindowHeight = useStableCallback((stack: HTMLElement): number | null => {
+    if (!useFloatingBotStore.getState().open) return fitRef.current?.height ?? null;
+    const content = stack.querySelector<HTMLElement>("[data-floating-bot-feed-content]");
+    const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
+    const input = {
+      contentHeight: content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
+      active,
+      loadingHistory: content?.hasAttribute("data-loading-history") === true,
+      now: performance.now(),
+    };
+    const fit = nextFloatingBotFit(fitRef.current, input);
+    fitRef.current = fit;
+    if (fitTimerRef.current !== null) ownerWindow.clearTimeout(fitTimerRef.current);
+    const waitMs = floatingBotFitWaitMs(fit, input);
+    fitTimerRef.current =
+      waitMs === null
+        ? null
+        : ownerWindow.setTimeout(() => {
+            fitTimerRef.current = null;
+            setFitWaitsDone((count) => count + 1);
+          }, waitMs);
+    return fit.height;
+  });
+
   const clearHudError = useStableCallback(() => {
     if (errorTimerRef.current !== null) {
       ownerWindow.clearTimeout(errorTimerRef.current);
@@ -585,25 +639,36 @@ function FloatingBotAirFloatShell({
 
     const boxElement = boxRef.current;
     // A stashed panel takes the mouse on its button alone; the rest of its window lets clicks through.
-    const stashed = useFloatingBotStore.getState().stash !== null && stashButton !== null;
-    const box = (stashed ? stashButton : boxElement)?.getBoundingClientRect();
+    const stashRect =
+      useFloatingBotStore.getState().stash !== null && stashButton !== null
+        ? stashButton.getBoundingClientRect()
+        : null;
+    // Otherwise the box, where it lies without the open spring's transform: the main process
+    // compares it with the window to tell when the page drew a moved window, also while it opens.
+    const shellRect = stack.parentElement?.getBoundingClientRect();
+    const box =
+      stashRect !== null
+        ? { x: stashRect.left, y: stashRect.top, width: stashRect.width, height: stashRect.height }
+        : boxElement === null || shellRect === undefined
+          ? null
+          : {
+              x: shellRect.left + stack.offsetLeft + boxElement.offsetLeft,
+              y: shellRect.top + stack.offsetTop + boxElement.offsetTop,
+              width: boxElement.offsetWidth,
+              height: boxElement.offsetHeight,
+            };
     const pointer = pointerRef.current;
     // A scroll, a new bubble or a height toggle moves the content under a resting pointer, and
     // that sends no pointermove.
     if (
-      box !== undefined &&
+      box !== null &&
       pointer !== null &&
       pointer.buttons === 0 &&
       gestureRef.current === null &&
       pointerSessionRef.current === null
     ) {
       markPointerInside(
-        isClientPointInsideBox(
-          pointer.x,
-          pointer.y,
-          { x: box.left, y: box.top, width: box.width, height: box.height },
-          CLICK_THROUGH_APPROACH_PAD_PX,
-        ),
+        isClientPointInsideBox(pointer.x, pointer.y, box, CLICK_THROUGH_APPROACH_PAD_PX),
       );
       const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
       stack.toggleAttribute(
@@ -614,22 +679,20 @@ function FloatingBotAirFloatShell({
     const frame = buildFloatingBotGlassFrame({
       elements,
       feedClip,
-      box:
-        box === undefined
-          ? null
-          : { x: box.left, y: box.top, width: box.width, height: box.height },
+      box,
       backdrop:
-        box === undefined ||
+        box === null ||
         stashSpringRef.current.x > 0 ||
         boxElement?.hasAttribute("data-pointer-inside") !== true
           ? null
           : {
-              x: box.left - BOX_OUTLINE_INSET_PX,
-              y: box.top - BOX_OUTLINE_INSET_PX,
+              x: box.x - BOX_OUTLINE_INSET_PX,
+              y: box.y - BOX_OUTLINE_INSET_PX,
               width: box.width + BOX_OUTLINE_INSET_PX * 2,
               height: box.height + BOX_OUTLINE_INSET_PX * 2,
               cornerRadius: BOX_OUTLINE_RADIUS_PX,
             },
+      fitHeight: fitWindowHeight(stack),
       openOpacity: visuals.opacity,
       isDark: readIsDark(),
     });
@@ -722,6 +785,9 @@ function FloatingBotAirFloatShell({
       pointerRef.current = null;
       endGesture();
       setPointerInside(false);
+    } else {
+      // An opening panel fits its conversation at once; later changes wait to settle.
+      fitRef.current = null;
     }
     openSpringRef.current.target = open ? 1 : 0;
     kickSpringLoop();
@@ -768,8 +834,8 @@ function FloatingBotAirFloatShell({
     scheduleGeometrySync();
   }, [threadKey, clearHudError, scheduleGeometrySync]);
 
-  const geometryTrigger = `${expanded ? "1" : "0"}:${nativeGlassKind}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches
+  const geometryTrigger = `${expanded ? "1" : "0"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches, and refits the native window when a run, a draft or a preview stops holding its height or a wait to follow the conversation ran out
   useEffect(() => {
     if (geometryTrigger.length > 0 && openSpringRef.current.x > 0) {
       scheduleGeometrySync();
@@ -790,6 +856,10 @@ function FloatingBotAirFloatShell({
       if (errorTimerRef.current !== null) {
         ownerWindow.clearTimeout(errorTimerRef.current);
         errorTimerRef.current = null;
+      }
+      if (fitTimerRef.current !== null) {
+        ownerWindow.clearTimeout(fitTimerRef.current);
+        fitTimerRef.current = null;
       }
       pointerSessionRef.current = null;
       endGesture();
@@ -974,11 +1044,10 @@ function FloatingBotAirFloatShell({
 
     const popupObserver = desktopPanel
       ? new MutationObserver(() => {
-          if (
-            useFloatingBotStore.getState().open &&
-            popupContainer.childElementCount > 0 &&
-            hasOpenPopup(doc)
-          ) {
+          if (!useFloatingBotStore.getState().open) return;
+          // An open popup holds the whole box (see `fitWindowHeight`).
+          scheduleGeometrySync();
+          if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
             setIgnoreMouse(false);
           }
         })
@@ -1006,7 +1075,15 @@ function FloatingBotAirFloatShell({
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
       }
     };
-  }, [ownerWindow, popupContainer, desktopPanel, endGesture, setPointerInside, pressMovesPanelAt]);
+  }, [
+    ownerWindow,
+    popupContainer,
+    desktopPanel,
+    endGesture,
+    setPointerInside,
+    pressMovesPanelAt,
+    scheduleGeometrySync,
+  ]);
 
   // A menu opened from the dock is its child in React, so its events arrive here, but it is not
   // inside the dock's element. Capturing the pointer for it would swallow the click on its item.
@@ -1267,7 +1344,7 @@ function FloatingBotAirFloatShell({
             ref={boxRef}
             aria-hidden
             className="pointer-events-none absolute"
-            style={{ inset: PANEL_PADDING }}
+            style={{ inset: SHOWN_BOX_INSET }}
           >
             {buttonStash === null ? (
               <>
@@ -1293,7 +1370,7 @@ function FloatingBotAirFloatShell({
             data-slot="floating-bot-drag-bar"
             className="floating-bot-glass-island floating-bot-drag-bar absolute z-5 flex items-center rounded-full px-2.5"
             style={{
-              top: FLOATING_BOT_CONTENT_INSETS.top,
+              top: SHOWN_BOX_TOP,
               left: FLOATING_BOT_CONTENT_INSETS.left,
               right: FLOATING_BOT_CONTENT_INSETS.right,
               height: DRAG_BAR_HEIGHT_PX,
@@ -1383,7 +1460,6 @@ function FloatingBotAirFloatShell({
                       </div>
                     ) : null}
                     <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
-                    <BotQuestionCards botRef={threadRef} floating />
                     <FloatingBotComposer
                       threadRef={threadRef}
                       status={status}

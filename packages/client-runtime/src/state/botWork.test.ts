@@ -7,55 +7,100 @@ import {
   botAgentGroup,
   botQuestionAnswer,
   botQuestionMessageStep,
+  botQuestionsByMessage,
   botThreadAgent,
+  countBotTodos,
   formatBotQuestionAnswers,
   isBotAnswersMessage,
   parseBotQuestionGroups,
-  parseBotTodoGroups,
   parseBotTodoRuns,
+  parseBotTodoTree,
+  visibleBotTodoRows,
   type BotQuestion,
+  type BotTodo,
   withBotAnswersSent,
   withoutBotAnswersSent,
 } from "./botWork.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
-const todo = (id: string, status: string, parentId: string | null = null) => ({
-  id,
-  parentId,
-  text: `text of ${id}`,
-  status,
-  dueAt: null,
-});
+const todo = (
+  id: string,
+  status: string,
+  parentId: string | null = null,
+  extra: { readonly title?: string; readonly text?: string } = {},
+) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
-describe("parseBotTodoGroups", () => {
-  it("groups to-dos by their own status and keeps a child under a parent of the same group", () => {
-    const groups = parseBotTodoGroups(
+const ids = (trees: ReadonlyArray<BotTodo>) => trees.map((tree) => tree.id);
+
+describe("parseBotTodoTree", () => {
+  it("nests to-dos at any depth and keeps a family with work left out of the closed trees", () => {
+    const tree = parseBotTodoTree(
       JSON.stringify([
-        todo("todo-a", "doing"),
-        todo("todo-b", "waiting"),
-        todo("todo-c", "done"),
-        todo("todo-a-child", "open", "todo-a"),
-        todo("todo-a-blocked", "waiting", "todo-a"),
-        todo("todo-d", "cancelled"),
+        todo("a", "doing"),
+        todo("a-done", "done", "a"),
+        todo("a-wait", "waiting", "a"),
+        todo("a-wait-1", "open", "a-wait"),
+        todo("a-wait-1-1", "doing", "a-wait-1"),
+        todo("b", "done"),
+        todo("b-left", "open", "b"),
+        todo("c", "done"),
+        todo("c-dropped", "cancelled", "c"),
+        todo("d", "cancelled"),
       ]),
     );
-    expect(groups?.active.map((item) => [item.id, item.depth])).toEqual([
-      ["todo-a", 0],
-      ["todo-a-child", 1],
+    expect(ids(tree?.open ?? [])).toEqual(["a", "b"]);
+    expect(ids(tree?.closed ?? [])).toEqual(["d", "c"]);
+    const rows = visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]));
+    expect(rows.map(({ todo, depth }) => [todo.id, depth])).toEqual([
+      ["a", 0],
+      ["a-done", 1],
+      ["a-wait", 1],
+      ["a-wait-1", 2],
+      ["b", 0],
+      ["b-left", 1],
     ]);
-    expect(groups?.waiting.map((item) => [item.id, item.depth])).toEqual([
-      ["todo-a-blocked", 0],
-      ["todo-b", 0],
-    ]);
-    expect(groups?.closed.map((item) => item.id)).toEqual(["todo-d", "todo-c"]);
+    expect(countBotTodos(tree?.open[0]?.children ?? [])).toEqual({
+      open: 1,
+      doing: 1,
+      waiting: 1,
+      done: 1,
+      cancelled: 0,
+    });
+  });
+
+  it("shows a to-do whose parent left as a root, and a cycle or a self parent once", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("orphan", "open", "removed"),
+        todo("x", "doing", "y"),
+        todo("y", "open", "x"),
+        todo("self", "open", "self"),
+      ]),
+    );
+    expect(ids(tree?.open ?? [])).toEqual(["orphan", "x", "self"]);
+    expect(ids(tree?.open[1]?.children ?? [])).toEqual(["y"]);
+    expect(tree?.open[2]?.children).toEqual([]);
+  });
+
+  it("titles a to-do with its title over its text, or with its text when it has no title", () => {
+    const heading = (extra: Parameters<typeof todo>[3]) => {
+      const first = parseBotTodoTree(JSON.stringify([todo("a", "open", null, extra)]))?.open[0];
+      return { title: first?.title, content: first?.content };
+    };
+    expect(heading({ title: "Ship it", text: "The whole plan" })).toEqual({
+      title: "Ship it",
+      content: "The whole plan",
+    });
+    expect(heading({ title: "Same", text: "Same" })).toEqual({ title: "Same", content: null });
+    expect(heading({ text: "First\nsecond" })).toEqual({ title: "First\nsecond", content: null });
   });
 
   it("reports contents it does not know as unreadable, never as an empty list", () => {
-    expect(parseBotTodoGroups("")).toBeNull();
-    expect(parseBotTodoGroups('{"items":[]}')).toBeNull();
-    expect(parseBotTodoGroups(JSON.stringify([todo("todo-a", "blocked")]))).toBeNull();
-    expect(parseBotTodoGroups("[]")).toEqual({ waiting: [], active: [], closed: [] });
+    expect(parseBotTodoTree("")).toBeNull();
+    expect(parseBotTodoTree('{"items":[]}')).toBeNull();
+    expect(parseBotTodoTree(JSON.stringify([todo("todo-a", "blocked")]))).toBeNull();
+    expect(parseBotTodoTree("[]")).toEqual({ open: [], closed: [] });
   });
 });
 
@@ -263,18 +308,22 @@ describe("botQuestionMessageStep", () => {
     });
   const reply = (id: string, runId: string, minute: number, text: string) =>
     row(id, runId, minute, { type: "assistant_message", messageId: `message-${id}`, text });
-  const question = (askedMinute: number, messageToolUseId?: string): BotQuestion => ({
+  const question = (
+    askedMinute: number,
+    fields: { readonly messageToolUseId?: string; readonly resolvedMinute?: number } = {},
+  ): BotQuestion => ({
     id: 1,
     text: "Which one?",
     options: ["A", "B"],
     recommended: null,
     reason: null,
-    status: "pending",
+    status: fields.resolvedMinute === undefined ? "pending" : "answered",
     answer: null,
     askedAt: DateTime.formatIso(time(askedMinute)),
-    resolvedAt: null,
+    resolvedAt:
+      fields.resolvedMinute === undefined ? null : DateTime.formatIso(time(fields.resolvedMinute)),
     closeReason: null,
-    ...(messageToolUseId === undefined ? {} : { messageToolUseId }),
+    ...(fields.messageToolUseId === undefined ? {} : { messageToolUseId: fields.messageToolUseId }),
   });
   const loaded = { hasMoreHistory: false };
   const rows = [
@@ -288,49 +337,71 @@ describe("botQuestionMessageStep", () => {
 
   it("finds the named message, as the settled reply that replaced a final one", () => {
     const step = (toolUseId: string) =>
-      botQuestionMessageStep({ question: question(12, toolUseId), rows, history: loaded });
+      botQuestionMessageStep({
+        question: question(12, { messageToolUseId: toolUseId }),
+        rows,
+        history: loaded,
+      });
     expect(step("toolu_update")).toMatchObject({ _tag: "found", item: { id: "update" } });
     expect(step("toolu_final")).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
   });
 
-  it("without a name, takes the message nearest the ask in the run of the last row before it", () => {
-    const step = (minute: number) =>
-      botQuestionMessageStep({ question: question(minute), rows, history: loaded });
-    expect(step(12)).toMatchObject({ _tag: "found", item: { id: "update" } });
-    expect(step(13)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
-    // A message of the run before is nearer in time, but another turn asked it.
+  it("without a name, takes the first message the bot's hook lets ask, else the last one before", () => {
+    const step = (minute: number, list = rows, resolvedMinute?: number) =>
+      botQuestionMessageStep({
+        question: question(minute, resolvedMinute === undefined ? {} : { resolvedMinute }),
+        rows: list,
+        history: loaded,
+      });
+    // The bot sends the message that asks right after it adds the question, in this run or the next.
     expect(step(10)).toMatchObject({ _tag: "found", item: { id: "update" } });
+    expect(step(13)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
+    expect(step(8)).toMatchObject({ _tag: "found", item: { id: "early" } });
+    // Nothing asked it after, so the bot asked before recording it.
+    expect(step(15)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
+    // Later than the window, a message asks only by citing the number, while the question waits.
+    const cited = [...rows, sent("late", "run-3", 30, "질문 #1에 답해 주세요. PR #1도 봤습니다.")];
+    expect(step(20, cited)).toMatchObject({ _tag: "found", item: { id: "late" } });
+    expect(step(20, cited, 25)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
+    const otherNumber = [...rows, sent("late", "run-3", 30, "질문 12와 PR #1을 봐 주세요.")];
+    expect(step(20, otherNumber)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
   });
 
   it("falls back to the ask's time when the named message is not loaded", () => {
     expect(
-      botQuestionMessageStep({ question: question(12, "toolu_gone"), rows, history: loaded }),
+      botQuestionMessageStep({
+        question: question(10, { messageToolUseId: "toolu_gone" }),
+        rows,
+        history: loaded,
+      }),
     ).toMatchObject({ _tag: "found", item: { id: "update" } });
   });
 
-  it("loads older history until the run that asked starts, and a gap before calling it missing", () => {
-    const more = { hasMoreHistory: true };
+  it("loads older history until the ask is loaded, and a gap before calling it missing", () => {
     expect(
-      botQuestionMessageStep({ question: question(5), rows: rows.slice(1), history: more }),
+      botQuestionMessageStep({
+        question: question(5),
+        rows: rows.slice(1),
+        history: { hasMoreHistory: true },
+      }),
     ).toEqual({ _tag: "load" });
-    // The run that asked has an older message that is not loaded yet.
-    expect(
-      botQuestionMessageStep({ question: question(12), rows: rows.slice(3), history: more }),
-    ).toEqual({ _tag: "load" });
-    const silentRun = [...rows, prompt("start-3", "run-3", 20)];
+    const silent = [prompt("start-1", "run-1", 0), prompt("start-3", "run-3", 20)];
     expect(
       botQuestionMessageStep({
         question: question(21),
-        rows: silentRun,
-        history: { ...more, gaps: [{ seamItemId: "seam", ordinal: 9, afterOrdinal: 0 }] },
+        rows: silent,
+        history: {
+          hasMoreHistory: false,
+          gaps: [{ seamItemId: "seam", ordinal: 9, afterOrdinal: 0 }],
+        },
       }),
     ).toEqual({ _tag: "load", gapSeamItemId: "seam" });
     expect(
-      botQuestionMessageStep({ question: question(21), rows: silentRun, history: loaded }),
+      botQuestionMessageStep({ question: question(21), rows: silent, history: loaded }),
     ).toEqual({ _tag: "missing" });
   });
 
-  it("first loads a gap that opens right after the last row before the ask or ends in its run", () => {
+  it("first loads a gap that opens right after the last row before the ask", () => {
     const step = (
       minute: number,
       list: typeof rows,
@@ -341,7 +412,7 @@ describe("botQuestionMessageStep", () => {
         rows: list,
         history: { hasMoreHistory: false, gaps: [gap] },
       });
-    // The run that asked may lie in the gap.
+    // The message that asked may lie in the gap.
     expect(
       step(15, [...rows.slice(0, 2), prompt("start-3", "run-3", 20)], {
         seamItemId: "start-3",
@@ -349,17 +420,7 @@ describe("botQuestionMessageStep", () => {
         afterOrdinal: 9,
       }),
     ).toEqual({ _tag: "load", gapSeamItemId: "start-3" });
-    // The gap holds the start of the run that asked, with its message nearest the ask.
-    const tool = (minute: number) =>
-      row(`tool-${minute}`, "run-2", minute, { type: "command_execution" });
-    expect(
-      step(25, [rows[0]!, tool(22), tool(24), sent("late", "run-2", 40, "Later.")], {
-        seamItemId: "tool-22",
-        ordinal: 22,
-        afterOrdinal: 0,
-      }),
-    ).toEqual({ _tag: "load", gapSeamItemId: "tool-22" });
-    // A later run's rows stand between the ask and the gap, so the gap holds none of its run.
+    // Rows stand between the ask and the gap, so the gap holds nothing sent after the ask.
     expect(
       step(9, [...rows.slice(0, 4), prompt("start-5", "run-5", 50)], {
         seamItemId: "start-5",
@@ -367,5 +428,22 @@ describe("botQuestionMessageStep", () => {
         afterOrdinal: 11,
       }),
     ).toMatchObject({ _tag: "found", item: { id: "early" } });
+  });
+
+  it("groups questions under their messages and leaves out one whose message is not loaded", () => {
+    const byMessage = botQuestionsByMessage({
+      questions: [
+        { ...question(10), id: 1 },
+        { ...question(10), id: 2 },
+        { ...question(13), id: 3 },
+        { ...question(5), id: 4 },
+      ],
+      rows: rows.slice(1),
+      history: { hasMoreHistory: true },
+    });
+    expect([...byMessage].map(([itemId, shown]) => [itemId, shown.map(({ id }) => id)])).toEqual([
+      ["update", [1, 2]],
+      ["final-copy", [3]],
+    ]);
   });
 });
