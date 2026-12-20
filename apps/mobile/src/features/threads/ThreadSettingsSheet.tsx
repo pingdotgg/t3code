@@ -108,9 +108,6 @@ import {
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
-import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
-import { ResetCredits } from "../usage/UsageLimitsSection";
-import { useProviderQuotas } from "./use-provider-quotas";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
@@ -131,6 +128,9 @@ import {
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import { ResetCredits } from "../usage/UsageLimitsSection";
+import { useProviderQuotas } from "./use-provider-quotas";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
 const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
@@ -1298,7 +1298,7 @@ function ThreadSettingsModelsScreen() {
         hideBarWithBottomSearch
         hideBottomBorder
       />
-      <ScreenContent surface="screen">
+      <ScreenContent surface="screen" avoidsKeyboard>
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
