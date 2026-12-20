@@ -922,6 +922,38 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+/**
+ * Math Words typeset while the user turned typesetting off, as the TeX they wrote: Words still
+ * reads formulas then, so Markdown leaves their underscores and backslashes alone.
+ */
+function mathSource(
+  svg: Element,
+  parent: Root | Element,
+  walk: Walk,
+  inLink: boolean,
+  inCode: boolean,
+): ElementContent {
+  const start = svg.position!.start.offset!;
+  const line = walk.source.slice(walk.source.lastIndexOf("\n", start - 1) + 1, start);
+  const quotes = /^(?:[ \t]*>)*/.exec(line)![0].split(">").length - 1;
+  let source = sourceOf(svg, walk.source);
+  // A quoted formula's later lines carry their quote's `>` markers.
+  if (quotes > 0) {
+    source = source.replace(new RegExp(String.raw`\n(?:[ \t]*>){1,${quotes}}[ \t]?`, "g"), "\n");
+  }
+  if (/^(?:`{3,}|~{3,})/.test(source)) {
+    const fence = parse(source, { math: false, codeMeta: true, windowsPaths: true });
+    transform(fence, { ...walk, source }, inLink, inCode);
+    const block = fence.children.find((child) => child.type === "element");
+    if (block) return block;
+  }
+  const text: Text = { type: "text", value: source };
+  const block = /display:\s*block/.test(String(svg.properties.style));
+  return block && (parent.type === "root" || parent.tagName === "blockquote")
+    ? { type: "element", tagName: "p", properties: {}, children: [text] }
+    : text;
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -951,12 +983,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
       if (!walk.mathEnabled && child.position) {
-        const source = sourceOf(child, walk.source);
-        // A fenced math example remains a code block when typesetting is disabled.
-        const fence = /^(`{3,}|~{3,})/.test(source)
-          ? parse(source, { math: false }).children[0]
-          : null;
-        children[index] = fence?.type === "element" ? fence : { type: "text", value: source };
+        children[index] = mathSource(child, node, walk, inLink, inCode);
         continue;
       }
       // Sanitizing drops SVG, so math waits under a placeholder until after it.

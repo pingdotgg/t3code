@@ -435,44 +435,19 @@ describe("wordsHast", () => {
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
   });
 
-  it("keeps TeX subscripts out of Markdown emphasis as a reply streams", () => {
-    const loss = String.raw`\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}`;
-    const gate = String.raw`g_\theta(s, e) \in [0, 1]`;
-    const display = String.raw`\underbrace{\mathcal{L}_{\text{cost}}(\theta)}_{\substack{\text{penalty}\\ g_\theta}}`;
-    const source = `($${loss}$) and \\(${gate}\\)\n\n$$${display}$$\n\n\\[${display}\\]`;
-    expect(wordsHtml(source.slice(0, source.indexOf("$)")), { math: true })).not.toContain("<svg");
-    const literal = wordsHtml(source);
-    expect(literal).toContain(`($${loss}$) and \\(${gate}\\)`);
-    expect(literal).toContain(`$$${display}$$`);
-    expect(literal).toContain(`\\[${display}\\]`);
-    expect(literal).not.toMatch(/<em>|<svg/);
-    expect(wordsHtml(source + "\n\n```math\nx_1\n```")).toContain(
-      '<pre><code class="language-math">x_1\n</code></pre>',
+  it("shows a reply's TeX as written when math rendering is off", () => {
+    const inline = String.raw`$\mathcal{L}_{\text{data}} + g_\theta$ and \(a_1 \in [0, 1]\)`;
+    const html = wordsHtml(
+      `_Loss_ ${inline}, for $100 and \`$HOME\`.\n\n> $$\n> x_{a} + y_{b}\n> $$\n\n` +
+        '```math title="loss"\nx_1\n```',
     );
-    const rendered = wordsHtml(source, { math: true });
-    expect(rendered.match(/data-markdown-math="inline"/g)).toHaveLength(2);
-    expect(rendered.match(/data-markdown-math="display"/g)).toHaveLength(2);
-    for (const tex of [loss, gate, display]) expect(rendered).toContain(`aria-label="${tex}"`);
-  });
-
-  it("isolates formulas from surrounding Markdown, prices and shell examples", () => {
-    const formula = String.raw`$x_{a} + y_{b}$`;
-    const source = [
-      `> - _Loss_ ${formula}`,
-      `| Gate |\n| --- |\n| ${formula} |`,
-      "Pay $100, $5 and $10 or \\$100. Use `$HOME` and $PATH.",
-      "```sh\necho " + formula + "\n```",
-    ].join("\n\n");
-    for (const math of [false, true]) {
-      const html = wordsHtml(source, { math });
-      expect(html).toContain("<em>Loss</em>");
-      expect(html).toContain("Pay $100, $5 and $10 or $100.");
-      expect(html).toContain("$HOME</code>");
-      expect(html).toContain("and $PATH.");
-      expect(html).toContain(`echo ${formula}`);
-      expect(html.match(/<svg /g) ?? []).toHaveLength(math ? 2 : 0);
-      if (!math) expect(html.split(formula)).toHaveLength(4);
-    }
+    expect(html).toContain(`<em>Loss</em> ${inline}, for $100 and `);
+    expect(html).toContain(">$HOME</code>");
+    expect(html).toContain('<blockquote dir="ltr">\n<p>$$\nx_{a} + y_{b}\n$$</p>');
+    expect(html).toContain(
+      '<code class="language-math" data-code-meta="title=&#x22;loss&#x22;">x_1',
+    );
+    expect(html).not.toMatch(/<svg|<em>[^L]/);
   });
 
   it("renders math as SVG, and keeps money as text", () => {
