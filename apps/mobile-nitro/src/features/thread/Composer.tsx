@@ -1234,7 +1234,6 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       settle(null);
-      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),

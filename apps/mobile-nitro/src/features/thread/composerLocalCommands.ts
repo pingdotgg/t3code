@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -45,7 +46,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
+import {
+  armLiveActivityForThread,
+  isCurrentQueuedRunEdit,
+  useQueuedRunEdit,
+} from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -266,8 +271,9 @@ export async function startSideChat(
     if (!retry) discard();
     return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
   }
+  const wasAlreadyStarted = sideChatHasStarted(sideChat);
   // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
-  if (!retry && reused !== null && sideChatHasStarted(sideChat)) {
+  if (!retry && reused !== null && wasAlreadyStarted) {
     return startSideChat(input, false);
   }
   const runtimeMode = sideChatRuntimeMode(input.runtimeMode, sideChat.runtimeMode, retry);
@@ -339,6 +345,9 @@ export async function startSideChat(
     };
   }
   unconfirmedForks.clear(input.source, turnId, turnKey);
+  if (!wasAlreadyStarted || threadRuntimeIsActive(readShell(targetThreadId)?.runtime)) {
+    armLiveActivityForThread(targetRef);
+  }
   return { _tag: "Started", ref: targetRef };
 }
 
