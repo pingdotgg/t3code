@@ -86,26 +86,114 @@ export function nativeAutolinkEdit(
   return { start, end: to, content: `<${source.slice(start, to)}>` };
 }
 
-/** Writes each bare `http(s)` URL GFM links as `<url>` (see above). */
-export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!/https?:\/\//i.test(markdown)) return markdown;
-  // remark-parse leaves one leading BOM out of its offsets.
-  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = markdown.slice(bom.length);
-  const parts = [bom];
-  let cursor = 0;
+interface NativeAutolinkEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly content: string;
+}
+
+const HTTP_SCHEME = /https?:\/\//i;
+
+/** The parsed `source` and its `<url>` edits, in document order. */
+function nativeAutolinkEdits(source: string) {
+  const edits: NativeAutolinkEdit[] = [];
   const visit = (node: Root | RootContent) => {
     if (mayHoldNativeMath(node, source)) return;
     if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
     node.children.forEach((child, index) => {
       const edit =
         child.type === "link" ? nativeAutolinkEdit(child, node.children[index + 1], source) : null;
-      if (edit) {
-        parts.push(source.slice(cursor, edit.start), edit.content);
-        cursor = edit.end;
-      } else visit(child);
+      if (edit) edits.push(edit);
+      else visit(child);
     });
   };
-  visit(autolinkParser.runSync(autolinkParser.parse(source), source));
-  return cursor === 0 ? markdown : parts.join("") + source.slice(cursor);
+  const tree = autolinkParser.runSync(autolinkParser.parse(source), source);
+  visit(tree);
+  return { tree, edits };
 }
+
+/** `source` up to `end` with the edits that start before it applied. */
+function withEdits(source: string, edits: readonly NativeAutolinkEdit[], end = source.length) {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const edit of edits) {
+    if (edit.start >= end) break;
+    parts.push(source.slice(cursor, edit.start), edit.content);
+    cursor = edit.end;
+  }
+  return parts.join("") + source.slice(cursor, end);
+}
+
+/** Writes each bare `http(s)` URL GFM links as `<url>` (see above), parsing the whole document. */
+function wholeNativeAutolinks(markdown: string): string {
+  if (!HTTP_SCHEME.test(markdown)) return markdown;
+  // remark-parse leaves one leading BOM out of its offsets.
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const { edits } = nativeAutolinkEdits(source);
+  return edits.length === 0 ? markdown : bom + withEdits(source, edits);
+}
+
+/**
+ * Where the text after the last top-level paragraph or heading a blank line ended starts, or 0.
+ * Text appended there cannot change the output before it, except by closing an HTML tag left
+ * open, which `inUnfinishedHtmlTag` looks back across blocks for.
+ */
+function settledEnd(tree: Root, source: string): number {
+  for (let index = tree.children.length - 1; index >= 0; index--) {
+    const node = tree.children[index]!;
+    const end = node.position?.end.offset;
+    if (node.type !== "paragraph" && node.type !== "heading") continue;
+    if (end === undefined || !source.startsWith("\n\n", end)) continue;
+    return source.lastIndexOf("<", end) > source.lastIndexOf(">", end) ? 0 : end + 2;
+  }
+  return 0;
+}
+
+// Definitions (`]:`) link text on either side of them; CR, a BOM and script punctuation change
+// where blocks, offsets and URLs end. Such replies are rewritten whole.
+const UNSETTLED = /\]:|[\r\uFEFF]/;
+// Replies streaming side by side, and the messages prewarmed between their deltas, each keep one.
+const MAX_SETTLED_DOCUMENTS = 8;
+
+interface Settled {
+  readonly source: string;
+  readonly output: string;
+}
+
+/**
+ * Writes each bare `http(s)` URL GFM links as `<url>` (see above), as one parse of the whole
+ * document would. Each rewriter keeps the output of its latest documents up to their last settled
+ * block, so a reply that grows by appending parses only the text after it. Other input is parsed
+ * whole.
+ */
+export function createNativeAutolinker(): (markdown: string) => string {
+  const documents: Settled[] = [];
+  return (markdown) => {
+    if (!HTTP_SCHEME.test(markdown)) return markdown;
+    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
+      return wholeNativeAutolinks(markdown);
+    let index = -1;
+    documents.forEach((document, at) => {
+      const longer = document.source.length > (documents[index]?.source.length ?? -1);
+      if (longer && markdown.startsWith(document.source)) index = at;
+    });
+    const base = documents[index] ?? { source: "", output: "" };
+    const tail = markdown.slice(base.source.length);
+    if (!HTTP_SCHEME.test(tail)) return base.output + tail;
+    const { tree, edits } = nativeAutolinkEdits(tail);
+    const end = settledEnd(tree, tail);
+    if (end > 0) {
+      if (index >= 0) documents.splice(index, 1);
+      else if (documents.length >= MAX_SETTLED_DOCUMENTS) documents.pop();
+      documents.unshift({
+        source: base.source + tail.slice(0, end),
+        output: base.output + withEdits(tail, edits, end),
+      });
+    }
+    return base.output + withEdits(tail, edits);
+  };
+}
+
+/** Shared by every caller; streaming replies are the ones that reuse its settled output. */
+export const markdownWithNativeAutolinks = createNativeAutolinker();
