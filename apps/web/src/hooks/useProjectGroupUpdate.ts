@@ -12,7 +12,7 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
-import { useProjects, useServerConfigs } from "../state/entities";
+import { useProjectOrganizationEnvironmentIds, useProjects } from "../state/entities";
 import { readEnvironment } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
@@ -38,7 +38,7 @@ type ProjectGroupMember = Pick<
  */
 export function useProjectGroupUpdate() {
   const m = useMessages();
-  const serverConfigs = useServerConfigs();
+  const organizableEnvironmentIds = useProjectOrganizationEnvironmentIds();
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
@@ -95,11 +95,7 @@ export function useProjectGroupUpdate() {
 
   /** Older servers drop pin and archive, so their projects do not offer them. */
   const canOrganizeProjectGroup = (members: ReadonlyArray<ProjectGroupMember>) =>
-    members.every(
-      (member) =>
-        serverConfigs.get(member.environmentId)?.environment.capabilities.projectOrganization ===
-        true,
-    );
+    members.every((member) => organizableEnvironmentIds.has(member.environmentId));
 
   return { updateProjectGroup, canOrganizeProjectGroup };
 }

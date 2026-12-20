@@ -86,6 +86,8 @@ describe("ProviderSettingsForm helpers", () => {
         "admin:repository:bitbucket",
         "read:pullrequest:bitbucket",
         "write:pullrequest:bitbucket",
+        "read:pipeline:bitbucket",
+        "write:pipeline:bitbucket",
       ]),
     });
   });

@@ -187,6 +187,8 @@ export function interruptedRunTiming(task: ScheduledTask, now: DateTime.Zoned) {
   // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
   // run that was due when it started (not a Run now ahead of it) commits its dispatch
   // with an accepted receipt; without one, run it again.
+  const hasIntervalSlot =
+    task.enabled && task.schedule.type === "interval" && Option.isSome(scheduledNext);
   const retryAt =
     next === null && task.enabled && task.schedule.type === "once"
       ? DateTime.make(task.schedule.runAt)
@@ -196,12 +198,12 @@ export function interruptedRunTiming(task: ScheduledTask, now: DateTime.Zoned) {
           Option.isSome(scheduledNext) &&
           DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
         ? Option.some(slot)
-        : task.enabled &&
-            task.schedule.type === "interval" &&
+        : hasIntervalSlot &&
             Option.isSome(startedAt) &&
-            Option.isSome(scheduledNext) &&
             DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(startedAt.value)
           ? scheduledNext
           : Option.none();
-  return { startedAt, next, retryAt };
+  // An edit during dispatch can move the interval slot into the future. Its receipt
+  // still determines cadence even though that slot cannot be retried.
+  return { startedAt, next, retryAt, hasIntervalSlot };
 }
