@@ -55,7 +55,9 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               {m(label)}
             </span>
             {approval.appName ? (
-              <span className="min-w-0 truncate text-muted-foreground">{approval.appName}</span>
+              <span className="min-w-0 text-muted-foreground wrap-anywhere">
+                {approval.appName}
+              </span>
             ) : null}
           </div>
         </div>

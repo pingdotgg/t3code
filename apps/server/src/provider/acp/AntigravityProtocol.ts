@@ -570,8 +570,16 @@ function sanitizeToolValue(
   if (!Predicate.isObject(value)) {
     return value;
   }
+  const isMcp =
+    typeof value.ServerName === "string" &&
+    value.ServerName !== "t3-code" &&
+    typeof value.ToolName === "string";
+  // ID-only approvals need both names even when the arguments exhaust the budget.
+  const fields = isMcp
+    ? { ServerName: value.ServerName, ToolName: value.ToolName, ...value }
+    : value;
   const entries: Array<readonly [string, unknown]> = [];
-  for (const [key, entry] of Object.entries(value)) {
+  for (const [key, entry] of Object.entries(fields)) {
     if (budget.nodes <= 0) break;
     // Screenshot tools return their result as image bytes; keep them outside the text budget.
     if (value.type === "image" && key === "data" && budget.images > 0 && isKeptImageData(entry)) {
@@ -593,10 +601,10 @@ function sanitizeToolValue(
     if (sanitized !== undefined) entries.push([key, sanitized]);
   }
   const bounded = Object.fromEntries(entries);
+  // Without the image tag, the next pass would treat the bytes as ordinary argument text.
+  if (value.type === "image" && bounded.type !== "image") delete bounded.data;
   if (
-    typeof value.ServerName === "string" &&
-    value.ServerName !== "t3-code" &&
-    typeof value.ToolName === "string" &&
+    isMcp &&
     (INCOMPLETE_MCP_ARGUMENTS in value ||
       !NodeUtil.isDeepStrictEqual(value.Arguments, bounded.Arguments))
   ) {
