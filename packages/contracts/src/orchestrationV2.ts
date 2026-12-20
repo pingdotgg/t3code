@@ -4292,8 +4292,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
-    /** A shared answer already has a task responsible for waking this parent. */
-    resultRun: Schema.optional(Schema.Struct({ runId: RunId, shared: Schema.Boolean })),
+    /** When reusing an answer, name the task whose delivery may still cover it. */
+    resultRun: Schema.optional(
+      Schema.Struct({ runId: RunId, ownerTaskId: Schema.optional(NodeId) }),
+    ),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already

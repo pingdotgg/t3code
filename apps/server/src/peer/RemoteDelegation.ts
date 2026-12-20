@@ -583,7 +583,7 @@ const make = Effect.gen(function* () {
     stopCount?: number,
     answer?: {
       readonly runId: RunId;
-      readonly shared: boolean;
+      readonly ownerTaskId: NodeId | undefined;
       readonly executedModel: string | undefined;
     },
   ) {
@@ -600,7 +600,7 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined
           ? {}
-          : { resultRun: { runId: answer.runId, shared: answer.shared } }),
+          : { resultRun: { runId: answer.runId, ownerTaskId: answer.ownerTaskId } }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
       })
       .pipe(
@@ -1108,7 +1108,7 @@ const make = Effect.gen(function* () {
           undefined,
           {
             runId,
-            shared: owner?.result != null,
+            ownerTaskId: owner?.id,
             executedModel: reply.executedModel,
           },
         );

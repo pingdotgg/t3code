@@ -12357,9 +12357,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
+    const ownerTaskId = command.resultRun?.ownerTaskId;
     const parentProjection = yield* projectionStore
       .getThreadRecords(command.parentThreadId, ["subagents", "nodes", "turnItems"], {
-        subagentIds: [command.taskId],
+        subagentIds: ownerTaskId === undefined ? [command.taskId] : [command.taskId, ownerTaskId],
         turnItemTypes: ["subagent"],
         nodeIds: [command.taskId],
         turnItemNodeIds: [command.taskId],
@@ -12423,20 +12424,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    // A wake can be cancelled between the follower's lookup and this commit. Check its
+    // owner under the parent lock before giving up this task's own delivery.
+    const shared = parentProjection.subagents.some(
+      (candidate) =>
+        candidate.id === ownerTaskId &&
+        candidate.remoteResultRunId === command.resultRun?.runId &&
+        candidate.completionDelivery?.state !== "disposed",
+    );
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
       remoteChild,
       status: command.status,
       result: command.result,
-      ...(command.resultRun === undefined || command.resultRun.shared
+      ...(command.resultRun === undefined || shared
         ? {}
         : { remoteResultRunId: command.resultRun.runId }),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
       completedAt: now,
       updatedAt: now,
     };
-    const plan = command.resultRun?.shared
+    const plan = shared
       ? {
           task: {
             ...updatedTask,
@@ -19649,7 +19658,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "delegated_task.wake-policy" ||
-      (command.type === "delegated_task.remote.complete" && !command.resultRun?.shared) ||
+      (command.type === "delegated_task.remote.complete" &&
+        committed.storedEvents.some(({ event }) => event.type === "run.updated")) ||
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
