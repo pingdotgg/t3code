@@ -97,7 +97,7 @@ import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import {
   Keyboard,
   Pressable,
@@ -218,13 +218,32 @@ function settleDrawer(progress: SharedValue<number>, toOpen: boolean, onClosed: 
  * not share an axis with the sheet's own drag down. `shown` stays true until the drawer has
  * slid out, so its content can leave with it.
  */
-export function useBotWorkDrawer() {
+export function useBotWorkDrawer(options?: {
+  readonly width?: number;
+  readonly edge?: "left" | "right";
+  readonly enabled?: boolean;
+}) {
   const { width: windowWidth } = useWindowDimensions();
-  const width = Math.min(windowWidth - CONVERSATION_PEEK, DRAWER_MAX_WIDTH);
+  const width = options?.width ?? Math.min(windowWidth - CONVERSATION_PEEK, DRAWER_MAX_WIDTH);
+  const edge = options?.edge ?? "right";
+  const enabled = options?.enabled ?? true;
   const progress = useSharedValue(0);
   const drawerWidth = useSharedValue(width);
   const dragStart = useSharedValue(0);
   const [shown, setShown] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the worklet drawer width aligned after fold, unfold, or rotation
+  useEffect(() => {
+    drawerWidth.set(width);
+  }, [drawerWidth, width]);
+
+  if (!enabled && shown) {
+    setShown(false);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets slide progress when transitioning from overlay drawer into docked mode
+  useEffect(() => {
+    if (!enabled) progress.set(0);
+  }, [enabled, progress]);
 
   const show = () => {
     Keyboard.dismiss();
@@ -235,7 +254,7 @@ export function useBotWorkDrawer() {
     // Both pans move the drawer from where it is, so one that starts on an open or moving
     // drawer does not make it jump. Outside a `Gesture` chain the Babel plugin does not see
     // these callbacks, so each one says it is a worklet to stay on the UI thread.
-    const follow = (pan: ReturnType<typeof Gesture.Pan>) =>
+    const follow = (pan: ReturnType<typeof Gesture.Pan>, sign: 1 | -1) =>
       pan
         .failOffsetY([-16, 16])
         .onStart(() => {
@@ -247,30 +266,49 @@ export function useBotWorkDrawer() {
           "worklet";
           progress.value = Math.min(
             1,
-            Math.max(0, dragStart.value - event.translationX / drawerWidth.value),
+            Math.max(0, dragStart.value - (sign * event.translationX) / drawerWidth.value),
           );
         })
         .onEnd((event) => {
           "worklet";
           const fling = Math.abs(event.velocityX) > FLING_VELOCITY;
-          settleDrawer(progress, fling ? event.velocityX < 0 : progress.value > 0.5, hide);
+          settleDrawer(progress, fling ? sign * event.velocityX < 0 : progress.value > 0.5, hide);
         });
     return {
-      open: follow(Gesture.Pan().hitSlop({ right: 0, width: EDGE_WIDTH }).activeOffsetX(-12)),
-      close: follow(Gesture.Pan().activeOffsetX(12)),
+      openRight: follow(
+        Gesture.Pan().hitSlop({ right: 0, width: EDGE_WIDTH }).activeOffsetX(-12),
+        1,
+      ),
+      closeRight: follow(Gesture.Pan().activeOffsetX(12), 1),
+      openLeft: follow(Gesture.Pan().hitSlop({ left: 0, width: EDGE_WIDTH }).activeOffsetX(12), -1),
+      closeLeft: follow(Gesture.Pan().activeOffsetX(-12), -1),
+      disabledOpen: Gesture.Pan().enabled(false),
       dismiss: Gesture.Tap().onStart(() => settleDrawer(progress, false, hide)),
     };
   });
 
   return {
     width,
+    edge,
     progress,
     drawerWidth,
     onLayout: (event: LayoutChangeEvent) => {
       drawerWidth.set(event.nativeEvent.layout.width);
     },
     shown,
-    gestures,
+    gestures: {
+      open: !enabled
+        ? gestures.disabledOpen
+        : edge === "left"
+          ? gestures.openLeft
+          : gestures.openRight,
+      close: edge === "left" ? gestures.closeLeft : gestures.closeRight,
+      dismiss: gestures.dismiss,
+    },
+    open: () => {
+      show();
+      settleDrawer(progress, true, hide);
+    },
     toggle: () => {
       if (shown) settleDrawer(progress, false, hide);
       else {
@@ -289,21 +327,33 @@ export function BotWorkPanel(props: {
   readonly drawer: BotWorkDrawer;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly railInset?: number;
+  readonly topInset?: number;
   readonly onCloseSheet: () => void;
 }) {
   const { drawer } = props;
+  const edge = drawer.edge;
+  const railInset = props.railInset ?? 0;
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
   const { progress, drawerWidth } = drawer;
   const scrimStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const drawerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (1 - progress.value) * drawerWidth.value }],
+    transform: [
+      {
+        translateX: (edge === "left" ? -1 : 1) * (1 - progress.value) * drawerWidth.value,
+      },
+    ],
   }));
 
   return (
     <GestureDetector gesture={drawer.gestures.close}>
       <View
-        className="absolute inset-0 z-20"
+        className="absolute inset-y-0 z-20"
+        style={{
+          left: edge === "left" ? railInset : 0,
+          right: edge === "right" ? railInset : 0,
+        }}
         pointerEvents={drawer.shown ? "box-none" : "none"}
         accessibilityViewIsModal={drawer.shown}
       >
@@ -318,12 +368,22 @@ export function BotWorkPanel(props: {
           />
         </GestureDetector>
         <Animated.View
-          className="absolute inset-y-0 right-0 overflow-hidden bg-sheet-solid"
+          className={cn(
+            "absolute inset-y-0 overflow-hidden bg-sheet-solid",
+            edge === "left" ? "left-0" : "right-0",
+          )}
           style={[
             {
               width: drawer.width,
-              borderTopLeftRadius: LIST_SECTION_RADIUS,
-              borderBottomLeftRadius: LIST_SECTION_RADIUS,
+              ...(edge === "left"
+                ? {
+                    borderTopRightRadius: LIST_SECTION_RADIUS,
+                    borderBottomRightRadius: LIST_SECTION_RADIUS,
+                  }
+                : {
+                    borderTopLeftRadius: LIST_SECTION_RADIUS,
+                    borderBottomLeftRadius: LIST_SECTION_RADIUS,
+                  }),
             },
             drawerStyle,
           ]}
@@ -334,6 +394,7 @@ export function BotWorkPanel(props: {
               environmentId={props.environmentId}
               threadId={props.threadId}
               width={drawer.width}
+              topInset={props.topInset}
               onCloseDrawer={drawer.close}
               onCloseSheet={props.onCloseSheet}
             />
@@ -491,14 +552,18 @@ export function useBotQuestions(
   return { file, groups, drafts, waiting: botQuestionsWaiting(groups, drafts) };
 }
 
-function BotWorkContent(props: {
+export function BotWorkContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly width: number;
-  readonly onCloseDrawer: () => void;
+  readonly hideTabs?: boolean;
+  readonly topInset?: number;
+  readonly surfaceClassName?: "bg-sheet-solid" | "bg-drawer";
+  readonly onCloseDrawer?: () => void;
   readonly onCloseSheet: () => void;
 }) {
   const { width } = props;
+  const surfaceClassName = props.surfaceClassName ?? "bg-sheet-solid";
   const gt = useGT();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
@@ -568,7 +633,7 @@ function BotWorkContent(props: {
   const agentRows: ReactElement[] = [];
   const add = (rows: ReactElement[], key: string, child: ReactNode) =>
     rows.push(
-      <Animated.View key={key} layout={ROW_LAYOUT} className="bg-sheet-solid">
+      <Animated.View key={key} layout={ROW_LAYOUT} className={surfaceClassName}>
         {child}
       </Animated.View>,
     );
@@ -777,57 +842,61 @@ function BotWorkContent(props: {
   }
 
   return (
-    <View className="flex-1">
+    <View className="flex-1" style={props.topInset ? { paddingTop: props.topInset } : undefined}>
       <BotControlsHeader
         environmentId={props.environmentId}
         threadId={props.threadId}
         botRef={botRef}
         botShell={botShell}
+        onCloseDrawer={props.onCloseDrawer}
         onCloseSheet={props.onCloseSheet}
       />
-      <View className="min-h-12 justify-center px-5">
-        <SegmentedControl
-          role="tab"
-          selected={tab}
-          onSelect={(next) => void savePreferences({ botWorkLastTab: next })}
-          options={[
-            {
-              value: "coding",
-              label:
-                needsYou.length > 0
-                  ? gt({
-                      context:
-                        "tab, the threads and tasks the bot started, with how many wait on the user",
-                    })`Coding · ${{ count: needsYou.length }}`
-                  : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
-            },
-            {
-              value: "questions",
-              label:
-                questions.waiting > 0
-                  ? gt({
-                      context:
-                        "tab, the bot's questions for the user, with how many wait on the user",
-                    })`Questions · ${{ count: questions.waiting }}`
-                  : gt({ context: "tab, the bot's questions for the user" })`Questions`,
-            },
-            { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
-            ...(servesTokens
-              ? [
-                  {
-                    value: "tokens" as const,
-                    label: gt({ context: "tab, the bot's token usage" })`Tokens`,
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </View>
+      {props.hideTabs ? null : (
+        <View className="min-h-12 justify-center px-4">
+          <SegmentedControl
+            role="tab"
+            selected={tab}
+            onSelect={(next) => void savePreferences({ botWorkLastTab: next })}
+            options={[
+              {
+                value: "coding",
+                label:
+                  needsYou.length > 0
+                    ? gt({
+                        context:
+                          "tab, the threads and tasks the bot started, with how many wait on the user",
+                      })`Coding · ${{ count: needsYou.length }}`
+                    : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
+              },
+              {
+                value: "questions",
+                label:
+                  questions.waiting > 0
+                    ? gt({
+                        context:
+                          "tab, the bot's questions for the user, with how many wait on the user",
+                      })`Questions · ${{ count: questions.waiting }}`
+                    : gt({ context: "tab, the bot's questions for the user" })`Questions`,
+              },
+              { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
+              ...(servesTokens
+                ? [
+                    {
+                      value: "tokens" as const,
+                      label: gt({ context: "tab, the bot's token usage" })`Tokens`,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </View>
+      )}
       <BotLiveStatusSection
         environmentId={props.environmentId}
         threadId={props.threadId}
         botRef={botRef}
         botShell={botShell}
+        spacedTop={props.hideTabs === true}
       />
       <View className="flex-1 overflow-hidden">
         <Animated.View
@@ -840,6 +909,7 @@ function BotWorkContent(props: {
           <BotQuestionsPage
             shown={tab === "questions"}
             width={width}
+            surfaceClassName={surfaceClassName}
             environmentId={props.environmentId}
             threadId={props.threadId}
             onCloseDrawer={props.onCloseDrawer}
@@ -873,6 +943,7 @@ function BotWorkPage(props: {
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const horizontalPadding = props.width <= 360 ? 16 : 20;
   return (
     <View
       style={{ width: props.width }}
@@ -882,7 +953,7 @@ function BotWorkPage(props: {
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          paddingHorizontal: horizontalPadding,
           paddingBottom: props.footer ? 16 : Math.max(insets.bottom, 16) + 8,
         }}
       >
@@ -890,8 +961,11 @@ function BotWorkPage(props: {
       </ScrollView>
       {props.footer ? (
         <View
-          className="gap-2 border-t border-border-subtle px-5 pt-3"
-          style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+          className="gap-2 border-t border-border-subtle pt-3"
+          style={{
+            paddingHorizontal: horizontalPadding,
+            paddingBottom: Math.max(insets.bottom, 16),
+          }}
         >
           {props.footer}
         </View>
@@ -1474,9 +1548,10 @@ function TaskAgentRow(props: {
 function BotQuestionsPage(props: {
   readonly shown: boolean;
   readonly width: number;
+  readonly surfaceClassName: "bg-sheet-solid" | "bg-drawer";
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly onCloseDrawer: () => void;
+  readonly onCloseDrawer?: () => void;
   readonly botShell: EnvironmentThreadShell | null;
   readonly questions: ReturnType<typeof useBotQuestions>;
 }) {
@@ -1511,7 +1586,7 @@ function BotQuestionsPage(props: {
       return;
     }
     requestThreadMessageJump(scopedThreadKey(thread), MessageId.make(botMessageSourceId(item)));
-    props.onCloseDrawer();
+    props.onCloseDrawer?.();
   };
   const showMessageOf = (question: BotQuestion) => {
     const key = botQuestionKey(question);
@@ -1574,7 +1649,7 @@ function BotQuestionsPage(props: {
   const rows: ReactElement[] = [];
   const add = (key: string, child: ReactNode) =>
     rows.push(
-      <Animated.View key={key} layout={ROW_LAYOUT} className="bg-sheet-solid">
+      <Animated.View key={key} layout={ROW_LAYOUT} className={props.surfaceClassName}>
         {child}
       </Animated.View>,
     );
@@ -1878,6 +1953,7 @@ function BotControlsHeader(props: {
   readonly threadId: ThreadId;
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
+  readonly onCloseDrawer?: () => void;
   readonly onCloseSheet: () => void;
 }) {
   const gt = useGT();
@@ -1988,7 +2064,17 @@ function BotControlsHeader(props: {
   };
 
   return (
-    <View className="flex-row items-center gap-2 px-5 pb-1 pt-3.5">
+    <View className="flex-row items-center gap-2 px-4 pb-1 pt-3.5">
+      {props.onCloseDrawer ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Close agents, questions, and to-dos`}
+          onPress={props.onCloseDrawer}
+          className="size-9 shrink-0 items-center justify-center rounded-full bg-grouped-card active:opacity-70"
+        >
+          <SymbolView name="xmark" size={14} tintColorClassName="accent-foreground" />
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt`Model & reasoning`}
@@ -2059,6 +2145,7 @@ function BotLiveStatusSection(props: {
   readonly threadId: ThreadId;
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
+  readonly spacedTop?: boolean;
 }) {
   const { botShell, botRef } = props;
   const gt = useGT();
@@ -2146,7 +2233,12 @@ function BotLiveStatusSection(props: {
   };
 
   return (
-    <View className="mx-5 mb-2 gap-1.5 rounded-2xl bg-grouped-card px-3.5 py-2.5">
+    <View
+      className={cn(
+        "mx-4 mb-2 gap-1.5 rounded-2xl bg-grouped-card px-3.5 py-2.5",
+        props.spacedTop && "mt-2",
+      )}
+    >
       {working || runStop !== null ? (
         <BotWorkingStatusRow
           botRef={botRef}

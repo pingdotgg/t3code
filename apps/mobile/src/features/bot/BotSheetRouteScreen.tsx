@@ -1,6 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { type StaticScreenProps, useIsFocused, useNavigation } from "@react-navigation/native";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import type { EnsureBotThreadInput } from "@t3tools/client-runtime/state/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -8,8 +11,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   botThreadId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -17,9 +18,9 @@ import {
   ThreadId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { GlassView } from "expo-glass-effect";
+import { AsyncResult } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -40,30 +41,37 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Menu } from "../../components/ui/Menu";
-import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
-import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import {
   NativeColumnLayoutMetricsContext,
+  useDeviceType,
   useNativeColumnLayoutMetrics,
+  useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
-import { useProjects, useQuietThreadShell, useThreadShell } from "../../state/entities";
+import { WindowHingeContext } from "../../native/window-hinge-context";
+import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
-import { saveMobilePreferences } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import {
+  WorkspaceContentWidthContext,
+  WorkspaceSettledContentWidthContext,
+} from "../layout/workspace-content-width";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { openSettings } from "../settings/settings-navigation";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
-import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
-import { BotWorkPanel, useBotQuestions, useBotWorkDrawer } from "./BotWorkPanel";
+import { deriveBotSheetLayout } from "./botSheetLayout";
+import { BotGlassPillSurface, BotVerticalRail, useBotChromeIndicators } from "./BotVerticalRail";
+import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 
 // Critically damped like the desktop's floating bot window, so it settles without a bounce and a
 // released drag carries its speed into the return. A fast flick could still carry the sheet past
@@ -80,26 +88,58 @@ const SHEET_TOP_GAP = 48;
 // Top grabber strip + 44pt floating pills + breathing room so the feed starts below them and
 // glides behind the fade when scrolled.
 const FLOATING_HEADER_HEIGHT = 68;
-const WORKING_DOT_STEP_MS = 750;
+const COMPACT_CHIP_HEADER_HEIGHT = 50;
+const DOCKED_PILL_HEADER_HEIGHT = 60;
 const HOST_BAR = { hostBar: true } as const;
-
-const UniwindGlassView = withUniwind(GlassView, {
-  style: { fromClassName: "className" },
-});
 
 type BotSheetParams = { readonly environmentId: string; readonly threadId: string };
 
 export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const windowDimensions = useWindowDimensions();
+  const rootMetrics = useNativeLayoutMetrics();
+  const columnMetrics = useNativeColumnLayoutMetrics();
+  const deviceType = useDeviceType();
+  const contextHinge = use(WindowHingeContext);
+  const [observedHinge, setObservedHinge] = useState(contextHinge);
+  const windowHinge = observedHinge ?? contextHinge;
+  const nativeMetrics = columnMetrics ?? rootMetrics;
+  const viewportWidth = nativeMetrics?.width ?? windowDimensions.width;
+  const viewportHeight = nativeMetrics?.height ?? windowDimensions.height;
   const { themeAppearance } = useAppearancePreferences();
-  const offset = useSharedValue(height);
+  const offset = useSharedValue(viewportHeight);
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
+  const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const workDrawer = useBotWorkDrawer();
+  const servesTokens =
+    useEnvironmentServerConfig(environmentId)?.environment.capabilities.botTokenUsage === true;
+
+  const botLayout = deriveBotSheetLayout({
+    width: viewportWidth,
+    height: viewportHeight,
+    deviceType,
+    nativeMetrics,
+    windowHinge,
+    safeAreaTop: insets.top,
+    safeAreaLeft: insets.left,
+    safeAreaRight: insets.right,
+  });
+
+  const [dockedOpen, setDockedOpen] = useState(true);
+  const workDrawer = useBotWorkDrawer({
+    width: botLayout.workPaneWidth,
+    edge: botLayout.railEdge === "left" ? "left" : "right",
+    enabled: !botLayout.dockedWorkPanel,
+  });
+
+  const savedTab = AsyncResult.isSuccess(preferences)
+    ? preferences.value.botWorkLastTab
+    : undefined;
+  const activeTab: BotWorkTab =
+    savedTab !== undefined && (savedTab !== "tokens" || servesTokens) ? savedTab : "coding";
 
   const closingSheet = useRef(false);
   const close = () => {
@@ -111,9 +151,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     navigation.dispatch(action),
   );
   // Android Back removes this route whichever handler takes it, the thread screen's included,
-  // so an open drawer is closed here instead. The sheet's own close controls still close it.
+  // so an open overlay drawer is closed here instead. Docked panels close with the sheet.
   const closeDrawerInstead = useEffectEvent((action: { readonly type: string }) => {
-    if (!workDrawer.shown || closingSheet.current) return false;
+    if (botLayout.dockedWorkPanel || !workDrawer.shown || closingSheet.current) return false;
     if (action.type !== "GO_BACK" && action.type !== "POP") return false;
     workDrawer.close();
     return true;
@@ -132,9 +172,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         leaving.current = true;
         Keyboard.dismiss();
         const action = event.data.action;
-        offset.value = withTiming(height, CLOSE_TIMING, () => runOnJS(leave)(action));
+        offset.value = withTiming(viewportHeight, CLOSE_TIMING, () => runOnJS(leave)(action));
       }),
-    [navigation, offset, height],
+    [navigation, offset, viewportHeight],
   );
 
   const [tapBackdrop] = useState(() => Gesture.Tap().onStart(() => runOnJS(requestClose)()));
@@ -154,7 +194,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       }),
   );
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(offset.value, [0, height], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(offset.value, [0, viewportHeight], [1, 0], Extrapolation.CLAMP),
   }));
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
 
@@ -163,95 +203,205 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
     navigation.setParams({ environmentId: next, threadId: botThreadId(next) });
   };
 
-  return (
-    <View className="flex-1">
-      <GestureDetector gesture={tapBackdrop}>
-        <Animated.View
-          className="absolute inset-0"
-          style={[{ backgroundColor: BACKDROP_COLOR[themeAppearance] }, backdropStyle]}
-        />
-      </GestureDetector>
-      <Animated.View
-        className="flex-1 overflow-hidden rounded-t-[28px] bg-screen"
-        style={[{ marginTop: insets.top + SHEET_TOP_GAP }, sheetStyle]}
+  const handleToggleWork = () => {
+    Keyboard.dismiss();
+    if (botLayout.dockedWorkPanel) {
+      setDockedOpen((current) => !current);
+      return;
+    }
+    workDrawer.toggle();
+  };
+
+  const handleSelectRailTab = (tab: BotWorkTab) => {
+    Keyboard.dismiss();
+    void savePreferences({ botWorkLastTab: tab });
+    if (botLayout.dockedWorkPanel) {
+      setDockedOpen(true);
+      return;
+    }
+    if (!workDrawer.shown) {
+      workDrawer.open();
+    }
+  };
+
+  const dockedVisible = botLayout.dockedWorkPanel && dockedOpen;
+  const activeChatPaneWidth = dockedVisible
+    ? botLayout.chatPaneWidth
+    : botLayout.chatPaneWidthCollapsed;
+  const paneTopInset =
+    botLayout.fullScreenSheet && !botLayout.usesNativeVerticalBar ? Math.round(insets.top) : 0;
+  const headerBarTopPadding =
+    botLayout.mode === "horizontal-bar-overlay"
+      ? Math.max(Math.round(insets.top), 12) + 10
+      : botLayout.fullScreenSheet
+        ? Math.max(Math.round(insets.top), 8)
+        : 0;
+  const chatTopInset =
+    botLayout.mode === "vertical-rail-compact"
+      ? COMPACT_CHIP_HEADER_HEIGHT
+      : botLayout.mode === "vertical-rail-docked"
+        ? paneTopInset + DOCKED_PILL_HEADER_HEIGHT
+        : botLayout.mode === "horizontal-bar-overlay"
+          ? headerBarTopPadding + 52
+          : botLayout.fullScreenSheet
+            ? headerBarTopPadding + 52
+            : FLOATING_HEADER_HEIGHT;
+  const overlayTopInset =
+    botLayout.mode === "horizontal-bar-overlay"
+      ? Math.max(Math.round(insets.top), 8)
+      : botLayout.fullScreenSheet && !botLayout.usesNativeVerticalBar
+        ? Math.round(insets.top)
+        : 0;
+
+  const chatSafeLeft = botLayout.railEdge === "left" ? 0 : Math.round(insets.left);
+  const chatSafeRight =
+    botLayout.railEdge === "right" || dockedVisible ? 0 : Math.round(insets.right);
+
+  const chatPane = (
+    <View
+      className="min-w-0 flex-1"
+      accessibilityElementsHidden={!botLayout.dockedWorkPanel && workDrawer.shown}
+      importantForAccessibility={
+        !botLayout.dockedWorkPanel && workDrawer.shown ? "no-hide-descendants" : "auto"
+      }
+    >
+      <BotChatContextScope
+        topInset={chatTopInset}
+        paneWidth={activeChatPaneWidth}
+        safeLeft={chatSafeLeft}
+        safeRight={chatSafeRight}
       >
-        <GestureDetector gesture={workDrawer.gestures.open}>
-          <View collapsable={false} className="flex-1">
+        <ComposerAutoFocusContext value>
+          <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
+            <ThreadFeedPositionMemoryContext value>
+              <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+            </ThreadFeedPositionMemoryContext>
+          </BotThreadGate>
+        </ComposerAutoFocusContext>
+      </BotChatContextScope>
+      <SheetHeaderFade colorClassName="accent-screen" height={chatTopInset + 16} />
+      {botLayout.railEdge !== null ? (
+        <BotMachineCornerHeader
+          environmentId={environmentId}
+          onSelectMachine={selectMachine}
+          compact={botLayout.mode === "vertical-rail-compact"}
+          topPadding={botLayout.mode === "vertical-rail-compact" ? 10 : paneTopInset + 14}
+          leftPadding={chatSafeLeft + 12}
+        />
+      ) : (
+        <BotFloatingHeader
+          environmentId={environmentId}
+          onSelectMachine={selectMachine}
+          workShown={workDrawer.shown}
+          onToggleWork={handleToggleWork}
+          onClose={close}
+          dragDown={botLayout.fullScreenSheet ? null : dragDown}
+          topPadding={headerBarTopPadding}
+          horizontalInsetLeft={chatSafeLeft}
+          horizontalInsetRight={chatSafeRight}
+        />
+      )}
+    </View>
+  );
+
+  const mainStage = (
+    <View className="min-w-0 flex-1 flex-row">
+      {chatPane}
+      {dockedVisible ? (
+        <>
+          {botLayout.hingeGap > 0 ? (
             <View
-              className="flex-1"
-              accessibilityElementsHidden={workDrawer.shown}
-              importantForAccessibility={workDrawer.shown ? "no-hide-descendants" : "auto"}
+              pointerEvents="none"
+              style={{ width: botLayout.hingeGap }}
+              className="items-center bg-screen"
             >
-              <BelowSheetHeader topInset={FLOATING_HEADER_HEIGHT}>
-                <InspectorContentScope>
-                  <ComposerAutoFocusContext value>
-                    <BotThreadGate
-                      key={environmentId}
-                      environmentId={environmentId}
-                      threadId={threadId}
-                    >
-                      <ThreadFeedPositionMemoryContext value>
-                        <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
-                      </ThreadFeedPositionMemoryContext>
-                    </BotThreadGate>
-                  </ComposerAutoFocusContext>
-                </InspectorContentScope>
-              </BelowSheetHeader>
+              <View className="h-full w-px bg-border" />
             </View>
-            <SheetHeaderFade colorClassName="accent-screen" />
-            <BotFloatingHeader
-              environmentId={environmentId}
-              onSelectMachine={selectMachine}
-              workShown={workDrawer.shown}
-              onToggleWork={workDrawer.toggle}
-              dragDown={dragDown}
-            />
-            <BotWorkPanel
-              drawer={workDrawer}
+          ) : (
+            <View pointerEvents="none" className="w-px bg-border" />
+          )}
+          <View style={{ width: botLayout.workPaneWidth }} className="bg-drawer">
+            <BotWorkContent
               environmentId={environmentId}
               threadId={threadId}
+              width={botLayout.workPaneWidth}
+              hideTabs
+              topInset={botLayout.usesNativeVerticalBar ? 4 : paneTopInset + 2}
+              surfaceClassName="bg-drawer"
               onCloseSheet={close}
             />
           </View>
+        </>
+      ) : null}
+    </View>
+  );
+
+  const body = (
+    <View
+      collapsable={false}
+      className={cn("flex-1", botLayout.railEdge === "left" ? "flex-row-reverse" : "flex-row")}
+    >
+      {mainStage}
+      {botLayout.railEdge !== null ? (
+        <BotVerticalRail
+          edge={botLayout.railEdge}
+          width={botLayout.railWidth}
+          topInset={botLayout.railTopInset}
+          usesNativeVerticalBar={botLayout.usesNativeVerticalBar}
+          docked={botLayout.dockedWorkPanel}
+          workOpen={botLayout.dockedWorkPanel ? dockedOpen : workDrawer.shown}
+          activeTab={activeTab}
+          servesTokens={servesTokens}
+          environmentId={environmentId}
+          onClose={close}
+          onToggleWork={handleToggleWork}
+          onSelectTab={handleSelectRailTab}
+        />
+      ) : null}
+      {botLayout.dockedWorkPanel ? null : (
+        <BotWorkPanel
+          drawer={workDrawer}
+          environmentId={environmentId}
+          threadId={threadId}
+          railInset={botLayout.overlayRailInset}
+          topInset={overlayTopInset}
+          onCloseSheet={close}
+        />
+      )}
+    </View>
+  );
+
+  return (
+    <View className="flex-1">
+      <AndroidHingeObserver onChange={(_, nextWindow) => setObservedHinge(nextWindow)} />
+      {botLayout.fullScreenSheet ? null : (
+        <GestureDetector gesture={tapBackdrop}>
+          <Animated.View
+            className="absolute inset-0"
+            style={[{ backgroundColor: BACKDROP_COLOR[themeAppearance] }, backdropStyle]}
+          />
         </GestureDetector>
+      )}
+      <Animated.View
+        className={cn(
+          "flex-1 overflow-hidden bg-screen",
+          !botLayout.fullScreenSheet && "rounded-t-[28px]",
+        )}
+        style={[
+          { marginTop: botLayout.fullScreenSheet ? 0 : insets.top + SHEET_TOP_GAP },
+          sheetStyle,
+        ]}
+      >
+        <GestureDetector gesture={workDrawer.gestures.open}>{body}</GestureDetector>
       </Animated.View>
     </View>
   );
 }
 
-function FloatingPillSurface(props: { readonly className?: string; readonly children: ReactNode }) {
-  const { themeAppearance } = useAppearancePreferences();
-  if (NATIVE_LIQUID_GLASS_SUPPORTED) {
-    return (
-      // No overflow-hidden on interactive GlassView: clipsToBounds clips UIKit's interactive glass highlight.
-      <UniwindGlassView
-        colorScheme={themeAppearance}
-        glassEffectStyle="regular"
-        isInteractive
-        className={cn("rounded-full", props.className)}
-      >
-        {props.children}
-      </UniwindGlassView>
-    );
-  }
-  return (
-    <View
-      className={cn(
-        "rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10",
-        props.className,
-      )}
-    >
-      {props.children}
-    </View>
-  );
-}
-
-function BotFloatingHeader(props: {
+function BotMachineMenu(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
-  readonly workShown: boolean;
-  readonly onToggleWork: () => void;
-  readonly dragDown: ReturnType<typeof Gesture.Pan>;
+  readonly children: (machine: string) => ReactNode;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -263,77 +413,178 @@ function BotFloatingHeader(props: {
   const machine = current?.label ?? props.environmentId;
 
   return (
+    <Menu
+      accessibilityLabel={gt`Choose the bot's machine`}
+      className="max-w-full"
+      actions={[
+        ...machines.map((environment) => ({
+          id: JSON.stringify(environment.environmentId),
+          title: environment.label,
+          state:
+            environment.environmentId === props.environmentId ? ("on" as const) : ("off" as const),
+        })),
+        { id: "manage-environments", title: gt`Manage environments` },
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "manage-environments") {
+          openSettings(navigation, "SettingsEnvironments");
+          return;
+        }
+        const selected = machines.find(
+          (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
+        );
+        if (selected) props.onSelectMachine(selected.environmentId);
+      }}
+    >
+      {props.children(machine)}
+    </Menu>
+  );
+}
+
+/** Top-left machine picker used when close and work controls live on the vertical rail. */
+function BotMachineCornerHeader(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly compact: boolean;
+  readonly topPadding: number;
+  readonly leftPadding: number;
+}) {
+  const gt = useGT();
+  return (
+    <View
+      pointerEvents="box-none"
+      className="absolute inset-x-0 top-0 z-10 flex-row items-center"
+      style={{ paddingTop: props.topPadding, paddingLeft: props.leftPadding, paddingRight: 12 }}
+    >
+      <BotMachineMenu environmentId={props.environmentId} onSelectMachine={props.onSelectMachine}>
+        {(machine) =>
+          props.compact ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Choose the bot's machine`}
+              accessibilityValue={{ text: machine }}
+              className="h-9 max-w-full flex-row items-center gap-1.5 rounded-full border border-border bg-grouped-card px-3 active:opacity-70"
+            >
+              <SymbolView name="robot" size={14} tintColorClassName="accent-foreground" />
+              <Text numberOfLines={1} className="shrink font-t3-semibold text-xs text-foreground">
+                {machine}
+              </Text>
+              <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ) : (
+            <BotGlassPillSurface className="h-10 max-w-full justify-center">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Choose the bot's machine`}
+                accessibilityValue={{ text: machine }}
+                className="h-10 max-w-full flex-row items-center gap-1.5 px-3.5 active:opacity-70"
+              >
+                <SymbolView name="robot" size={15} tintColorClassName="accent-foreground" />
+                <Text numberOfLines={1} className="shrink font-t3-semibold text-sm text-foreground">
+                  {machine}
+                </Text>
+                <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
+              </Pressable>
+            </BotGlassPillSurface>
+          )
+        }
+      </BotMachineMenu>
+    </View>
+  );
+}
+
+function BotFloatingHeader(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly workShown: boolean;
+  readonly onToggleWork: () => void;
+  readonly onClose: () => void;
+  readonly dragDown: ReturnType<typeof Gesture.Pan> | null;
+  readonly topPadding: number;
+  readonly horizontalInsetLeft: number;
+  readonly horizontalInsetRight: number;
+}) {
+  const gt = useGT();
+  const content = (
+    <View
+      collapsable={false}
+      pointerEvents="box-none"
+      style={props.topPadding > 0 ? { paddingTop: props.topPadding } : undefined}
+    >
+      {props.dragDown !== null ? (
+        <View className="items-center pb-1.5 pt-2">
+          <View className="h-1 w-9 rounded-full bg-foreground/25" />
+        </View>
+      ) : null}
+      <View
+        pointerEvents="box-none"
+        className="h-11 flex-row items-center"
+        style={{
+          paddingLeft: props.horizontalInsetLeft + 16,
+          paddingRight: props.horizontalInsetRight + 16,
+        }}
+      >
+        <BotGlassPillSurface className="size-11 shrink-0 items-center justify-center">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close bot`}
+            onPress={props.onClose}
+            className="size-11 items-center justify-center rounded-full active:opacity-70"
+          >
+            <SymbolView name="xmark" size={17} tintColorClassName="accent-foreground" />
+          </Pressable>
+        </BotGlassPillSurface>
+        <View pointerEvents="box-none" className="min-w-0 flex-1 items-center px-2">
+          <BotMachineMenu
+            environmentId={props.environmentId}
+            onSelectMachine={props.onSelectMachine}
+          >
+            {(machine) => (
+              <BotGlassPillSurface className="h-11 max-w-full justify-center">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Choose the bot's machine`}
+                  accessibilityValue={{ text: machine }}
+                  className="h-11 max-w-full flex-row items-center gap-1.5 px-4 active:opacity-70"
+                >
+                  <SymbolView name="robot" size={16} tintColorClassName="accent-foreground" />
+                  <Text
+                    numberOfLines={1}
+                    className="shrink font-t3-semibold text-sm text-foreground"
+                  >
+                    {machine}
+                  </Text>
+                  <SymbolView
+                    name="chevron.down"
+                    size={11}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </Pressable>
+              </BotGlassPillSurface>
+            )}
+          </BotMachineMenu>
+        </View>
+        <BotWorkButton
+          environmentId={props.environmentId}
+          shown={props.workShown}
+          onPress={props.onToggleWork}
+        />
+      </View>
+    </View>
+  );
+
+  return (
     <View
       pointerEvents="box-none"
       accessibilityElementsHidden={props.workShown}
       importantForAccessibility={props.workShown ? "no-hide-descendants" : "auto"}
       className="absolute inset-x-0 top-0 z-10"
     >
-      <GestureDetector gesture={props.dragDown}>
-        <View collapsable={false} pointerEvents="box-none">
-          <View className="items-center pb-1.5 pt-2">
-            <View className="h-1 w-9 rounded-full bg-foreground/25" />
-          </View>
-          <View pointerEvents="box-none" className="h-11 flex-row items-center px-4">
-            {/* Balances the trailing drawer button so the machine pill stays centered on both platforms. */}
-            <View pointerEvents="none" className="size-11 shrink-0" />
-            <View pointerEvents="box-none" className="min-w-0 flex-1 items-center px-2">
-              <Menu
-                accessibilityLabel={gt`Choose the bot's machine`}
-                className="max-w-full"
-                actions={[
-                  ...machines.map((environment) => ({
-                    id: JSON.stringify(environment.environmentId),
-                    title: environment.label,
-                    state:
-                      environment.environmentId === props.environmentId
-                        ? ("on" as const)
-                        : ("off" as const),
-                  })),
-                  { id: "manage-environments", title: gt`Manage environments` },
-                ]}
-                onPressAction={({ nativeEvent }) => {
-                  if (nativeEvent.event === "manage-environments") {
-                    openSettings(navigation, "SettingsEnvironments");
-                    return;
-                  }
-                  const selected = machines.find(
-                    (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
-                  );
-                  if (selected) props.onSelectMachine(selected.environmentId);
-                }}
-              >
-                <FloatingPillSurface className="h-11 max-w-full justify-center">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Choose the bot's machine`}
-                    accessibilityValue={{ text: machine }}
-                    className="h-11 max-w-full flex-row items-center gap-1.5 px-4 active:opacity-70"
-                  >
-                    <SymbolView name="robot" size={16} tintColorClassName="accent-foreground" />
-                    <Text
-                      numberOfLines={1}
-                      className="shrink font-t3-semibold text-sm text-foreground"
-                    >
-                      {machine}
-                    </Text>
-                    <SymbolView
-                      name="chevron.down"
-                      size={11}
-                      tintColorClassName="accent-icon-muted"
-                    />
-                  </Pressable>
-                </FloatingPillSurface>
-              </Menu>
-            </View>
-            <BotWorkButton
-              environmentId={props.environmentId}
-              shown={props.workShown}
-              onPress={props.onToggleWork}
-            />
-          </View>
-        </View>
-      </GestureDetector>
+      {props.dragDown !== null ? (
+        <GestureDetector gesture={props.dragDown}>{content}</GestureDetector>
+      ) : (
+        content
+      )}
     </View>
   );
 }
@@ -348,24 +599,11 @@ function BotWorkButton(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const reducedMotion = useReduceMotionEnabled();
-  const appIsActive = useAppActive();
-  const screenIsFocused = useIsFocused();
-  const botShell = useQuietThreadShell(
-    scopeThreadRef(props.environmentId, botThreadId(props.environmentId)),
-  );
-  const count = useBotQuestions(props.environmentId, botShell).waiting;
-  const listStatus = botShell === null ? "ready" : resolveThreadListStatus(botShell);
-  const working = listStatus === "working" || listStatus === "preparing";
-  const stepping = working && !reducedMotion && appIsActive && screenIsFocused;
-  const [lit, setLit] = useState(true);
-  // Step opacity on a slow timer instead of a per-frame Reanimated loop (docs/internals/16_performance-regressions.md).
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles the working indicator dot on an interval while active
-  useEffect(() => {
-    if (!stepping) return;
-    const timer = setInterval(() => setLit((current) => !current), WORKING_DOT_STEP_MS);
-    return () => clearInterval(timer);
-  }, [stepping]);
+  const {
+    waitingQuestions: count,
+    working,
+    dotOpacity,
+  } = useBotChromeIndicators(props.environmentId);
 
   const baseLabel =
     count === 0
@@ -381,7 +619,7 @@ function BotWorkButton(props: {
 
   return (
     <View>
-      <FloatingPillSurface className="size-11 items-center justify-center">
+      <BotGlassPillSurface className="size-11 items-center justify-center">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
@@ -391,7 +629,7 @@ function BotWorkButton(props: {
         >
           <SymbolView name="sidebar.right" size={20} tintColorClassName="accent-foreground" />
         </Pressable>
-      </FloatingPillSurface>
+      </BotGlassPillSurface>
       {count > 0 ? (
         <View
           pointerEvents="none"
@@ -410,7 +648,7 @@ function BotWorkButton(props: {
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           className="absolute bottom-0.5 right-0.5 size-2.5 rounded-full border-[1.5px] border-screen bg-adaptive-sky-600-400"
-          style={{ opacity: !stepping || lit ? 1 : 0.35 }}
+          style={{ opacity: dotOpacity }}
         />
       ) : null}
     </View>
@@ -419,13 +657,14 @@ function BotWorkButton(props: {
 
 /** Fades scrolled conversation smoothly behind the floating header pills. */
 const SheetHeaderFade = withUniwind(
-  function SheetHeaderFadeView({ color }: { color?: string }) {
+  function SheetHeaderFadeView({ color, height }: { color?: string; height: number }) {
     if (!color) return null;
     return (
       <View
         pointerEvents="none"
-        className="absolute inset-x-0 top-0 h-20"
+        className="absolute inset-x-0 top-0"
         style={{
+          height,
           experimental_backgroundImage: `linear-gradient(to bottom, ${color} 0%, ${themeColorWithAlpha(color, 0.85)} 45%, ${themeColorWithAlpha(color, 0)} 100%)`,
         }}
       />
@@ -434,22 +673,45 @@ const SheetHeaderFade = withUniwind(
   { color: { fromClassName: "colorClassName", styleProperty: "accentColor" } },
 );
 
-/** The sheet sits below the status bar and reserves room for its floating pills. */
-function BelowSheetHeader(props: { readonly topInset: number; readonly children: ReactNode }) {
+/** Pins the bot chat pane's own top inset, settled width, and rail-cleared native metrics. */
+function BotChatContextScope(props: {
+  readonly topInset: number;
+  readonly paneWidth: number;
+  readonly safeLeft: number;
+  readonly safeRight: number;
+  readonly children: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   const column = useNativeColumnLayoutMetrics();
   return (
-    <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>
-      <NativeColumnLayoutMetricsContext
-        value={
-          column === null
-            ? null
-            : { ...column, safeArea: { ...column.safeArea, top: props.topInset } }
-        }
-      >
-        <HeaderHeightContext value={props.topInset}>{props.children}</HeaderHeightContext>
-      </NativeColumnLayoutMetricsContext>
-    </SafeAreaInsetsContext>
+    <WorkspaceContentWidthContext value={null}>
+      <WorkspaceSettledContentWidthContext value={props.paneWidth > 0 ? props.paneWidth : null}>
+        <SafeAreaInsetsContext
+          value={{ ...insets, top: 0, left: props.safeLeft, right: props.safeRight }}
+        >
+          <NativeColumnLayoutMetricsContext
+            value={
+              column === null
+                ? null
+                : {
+                    ...column,
+                    width: props.paneWidth > 0 ? props.paneWidth : column.width,
+                    verticalBarEdge: "none",
+                    reservedRegions: [],
+                    safeArea: {
+                      ...column.safeArea,
+                      top: props.topInset,
+                      left: props.safeLeft,
+                      right: props.safeRight,
+                    },
+                  }
+            }
+          >
+            <HeaderHeightContext value={props.topInset}>{props.children}</HeaderHeightContext>
+          </NativeColumnLayoutMetricsContext>
+        </SafeAreaInsetsContext>
+      </WorkspaceSettledContentWidthContext>
+    </WorkspaceContentWidthContext>
   );
 }
 

@@ -14517,6 +14517,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
+  "79b238660725c293": "Hide work panel",
+  "0a99446d8f00c253": "Show work panel",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " question waiting"],
+        "other": [["label"], ", ", ["count"], " questions waiting"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Waiting for merge",
   "47ef84545231e361": "Finished agents",
   "87ddfc273b3d53f4": "Closed to-dos",
@@ -14530,6 +14542,16 @@
   "9198f59bd6ac1462": "Delete",
   "1c921624673c6e99": ["Coding · ", ["count"]],
   "7f7d1bafd540ad32": "Coding",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Questions, ", ["count"], " waiting"],
+        "other": ["Questions, ", ["count"], " waiting"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "c1bac2dbf9680051": "Questions",
   "c10e3d1fe1c22b07": "Could not read the to-do list.",

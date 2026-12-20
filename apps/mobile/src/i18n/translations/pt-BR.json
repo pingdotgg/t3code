@@ -14741,6 +14741,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "As threads que o bot iniciou não são contadas.",
+  "79b238660725c293": "Ocultar painel de trabalho",
+  "0a99446d8f00c253": "Mostrar painel de trabalho",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " pergunta aguardando"],
+        "other": [["label"], ", ", ["count"], " perguntas aguardando"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Aguardando o merge",
   "47ef84545231e361": "Agentes concluídos",
   "87ddfc273b3d53f4": "Tarefas fechadas",
@@ -14754,6 +14766,16 @@
   "9198f59bd6ac1462": "Excluir",
   "1c921624673c6e99": ["Código · ", ["count"]],
   "7f7d1bafd540ad32": "Código",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Perguntas, ", ["count"], " aguardando"],
+        "other": ["Perguntas, ", ["count"], " aguardando"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Perguntas · ", ["count"]],
   "c1bac2dbf9680051": "Perguntas",
   "c10e3d1fe1c22b07": "Não foi possível ler a lista de tarefas.",

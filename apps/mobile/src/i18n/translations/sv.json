@@ -14609,6 +14609,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
+  "79b238660725c293": "Dölj arbetspanel",
+  "0a99446d8f00c253": "Visa arbetspanel",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " fråga väntar"],
+        "other": [["label"], ", ", ["count"], " frågor väntar"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Väntar på merge",
   "47ef84545231e361": "Avslutade agenter",
   "87ddfc273b3d53f4": "Stängda uppgifter",
@@ -14622,6 +14634,16 @@
   "9198f59bd6ac1462": "Ta bort",
   "1c921624673c6e99": ["Kodning · ", ["count"]],
   "7f7d1bafd540ad32": "Kodning",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Frågor, ", ["count"], " väntar"],
+        "other": ["Frågor, ", ["count"], " väntar"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Frågor · ", ["count"]],
   "c1bac2dbf9680051": "Frågor",
   "c10e3d1fe1c22b07": "Det gick inte att läsa att göra-listan.",
