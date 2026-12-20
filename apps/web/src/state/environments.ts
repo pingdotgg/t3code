@@ -135,6 +135,17 @@ export function useEnvironmentConnected(environmentId: EnvironmentId | null): bo
   );
 }
 
+/** Whether `environmentId` is connected and its server config has loaded. Config updates do not re-render. */
+export function useEnvironmentConnectedWithConfig(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.connection.phase === "connected" && presentation.serverConfig !== null,
+  );
+}
+
 /** The machine kind the environment reports, for its icon. Unrelated config updates do not re-render. */
 export function useEnvironmentMachineKind(environmentId: EnvironmentId | null) {
   return useAtomValue(

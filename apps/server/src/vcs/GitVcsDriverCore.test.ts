@@ -11598,3 +11598,47 @@ it.effect("reads the current default branch for remote status in the upstream lo
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("PR discovery follows HEAD and remote defaults without scanning the index or files", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const commands: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) commands.push(command.args.map(String));
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["branch", "-M", "trunk"]);
+      yield* git(cwd, ["remote", "add", "upstream", cwd]);
+      yield* git(cwd, ["update-ref", "refs/remotes/upstream/trunk", "HEAD"]);
+      yield* git(cwd, [
+        "symbolic-ref",
+        "refs/remotes/upstream/HEAD",
+        "refs/remotes/upstream/trunk",
+      ]);
+      assert.isNull(yield* driver.readNonDefaultBranch(cwd));
+      yield* git(cwd, ["checkout", "-b", "main"]);
+      yield* git(cwd, ["tag", "main"]);
+      yield* writeTextFile(cwd, "untracked", "dirty");
+      assert.equal(yield* driver.readNonDefaultBranch(cwd), "main");
+      const linked = yield* makeTmpDir();
+      yield* git(cwd, ["worktree", "add", "-b", "topic", linked]);
+      assert.equal(yield* driver.readNonDefaultBranch(linked), "topic");
+      const index = yield* git(linked, ["rev-parse", "--git-path", "index"]);
+      yield* (yield* FileSystem.FileSystem).writeFileString(index + ".lock", "");
+      assert.isNull(yield* driver.readNonDefaultBranch(linked));
+      yield* git(cwd, ["checkout", "--detach"]);
+      assert.isNull(yield* driver.readNonDefaultBranch(cwd));
+      assert.isFalse(
+        commands.some((args) =>
+          args.some((arg) => ["status", "update-index", "diff-index", "diff"].includes(arg)),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
