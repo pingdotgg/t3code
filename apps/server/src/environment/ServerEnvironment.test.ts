@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -260,6 +261,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       expect(first).toBe(second);
       expect(persisted.trim()).toBe(first);
+    }),
+  );
+
+  it.effect("creates the environment id where hard links are denied", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-no-link-test-",
+      });
+      const serverConfig = yield* makeServerConfig(baseDir);
+      yield* fileSystem.makeDirectory(serverConfig.stateDir, { recursive: true });
+
+      const environmentId = yield* Effect.gen(function* () {
+        const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+        return yield* identity.getEnvironmentId;
+      }).pipe(
+        Effect.provide(Layer.fresh(ServerEnvironment.layerIdentity)),
+        Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+        // Hard links are denied by some filesystems, e.g. Windows containers and FAT volumes.
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          link: (fromPath, toPath) =>
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "link",
+              pathOrDescriptor: `${fromPath} -> ${toPath}`,
+              description: "EPERM: operation not permitted, link",
+            }),
+        }),
+      );
+      const persisted = yield* fileSystem.readFileString(serverConfig.environmentIdPath);
+
+      expect(persisted.trim()).toBe(environmentId);
     }),
   );
 
