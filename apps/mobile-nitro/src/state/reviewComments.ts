@@ -175,22 +175,16 @@ export function readPendingReviewComments(
   return readPending(threadKey(ref));
 }
 
-/** Moves `from`'s pending review comments onto `to`, e.g. when a thread moves to another machine. */
+/** Moves `from`'s pending review comments onto an empty `to`, e.g. when a thread moves to another machine. */
 export function moveReviewComments(from: ScopedThreadRef, to: ScopedThreadRef): void {
   const fromKey = threadKey(from);
   const toKey = threadKey(to);
   if (fromKey === toKey) return;
   const comments = readPending(fromKey);
   if (comments.length === 0) return;
-  void load();
-  if (!loaded) clearedBeforeLoad.add(fromKey);
   const current = appAtomRegistry.get(stateAtom);
   const { [fromKey]: _removed, ...rest } = current;
-  const existing = rest[toKey] ?? EMPTY;
-  appAtomRegistry.set(stateAtom, {
-    ...rest,
-    [toKey]: mergePendingComments(existing, comments),
-  });
+  appAtomRegistry.set(stateAtom, { ...rest, [toKey]: comments });
   void save();
 }
 
