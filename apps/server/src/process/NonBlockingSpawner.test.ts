@@ -49,6 +49,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       }
       yield* fileSystem.writeFileString(`${root}/orphan`, `#!${root}/missing-interpreter\n`);
       yield* fileSystem.chmod(`${root}/orphan`, 0o755);
+      for (const [file, target] of [
+        ["hop-missing", `${root}/missing-interpreter`],
+        ["wrap-missing", `${root}/hop-missing`],
+        ["hop-non-exec", `${root}/stale/tool`],
+        ["wrap-non-exec", `${root}/hop-non-exec`],
+        ["hop-dir", `${root}/dironly/tool`],
+        ["wrap-dir", `${root}/hop-dir`],
+        ["self-cycle", `${root}/self-cycle`],
+        ["chain-0", "/bin/sh"],
+        ["mchain-0", `${root}/missing-interpreter`],
+        ...[1, 2, 3, 4, 5].flatMap((i) => [
+          [`chain-${i}`, `${root}/chain-${i - 1}`] as const,
+          [`mchain-${i}`, `${root}/mchain-${i - 1}`] as const,
+        ]),
+      ] as const) {
+        yield* fileSystem.writeFileString(`${root}/${file}`, `#!${target}\n`);
+        yield* fileSystem.chmod(`${root}/${file}`, 0o755);
+      }
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -69,6 +87,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
                 env: { PATH: `${root}/dironly:${root}/fresh` },
               }),
               "an explicit path to a directory": directory,
+              "a script chained to a directory interpreter": ChildProcess.make(
+                `${root}/wrap-dir`,
+                [],
+              ),
             }
           : {};
 
@@ -120,6 +142,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           env: { PATH: `${root}/stale` },
         }),
         "a script whose interpreter is missing": ChildProcess.make(`${root}/orphan`, []),
+        "a script chained to a missing interpreter": ChildProcess.make(`${root}/wrap-missing`, []),
+        "a script chained to a non-executable interpreter": ChildProcess.make(
+          `${root}/wrap-non-exec`,
+          [],
+        ),
+        "a script that execs itself": ChildProcess.make(`${root}/self-cycle`, []),
+        "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
+        "a six-script chain to a missing interpreter": ChildProcess.make(`${root}/mchain-5`, []),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),
