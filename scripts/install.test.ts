@@ -388,12 +388,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);
           const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+          const mirrorQuery = "?channel=stable&route=cli%2F";
           server.on("request", (request, response) => {
-            response.end(
-              request.url?.endsWith("/SHA256SUMS")
-                ? `${validChecksum ? digest : "0".repeat(64)}  ${archiveName}\n`
-                : archive,
-            );
+            if (request.url === `/mirror/v${version}/SHA256SUMS${mirrorQuery}`) {
+              response.end(`${validChecksum ? digest : "0".repeat(64)}  ${archiveName}\n`);
+            } else if (request.url === `/mirror/v${version}/${archiveName}${mirrorQuery}`) {
+              response.end(archive);
+            } else {
+              response.writeHead(404).end();
+            }
           });
           await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
           const address = server.address();
@@ -410,7 +413,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
                     T3CODE_VERSION: version,
                     T3CODE_HOME: home,
                     T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                    T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                    T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}/mirror/${mirrorQuery}#release`,
                   },
                   stdio: ["ignore", "pipe", "pipe"],
                 },

@@ -240,8 +240,13 @@ else
   if "$interactive"; then printf '\r\033[2K' >&2; fi
   printf '  %sInstalling%s T3 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
+  # Extend the mirror path, not its query string or fragment.
+  mirror_path=${base_url%%[?#]*}
+  mirror_suffix=${base_url#"$mirror_path"}
+  while [ "${mirror_path%/}" != "$mirror_path" ]; do mirror_path=${mirror_path%/}; done
+  release_path="${mirror_path}/v${version}"
   fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+  fetch "${release_path}/SHA256SUMS${mirror_suffix}" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
     fail "t3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t3@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
@@ -249,7 +254,7 @@ else
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
   [ -n "$expected" ] || fail "t3 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+  download "${release_path}/${archive}${mirror_suffix}" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
   actual="$(checksum "${staging}/${archive}")"
