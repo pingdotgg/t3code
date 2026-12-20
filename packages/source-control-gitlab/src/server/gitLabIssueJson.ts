@@ -238,16 +238,12 @@ function toSystemEvent(
   const text = body.trim();
   if (text === "closed") return { kind: "closed", detail: null };
   if (text === "reopened") return { kind: "reopened", detail: null };
-  if (text.startsWith("assigned to ")) {
+  const assigned = text.startsWith("assigned to ");
+  if (assigned || text.startsWith("unassigned ")) {
+    const list = text.slice(assigned ? "assigned to ".length : "unassigned ".length);
     return {
-      kind: "assigned",
-      detail: trimmed(text.slice("assigned to ".length).replace(/^@/, "")),
-    };
-  }
-  if (text.startsWith("unassigned ")) {
-    return {
-      kind: "unassigned",
-      detail: trimmed(text.slice("unassigned ".length).replace(/^@/, "")),
+      kind: assigned ? "assigned" : "unassigned",
+      detail: trimmed(list.replace(/(^|\s)@/g, "$1")),
     };
   }
   if (text.startsWith("mentioned in ")) {
