@@ -179,8 +179,9 @@ const FLAWFINDER_LOCATION_PATTERN = new RegExp(
 // Icarus Verilog names a Verilog or SystemVerilog file as given, e.g. `bad.v:3: syntax error`.
 const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d+(?=: )`, "u");
 // Graphviz names a graph file as given, e.g. `Error: g.dot: syntax error in line 3 near '->'`.
+// The path runs to the colon, spaces included.
 const GRAPHVIZ_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  String.raw`(?<=^Error: )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
   "u",
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
