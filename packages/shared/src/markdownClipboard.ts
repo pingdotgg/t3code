@@ -999,6 +999,12 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
+    if (element.tagName === "IMG") {
+      if (!isSkippedElement(element, true) && !element.hasAttribute("hidden")) {
+        parts.push(element.getAttribute("alt") ?? "");
+      }
+      continue;
+    }
     if (isSkippedElement(element, true) && !element.hasAttribute("data-markdown-copy")) continue;
     if (element.tagName === "INPUT") {
       parts.push(checkboxMarker(element));

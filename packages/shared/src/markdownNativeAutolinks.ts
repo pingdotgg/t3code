@@ -1,12 +1,17 @@
-import type { Root, RootContent } from "mdast";
+import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
 } from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
+
+// md4c, which the mobile apps render with, autolinks a narrower set of bare URLs than GFM (ASCII
+// only, a fixed character set per part) and ends some elsewhere, but links `<url>` as written. So
+// mobile writes every bare URL GFM links as `<url>`, and each links and ends where it does on web.
 
 const autolinkParser = unified()
   .use(remarkParse)
@@ -14,72 +19,93 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-// md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
-const blocksNativeAutolink = (text: string | undefined) =>
-  text !== undefined && /[^\0-\x7f\s]/u.test(text);
+/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+export const needsOwnAutolinkParse = (markdown: string): boolean =>
+  SCRIPT_PUNCTUATION.test(markdown);
 
-// md4c ends a host at the second of two `-`, `_` or `.` in a row, so `https://demo--app.example.xyz`
-// is left as text.
-const NATIVE_HOST_BREAK = /^https?:\/\/[^/?#]*?[-_.]{2}/i;
+// md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
+// and closes, with the same run length, before a line end, whitespace or punctuation.
+// Pairing runs in one pass keeps text with many unclosed `$` linear, unlike a lazy regex.
+const MATH_TOKEN = /\\[([]|(?<![\\$])\${1,2}(?!\$)/gu;
+const AFTER_BOUNDARY = /(?<![^\s\p{P}\p{S}])/uy;
+const BEFORE_BOUNDARY = /(?![^\s\p{P}\p{S}])/uy;
 
-function mayNeedNativeAutolinks(markdown: string): boolean {
-  const nonAscii = /[^\0-\x7f]/u.test(markdown);
-  // A bare URL matches its source and contains no whitespace. Let the parser decide
-  // where it ends if any non-ASCII text follows the scheme before the next space.
-  for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (NATIVE_HOST_BREAK.test(match[0])) return true;
-    if (
-      nonAscii &&
-      (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0]))
-    ) {
-      return true;
-    }
+const atBoundary = (boundary: RegExp, text: string, index: number): boolean => {
+  boundary.lastIndex = index;
+  return boundary.test(text);
+};
+
+function holdsNativeMath(text: string): boolean {
+  const opened = [false, false, false];
+  MATH_TOKEN.lastIndex = 0;
+  for (let token = MATH_TOKEN.exec(text); token; token = MATH_TOKEN.exec(text)) {
+    if (token[0][0] === "\\") return true;
+    const length = token[0].length;
+    if (opened[length] && atBoundary(BEFORE_BOUNDARY, text, MATH_TOKEN.lastIndex)) return true;
+    if (atBoundary(AFTER_BOUNDARY, text, token.index)) opened[length] = true;
   }
   return false;
 }
 
-/**
- * Wraps bare URLs md4c would not link as `<url>`, ending each where web does: those that touch
- * CJK text or full-width punctuation, and those whose host repeats punctuation.
- */
+/** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
+export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
+  return (
+    (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
+    holdsNativeMath(source.slice(node.position?.start.offset, node.position?.end.offset))
+  );
+}
+
+// `<img src="https://…` is an HTML attribute still streaming in, which brackets would break.
+function inUnfinishedHtmlTag(source: string, start: number): boolean {
+  const tag = source.lastIndexOf("<", start - 1);
+  return tag >= 0 && /^<[a-z][^<>]*=["']?$/i.test(source.slice(tag, start));
+}
+
+/** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
+export function nativeAutolinkEdit(
+  link: Link,
+  next: RootContent | undefined,
+  source: string,
+): { start: number; end: number; content: string } | null {
+  const label = link.children.length === 1 ? link.children[0] : undefined;
+  const start = link.position?.start.offset;
+  const end = link.position?.end.offset;
+  if (
+    label?.type !== "text" ||
+    label.value !== link.url ||
+    !/^https?:\/\/[^\s<>\\]+$/i.test(link.url) ||
+    start === undefined ||
+    end === undefined ||
+    !isBareLink(link, source) ||
+    inUnfinishedHtmlTag(source, start)
+  )
+    return null;
+  // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
+  const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
+  const to = source.startsWith(suffix, end) ? end + suffix.length : end;
+  return { start, end: to, content: `<${source.slice(start, to)}>` };
+}
+
+/** Writes each bare `http(s)` URL GFM links as `<url>` (see above). */
 export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!mayNeedNativeAutolinks(markdown)) return markdown;
-  // remark-parse omits one initial BOM from its source offsets, so they index the text after it.
+  if (!/https?:\/\//i.test(markdown)) return markdown;
+  // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
-  const parts: string[] = [bom];
-  let offset = 0;
+  const parts = [bom];
+  let cursor = 0;
   const visit = (node: Root | RootContent) => {
-    if (node.type === "link") {
-      const label = node.children.length === 1 ? node.children[0] : undefined;
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (
-        label?.type === "text" &&
-        label.value === node.url &&
-        /^https?:\/\/[^\s<>\\]+$/i.test(node.url) &&
-        start !== undefined &&
-        end !== undefined &&
-        isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) ||
-          blocksNativeAutolink(source[end]) ||
-          NATIVE_HOST_BREAK.test(node.url))
-      ) {
-        parts.push(source.slice(offset, start), `<${node.url}>`);
-        offset = end;
-      }
-      return;
-    }
-    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
-    const inlineBlock =
-      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
-    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
+    if (mayHoldNativeMath(node, source)) return;
+    if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
+    node.children.forEach((child, index) => {
+      const edit =
+        child.type === "link" ? nativeAutolinkEdit(child, node.children[index + 1], source) : null;
+      if (edit) {
+        parts.push(source.slice(cursor, edit.start), edit.content);
+        cursor = edit.end;
+      } else visit(child);
+    });
   };
   visit(autolinkParser.runSync(autolinkParser.parse(source), source));
-  return offset === 0 ? markdown : parts.join("") + source.slice(offset);
+  return cursor === 0 ? markdown : parts.join("") + source.slice(cursor);
 }

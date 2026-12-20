@@ -69,10 +69,30 @@ function mergeReviewDiffPreviewCompletion(
   return completion;
 }
 
+// Built once per preview's file list; a refresh replaces the list, so the index follows it.
+const fileFingerprintIndexes = new WeakMap<
+  NonNullable<ReviewDiffPreviewSource["files"]>,
+  Map<string, string | undefined>
+>();
+
+const fileKey = (path: string, previousPath: string | null) =>
+  previousPath === null ? path : `${path}\0${previousPath}`;
+
 /** The server's content fingerprint for a file, from a preview source or a patch read. */
-const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) =>
-  source?.files?.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
-    ?.fingerprint;
+const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) => {
+  const files = source?.files;
+  if (files === undefined) return undefined;
+  let index = fileFingerprintIndexes.get(files);
+  if (index === undefined) {
+    index = new Map();
+    for (const stat of files) {
+      const key = fileKey(stat.path, stat.previousPath);
+      if (!index.has(key)) index.set(key, stat.fingerprint);
+    }
+    fileFingerprintIndexes.set(files, index);
+  }
+  return index.get(fileKey(file.path, file.previousPath));
+};
 
 export function createReviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
