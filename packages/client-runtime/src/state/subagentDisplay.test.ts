@@ -4,6 +4,7 @@ import {
   subagentCardDetail,
   subagentCardPreview,
   subagentDetailPreview,
+  withoutCodeFences,
 } from "./subagentDisplay.js";
 
 describe("subagentDetailPreview", () => {
@@ -15,6 +16,14 @@ describe("subagentDetailPreview", () => {
       subagentDetailPreview({ status: "failed", progress: "Last progress", result: " " }),
     ).toBe("Last progress");
     expect(subagentDetailPreview({ status: "pending" })).toBeNull();
+  });
+
+  it("drops code fences before the lines are joined", () => {
+    const result = "Run this:\n```bash\nnpm test\n```\nAll pass.";
+    expect(subagentDetailPreview({ status: "completed", result })).toBe(
+      "Run this: npm test All pass.",
+    );
+    expect(withoutCodeFences('```python\nprint("_id_")\n```\n')).toBe('print("_id_")\n\n');
   });
 
   it("cuts long previews without splitting a grapheme", () => {
@@ -39,6 +48,29 @@ describe("subagent card text", () => {
     expect(subagentCardPreview({ status: "running", progress: "_Reading_ files" })).toBe(
       "Reading files",
     );
+  });
+
+  it("drops code fences and their language tags, and keeps the code as written", () => {
+    const fenced = (result: string, text: string) => {
+      expect(subagentCardDetail(result)).toBe(text);
+      expect(subagentCardPreview({ status: "completed", result })).toBe(text);
+    };
+    fenced("Run this:\n```bash\nnpm test\n```\n**All** pass.", "Run this: npm test All pass.");
+    fenced('- step\r\n  ~~~json\r\n  {"a": 1}\r\n  ~~~\r\n', 'step {"a": 1}');
+    fenced('```python\nprint("_id_")\n```', 'print("_id_")');
+    fenced("```diff\n- enabled: false\n+ enabled: true\n```", "- enabled: false + enabled: true");
+    fenced("````md\n```ts\nconst a = 1;\n```\n````\ndone", "```ts const a = 1; ``` done");
+    // A fence still streaming has no closing line yet.
+    fenced("Trying:\n```sh\nls *_test*", "Trying: ls *_test*");
+  });
+
+  it("leaves text that only looks like a fence alone", () => {
+    expect(subagentCardDetail("Use ```foo``` inline\nthen `bar`")).toBe("Use foo inline then bar");
+    expect(subagentCardDetail("```bash npm test\nthen more")).toBe("bash npm test then more");
+    expect(subagentCardDetail("~~~ notes for later\nsecond line")).toBe(
+      "~~~ notes for later second line",
+    );
+    expect(subagentCardDetail("Keep ~~old~~ and ~10ms")).toBe("Keep ~~old~~ and ~10ms");
   });
 
   it("keeps characters that are not Markdown syntax", () => {

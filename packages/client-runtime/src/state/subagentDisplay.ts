@@ -158,11 +158,36 @@ export function resolveSubagentMetadata(
   return { modelLabel, modelSlug: slug ?? model ?? null, workspace };
 }
 
-export function subagentDetailPreview(input: {
+/**
+ * A fenced code block: the fence lines and the language tag are syntax, the body is the text. An
+ * unclosed fence runs to the end, as it does while streaming. Only a one-word tag opens a fence,
+ * so a sentence after three backticks is never dropped as an info string.
+ */
+const FENCED_CODE_BLOCK =
+  /^[ \t]*(([`~])\2{2,})[ \t]*[\w+#.-]*[ \t\r]*\n([\s\S]*?)(?:^[ \t]*\1\2*[ \t\r]*$|(?![\s\S]))/gm;
+
+const hasCodeFence = (text: string) => text.includes("```") || text.includes("~~~");
+
+/** Text with the fence lines of its code blocks removed and the code kept as written. */
+export function withoutCodeFences(text: string): string {
+  return hasCodeFence(text) ? text.replace(FENCED_CODE_BLOCK, "$3") : text;
+}
+
+interface SubagentDetailInput {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
-}): string | null {
+}
+
+export function subagentDetailPreview(input: SubagentDetailInput): string | null {
+  return flatDetailPreview({
+    status: input.status,
+    result: input.result && withoutCodeFences(input.result),
+    progress: input.progress && withoutCodeFences(input.progress),
+  });
+}
+
+function flatDetailPreview(input: SubagentDetailInput): string | null {
   const terminal = isTerminalSubagentStatus(input.status);
   const preferred = terminal ? input.result : input.progress;
   const fallback = terminal ? input.progress : input.result;
@@ -206,7 +231,19 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
-  if (!/[[#*`_-]/.test(markdown)) return markdown;
+  if (!/[[#*`_-]|~~~/.test(markdown)) return markdown;
+  if (!hasCodeFence(markdown)) return proseText(markdown);
+  // Code is literal: a `-` line in a diff or `_id_` in a string is not Markdown.
+  let text = "";
+  let end = 0;
+  for (const block of markdown.matchAll(FENCED_CODE_BLOCK)) {
+    text += proseText(markdown.slice(end, block.index)) + block[3];
+    end = block.index + block[0].length;
+  }
+  return text + proseText(markdown.slice(end));
+}
+
+function proseText(markdown: string): string {
   return (
     markdown
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
@@ -236,12 +273,8 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
 }
 
 /** The one-line preview of a subagent's progress or result, as plain text. */
-export function subagentCardPreview(input: {
-  readonly status: OrchestrationV2TurnItemStatus;
-  readonly result?: string | null | undefined;
-  readonly progress?: string | null | undefined;
-}): string | null {
-  const preview = subagentDetailPreview({
+export function subagentCardPreview(input: SubagentDetailInput): string | null {
+  const preview = flatDetailPreview({
     status: input.status,
     result: input.result && markdownText(input.result),
     progress: input.progress && markdownText(input.progress),

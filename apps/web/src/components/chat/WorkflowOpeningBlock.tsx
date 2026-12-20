@@ -9,6 +9,7 @@ import {
   type RuntimeSubagent,
   type WorkflowOpening,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { withoutCodeFences } from "@t3tools/client-runtime/state/subagent-display";
 import type {
   EnvironmentId,
   ProviderDriverKind,
@@ -122,11 +123,10 @@ function WorkflowMemberRow(props: {
   const { member } = props;
   const threadId = member.childThreadId;
   const failed = member.status === "failed";
-  const detail = (
-    isTerminalSubagentStatus(member.status)
-      ? (member.error ?? member.result ?? member.progress)
-      : member.progress
-  )
+  const rawDetail = isTerminalSubagentStatus(member.status)
+    ? (member.error ?? member.result ?? member.progress)
+    : member.progress;
+  const detail = (rawDetail && withoutCodeFences(rawDetail))
     ?.replace(/`/g, "")
     .replace(/\s+/g, " ")
     .trim();
