@@ -730,10 +730,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               const refreshedProvider = precheck.providers.find(
                 (candidate) => candidate.instanceId === instanceId && candidate.driver === provider,
               );
+              // Only a user's explicit repair may take on an unstartable CLI. An automatic update
+              // (the only caller that passes canStart) must not run without that confirmation, and
+              // the pre-update refresh can turn an authenticated provider unstartable.
+              const repairingUnstartable =
+                canStart === undefined && isUnstartableInstallation(refreshedProvider);
               if (
                 !refreshedProvider?.enabled ||
-                (refreshedProvider.auth.status !== "authenticated" &&
-                  !isUnstartableInstallation(refreshedProvider))
+                (refreshedProvider.auth.status !== "authenticated" && !repairingUnstartable)
               ) {
                 return yield* finish(
                   makeUpdateState({

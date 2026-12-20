@@ -402,6 +402,49 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect(
+    "drops an automatic update when the pre-update refresh finds the CLI unstartable",
+    () => {
+      const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(baseNativeCliProvider);
+        // Authenticated when the sweep chose it, unstartable by the time the runner refreshes.
+        const updater = yield* makeTestRunner({
+          ...registry,
+          refreshInstance: () =>
+            Ref.updateAndGet(providersRef, (providers) =>
+              providers.map((candidate) => ({
+                ...candidate,
+                status: "error",
+                version: null,
+                message: "Missing optional dependency",
+                auth: { status: "unknown" },
+              })),
+            ),
+        });
+
+        const result = yield* updater.updateProvider({
+          provider: NATIVE_CLI_DRIVER,
+          instanceId: NATIVE_CLI_INSTANCE_ID,
+          canStart: () => Effect.succeed(true),
+        });
+        assert.deepStrictEqual(calls, []);
+        assert.strictEqual(result.providers[0]?.updateState?.status, "failed");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner((command, args) => {
+              calls.push({ command, args });
+              return { stdout: "updated" };
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
   it.effect("repairs an unstartable saved CLI without authenticating it first", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     return Effect.gen(function* () {
