@@ -27,6 +27,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import {
+  compareUpdateTimestamps,
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
 } from "@t3tools/client-runtime/pull-request-list-merge";
@@ -530,18 +531,12 @@ export function retainVisiblePullRequestStatsBatches(
   });
 }
 
-/** Same order as `comparePullRequestsByRecency`, on update times parsed once per row. */
-function compareRecency(left: number | null, right: number | null): number {
-  if (left === null || right === null) return Number(left === null) - Number(right === null);
-  return right - left;
-}
-
 function sortByRecency<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): Array<Entry> {
   return entries
     .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
-    .sort((left, right) => compareRecency(left.updated, right.updated))
+    .sort((left, right) => compareUpdateTimestamps(left.updated, right.updated))
     .map(({ entry }) => entry);
 }
 
@@ -752,7 +747,7 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
       score: scorePullRequestMatch(entry, query),
       updated: toSortableTimestamp(entry.updatedAt),
     }))
-    .sort((a, b) => b.score - a.score || compareRecency(a.updated, b.updated))
+    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
     .map(({ entry }) => entry);
 }
 
@@ -773,7 +768,7 @@ export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEn
         left.tier - right.tier ||
         right.measured - left.measured ||
         left.size - right.size ||
-        compareRecency(left.updated, right.updated),
+        compareUpdateTimestamps(left.updated, right.updated),
     )
     .map(({ entry }) => entry);
 }
@@ -784,7 +779,10 @@ function rankByTierThenRecency<Entry extends PullRequestListEntry>(
 ): ReadonlyArray<Entry> {
   return entries
     .map((entry) => ({ entry, tier: tier(entry), updated: toSortableTimestamp(entry.updatedAt) }))
-    .sort((left, right) => left.tier - right.tier || compareRecency(left.updated, right.updated))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier || compareUpdateTimestamps(left.updated, right.updated),
+    )
     .map(({ entry }) => entry);
 }
 

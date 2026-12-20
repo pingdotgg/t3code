@@ -30,12 +30,16 @@ export function comparePullRequestsByRecency(
   left: PullRequestListEntry,
   right: PullRequestListEntry,
 ) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-  if (measured !== 0) return measured;
-  if (leftUpdated === null || rightUpdated === null) return 0;
-  return rightUpdated - leftUpdated;
+  return compareUpdateTimestamps(
+    toSortableTimestamp(left.updatedAt),
+    toSortableTimestamp(right.updatedAt),
+  );
+}
+
+/** `comparePullRequestsByRecency` on update times already parsed with `toSortableTimestamp`. */
+export function compareUpdateTimestamps(left: number | null, right: number | null) {
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return right - left;
 }
 
 export interface MergedPullRequestList {
