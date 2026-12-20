@@ -553,70 +553,9 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   return { prompt, outputSchema };
 }
 
-export interface ThreadDeliveryStatusPromptRule {
-  readonly id: string;
-  readonly label: string;
-  readonly condition: string;
-  readonly persistAcrossTurns: boolean;
-}
-
-export interface ThreadDeliveryStatusPromptInput {
-  assistantMessage: string;
-  userMessage?: string | undefined;
-  rules: ReadonlyArray<ThreadDeliveryStatusPromptRule>;
-  previousMatchedRuleIds?: ReadonlyArray<string> | undefined;
-}
-
-function preserveRecentText(text: string, maxChars: number): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  return `${EARLIER_CONTENT_TRUNCATION_MARKER}${trimmed.slice(-maxChars)}`;
-}
-
-export function normalizeMatchedDeliveryStatusRuleIds(
-  matchedRuleIds: ReadonlyArray<string>,
-  rules: ReadonlyArray<Pick<ThreadDeliveryStatusPromptRule, "id">>,
-): ReadonlyArray<string> {
-  const matched = new Set(matchedRuleIds);
-  return rules.filter((rule) => matched.has(rule.id)).map((rule) => rule.id);
-}
-
-export function buildThreadDeliveryStatusPrompt(input: ThreadDeliveryStatusPromptInput) {
-  const userMessage = input.userMessage?.trim();
-  const previousPersistentIds = (input.previousMatchedRuleIds ?? []).filter((id) =>
-    input.rules.some((rule) => rule.id === id && rule.persistAcrossTurns),
-  );
-  const rulesText = input.rules.flatMap((rule) => [
-    `- id: ${JSON.stringify(rule.id)} | label: ${JSON.stringify(rule.label)} | persistAcrossTurns: ${String(rule.persistAcrossTurns)}`,
-    `  condition: ${rule.condition.trim()}`,
-  ]);
-  const sections = [
-    "Classify the current status of a coding thread from its latest message against the user-configured rules below.",
-    'Return only a JSON object with a single key "matchedRuleIds": an array of exact rule id strings that match (or [] if none match).',
-    "General instructions:",
-    "- Judge from the latest assistant message (in any language). When the assistant gives a brief confirmation reply (such as 'Done', 'All set', '완료했습니다', or '배포했습니다') to the preceding user message's request that directly triggers a rule, treat that confirmation as confirming that requested state.",
-    "- Multiple rules may match at the same time when each condition is met.",
-    "- If a rule has persistAcrossTurns: true and its id is in Previously matched persistent rule IDs, keep it when the latest exchange is deploying, releasing, or installing that already-merged change, checking logs/status/URLs of that release, or answering a quick question about that same delivery.",
-    "- DROP previously matched persistent rules whenever the latest exchange: (1) reverts, undoes, or rolls back the change; (2) modifies code/UI/config or reports new implementation, bug fixes, refactors, commits, branches, or PRs (unless the latest assistant message confirms those NEW changes were also merged/deployed); (3) enters a new pre-delivery or review phase (such as awaiting commit/push/merge or in review); or (4) moves on to a new unrelated task or investigation.",
-    "- Mentioning a past merge or deployment only as historical context while working on or reporting newer unmerged/undeployed changes does NOT count as currently merged or deployed.",
-    "- If a rule has persistAcrossTurns: false, judge it strictly from the latest exchange and never carry it over from previous turns.",
-    "- Only return ids from the Rules list below. Never invent new ids.",
-    "- Do not run tools, inspect files, or check git history; decide strictly from the supplied text.",
-    "",
-    "Rules:",
-    ...rulesText,
-    ...(previousPersistentIds.length === 0
-      ? []
-      : ["", `Previously matched persistent rule IDs: ${JSON.stringify(previousPersistentIds)}`]),
-    ...(userMessage ? ["", "Preceding user message:", preserveRecentText(userMessage, 1_000)] : []),
-    "",
-    "Latest assistant message:",
-    preserveRecentText(input.assistantMessage, 4_000),
-  ];
-
-  const outputSchema = Schema.Struct({
-    matchedRuleIds: Schema.Array(Schema.String),
-  });
-
-  return { prompt: sections.join("\n"), outputSchema };
-}
+export {
+  buildThreadDeliveryStatusPrompt,
+  normalizeMatchedDeliveryStatusRuleIds,
+  type ThreadDeliveryStatusPromptInput,
+  type ThreadDeliveryStatusPromptRule,
+} from "./threadDeliveryStatusPrompt.ts";

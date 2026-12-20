@@ -258,7 +258,9 @@ export function fromRunner(
         responseTimeout: input.responseTimeout,
         ...buildThreadDeliveryStatusPrompt({
           assistantMessage: input.assistantMessage,
+          assistantMessageAt: input.assistantMessageAt,
           userMessage: input.userMessage,
+          linkedPullRequests: input.linkedPullRequests,
           rules: input.rules,
           previousMatchedRuleIds: input.previousMatchedRuleIds,
         }),

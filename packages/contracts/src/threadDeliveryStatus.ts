@@ -103,7 +103,7 @@ export const DEFAULT_THREAD_DELIVERY_STATUS_RULES: ReadonlyArray<ThreadDeliveryS
     id: "in-review",
     label: "In review",
     condition:
-      "A PR/MR or code change is currently open and undergoing review or awaiting reviewer/bot review feedback or CI before approval. False when review is finished and awaiting the user's merge decision, when already merged, or when changes are only local.",
+      "A PR/MR or code change is currently open and undergoing review or awaiting reviewer/bot review feedback or CI before approval. False when all linked PRs are merged or closed, when review is finished and awaiting the user's merge decision, or when changes are only local.",
     icon: { kind: "builtin", name: "eye" },
     tone: "blue",
     persistAcrossTurns: false,
@@ -113,7 +113,7 @@ export const DEFAULT_THREAD_DELIVERY_STATUS_RULES: ReadonlyArray<ThreadDeliveryS
     id: "awaiting-merge",
     label: "Awaiting merge",
     condition:
-      "The latest assistant message asks or waits for the user to decide whether to merge a PR or branch (for example: '머지할까요?', 'PR 머지 진행해도 될까요?', 'Ready to merge, would you like me to merge?'). False when already merged or still waiting on CI/reviewers.",
+      "The latest assistant message asks or waits for the user to decide whether to merge a PR or branch (for example: '머지할까요?', 'PR 머지 진행해도 될까요?', 'Ready to merge, would you like me to merge?'). False when all linked PRs are already merged or closed, or still waiting on CI/reviewers.",
     icon: { kind: "builtin", name: "git-merge" },
     tone: "amber",
     persistAcrossTurns: false,
@@ -123,7 +123,7 @@ export const DEFAULT_THREAD_DELIVERY_STATUS_RULES: ReadonlyArray<ThreadDeliveryS
     id: "merged",
     label: "Merged",
     condition:
-      "The assistant confirms that the PR, branch, or changes have been merged/landed into the target branch (explicitly or via a brief confirmation of a merge request). False when only edited, committed, pushed, PR opened/updated, awaiting review/CI, reverted, or when new unmerged code changes or follow-up work were made after an earlier merge.",
+      "All linked PRs are merged, or the assistant confirms that the PR, branch, or changes have been merged/landed into the target branch (explicitly or via a brief confirmation of a merge request). False when any linked PR is still open, when only edited, committed, pushed, PR opened/updated, awaiting review/CI, closed without merging, reverted, or when new unmerged code changes or follow-up work were made after an earlier merge.",
     icon: { kind: "builtin", name: "git-merge-solid" },
     tone: "purple",
     persistAcrossTurns: true,
