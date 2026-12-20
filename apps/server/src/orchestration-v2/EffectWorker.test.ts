@@ -186,6 +186,98 @@ it.effect(
     ),
 );
 
+it.effect("restart checkouts share a launch window without blocking fresh delegates", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const slot = { capacity: 10, release: Effect.void };
+    const release = yield* Deferred.make<void>();
+    const started: RunAttemptId[] = [];
+    const windowFull = yield* Deferred.make<Effect.Effect<boolean>>();
+    const resumed = yield* Deferred.make<void>();
+    const start = (index: number, resend: boolean) =>
+      Effect.gen(function* () {
+        const attempt = RunAttemptId.make(String(index));
+        const { valid } = yield* launches.acquire(
+          ProviderInstanceId.make(index % 2 ? "codex" : "claude"),
+          threadId,
+          attempt,
+          { ...slot, restartResend: resend },
+          undefined,
+          `/checkout/${index}`,
+        );
+        assert.isTrue(yield* valid);
+        started.push(attempt);
+        if (started.length === 3) yield* Deferred.succeed(windowFull, valid);
+        if (started.length === 5) yield* Deferred.succeed(resumed, undefined);
+        if (resend) yield* Deferred.await(release);
+      }).pipe(Effect.scoped);
+    const batch = yield* Effect.forEach([0, 1, 2, 3, 4, 5, 6], (i) => start(i, true), {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkScoped);
+    const recheck = yield* Deferred.await(windowFull);
+    yield* start(7, false);
+    assert.equal(started[3], RunAttemptId.make("7"));
+    yield* launches.baselineFinished(started[2]!);
+    assert.isFalse(yield* recheck);
+    yield* Deferred.await(resumed);
+    assert.lengthOf(started, 5);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(batch);
+    assert.equal(new Set(started).size, 8);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
+it.effect("a restart retry keeps baseline admission without resetting the crash count", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const effectId = "effect:restart-resend:retry";
+    yield* outbox.enqueue([
+      {
+        id: effectId,
+        commandId: CommandId.make(`command:restart-resend:${runId}`),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      },
+    ]);
+    const attempts: Array<[number, boolean, boolean]> = [];
+    const executor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+      execute: (effect, options) =>
+        Effect.gen(function* () {
+          const slot = options?.launchSlot;
+          attempts.push([
+            effect.attemptCount,
+            slot?.restartResend === true,
+            !!slot?.setResendWaiting,
+          ]);
+          if (effect.attemptCount === 1) {
+            return yield* new EffectWorker.OrchestrationEffectExecutionError({
+              effectId,
+              effectType: effect.request.type,
+              cause: "transient startup failure",
+            });
+          }
+        }),
+    });
+    const layer = EffectWorker.layerWithOptions({ workerId: "worker:retry" }).pipe(
+      Layer.provide(executor),
+    );
+    yield* Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const launchSlot = { capacity: 10, release: Effect.void };
+      yield* worker.runOnce({ launchSlot });
+      yield* TestClock.adjust("1 second");
+      yield* worker.runOnce({ launchSlot });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(attempts, [
+      [1, true, true],
+      [2, true, false],
+    ]);
+    assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

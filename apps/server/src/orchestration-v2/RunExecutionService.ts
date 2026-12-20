@@ -1239,6 +1239,11 @@ export const layer: Layer.Layer<
     return RunExecutionServiceV2.of({
       forkBaseline: (input) =>
         captureRunBaseline(input).pipe(
+          Effect.ensuring(
+            input.run.activeAttemptId === null
+              ? Effect.void
+              : launches.baselineFinished(input.run.activeAttemptId),
+          ),
           Effect.forkChild({ startImmediately: true }),
           Effect.map(Fiber.join),
         ),
