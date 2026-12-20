@@ -28,13 +28,18 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
+import { openCommandPalette } from "../../commandPaletteBus";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
@@ -756,6 +761,30 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       void settleThread(activeThreadRef).then(
         toastThreadActionFailure(messages(msg("Failed to settle thread"))),
       );
+    },
+    "thread.snooze": ({ event }) => {
+      if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+        return false;
+      if (!threadTriagePermitted(environmentId)) return false;
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (activeThreadSnoozed) {
+        void handleUnsnoozeActiveThread();
+        return;
+      }
+      if (view !== window || readThreadShell(activeThreadRef) === null) return false;
+      if (!canSnooze(activeThreadShell, { now: new Date().toISOString() })) {
+        toastManager.add({
+          type: "warning",
+          title: messages(msg("Could not snooze thread")),
+          description: messages(
+            msg(
+              "This thread is waiting on you. Respond to the pending request before snoozing it.",
+            ),
+          ),
+        });
+        return;
+      }
+      openCommandPalette({ open: "snooze-thread" });
     },
     "thread.pin": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)

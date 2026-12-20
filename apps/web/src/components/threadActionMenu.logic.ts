@@ -256,6 +256,7 @@ export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, Keybind
   popout: "thread.popout",
   settle: "thread.settle",
   unsettle: "thread.settle",
+  unsnooze: "thread.snooze",
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",

@@ -69,6 +69,7 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -315,6 +316,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
+const THREAD_SNOOZE_GROUP = "thread-action:snooze";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -337,6 +339,11 @@ function openIntentView(
       return {
         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
+      };
+    case "snooze-thread":
+      return {
+        addonIcon: <ClockIcon className={ADDON_ICON_CLASS} />,
+        groups: [{ value: THREAD_SNOOZE_GROUP, label: resolve(msg("Snooze")), items: [] }],
       };
     case "search":
     case "change-workspace-folder":
@@ -490,6 +497,7 @@ function OpenCommandPaletteDialog(props: {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
+  const open = useCommandPaletteStore((s) => s.open);
   const { environments } = useEnvironments();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const [workspaceFolder] = useState(() =>
@@ -972,6 +980,34 @@ function OpenCommandPaletteDialog(props: {
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
   });
+  const currentThreadSnoozeItem = currentThreadActionItems.find(
+    (item): item is CommandPaletteSubmenuItem =>
+      item.value === THREAD_SNOOZE_GROUP && item.kind === "submenu" && !item.disabled,
+  );
+  const isSnoozeIntentView =
+    currentView?.groups[0]?.value === THREAD_SNOOZE_GROUP &&
+    (currentView.groups[0]?.items.length ?? 0) === 0;
+  const [capturedSnooze, setCapturedSnooze] = useState<{
+    targetKey: string;
+    groups: CommandPaletteView["groups"];
+  } | null>(null);
+  if (
+    open &&
+    isSnoozeIntentView &&
+    activeThreadKey !== null &&
+    currentThreadSnoozeItem !== undefined &&
+    capturedSnooze === null
+  ) {
+    setCapturedSnooze({
+      targetKey: activeThreadKey,
+      groups: currentThreadSnoozeItem.groups,
+    });
+  }
+  const isStaleSnoozeSubmenu =
+    open &&
+    isSnoozeIntentView &&
+    (currentThreadSnoozeItem === undefined ||
+      (capturedSnooze !== null && capturedSnooze.targetKey !== activeThreadKey));
   const currentProjectCwdForBrowse =
     workspaceFolder === null &&
     browseEnvironmentId &&
@@ -2242,7 +2278,9 @@ function OpenCommandPaletteDialog(props: {
                 ? changeThemeItem.groups
                 : currentView?.groups[0]?.value === "appearance"
                   ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+                  : isSnoozeIntentView
+                    ? (capturedSnooze?.groups ?? currentThreadSnoozeItem?.groups ?? [])
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -3109,6 +3147,11 @@ function OpenCommandPaletteDialog(props: {
     return true;
   });
   useImperativeHandle(props.submenuEscapeRef, () => handleSubmenuEscape, [handleSubmenuEscape]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the snooze submenu if the active thread changes or stops being snoozable while open
+  useEffect(() => {
+    if (!isStaleSnoozeSubmenu) return;
+    setOpen(false);
+  }, [isStaleSnoozeSubmenu, setOpen]);
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
