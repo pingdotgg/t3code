@@ -592,7 +592,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         ...current,
         // Without a model to download there is a choice to make, which needs the dialog.
         open: current.open || !choice,
-        inline: current.inline && choice !== null,
+        inline: current.inline && Boolean(choice),
         model: choice ? { ...choice.model, recommended: choice.recommended } : null,
         language: choice?.language ?? null,
         catalogFailed: catalog === null,
