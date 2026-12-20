@@ -1,25 +1,45 @@
-import { EnvironmentId, RunId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BOT_ANSWERS_MARKER,
+  BOT_DELETED_TODOS_MARKER,
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
+  applyPendingBotTodoDeletes,
   botAgentGroup,
   botQuestionAnswer,
   botQuestionMessageStep,
   botQuestionsByMessage,
   botTaskAgent,
   botThreadAgent,
+  botTodoOpenDescendantCount,
+  botTodoPendingDeletesAtom,
+  canDeleteBotTodo,
+  collectBotTodosToDelete,
   countBotTodos,
+  createBotTodoDeleteBatcher,
+  formatBotDeletedTodos,
   formatBotQuestionAnswers,
   isBotAnswersMessage,
+  isBotDeletedTodosMessage,
+  isBotHookMessage,
+  parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
   visibleBotTodoRows,
+  type BotQueuedRunCandidate,
   type BotQuestion,
   type BotTodo,
   withBotAnswersSent,
@@ -27,6 +47,7 @@ import {
 } from "./botWork.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import type { AtomCommandResult } from "./runtime.ts";
 
 const todo = (
   id: string,
@@ -591,5 +612,229 @@ describe("botQuestionMessageStep", () => {
       ["update", [1, 2]],
       ["final-copy", [3]],
     ]);
+  });
+});
+
+describe("bot to-do deletion", () => {
+  it("collects open descendants without overwriting already-done children and detaches cancelled subtrees", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("todo-parent", "doing", null, { title: "Ship v2" }),
+        todo("todo-done", "done", "todo-parent", { title: "Already finished" }),
+        todo("todo-open", "open", "todo-parent", { title: "Write tests" }),
+        todo("todo-grand", "waiting", "todo-open", { title: "Check CI" }),
+        todo("todo-already-cancelled", "cancelled", "todo-parent", { title: "Dropped" }),
+        todo("todo-leaf", "open", null, { title: "Buy milk" }),
+        todo("todo-closed-root", "done", null, { title: "Old work" }),
+      ]),
+    )!;
+
+    // A cancelled child under an open parent is detached to Closed to-dos while done children stay.
+    expect(ids(tree.open)).toEqual(["todo-parent", "todo-leaf"]);
+    expect(ids(tree.open[0]!.children)).toEqual(["todo-done", "todo-open"]);
+    expect(ids(tree.closed)).toEqual(["todo-closed-root", "todo-already-cancelled"]);
+
+    const parent = tree.open[0]!;
+    const leaf = tree.open[1]!;
+    const closedRoot = tree.closed[0]!;
+    expect(canDeleteBotTodo(parent)).toBe(true);
+    expect(canDeleteBotTodo(leaf)).toBe(true);
+    expect(canDeleteBotTodo(closedRoot)).toBe(false);
+    expect(botTodoOpenDescendantCount(parent)).toBe(2);
+    expect(botTodoOpenDescendantCount(leaf)).toBe(0);
+    expect(collectBotTodosToDelete(parent)).toEqual([
+      { id: "todo-parent", title: "Ship v2", parentId: null },
+      { id: "todo-open", title: "Write tests", parentId: "todo-parent" },
+      { id: "todo-grand", title: "Check CI", parentId: "todo-open" },
+    ]);
+
+    // Optimistically deleting a child detaches it out of Open to-dos immediately.
+    const afterChild = applyPendingBotTodoDeletes(tree, new Set(["todo-open", "todo-grand"]));
+    expect(ids(afterChild.open)).toEqual(["todo-parent", "todo-leaf"]);
+    expect(ids(afterChild.open[0]!.children)).toEqual(["todo-done"]);
+    expect(ids(afterChild.closed)).toEqual([
+      "todo-open",
+      "todo-closed-root",
+      "todo-already-cancelled",
+    ]);
+
+    // Deleting the parent moves the whole parent tree (with its done child intact) to Closed to-dos.
+    const afterParent = applyPendingBotTodoDeletes(
+      tree,
+      new Set(["todo-parent", "todo-open", "todo-grand"]),
+    );
+    expect(ids(afterParent.open)).toEqual(["todo-leaf"]);
+    expect(afterParent.closed[0]?.id).toBe("todo-parent");
+    expect(afterParent.closed[0]?.children.map((child) => [child.id, child.status])).toEqual([
+      ["todo-done", "done"],
+      ["todo-open", "cancelled"],
+    ]);
+  });
+
+  it("formats and parses deleted to-do notifications with non-user framing and child ids", () => {
+    const text = formatBotDeletedTodos([
+      { id: "todo-parent", title: "Ship\nv2", parentId: null },
+      { id: "todo-child", title: "Write tests", parentId: "todo-parent" },
+      { id: "todo-child", title: "Duplicate ignored", parentId: "todo-parent" },
+    ]);
+    const lines = text.split("\n");
+    expect(lines[0]).toBe(BOT_DELETED_TODOS_MARKER);
+    expect(lines[1]).toContain("not typed by the user");
+    expect(lines.slice(2, -1)).toEqual([
+      "- todo-parent (Ship v2)",
+      "- todo-child (Write tests) (sub-to-do of todo-parent)",
+    ]);
+    expect(isBotDeletedTodosMessage(text)).toBe(true);
+    expect(isBotHookMessage(text)).toBe(true);
+    expect(isBotDeletedTodosMessage(`quoted\n${text}`)).toBe(false);
+    expect(parseBotDeletedTodosMessage(text)).toEqual([
+      { id: "todo-parent", title: "Ship v2", parentId: null },
+      { id: "todo-child", title: "Write tests", parentId: "todo-parent" },
+    ]);
+    expect(parseBotDeletedTodosMessage(`${BOT_DELETED_TODOS_MARKER}\nnot json`)).toBeNull();
+  });
+
+  it("batches rapid deletes, merges into a queued notification, falls back on edit race, and rolls back on failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const environmentId = EnvironmentId.make("environment-bot-delete");
+      const botRef = { environmentId, threadId: botThreadId(environmentId) };
+      const shell = presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        id: botRef.threadId,
+      });
+      const registry = AtomRegistry.make();
+      let queuedRuns: ReadonlyArray<BotQueuedRunCandidate> = [];
+      let nextMsg = 0;
+      const startTurn = vi.fn<
+        (args: {
+          readonly environmentId: EnvironmentId;
+          readonly input: {
+            readonly text?: string;
+            readonly message: { readonly text: string };
+            readonly dispatchMode?: string;
+            readonly resendUntilAnswered?: boolean;
+          };
+        }) => Promise<AtomCommandResult<unknown, unknown>>
+      >(async () => AsyncResult.success({ sequence: 1 }));
+      const editQueuedRun = vi.fn<
+        (args: {
+          readonly environmentId: EnvironmentId;
+          readonly input: { readonly runId: RunId; readonly text: string };
+        }) => Promise<AtomCommandResult<unknown, unknown>>
+      >(async () => AsyncResult.success({ sequence: 2 }));
+
+      const batcher = createBotTodoDeleteBatcher({
+        registry,
+        readShell: () => shell,
+        readQueuedRuns: () => queuedRuns,
+        startTurn: startTurn as never,
+        editQueuedRun: editQueuedRun as never,
+        newMessageId: () => MessageId.make(`msg-${++nextMsg}`),
+        delayMs: 1000,
+      });
+
+      // Two rapid deletes within the window flush as one queued turn.
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-a", title: "First", parentId: null }],
+      });
+      vi.advanceTimersByTime(500);
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-b", title: "Second", parentId: null }],
+      });
+      expect(registry.get(botTodoPendingDeletesAtom(environmentId))).toEqual(
+        new Set(["todo-a", "todo-b"]),
+      );
+      expect(startTurn).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(startTurn).toHaveBeenCalledTimes(1);
+      const firstInput = startTurn.mock.calls[0]![0].input;
+      expect(firstInput.dispatchMode).toBe("queue");
+      expect(firstInput.resendUntilAnswered).toBe(true);
+      expect(parseBotDeletedTodosMessage(firstInput.message.text)).toEqual([
+        { id: "todo-a", title: "First", parentId: null },
+        { id: "todo-b", title: "Second", parentId: null },
+      ]);
+
+      // While that run is still queued, another delete merges into it in place via editQueuedRun.
+      queuedRuns = [
+        {
+          run: { id: RunId.make("run-queued-1"), status: "queued" },
+          message: { text: firstInput.message.text },
+        },
+      ];
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-c", title: "Third", parentId: null }],
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(editQueuedRun).toHaveBeenCalledTimes(1);
+      expect(startTurn).toHaveBeenCalledTimes(1);
+      expect(parseBotDeletedTodosMessage(editQueuedRun.mock.calls[0]![0].input.text)).toEqual([
+        { id: "todo-a", title: "First", parentId: null },
+        { id: "todo-b", title: "Second", parentId: null },
+        { id: "todo-c", title: "Third", parentId: null },
+      ]);
+
+      // If editQueuedRun fails (e.g. the queued run already started), send only the new item.
+      editQueuedRun.mockResolvedValueOnce(
+        AsyncResult.failure(Cause.fail(new Error("Run is no longer queued"))),
+      );
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-d", title: "Fourth", parentId: null }],
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(startTurn).toHaveBeenCalledTimes(2);
+      expect(parseBotDeletedTodosMessage(startTurn.mock.calls[1]![0].input.message.text)).toEqual([
+        { id: "todo-d", title: "Fourth", parentId: null },
+      ]);
+
+      // If startTurn fails, roll back only the failed batch's pending ids and notify caller.
+      queuedRuns = [];
+      startTurn.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
+      const onFailure = vi.fn();
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-e", title: "Fifth", parentId: null }],
+        onFailure,
+      });
+      expect(registry.get(botTodoPendingDeletesAtom(environmentId)).has("todo-e")).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(registry.get(botTodoPendingDeletesAtom(environmentId)).has("todo-e")).toBe(false);
+      expect(registry.get(botTodoPendingDeletesAtom(environmentId)).has("todo-a")).toBe(true);
+      expect(onFailure).toHaveBeenCalledTimes(1);
+
+      // An item deleted while a flush is already in flight is buffered and sent once the flight settles.
+      let resolveFlight!: (value: AtomCommandResult<unknown, unknown>) => void;
+      startTurn.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFlight = resolve;
+          }),
+      );
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-f", title: "Sixth", parentId: null }],
+      });
+      const firstFlush = batcher.flushNow(environmentId);
+      batcher.enqueue({
+        botRef,
+        items: [{ id: "todo-g", title: "Seventh", parentId: null }],
+      });
+      resolveFlight(AsyncResult.success({ sequence: 3 }));
+      await firstFlush;
+      expect(startTurn).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(startTurn).toHaveBeenCalledTimes(5);
+      expect(parseBotDeletedTodosMessage(startTurn.mock.calls[4]![0].input.message.text)).toEqual([
+        { id: "todo-g", title: "Seventh", parentId: null },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

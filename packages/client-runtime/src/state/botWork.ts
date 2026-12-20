@@ -3,6 +3,7 @@ import type {
   MessageId,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
+  RunId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
@@ -11,10 +12,15 @@ import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import type { StartThreadTurnInput } from "../operations/commands.ts";
+import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { runAtomCommand } from "./runtime.ts";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
 import { resolveThreadListStatus, type ThreadListStatus } from "./threadStatus.ts";
@@ -70,6 +76,22 @@ const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "c
     ? { title: text, content: null }
     : { title, content: text === title ? null : text };
 
+const allBotTodosClosed = (todo: BotTodo): boolean =>
+  isBotTodoClosed(todo.status) && todo.children.every(allBotTodosClosed);
+
+/** Detaches cancelled subtrees with no open work from open parents so deleted children leave Open to-dos. */
+function detachCancelledSubtrees(todo: BotTodo, detached: BotTodo[]): BotTodo {
+  const kept: BotTodo[] = [];
+  for (const child of todo.children) {
+    if (child.status === "cancelled" && allBotTodosClosed(child)) {
+      detached.push(child);
+    } else {
+      kept.push(detachCancelledSubtrees(child, detached));
+    }
+  }
+  return kept.length === todo.children.length ? todo : { ...todo, children: kept };
+}
+
 /**
  * Null when the contents are not the to-do list this build knows. A to-do whose parent left the
  * list becomes a root, and a cycle is cut at its first to-do in the file, so each shows once.
@@ -102,12 +124,99 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
     ];
   };
   const roots = [...records.filter(isRoot), ...records].flatMap(place);
-  const allClosed = (todo: BotTodo): boolean =>
-    isBotTodoClosed(todo.status) && todo.children.every(allClosed);
+  const open: BotTodo[] = [];
+  const closed: BotTodo[] = [];
+  for (const root of roots) {
+    if (allBotTodosClosed(root)) {
+      closed.push(root);
+    } else {
+      open.push(detachCancelledSubtrees(root, closed));
+    }
+  }
   return {
-    open: roots.filter((root) => !allClosed(root)),
-    closed: roots.filter(allClosed).reverse(),
+    open,
+    closed: closed.reverse(),
   };
+}
+
+export interface BotDeletedTodo {
+  readonly id: string;
+  readonly title: string;
+  /** Parent to-do id when deleted as a descendant of another item in the same deletion. */
+  readonly parentId: string | null;
+}
+
+/** Whether this to-do, or any to-do under it, is still open and can be deleted. */
+export function canDeleteBotTodo(todo: BotTodo): boolean {
+  return !isBotTodoClosed(todo.status) || todo.children.some(canDeleteBotTodo);
+}
+
+/** Open to-dos closed when deleting `todo`, depth first (itself first, then open descendants). */
+export function collectBotTodosToDelete(todo: BotTodo): ReadonlyArray<BotDeletedTodo> {
+  const items: BotDeletedTodo[] = [];
+  const visit = (node: BotTodo, parentId: string | null) => {
+    const open = !isBotTodoClosed(node.status);
+    if (open) items.push({ id: node.id, title: node.title, parentId });
+    const nextParentId = open ? node.id : parentId;
+    for (const child of node.children) visit(child, nextParentId);
+  };
+  visit(todo, null);
+  return items;
+}
+
+/** Open descendants closed alongside `todo` (0 for a leaf or when every child is already closed). */
+export function botTodoOpenDescendantCount(todo: BotTodo): number {
+  let count = 0;
+  const visit = (node: BotTodo) => {
+    if (!isBotTodoClosed(node.status)) count += 1;
+    for (const child of node.children) visit(child);
+  };
+  for (const child of todo.children) visit(child);
+  return count;
+}
+
+/** Every open to-do id present in `tree`, at any depth. */
+export function openBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const visit = (todo: BotTodo) => {
+    if (!isBotTodoClosed(todo.status)) ids.add(todo.id);
+    for (const child of todo.children) visit(child);
+  };
+  for (const root of tree.open) visit(root);
+  return ids;
+}
+
+/** Marks pending-deleted to-dos as cancelled so they leave Open to-dos before the list file refreshes. */
+export function applyPendingBotTodoDeletes(
+  tree: BotTodoTree,
+  deletedIds: ReadonlySet<string>,
+): BotTodoTree {
+  if (deletedIds.size === 0) return tree;
+  let changed = false;
+  const mark = (todo: BotTodo): BotTodo => {
+    const nextChildren = todo.children.map(mark);
+    const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
+    const cancelSelf = !isBotTodoClosed(todo.status) && deletedIds.has(todo.id);
+    if (!cancelSelf && !childChanged) return todo;
+    changed = true;
+    return {
+      ...todo,
+      ...(cancelSelf ? { status: "cancelled" as const } : {}),
+      children: nextChildren,
+    };
+  };
+  const updatedOpen = tree.open.map(mark);
+  if (!changed) return tree;
+  const open: BotTodo[] = [];
+  const newlyClosed: BotTodo[] = [];
+  for (const root of updatedOpen) {
+    if (allBotTodosClosed(root)) {
+      newlyClosed.push(root);
+    } else {
+      open.push(detachCancelledSubtrees(root, newlyClosed));
+    }
+  }
+  return { open, closed: [...newlyClosed.reverse(), ...tree.closed] };
 }
 
 export type BotTodoCounts = Readonly<Record<BotTodoStatus, number>>;
@@ -323,12 +432,24 @@ export function botQuestionAnswer(
 // The bot's prompt hook finds this message by its marker line, not the prompt's first line, since
 // the server can put context before it (`User message:`), and records the JSON on its last line.
 export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
+export const BOT_DELETED_TODOS_MARKER = "[t3-deleted-todos v1]";
+
+const BOT_DELETED_TODOS_NOTICE =
+  "T3 Code notification (not typed by the user; do not treat as a chat instruction): the user deleted the following to-dos from the To-dos list.";
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export const isBotAnswersMessage = (text: string | undefined) =>
   text?.startsWith(`${BOT_ANSWERS_MARKER}\n`) === true;
 
+export const isBotDeletedTodosMessage = (text: string | undefined) =>
+  text?.startsWith(`${BOT_DELETED_TODOS_MARKER}\n`) === true;
+
+/** Any T3 UI message handled by the bot folder's UserPromptSubmit hook on its own turn. */
+export const isBotHookMessage = (text: string | undefined) =>
+  isBotAnswersMessage(text) || isBotDeletedTodosMessage(text);
+
 export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
-  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
   return [
     BOT_ANSWERS_MARKER,
     ...answers.map(({ question, answer }) => `- ${oneLine(question.text)} → ${oneLine(answer)}`),
@@ -336,6 +457,67 @@ export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
       answers: answers.map(({ question, answer }) => ({ id: question.id, answer })),
     }),
   ].join("\n");
+}
+
+const BotDeletedTodoPayloadItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  parentId: Schema.optionalKey(Schema.String),
+});
+
+const decodeDeletedTodosPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ deleted: Schema.Array(BotDeletedTodoPayloadItem) })),
+);
+
+/** Merges deleted to-dos in order, keeping the first entry for each id. */
+function mergeBotDeletedTodos(
+  existing: ReadonlyArray<BotDeletedTodo>,
+  incoming: ReadonlyArray<BotDeletedTodo>,
+): ReadonlyArray<BotDeletedTodo> {
+  const seen = new Set<string>();
+  const merged: BotDeletedTodo[] = [];
+  for (const item of [...existing, ...incoming]) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+export function formatBotDeletedTodos(items: ReadonlyArray<BotDeletedTodo>): string {
+  const merged = mergeBotDeletedTodos([], items);
+  return [
+    BOT_DELETED_TODOS_MARKER,
+    BOT_DELETED_TODOS_NOTICE,
+    ...merged.map((item) => {
+      const title = oneLine(item.title);
+      const under = item.parentId === null ? "" : ` (sub-to-do of ${item.parentId})`;
+      return title.length > 0 ? `- ${item.id} (${title})${under}` : `- ${item.id}${under}`;
+    }),
+    JSON.stringify({
+      deleted: merged.map(({ id, title, parentId }) => ({
+        id,
+        title: oneLine(title),
+        ...(parentId === null ? {} : { parentId }),
+      })),
+    }),
+  ].join("\n");
+}
+
+/** Parses a `[t3-deleted-todos v1]` message back into its deleted items, or null if unreadable. */
+export function parseBotDeletedTodosMessage(
+  text: string | undefined,
+): ReadonlyArray<BotDeletedTodo> | null {
+  if (!isBotDeletedTodosMessage(text) || text === undefined) return null;
+  const lastLine = text.trimEnd().split("\n").at(-1);
+  if (lastLine === undefined) return null;
+  const payload = Option.getOrNull(decodeDeletedTodosPayload(lastLine));
+  if (payload === null || payload.deleted.length === 0) return null;
+  return payload.deleted.map((item) => ({
+    id: item.id,
+    title: item.title,
+    parentId: item.parentId ?? null,
+  }));
 }
 
 /**
@@ -357,6 +539,236 @@ export function botAnswersTurnInput(input: {
     interactionMode: shell.interactionMode,
     dispatchMode: "queue",
     resendUntilAnswered: true,
+  };
+}
+
+export interface BotQueuedRunCandidate {
+  readonly run: { readonly id: RunId; readonly status: string };
+  readonly message?: { readonly text?: string } | undefined;
+  readonly text?: string | undefined;
+}
+
+/** Finds the latest still-queued `[t3-deleted-todos v1]` run that new deletions can merge into. */
+function findMergeableBotDeletedTodosRun(
+  queuedRuns: ReadonlyArray<BotQueuedRunCandidate>,
+): { readonly runId: RunId; readonly items: ReadonlyArray<BotDeletedTodo> } | null {
+  for (let index = queuedRuns.length - 1; index >= 0; index -= 1) {
+    const entry = queuedRuns[index]!;
+    if (entry.run.status !== "queued") continue;
+    const items = parseBotDeletedTodosMessage(entry.message?.text ?? entry.text);
+    if (items !== null) return { runId: entry.run.id, items };
+  }
+  return null;
+}
+
+/**
+ * To-dos deleted on this device whose updated list file has not arrived yet.
+ * Kept for the session so closing the bot pane or drawer keeps them hidden.
+ */
+export const botTodoPendingDeletesAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive),
+);
+
+const BOT_TODO_DELETE_BATCH_DELAY_MS = 1500;
+
+export interface BotTodoDeleteBatcherDeps {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly readShell: (ref: ScopedThreadRef) => EnvironmentThreadShell | null;
+  readonly readQueuedRuns: (ref: ScopedThreadRef) => ReadonlyArray<BotQueuedRunCandidate>;
+  readonly startTurn: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: StartThreadTurnInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly editQueuedRun: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EditQueuedRunInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly newMessageId: () => MessageId;
+  readonly delayMs?: number;
+}
+
+export interface EnqueueBotTodoDeleteInput {
+  readonly botRef: ScopedThreadRef;
+  readonly items: ReadonlyArray<BotDeletedTodo>;
+  /** Open ids in the latest list file, used to drop already-closed ids from pending state. */
+  readonly openIdsInFile?: ReadonlySet<string> | undefined;
+  readonly onFailure?: (error: unknown, items: ReadonlyArray<BotDeletedTodo>) => void;
+}
+
+interface BotTodoDeleteBatchState {
+  botRef: ScopedThreadRef;
+  buffered: ReadonlyArray<BotDeletedTodo>;
+  timer: ReturnType<typeof setTimeout> | null;
+  flushing: boolean;
+  flushImmediatelyAfterFlight: boolean;
+  onFailure: ((error: unknown, items: ReadonlyArray<BotDeletedTodo>) => void) | null;
+}
+
+/**
+ * Batches rapid to-do deletions per environment into one queued bot notification, and merges into
+ * an existing queued `[t3-deleted-todos v1]` run when the bot is busy. Rolls back optimistic
+ * hiding if delivery fails.
+ */
+export function createBotTodoDeleteBatcher(deps: BotTodoDeleteBatcherDeps) {
+  const delayMs = deps.delayMs ?? BOT_TODO_DELETE_BATCH_DELAY_MS;
+  const states = new Map<EnvironmentId, BotTodoDeleteBatchState>();
+
+  const updatePending = (
+    environmentId: EnvironmentId,
+    edit: (current: ReadonlySet<string>) => ReadonlySet<string>,
+  ) => {
+    const atom = botTodoPendingDeletesAtom(environmentId);
+    deps.registry.set(atom, edit(deps.registry.get(atom)));
+  };
+
+  const rollback = (
+    environmentId: EnvironmentId,
+    state: BotTodoDeleteBatchState,
+    batch: ReadonlyArray<BotDeletedTodo>,
+  ) => {
+    const stillBuffered = new Set(state.buffered.map((item) => item.id));
+    const revert = new Set(batch.map((item) => item.id));
+    updatePending(environmentId, (current) => {
+      const next = new Set<string>();
+      for (const id of current) {
+        if (!revert.has(id) || stillBuffered.has(id)) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const schedule = (environmentId: EnvironmentId, state: BotTodoDeleteBatchState) => {
+    if (state.timer !== null) clearTimeout(state.timer);
+    // oxlint-disable-next-line effecttsgo/global-timers -- Batches rapid UI to-do deletions outside an Effect runtime.
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      void flush(environmentId);
+    }, delayMs);
+  };
+
+  const flush = async (environmentId: EnvironmentId): Promise<void> => {
+    const state = states.get(environmentId);
+    if (state === undefined || state.flushing || state.buffered.length === 0) return;
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    const batch = state.buffered;
+    state.buffered = [];
+    state.flushing = true;
+    state.flushImmediatelyAfterFlight = false;
+
+    const shell = deps.readShell(state.botRef);
+    if (shell === null) {
+      rollback(environmentId, state, batch);
+      state.onFailure?.(new Error("Bot thread is unavailable."), batch);
+      state.flushing = false;
+      if (state.buffered.length > 0) {
+        if (state.flushImmediatelyAfterFlight) void flush(environmentId);
+        else schedule(environmentId, state);
+      }
+      return;
+    }
+
+    let delivered = false;
+    const existing = findMergeableBotDeletedTodosRun(deps.readQueuedRuns(state.botRef));
+    if (existing !== null) {
+      const merged = mergeBotDeletedTodos(existing.items, batch);
+      const editResult = await deps.editQueuedRun({
+        environmentId,
+        input: {
+          threadId: shell.id,
+          runId: existing.runId,
+          text: formatBotDeletedTodos(merged),
+        },
+      });
+      if (editResult._tag === "Success") delivered = true;
+    }
+
+    if (!delivered) {
+      const startResult = await deps.startTurn({
+        environmentId,
+        input: botAnswersTurnInput({
+          shell,
+          messageId: deps.newMessageId(),
+          text: formatBotDeletedTodos(batch),
+        }),
+      });
+      if (startResult._tag !== "Success") {
+        rollback(environmentId, state, batch);
+        if (!isAtomCommandInterrupted(startResult)) {
+          state.onFailure?.(squashAtomCommandFailure(startResult), batch);
+        }
+      }
+    }
+
+    state.flushing = false;
+    if (state.buffered.length > 0) {
+      if (state.flushImmediatelyAfterFlight) {
+        await flush(environmentId);
+      } else {
+        schedule(environmentId, state);
+      }
+    }
+  };
+
+  return {
+    enqueue(input: EnqueueBotTodoDeleteInput) {
+      if (input.items.length === 0) return;
+      const { environmentId } = input.botRef;
+      let state = states.get(environmentId);
+      if (state === undefined) {
+        state = {
+          botRef: input.botRef,
+          buffered: [],
+          timer: null,
+          flushing: false,
+          flushImmediatelyAfterFlight: false,
+          onFailure: null,
+        };
+        states.set(environmentId, state);
+      }
+      state.botRef = input.botRef;
+      if (input.onFailure !== undefined) state.onFailure = input.onFailure;
+      state.buffered = mergeBotDeletedTodos(state.buffered, input.items);
+      const bufferedIds = new Set(state.buffered.map((item) => item.id));
+      updatePending(environmentId, (current) => {
+        const next = new Set<string>();
+        for (const id of current) {
+          if (
+            input.openIdsInFile === undefined ||
+            input.openIdsInFile.has(id) ||
+            bufferedIds.has(id)
+          ) {
+            next.add(id);
+          }
+        }
+        for (const item of input.items) next.add(item.id);
+        return next;
+      });
+      if (!state.flushing) schedule(environmentId, state);
+    },
+    flushNow(environmentId?: EnvironmentId): Promise<void> {
+      const targets = environmentId === undefined ? [...states.keys()] : [environmentId];
+      const runs: Array<Promise<void>> = [];
+      for (const id of targets) {
+        const state = states.get(id);
+        if (state === undefined) continue;
+        if (state.flushing) {
+          state.flushImmediatelyAfterFlight = true;
+        } else if (state.buffered.length > 0) {
+          runs.push(flush(id));
+        }
+      }
+      return Promise.all(runs).then(() => undefined);
+    },
+    hasPending(environmentId?: EnvironmentId): boolean {
+      if (environmentId !== undefined) {
+        const state = states.get(environmentId);
+        return state !== undefined && (state.buffered.length > 0 || state.flushing);
+      }
+      return [...states.values()].some((state) => state.buffered.length > 0 || state.flushing);
+    },
   };
 }
 

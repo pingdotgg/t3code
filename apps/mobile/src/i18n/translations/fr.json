@@ -12945,6 +12945,18 @@
   "c92b6506debbe40f": ["Reporté, encore ", ["time"]],
   "26eefc67379c4b39": "Clos",
   "a94e98bb5f6ae323": "Sorti du report",
+  "b3f3e50ee53cad55": "Impossible de supprimer la tâche",
+  "d5e712feec1f55de": ["Supprimer « ", ["title"], " » et ses sous-tâches ?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-tâche associée sera également supprimée."],
+        "other": [["count"], " sous-tâches associées seront également supprimées."]
+      }
+    ]
+  ],
   "4a837115df4980bb": "Réveil...",
   "6f1c7414253a4eeb": "Réouverture...",
   "172c38e93cdcebc6": "Fermeture...",
@@ -14803,6 +14815,7 @@
   "5d00c8c1b5dcd9e8": ["Ouvertes en dessous : ", ["open"], " sur ", ["total"]],
   "5ea671b718c8311f": ["Développer ", ["name"]],
   "9af1bc483925f286": ["Réduire ", ["name"]],
+  "9198f59bd6ac1462": "Supprimer",
   "1c921624673c6e99": ["Code · ", ["count"]],
   "7f7d1bafd540ad32": "Code",
   "1834303e11bbbebd": ["Questions · ", ["count"]],

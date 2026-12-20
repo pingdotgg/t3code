@@ -12785,6 +12785,18 @@
   "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
   "26eefc67379c4b39": "Klar",
   "a94e98bb5f6ae323": "Vaknade från snooze",
+  "b3f3e50ee53cad55": "Kunde inte ta bort uppgiften",
+  "d5e712feec1f55de": ["Ta bort ”", ["title"], "” och dess underuppgifter?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " underuppgift under den tas också bort."],
+        "other": [["count"], " underuppgifter under den tas också bort."]
+      }
+    ]
+  ],
   "4a837115df4980bb": "Väcker...",
   "6f1c7414253a4eeb": "Markerar som ej klar...",
   "172c38e93cdcebc6": "Stänger...",
@@ -14607,6 +14619,7 @@
   "5d00c8c1b5dcd9e8": ["Öppna under: ", ["open"], " av ", ["total"]],
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
+  "9198f59bd6ac1462": "Ta bort",
   "1c921624673c6e99": ["Kodning · ", ["count"]],
   "7f7d1bafd540ad32": "Kodning",
   "1834303e11bbbebd": ["Frågor · ", ["count"]],

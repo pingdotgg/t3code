@@ -15,6 +15,7 @@ import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
+  applyPendingBotTodoDeletes,
   botAnswersTurnInput,
   botMessageSourceId,
   botQuestionAnswer,
@@ -22,10 +23,12 @@ import {
   botQuestionGroupsOf,
   botQuestionKey,
   botQuestionsWaiting,
+  botTodoPendingDeletesAtom,
   withBotAnswersSent,
   withoutBotAnswersSent,
   botTaskAgent,
   botThreadAgent,
+  canDeleteBotTodo,
   countBotTodos,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
@@ -167,6 +170,7 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
+import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
@@ -531,7 +535,11 @@ function BotWorkContent(props: {
   const machineOf = (environmentId: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const file = todoFile.data;
-  const todos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(props.environmentId));
+  const todos = rawTodos === null ? null : applyPendingBotTodoDeletes(rawTodos, pendingDeletedIds);
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const canDeleteTodos = canOperate && botShell !== null;
   const collapsedKeys = AsyncResult.isSuccess(preferences)
     ? (preferences.value.botCollapsedTodos ?? [])
     : [];
@@ -609,6 +617,12 @@ function BotWorkContent(props: {
           under={depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : null}
           collapsed={todo.children.length === 0 ? null : collapsedTodos.has(todo.id)}
           onToggle={() => toggleTodo(todo.id)}
+          canDelete={canDeleteTodos}
+          onDelete={
+            canDeleteBotTodo(todo)
+              ? () => requestMobileBotTodoDelete({ botRef, todo, rawTodos })
+              : undefined
+          }
         />,
       );
     }
@@ -975,8 +989,10 @@ function TodoRow(props: {
   readonly under: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
+  readonly canDelete: boolean;
+  readonly onDelete?: (() => void) | undefined;
 }) {
-  const { todo, under, collapsed } = props;
+  const { todo, under, collapsed, canDelete, onDelete } = props;
   const gt = useGT();
   const [textOpen, setTextOpen] = useState(false);
   const [icon, tint] = TODO_ICON[todo.status];
@@ -1019,6 +1035,55 @@ function TodoRow(props: {
       <SymbolView name={icon} size={16} tintColorClassName={tint} />
     </View>
   );
+  const content = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: textOpen }}
+      accessibilityLabel={[todo.title, todo.content, due, summaryLabel]
+        .filter((part) => part !== null)
+        .join(", ")}
+      onPress={() => setTextOpen(!textOpen)}
+      className="-my-2.5 gap-1 py-2.5 active:opacity-70"
+    >
+      <Text
+        numberOfLines={textOpen ? undefined : 1}
+        className={cn(
+          "font-t3-medium text-sm",
+          closed ? "text-foreground-muted" : "text-foreground",
+          todo.status === "cancelled" && "line-through",
+        )}
+      >
+        {todo.title}
+      </Text>
+      {todo.content === null ? null : (
+        <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">
+          {todo.content}
+        </Text>
+      )}
+      {due === null && summary === null && under === null ? null : (
+        <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+          {under === null ? null : (
+            <View className="min-w-0 max-w-full flex-row items-center gap-1">
+              <SymbolView
+                name="arrow.turn.down.right"
+                size={12}
+                tintColorClassName="accent-icon-subtle"
+              />
+              <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
+                {under}
+              </Text>
+            </View>
+          )}
+          {due === null ? null : (
+            <Text textRole="label" className="text-foreground-muted">
+              {due}
+            </Text>
+          )}
+          {summary === null ? null : <TodoSummary counts={summary} />}
+        </View>
+      )}
+    </Pressable>
+  );
   return (
     <View className="min-h-14 flex-row py-2.5" style={{ paddingLeft: levels * TODO_INDENT }}>
       {Array.from({ length: levels }, (_, level) => (
@@ -1045,53 +1110,28 @@ function TodoRow(props: {
           {marker}
         </Pressable>
       )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: textOpen }}
-        accessibilityLabel={[todo.title, todo.content, due, summaryLabel]
-          .filter((part) => part !== null)
-          .join(", ")}
-        onPress={() => setTextOpen(!textOpen)}
-        className="-my-2.5 min-w-0 flex-1 gap-1 py-2.5 active:opacity-70"
-      >
-        <Text
-          numberOfLines={textOpen ? undefined : 1}
-          className={cn(
-            "font-t3-medium text-sm",
-            closed ? "text-foreground-muted" : "text-foreground",
-            todo.status === "cancelled" && "line-through",
-          )}
-        >
-          {todo.title}
-        </Text>
-        {todo.content === null ? null : (
-          <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">
-            {todo.content}
-          </Text>
+      <View className="min-w-0 flex-1">
+        {onDelete === undefined ? (
+          content
+        ) : (
+          <Menu
+            shouldOpenOnLongPress
+            actions={[
+              {
+                id: "delete",
+                title: gt({ context: "verb, delete the to-do" })`Delete`,
+                image: "trash",
+                attributes: { destructive: true, disabled: !canDelete },
+              },
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              if (nativeEvent.event === "delete" && canDelete) onDelete();
+            }}
+          >
+            {content}
+          </Menu>
         )}
-        {due === null && summary === null && under === null ? null : (
-          <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            {under === null ? null : (
-              <View className="min-w-0 max-w-full flex-row items-center gap-1">
-                <SymbolView
-                  name="arrow.turn.down.right"
-                  size={12}
-                  tintColorClassName="accent-icon-subtle"
-                />
-                <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
-                  {under}
-                </Text>
-              </View>
-            )}
-            {due === null ? null : (
-              <Text textRole="label" className="text-foreground-muted">
-                {due}
-              </Text>
-            )}
-            {summary === null ? null : <TodoSummary counts={summary} />}
-          </View>
-        )}
-      </Pressable>
+      </View>
     </View>
   );
 }

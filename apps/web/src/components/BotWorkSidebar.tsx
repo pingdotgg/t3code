@@ -4,10 +4,13 @@ import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
+  applyPendingBotTodoDeletes,
   botQuestionKey,
   botTaskAgent,
   botThreadAgent,
+  botTodoPendingDeletesAtom,
   botTodoRunsFile,
+  canDeleteBotTodo,
   countBotTodos,
   isBotLaunchedThread,
   isBotTodoClosed,
@@ -34,7 +37,13 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import { type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ContextMenuSource,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +65,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import { isElectron } from "../env";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -75,6 +85,7 @@ import { useLinkedThreadOpener } from "../state/linkedThreadView";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQueryData } from "../state/query";
 import { serverEnvironment } from "../state/server";
+import { useEnvironmentScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
@@ -89,6 +100,7 @@ import {
   useBotQuestions,
 } from "./botWork/BotQuestions";
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
+import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
 import {
   RelativeTimeLabel,
   resolveThreadStatusPresentation,
@@ -363,7 +375,11 @@ function BotWorkBoard({
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
 
   const file = todoFile.data;
-  const todos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(target.environmentId));
+  const todos = rawTodos === null ? null : applyPendingBotTodoDeletes(rawTodos, pendingDeletedIds);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const canDeleteTodos = canOperate && botShell !== null;
   const [collapsedTodoIds, setCollapsedTodoIds] = useLocalStorage(
     `${COLLAPSED_TODOS_STORAGE_KEY}:${target.environmentId}`,
     [],
@@ -402,6 +418,16 @@ function BotWorkBoard({
       onToggle={(id) => {
         if (todos !== null) setCollapsedTodoIds(toggleCollapsedBotTodo(collapsedTodos, id, todos));
       }}
+      onContextMenu={(targetTodo, position, source) =>
+        void openBotTodoContextMenu({
+          botRef,
+          todo: targetTodo,
+          rawTodos,
+          canDelete: canDeleteTodos,
+          position,
+          source,
+        })
+      }
       runs={
         workspaceRoot === null
           ? null
@@ -1069,18 +1095,27 @@ function TodoTree(props: {
   readonly depth: number;
   readonly collapsed: ReadonlySet<string>;
   readonly onToggle: (id: string) => void;
+  readonly onContextMenu: (
+    todo: BotTodo,
+    position: { readonly x: number; readonly y: number },
+    source: ContextMenuSource,
+  ) => void;
   /** What open to-dos look their agents up in, or null while the bot folder is unknown. */
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
   const gt = useGT();
-  const { todo, depth, collapsed, onToggle, runs } = props;
+  const { todo, depth, collapsed, onToggle, onContextMenu, runs } = props;
   const hasChildren = todo.children.length > 0;
   const expanded = hasChildren && !collapsed.has(todo.id);
+  const deletable = canDeleteBotTodo(todo);
   return (
     <li className="list-none">
       <TodoRow
         todo={todo}
         under={depth > TODO_INDENT_LEVELS ? (props.parent?.title ?? null) : null}
+        onContextMenu={
+          deletable ? (position, source) => onContextMenu(todo, position, source) : undefined
+        }
         toggle={
           hasChildren ? (
             <Button
@@ -1130,15 +1165,29 @@ function TodoRow(props: {
   readonly toggle: ReactNode;
   /** The statuses under a collapsed to-do. */
   readonly summary: BotTodoCounts | null;
+  readonly onContextMenu?:
+    | ((position: { readonly x: number; readonly y: number }, source: ContextMenuSource) => void)
+    | undefined;
   readonly children: ReactNode;
 }) {
-  const { todo, under, summary } = props;
+  const { todo, under, summary, onContextMenu } = props;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [textOpen, setTextOpen] = useState(false);
   const Icon = TODO_ICONS[todo.status];
   const closed = isBotTodoClosed(todo.status);
   return (
-    <div className="flex items-start gap-1 py-1.5 ps-0.5 pe-2">
+    <div
+      className="flex items-start gap-1 py-1.5 ps-0.5 pe-2"
+      onContextMenu={
+        onContextMenu === undefined
+          ? undefined
+          : (event) => {
+              if (event.defaultPrevented) return;
+              event.preventDefault();
+              onContextMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+            }
+      }
+    >
       <span className="flex size-5 shrink-0 items-center justify-center">{props.toggle}</span>
       <span className="flex h-5 shrink-0 items-center">
         <Icon aria-hidden className={cn("size-3.5", TODO_TONES[todo.status])} />
@@ -1149,6 +1198,7 @@ function TodoRow(props: {
           aria-expanded={textOpen}
           className="-mx-1 flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
           onClick={() => setTextOpen(!textOpen)}
+          onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
         >
           <span
             className={cn(

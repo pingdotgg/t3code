@@ -12942,6 +12942,18 @@
   "c92b6506debbe40f": ["Zurückgestellt, noch ", ["time"]],
   "26eefc67379c4b39": "Erledigt",
   "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
+  "b3f3e50ee53cad55": "To-do konnte nicht gelöscht werden",
+  "d5e712feec1f55de": ["„", ["title"], "“ und seine Unter-To-dos löschen?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Unter-To-do darunter wird ebenfalls gelöscht."],
+        "other": [["count"], " Unter-To-dos darunter werden ebenfalls gelöscht."]
+      }
+    ]
+  ],
   "4a837115df4980bb": "Wird geweckt...",
   "6f1c7414253a4eeb": "Erledigt wird aufgehoben...",
   "172c38e93cdcebc6": "Wird geschlossen...",
@@ -14795,6 +14807,7 @@
   "5d00c8c1b5dcd9e8": ["Offen darunter: ", ["open"], " von ", ["total"]],
   "5ea671b718c8311f": [["name"], " ausklappen"],
   "9af1bc483925f286": [["name"], " einklappen"],
+  "9198f59bd6ac1462": "Löschen",
   "1c921624673c6e99": ["Coding · ", ["count"]],
   "7f7d1bafd540ad32": "Coding",
   "1834303e11bbbebd": ["Fragen · ", ["count"]],

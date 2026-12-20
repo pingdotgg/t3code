@@ -11006,6 +11006,19 @@
   "79977d0c5da9592a": ["Annulée : ", ["reason"]],
   "8add4081e25298b3": "Répondue",
   "3c759bd460fcd593": ["Réponse : ", ["answer"]],
+  "9198f59bd6ac1462": "Supprimer",
+  "d5e712feec1f55de": ["Supprimer « ", ["title"], " » et ses sous-tâches ?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sous-tâche associée sera également supprimée."],
+        "other": [["count"], " sous-tâches associées seront également supprimées."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Impossible de supprimer la tâche",
   "04abeda4a56d909d": "Autres dépôts...",
   "320889a026aa8c2a": ["Ajout d’un worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Retirer de ce fil",

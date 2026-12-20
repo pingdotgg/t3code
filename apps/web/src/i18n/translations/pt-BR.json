@@ -10969,6 +10969,19 @@
   "79977d0c5da9592a": ["Cancelada: ", ["reason"]],
   "8add4081e25298b3": "Respondida",
   "3c759bd460fcd593": ["Resposta: ", ["answer"]],
+  "9198f59bd6ac1462": "Excluir",
+  "d5e712feec1f55de": ["Excluir “", ["title"], "” e suas subtarefas?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subtarefa abaixo também será excluída."],
+        "other": [["count"], " subtarefas abaixo também serão excluídas."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Não foi possível excluir a tarefa",
   "04abeda4a56d909d": "Outros repositórios...",
   "320889a026aa8c2a": ["Adicionando um worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Remover desta thread",
