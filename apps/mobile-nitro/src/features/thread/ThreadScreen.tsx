@@ -713,6 +713,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     setAccessory(null);
   }
   const hideAccessory = useCallback(() => setAccessory(null), []);
+  const gitMenuItems = [
+    ...gitMenu.items,
+    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
+      ? [
+          {
+            id: "thread-pull-requests",
+            title: m(msg("Linked pull requests")),
+            icon: "arrow.triangle.pull",
+            subtitle: m(
+              msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
+            ),
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+  ];
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -760,19 +776,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             title: m(msg("Agents")),
             icon: "person.2",
             onPress: openAgents,
-          },
-        ]
-      : []),
-    ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
-      ? [
-          {
-            id: "thread-pull-requests",
-            title: m(msg("Linked pull requests")),
-            icon: "arrow.triangle.pull",
-            subtitle: m(
-              msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
-            ),
-            onPress: () => navigation.push("ThreadPullRequests", threadRef),
           },
         ]
       : []),
@@ -1187,7 +1190,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          headerActions.length +
+            Number(gitMenuItems.length > 0) +
+            Number(terminalMenuItems.length > 0) +
+            Number(threadMenuItems.length > 0),
         )
       : { title, subtitle };
 
@@ -1317,12 +1323,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
             : {
+                menu: { title: m(msg("More actions")), items: threadMenuItems },
                 menus: [
                   {
                     id: "git",
                     title: gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
+                    items: gitMenuItems,
                   },
                   ...(terminalMenuItems.length === 0
                     ? []

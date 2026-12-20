@@ -137,8 +137,9 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
+  let activityMenu = props.activityMenu;
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
+    const devin = {
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
       subtitle: serverConfig.environment.label,
@@ -155,13 +156,22 @@ export function ThreadHeader(props: {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
       },
-    });
+    } satisfies AppBarAction;
+    if (activityMenu) {
+      activityMenu = {
+        ...activityMenu,
+        items: [
+          ...activityMenu.items,
+          { ...devin, id: "thread-open-in-devin", title: devin.accessibilityLabel },
+        ],
+      };
+    } else {
+      actions.push(devin);
+    }
   }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const menus = [gitMenu, terminalMenu, activityMenu].filter(
+    (menu): menu is AppBarMenu => menu != null,
+  );
 
   const bar = (
     <AppBar

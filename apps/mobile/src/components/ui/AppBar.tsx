@@ -155,12 +155,16 @@ export function AppBar(props: AppBarProps) {
               destructive: action.destructive,
               onPress: action.onPress,
             })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
+            ...trailingMenus.flatMap<AppBarMenuItem>((menu) =>
+              menu.icon === "ellipsis"
+                ? menu.items
+                : {
+                    id: menu.title,
+                    title: menu.title,
+                    icon: iosIcon(menu.icon),
+                    items: menu.items,
+                  },
+            ),
           ],
         },
       ]
