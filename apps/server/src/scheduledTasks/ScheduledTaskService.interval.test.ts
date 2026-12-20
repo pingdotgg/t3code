@@ -286,10 +286,10 @@ it.effect.each([
     saved: ONCE,
     edited: ONCE,
     pause: true,
-    expected: "2026-11-01T08:00:00.000Z",
+    expected: null,
   },
 ] as const)(
-  "a title save keeps the stored next run only while nothing else changed: $change",
+  "a title save keeps what changed since it was read: $change",
   ({ saved, edited, pause, expected }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
@@ -301,7 +301,7 @@ it.effect.each([
           return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: Effect.succeed("/projects"),
             isScratchProject: () =>
-              sql`UPDATE scheduled_tasks SET next_run_at = ${MOVED}, enabled = ${pause ? 0 : 1}`.pipe(
+              sql`UPDATE scheduled_tasks SET next_run_at = ${expected}, enabled = ${pause ? 0 : 1}`.pipe(
                 Effect.as(false),
                 Effect.orDie,
               ),
@@ -329,7 +329,8 @@ it.effect.each([
             title: "Renamed",
           }),
         );
-        expect(renamed.task.enabled).toBe(true);
+        expect(renamed.task.title).toBe("Renamed");
+        expect(renamed.task.enabled).toBe(!pause);
         expect(renamed.task.nextRunAt).toBe(expected);
       }).pipe(Effect.provide(layer));
     }).pipe(
