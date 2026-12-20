@@ -33,7 +33,10 @@ export interface DraftSessionRow {
 
 const storageKeys = (): ReadonlyArray<string> => {
   try {
-    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "");
+    return Array.from(
+      { length: window.localStorage.length },
+      (_, index) => window.localStorage.key(index) ?? "",
+    );
   } catch {
     return [];
   }

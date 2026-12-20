@@ -46,7 +46,7 @@ import { HoverGroup } from "../src/ui/HoverGroup.ts";
 import { analyticsDevice, PageLocation } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
-import { layerStorage, layerUploadTransport } from "./FakeBrowser.ts";
+import { layerUploadTransport, layerWindow, type PageStorage } from "./FakeBrowser.ts";
 import * as FakeMicrophone from "./FakeMicrophone.ts";
 import {
   codex,
@@ -122,7 +122,7 @@ export interface PlayAppOptions {
   /** Machines this browser saved a connection to before, connected over bearer tokens. */
   readonly saved?: ReadonlyArray<PlayHost>;
   /** Local storage as an earlier visit left it, such as `storedLocally` read before a reload. */
-  readonly storage?: Readonly<Record<string, string>>;
+  readonly storage?: PageStorage;
   /** The desktop app's bridge members the story uses; a browser without it when omitted. */
   readonly desktop?: Partial<DesktopBridge>;
 }
@@ -248,7 +248,7 @@ const layerStartTime = Layer.effectDiscard(
  * The app's window-wide references default to one instance per process. Each Play is its own
  * window, so it gets fresh ones and no story sees another's voice owners, inboxes or hovers.
  */
-const layerWindow = Layer.mergeAll(
+const layerWindowReferences = Layer.mergeAll(
   Layer.sync(VoiceOwners, () => VoiceOwners.defaultValue()),
   Layer.sync(ReviewCommentInbox, () => ReviewCommentInbox.defaultValue()),
   Layer.sync(PreviewComposerInbox, () => PreviewComposerInbox.defaultValue()),
@@ -270,9 +270,15 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
     Layer.provideMerge(
       Layer.mergeAll(
         testHost,
-        layerStorage(options.storage),
+        layerWindow(
+          new URL(
+            options.url ?? "/",
+            options.primary?.origin ?? `http://${PRIMARY_ENVIRONMENT_ID}.test`,
+          ).href,
+          options.storage,
+        ),
         layerStartTime,
-        layerWindow,
+        layerWindowReferences,
         Layer.succeed(
           DesktopBridgeRef,
           options.desktop === undefined ? undefined : fakeDesktopBridge(options.desktop),

@@ -8,6 +8,8 @@ import * as UploadTransport from "../src/services/UploadTransport.ts";
 
 class MemoryStorage implements Storage {
   private readonly values: Map<string, string>;
+  /** Reads throw while set, as a browser whose storage is blocked or full does. */
+  unreadable = false;
   constructor(initial: Readonly<Record<string, string>> = {}) {
     this.values = new Map(Object.entries(initial));
   }
@@ -21,6 +23,7 @@ class MemoryStorage implements Storage {
     this.values.clear();
   }
   getItem(key: string) {
+    if (this.unreadable) throw new Error("The storage could not be read.");
     return this.values.get(key) ?? null;
   }
   key(index: number) {
@@ -34,48 +37,98 @@ class MemoryStorage implements Storage {
   }
 }
 
+/** The page a Play renders: its storage, address and the events a browser fires on it. */
+class FakeWindow extends EventTarget {
+  readonly isSecureContext = false;
+  private frame = 0;
+  private readonly cancelled = new Set<number>();
+  // A Play has no frames to paint, so a frame callback runs once the current work settles.
+  requestAnimationFrame(callback: FrameRequestCallback): number {
+    const id = ++this.frame;
+    queueMicrotask(() => {
+      if (!this.cancelled.delete(id)) callback(0);
+    });
+    return id;
+  }
+  cancelAnimationFrame(id: number) {
+    this.cancelled.add(id);
+  }
+  constructor(
+    readonly location: URL,
+    readonly localStorage: MemoryStorage,
+    readonly sessionStorage: MemoryStorage,
+  ) {
+    super();
+  }
+}
+
+export interface PageStorage {
+  readonly local?: Readonly<Record<string, string>>;
+  readonly session?: Readonly<Record<string, string>>;
+}
+
 /**
- * Browser storage for one Play, `local` as an earlier visit left it, on `globalThis` (where the
- * app reads it) until the Play ends. Storage is read synchronously across the app, so it is
- * patched rather than injected; a second Play opening while one holds it fails, so two can
- * never share it.
+ * The Play's `window`, installed on `globalThis` until the Play ends: the app reads storage
+ * synchronously from it everywhere, so it is installed rather than injected. A second Play
+ * opening while one holds it fails, so two can never share a page.
  */
-export const layerStorage = (local: Readonly<Record<string, string>> = {}) =>
+export const layerWindow = (href: string, storage: PageStorage = {}) =>
   Layer.effectDiscard(
     Effect.acquireRelease(
       Effect.sync(() => {
-        if (globalThis.localStorage instanceof MemoryStorage) {
-          throw new Error("Another Play's browser storage is still installed.");
+        if ("window" in globalThis) {
+          throw new Error("Another Play's window is still installed.");
         }
-        const saved = (["localStorage", "sessionStorage"] as const).map(
-          (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
-        );
-        for (const [name] of saved) {
-          Object.defineProperty(globalThis, name, {
-            value: new MemoryStorage(name === "localStorage" ? local : {}),
-            configurable: true,
-            writable: true,
-          });
-        }
-        return saved;
+        Object.defineProperty(globalThis, "window", {
+          value: new FakeWindow(
+            new URL(href),
+            new MemoryStorage(storage.local),
+            new MemoryStorage(storage.session),
+          ),
+          configurable: true,
+          writable: true,
+        });
       }),
-      (saved) =>
-        Effect.sync(() => {
-          for (const [name, descriptor] of saved) {
-            if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
-            else Object.defineProperty(globalThis, name, descriptor);
-          }
-        }),
+      () => Effect.sync(() => Reflect.deleteProperty(globalThis, "window")),
     ),
   );
 
-/** What the Play's page keeps in local storage now, for the next visit a reload would make. */
-export const storedLocally = Effect.sync(() => {
-  const storage = globalThis.localStorage;
-  if (!(storage instanceof MemoryStorage))
-    throw new Error("No Play's browser storage is installed.");
-  return storage.entries();
-});
+const page = () => {
+  const current: unknown = Reflect.get(globalThis, "window");
+  if (!(current instanceof FakeWindow)) throw new Error("No Play's window is installed.");
+  return current;
+};
+
+/** What the Play's page keeps in storage now, for the next visit a reload would make. */
+export const storedLocally = Effect.sync((): PageStorage => ({
+  local: page().localStorage.entries(),
+}));
+
+/** Local and session storage, for a reload in the same tab, which keeps both. */
+export const storedInTab = Effect.sync((): PageStorage => ({
+  local: page().localStorage.entries(),
+  session: page().sessionStorage.entries(),
+}));
+
+/** Fires `type` on the page, as the browser does (`pagehide` when the tab closes). */
+export const firePageEvent = (type: string) =>
+  Effect.sync(() => void page().dispatchEvent(new Event(type)));
+
+/** Another tab writes `key` (or clears site data, with no key): storage changes and `storage` fires. */
+export const writeFromAnotherTab = (key: string | null, value: string | null) =>
+  Effect.sync(() => {
+    const storage = page().localStorage;
+    if (key === null) storage.clear();
+    else if (value === null) storage.removeItem(key);
+    else storage.setItem(key, value);
+    page().dispatchEvent(Object.assign(new Event("storage"), { key, newValue: value }));
+  });
+
+/** Local storage reads throw while `unreadable`, as a blocked or broken store does. */
+export const setStorageUnreadable = (unreadable: boolean) =>
+  Effect.sync(() => {
+    page().localStorage.unreadable = unreadable;
+  });
 
 /** Uploads through `fetch`, which a Play routes to its fake servers, reporting whole-file progress. */
 export const layerUploadTransport = (fetch: typeof globalThis.fetch) =>

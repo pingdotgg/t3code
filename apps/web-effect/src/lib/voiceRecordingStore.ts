@@ -60,12 +60,12 @@ async function withStore<A>(
 function savedDraftTexts(): ReadonlyArray<string> | null {
   const texts: Array<string> = [];
   try {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index);
+    for (let index = 0; index < window.localStorage.length; index++) {
+      const key = window.localStorage.key(index);
       if (key === null || (key !== PROMPT_STASH_STORAGE_KEY && !key.startsWith(DRAFT_PREFIX))) {
         continue;
       }
-      const value = localStorage.getItem(key);
+      const value = window.localStorage.getItem(key);
       if (value !== null) texts.push(value);
     }
   } catch {
