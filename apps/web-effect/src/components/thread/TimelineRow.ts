@@ -4311,16 +4311,9 @@ function renderNotification(
     );
 }
 
-function compactedLabel(
-  m: M,
-  title: string,
-  tokens: { readonly before: string; readonly after: string },
-) {
-  return title
-    ? m(
-        msg`${{ title: m(title) }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
-      )
-    : m(msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`);
+/** apps/web: the row's title, then its token counts in smaller muted type. */
+function compactedCounts(m: M, tokens: { readonly before: string; readonly after: string }) {
+  return m(msg`(${{ before: tokens.before }} → ${{ after: tokens.after }} tokens)`);
 }
 
 /**
@@ -4459,11 +4452,13 @@ function renderCompaction(
     row.before !== null && row.after !== null
       ? { before: formatTokens(row.before, locale), after: formatTokens(row.after, locale) }
       : null;
-  const label = row.title
-    ? m(row.title)
-    : tokens !== null
-      ? compactedLabel(m, "", tokens)
-      : m(row.label);
+  const headline = row.title ? m(row.title) : m(msg`Context compacted`);
+  const label =
+    tokens !== null
+      ? `${headline} ${compactedCounts(m, tokens)}`
+      : row.title
+        ? m(row.title)
+        : m(row.label);
   // apps/web WorkLogRow with a wrapped label: aligned with the tool calls around it.
   const line = (highlighted: boolean) =>
     h.div
@@ -4500,7 +4495,13 @@ function renderCompaction(
                       .class(failed && "text-destructive", highlighted && "text-foreground")
                       .children(
                         tokens !== null
-                          ? withArrow(h, compactedLabel(m, row.title, tokens))
+                          ? [
+                              headline,
+                              " ",
+                              h.span
+                                .class("ml-1 text-xs text-muted-foreground tabular-nums")
+                                .children(withArrow(h, compactedCounts(m, tokens))),
+                            ]
                           : label,
                         failed &&
                           h.span
@@ -4534,7 +4535,7 @@ function withArrow(h: H, text: string) {
     : [
         before?.trimEnd(),
         h.span
-          .class("mx-1 inline-block align-[-0.125em]")
+          .class("mx-0.5 inline-block align-[-0.125em]")
           .children(LucideIcon(h, ArrowRight, { size: 12 })),
         after.join("→").trimStart(),
       ];

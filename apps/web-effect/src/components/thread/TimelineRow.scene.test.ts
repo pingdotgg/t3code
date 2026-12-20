@@ -161,7 +161,7 @@ describe("TimelineRow", () => {
       });
       s.shared(I18n, { locale: "de" })
         .expect(Locator.attr("data-timeline-row", "compaction"))
-        .toHaveAttribute("aria-label", "Context compacted 123K → 12,3K tokens");
+        .toHaveAttribute("aria-label", "Context compacted (123K → 12,3K tokens)");
     }),
   );
 
