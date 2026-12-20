@@ -1253,6 +1253,8 @@ function useChatMarkdownState(
     mediaSource?: string,
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
+    // Inline code keeps the path as written, where a link's chip names its file.
+    authoredPath?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1290,15 +1292,19 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
+        label={
+          authoredPath ??
+          fileLinkLabel(
+            {
+              path: fileLinkMeta.filePath,
+              ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+              ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+              ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+            },
+            fileLinkParentSuffixByPath,
+          )
+        }
+        authoredPath={authoredPath !== undefined}
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
@@ -1475,6 +1481,8 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+        undefined,
+        codeText,
       );
     }
   }

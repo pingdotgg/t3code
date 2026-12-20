@@ -1791,14 +1791,17 @@ describe("ChatMarkdown inline code paths of another OS", () => {
   it.each([
     // Unlinked `C:\…` code does not make a chip with the same name show its folder.
     { host: "host-linux", labels: ["app.ts"] },
-    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
-    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+    { host: "host-windows", labels: ["C:\\ci\\src\\app.ts", "app.ts · project/src"] },
+    { host: "host-older", labels: ["C:\\ci\\src\\app.ts", "app.ts · project/src"] },
   ])("names chips on $host: $labels", async ({ host, labels }) => {
     setup();
-    await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
-      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
-      environmentId: EnvironmentId.make(host),
-    });
+    await using screen = await renderText(
+      "See `C:\\ci\\src\\app.ts` and [src/app.ts](src/app.ts).",
+      {
+        cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+        environmentId: EnvironmentId.make(host),
+      },
+    );
     await vi.waitFor(() =>
       expect(
         [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
@@ -1806,6 +1809,44 @@ describe("ChatMarkdown inline code paths of another OS", () => {
         ),
       ).toEqual(labels),
     );
+  });
+});
+
+// regression: #29421 a chip for inline code dropped the folders the reply wrote
+describe("ChatMarkdown inline code file chips", () => {
+  it("shows the path as written, leaving a link to the same file its own label", async () => {
+    setup();
+    await using screen = await renderText(
+      "Compare `/assets/hero.jpg`, `public/hero.jpg:12` and [public/hero.jpg](public/hero.jpg:12).",
+      { cwd: "/tmp/project" },
+    );
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(["/assets/hero.jpg", "public/hero.jpg:12", "hero.jpg · project/public · L12"]),
+    );
+  });
+
+  it("wraps a path longer than the line instead of clipping its file name", async () => {
+    setup();
+    await using screen = await render(
+      <div style={{ width: "200px" }}>
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text="See `apps/mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/MarkdownBlocks.kt`."
+        />
+      </div>,
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-file-link")).not.toBeNull(),
+    );
+    const chip = screen.container.querySelector<HTMLElement>(".chat-markdown-file-link")!;
+    const column = chip.closest("div")!.getBoundingClientRect();
+    const lines = [...chip.querySelector('[data-slot="context-chip-label"]')!.getClientRects()];
+    expect(lines.length).toBeGreaterThan(1);
+    expect(Math.max(...lines.map((line) => line.right))).toBeLessThanOrEqual(column.right + 1);
   });
 });
 

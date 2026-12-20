@@ -253,18 +253,11 @@ function markdownThreadFindText(
             candidate = authoredSrc;
           }
         }
-      } else if (
-        node.tagName === "code" &&
-        !inPre &&
-        !inAnchor &&
-        (!userMessage || node.properties?.dataInlineCode !== undefined)
-      ) {
-        candidate = inlineCodeFilePathCandidate(labelText(node));
       }
       let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
-      // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
+      // Chat shows prose `C:\x` as written on a host that cannot open drive paths.
       if (
-        (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
+        node.properties?.dataBareDrivePath !== undefined &&
         windowsDrivePaths === false &&
         resolved &&
         isWindowsDrivePath(resolved.position.path)

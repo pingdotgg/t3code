@@ -169,14 +169,15 @@ export function renderedMarkdownText(
       flush();
       return;
     }
-    const meta = chips.get(node);
+    // A chip for inline code shows the code as written, so it is read like any other text.
+    const meta = tag === "code" ? undefined : chips.get(node);
     if (meta && node.type === "element") {
       if (tag === "img" && inLink) {
         // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
         text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      if (tag === "code" || tag === "img") {
+      if (tag === "img") {
         text += chipLabel(meta);
         return;
       }

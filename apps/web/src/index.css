@@ -2277,6 +2277,19 @@ code {
   display: inline;
 }
 
+/* A path as written can be longer than the line, so it wraps where a short label would clip.
+   A chip that is a button stays an inline block, whose lines would otherwise be centered. */
+.chat-markdown-file-link[data-authored-path] {
+  display: inline;
+  text-align: start;
+}
+
+.chat-markdown-file-link[data-authored-path],
+.chat-markdown-file-link[data-authored-path] > [data-slot="context-chip-label"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
   color: var(--info-foreground);
