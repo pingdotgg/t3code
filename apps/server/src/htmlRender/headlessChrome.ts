@@ -164,7 +164,7 @@ const SETTLE_EXPRESSION =
 // A label hidden at preview width may appear in full screen. Follow local
 // references instead of testing visibility or counting every definition.
 const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
-  const stretch = ':is(svg, symbol)[viewBox][preserveAspectRatio~="none"]';
+  const stretch = ':is(svg, symbol, pattern, marker)[viewBox][preserveAspectRatio~="none"]';
   if (!document.querySelector(stretch)) return false;
   const localPrefix = location.href.split("#", 1)[0] + "#";
   const resources = "pattern, mask, marker";
