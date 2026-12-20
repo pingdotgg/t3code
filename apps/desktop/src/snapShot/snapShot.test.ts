@@ -68,6 +68,47 @@ describe("accessibleWindowElementTree", () => {
     });
   });
 
+  it("omits bounds for elements macOS clips to a 1 px strip at a scroll container's edge", async () => {
+    const window = { x: 170, y: 30, width: 1_100, height: 780 };
+    const tree = await accessibleWindowElementTree(
+      {
+        role: "window",
+        name: "T3 Code (Dev)",
+        bounds: window,
+        children: async () => [
+          {
+            role: "button",
+            name: "Worktrees",
+            bounds: { x: 219, y: 699, width: 223, height: 32 },
+            children: async () => [],
+          },
+          {
+            role: "button",
+            name: "Environments",
+            bounds: { x: 219, y: 756, width: 223, height: 1 },
+            visible: true,
+            children: async () => [],
+          },
+          {
+            role: "button",
+            name: "Archive",
+            bounds: { x: 219, y: 756, width: 223, height: 1 },
+            visible: true,
+            children: async () => [],
+          },
+        ],
+      },
+      window,
+      { width: window.width, height: window.height },
+    );
+
+    expect(tree?.root.children.map((child) => [child.name, child.bounds])).toEqual([
+      ["Worktrees", { x: 49, y: 669, width: 223, height: 32 }],
+      ["Environments", null],
+      ["Archive", null],
+    ]);
+  });
+
   it("collapses anonymous wrapper chains and removes duplicate text fields", async () => {
     const tree = await accessibleWindowElementTree(
       {
