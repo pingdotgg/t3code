@@ -547,7 +547,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         onBack={handleReturnToThread}
         uploadActions={uploadActions}
       />
-      <ScreenContent>
+      <ScreenContent avoidsKeyboard>
         <FileTreeBrowser
           key={JSON.stringify([environmentId, cwd])}
           revealSelection={entriesQuery.revealSelection}
@@ -1089,7 +1089,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           onBack={handleBack}
           uploadActions={directoryUploadActions}
         />
-        <ScreenContent>
+        <ScreenContent avoidsKeyboard>
           <FileTreeBrowser
             key={JSON.stringify([environmentId, directoryPath])}
             revealSelection={entriesQuery.revealSelection}

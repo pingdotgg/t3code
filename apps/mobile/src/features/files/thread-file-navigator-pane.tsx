@@ -148,7 +148,9 @@ export function ThreadFileNavigatorPane(props: {
         refresh={{ accessibilityLabel: gt("Refresh files"), onPress: entriesQuery.refresh }}
         menus={uploadActions ? [buildWorkspaceUploadMenu(gt, uploadActions)] : undefined}
       />
-      <ScreenContent insetHorizontal>{fileTree}</ScreenContent>
+      <ScreenContent insetHorizontal avoidsKeyboard>
+        {fileTree}
+      </ScreenContent>
       <MobileUploadConflictSheet
         conflict={upload.batch?.pendingConflict ?? null}
         onResolve={upload.resolveConflict}
