@@ -506,3 +506,66 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
     expect(Option.getOrThrow(unchanged).config).toBe(config);
   });
 });
+
+describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
+  const source = (usedPercent: number) =>
+    ({
+      id: "hub",
+      kind: "cliproxy",
+      label: "Hub",
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      accounts: [
+        {
+          id: "acc-1",
+          driver: "codex",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:00:00.000Z",
+            windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent }],
+          },
+        },
+      ],
+    }) as unknown as NonNullable<ServerConfig["usageLimitSources"]>[number];
+
+  it("reuses unchanged usageLimitSources and omits the key when empty", () => {
+    const baseConfig = {
+      environment: { capabilities: {} },
+      providers: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const snap = { version: 1 as const, type: "snapshot" as const, config: baseConfig };
+    const update = (
+      sources: ReadonlyArray<NonNullable<ServerConfig["usageLimitSources"]>[number]>,
+    ) => ({ version: 1 as const, type: "usageLimitSourcesUpdated" as const, payload: { sources } });
+
+    const initial = applyServerConfigProjection(Option.none(), snap);
+    const initialConfig = Option.getOrThrow(initial).config;
+
+    const emptyAgain = applyServerConfigProjection(initial, update([]));
+    expect(emptyAgain).toBe(initial);
+    expect(Object.hasOwn(Option.getOrThrow(emptyAgain).config, "usageLimitSources")).toBe(false);
+    expect(Option.getOrThrow(applyServerConfigProjection(emptyAgain, snap)).config).toBe(
+      initialConfig,
+    );
+
+    const populated = applyServerConfigProjection(emptyAgain, update([source(20)]));
+    const populatedConfig = Option.getOrThrow(populated).config;
+    expect(populatedConfig.usageLimitSources).toHaveLength(1);
+
+    const samePopulated = applyServerConfigProjection(populated, update([source(20)]));
+    expect(samePopulated).toBe(populated);
+
+    const changed = applyServerConfigProjection(samePopulated, update([source(35)]));
+    const changedConfig = Option.getOrThrow(changed).config;
+    expect(changedConfig).not.toBe(populatedConfig);
+    expect(
+      changedConfig.usageLimitSources?.[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent,
+    ).toBe(35);
+
+    const cleared = applyServerConfigProjection(changed, update([]));
+    const clearedConfig = Option.getOrThrow(cleared).config;
+    expect(Object.hasOwn(clearedConfig, "usageLimitSources")).toBe(false);
+    expect(Option.getOrThrow(applyServerConfigProjection(cleared, snap)).config).toBe(
+      clearedConfig,
+    );
+  });
+});
