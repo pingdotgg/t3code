@@ -80,7 +80,8 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "provider-install"
   ) {
     return undefined;
   }
@@ -92,12 +93,14 @@ export function t3ToolOutcomeLabel(
         ? output?.state === undefined
           ? readInput(call.input)?.auto === true
           : output.state !== "merged"
-        : action === "write-pr-guides"
-          ? Array.isArray(output?.guides) &&
-            output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+        : action === "provider-install"
+          ? output?.phase === "succeeded"
+          : action === "write-pr-guides"
+            ? Array.isArray(output?.guides) &&
+              output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
+            : Array.isArray(output?.checks) &&
+              (output.checks.length === 0 ||
+                output.checks.some((check) => asRecord(check)?.rerun !== true));
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 

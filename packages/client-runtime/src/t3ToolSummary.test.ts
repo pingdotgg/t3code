@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveT3McpSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 
-import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
+import {
+  summarizeT3ToolCalls,
+  t3ToolOutcomeLabel,
+  type T3ToolSummaryCall,
+} from "./t3ToolSummary.ts";
 
 function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
   return { input, output, outcome: "completed" };
@@ -67,5 +71,10 @@ describe("summarizeT3ToolCalls", () => {
         completed(input, { phase: "succeeded" }),
       ]).label,
     ).toBe("Installed 1 provider CLI");
+    // The row keeps "Started installing" unless its own result says the install finished.
+    expect(t3ToolOutcomeLabel(action, completed(input, { phase: "downloading" }))).toBeUndefined();
+    expect(t3ToolOutcomeLabel(action, completed(input, { phase: "succeeded" }))).toBe(
+      "Installed 1 provider CLI",
+    );
   });
 });

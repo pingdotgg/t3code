@@ -23,7 +23,6 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProviderInstallation from "../../../provider/providerInstallation.ts";
-import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -158,13 +157,9 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 }).annotate(Tool.Destructive, true);
 const ProviderInstallTool = Tool.make("t3_provider_install", {
   ...shared,
-  dependencies: [
-    ...shared.dependencies,
-    ProviderInstallation.ProviderInstallation,
-    ProviderRegistry.ProviderRegistry,
-  ],
+  dependencies: [...shared.dependencies, ProviderInstallation.ProviderInstallation],
   description:
-    "Install the CLI of a provider instance `orchestrator_capabilities` lists as not installed (Claude, Codex, Antigravity). Live full-access or default caller only. Returns at once; call again for its `phase` or to retry a failed one. Sign-in stays with the user.",
+    "Install the CLI of a provider instance `orchestrator_capabilities` lists as not installed (Claude, Codex, Antigravity). Live full-access or default caller only. Returns at once; call again for its `phase`. Sign-in stays with the user.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     instanceId: ProviderInstanceId,

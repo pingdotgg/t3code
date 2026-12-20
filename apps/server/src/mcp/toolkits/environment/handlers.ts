@@ -17,7 +17,6 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProviderInstallation from "../../../provider/providerInstallation.ts";
-import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -392,21 +391,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     }),
   ),
   t3_provider_install: McpToolAccess.writesEnvironment(({ instanceId }) =>
-    Effect.gen(function* () {
-      const installation = yield* ProviderInstallation.ProviderInstallation;
-      const current = yield* installation.state({ instanceId });
-      // A repeated call reports a finished install instead of starting another. Install state is
-      // per driver, so only this instance's own probe says the CLI runs in its environment.
-      if (current.phase === "succeeded") {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        if (
-          providers.some((provider) => provider.instanceId === instanceId && provider.installed)
-        ) {
-          return current;
-        }
-      }
-      return yield* installation.start({ instanceId });
-    }).pipe(
+    ProviderInstallation.ProviderInstallation.pipe(
+      Effect.flatMap((installation) => installation.ensureInstalled({ instanceId })),
       Effect.mapError(
         (error) =>
           new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
