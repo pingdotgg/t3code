@@ -326,9 +326,10 @@ export default function BinaryViewer(props: {
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
-              // The list unmounts while a member is open, so restore where the user left it.
+              // The list unmounts while a member is open, so restore where the user left it;
+              // a parent folder is a new listing and starts at the top.
               const list = archiveListRef.current;
-              if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
+              if (list) list.scrollTop = selectedPath ? archiveMemberScrollTopRef.current : 0;
               if (reachesRoot) list?.focus({ preventScroll: true });
             }}
           >
@@ -478,6 +479,9 @@ export default function BinaryViewer(props: {
                             send({ type: "entry", id, path: item.entryPath });
                           }
                         });
+                        if (item.directory && archiveListRef.current) {
+                          archiveListRef.current.scrollTop = 0;
+                        }
                         archiveHeaderRef.current
                           ?.querySelector<HTMLElement>("button:not(:disabled)")
                           ?.focus({ preventScroll: true });
