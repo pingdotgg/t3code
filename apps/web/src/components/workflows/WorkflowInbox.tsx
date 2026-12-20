@@ -202,7 +202,8 @@ export function WorkflowInbox({
   environments,
   scope,
   selectedRun,
-  selectedRunError,
+  environmentError,
+  showEnvironmentLabels,
   runOpen,
   onOpenRunDetail,
   onCloseRunDetail,
@@ -220,7 +221,8 @@ export function WorkflowInbox({
   readonly scope: WorkflowsScope;
   /** The run the address names: the list opens on it, and moves to it when it changes. */
   readonly selectedRun: WorkflowRunTarget | null;
-  readonly selectedRunError?: string | null;
+  readonly environmentError?: (id: EnvironmentId) => string;
+  readonly showEnvironmentLabels?: boolean;
   /** The picked question's run shows in place of the question, with the decision below. */
   readonly runOpen: boolean;
   readonly onOpenRunDetail: (target: WorkflowRunTarget) => void;
@@ -248,6 +250,7 @@ export function WorkflowInbox({
       JSON.stringify(environments.map((entry) => entry.environmentId)),
     ),
   );
+  const showLabels = showEnvironmentLabels ?? environments.length > 1;
   const labels = new Map(environments.map(({ environmentId, label }) => [environmentId, label]));
   const errorsByServer = live.flatMap(({ environmentId, result }) =>
     result._tag === "Failure"
@@ -305,17 +308,19 @@ export function WorkflowInbox({
 
   // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
   // a run another invoked, or one this scope does not list. Picking a row leaves it.
-  const [named, setNamed] = useState(selectedRun);
+  const [linkedRun, setLinkedRun] = useState(selectedRun);
   const selectedKey = selectedRun === null ? null : workflowRunKey(selectedRun);
   const [seenKey, setSeenKey] = useState(selectedKey);
   if (selectedKey !== seenKey) {
     setSeenKey(selectedKey);
-    setNamed(selectedRun);
+    setLinkedRun(selectedRun);
     if (selectedRun !== null) setReading(true);
   }
   // Old runs fall out of the live window. Only their own server can fill them back in.
-  const wanted = named ?? picked;
+  const wanted = linkedRun ?? picked;
   const source = live.find((entry) => entry.environmentId === wanted?.environmentId);
+  // While its server is away, pin a pick like a link instead of offering another server's answer.
+  const named = source?.result._tag === "Success" ? linkedRun : wanted;
   const lookUp =
     wanted !== null &&
     source?.result._tag === "Success" &&
@@ -668,7 +673,7 @@ export function WorkflowInbox({
     if (row?.key !== current?.key) keepFocusInQueue(row);
     follow(row);
     setPicked(row);
-    setNamed(null);
+    setLinkedRun(null);
     setArmed(null);
     picks.current += 1;
     if (key !== null) setReading(true);
@@ -684,7 +689,7 @@ export function WorkflowInbox({
     keepFocusInQueue(row);
     follow(row);
     setPicked(row);
-    setNamed(null);
+    setLinkedRun(null);
   });
 
   /** L: the subject, or else the first linked item, in place of the detail; again, closed. */
@@ -1014,7 +1019,7 @@ export function WorkflowInbox({
         className="flex shrink-0 items-center gap-3 border-b bg-destructive/4 px-4 py-2 text-xs"
       >
         <span className="min-w-0 flex-1 text-muted-foreground">
-          {environments.length > 1 ? `${labels.get(environmentId)} · ` : null}
+          {showLabels ? `${labels.get(environmentId)} · ` : null}
           <T>
             <span className="font-medium text-destructive-foreground">
               A workflow file has a problem.
@@ -1030,7 +1035,7 @@ export function WorkflowInbox({
   );
   // Only the server's answer says there is no such run; a dropped connection says why.
   const lookupError =
-    selectedRunError ??
+    (named !== null && source === undefined ? environmentError?.(named.environmentId) : null) ??
     errorsByServer.find((entry) => entry.environmentId === named?.environmentId)?.error ??
     (isWorkflowRequestError(unlisted.failure) ? null : unlisted.error);
   const runProblem = namedMissing
@@ -1065,7 +1070,7 @@ export function WorkflowInbox({
       />
     );
   const leaveNamed = () => {
-    setNamed(null);
+    pick(null);
     setReading(false);
   };
   const notHere = (
@@ -1164,7 +1169,7 @@ export function WorkflowInbox({
       context={
         <>
           {context}
-          {environments.length > 1 ? (
+          {showLabels ? (
             <p className="text-xs text-muted-foreground">{labels.get(environmentId)}</p>
           ) : null}
         </>
@@ -1345,9 +1350,7 @@ export function WorkflowInbox({
                   return (
                     <InboxRowItem
                       row={row}
-                      environmentLabel={
-                        environments.length > 1 ? labels.get(row.environmentId) : undefined
-                      }
+                      environmentLabel={showLabels ? labels.get(row.environmentId) : undefined}
                       index={index}
                       count={queue.length}
                       nowMs={nowMs}
@@ -1441,7 +1444,7 @@ export function WorkflowInbox({
               error={errors.get(ask.key) ?? null}
               armed={armed?.key === ask.key ? armed.choice : null}
               canAnswer={canAnswer}
-              environmentLabel={environments.length > 1 ? labels.get(environmentId) : undefined}
+              environmentLabel={showLabels ? labels.get(environmentId) : undefined}
               reasonRef={reasonInput}
               steps={detail.data?.steps ?? []}
               links={links ?? { inApp: [], external: [] }}

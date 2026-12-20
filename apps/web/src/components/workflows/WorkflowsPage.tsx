@@ -272,9 +272,11 @@ export function WorkflowsPage() {
     return <Navigate to="/workflows" search={{ ...search, env: owner }} replace />;
   }
 
+  // A reconnect changes the menu options, but the remaining rows still need their owner labels.
   const showPicker =
-    connected.length > 1 ||
-    (asked !== null && connected.length > 0 && (asked === remembered || !available));
+    connected.length > 0 &&
+    (environments.filter((entry) => entry.serverConfig?.settings.workflowsEnabled).length > 1 ||
+      (asked !== null && (asked === remembered || !available)));
   const separateFilters = narrow && showPicker;
   const filters = (
     <>
@@ -477,12 +479,11 @@ export function WorkflowsPage() {
               environments={visible}
               scope={queue ? "needs-you" : "all"}
               selectedRun={selectedRun}
-              selectedRunError={
-                owner === null || workflowIds.includes(owner)
-                  ? null
-                  : connectedIds.includes(owner)
-                    ? gt`Workflows are off`
-                    : gt`${{ name: environmentName(owner) }} is not connected`
+              showEnvironmentLabels={filter === null && showPicker}
+              environmentError={(id) =>
+                connectedIds.includes(id)
+                  ? gt`Workflows are off`
+                  : gt`${{ name: environmentName(id) }} is not connected`
               }
               runOpen={runOpen}
               onOpenRunDetail={openRunDetail}
