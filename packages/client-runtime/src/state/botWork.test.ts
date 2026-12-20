@@ -3,14 +3,17 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  SourceControlProviderKind,
   ThreadId,
   type BotPeerWorkSnapshot,
   type BotSyncedCodingAgent,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type RepositoryIdentity,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +22,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BOT_ANSWERS_MARKER,
+  BOT_CODING_UNGROUPED_REPO_KEY,
   BOT_DELETED_TODOS_MARKER,
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
@@ -38,6 +42,7 @@ import {
   createBotTodoDeleteBatcher,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
+  groupBotAgentsByRepository,
   isBotAnswersMessage,
   isBotDeletedTodosMessage,
   isBotHookMessage,
@@ -50,7 +55,9 @@ import {
   parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  toggleCollapsedBotCodingRepo,
   visibleBotTodoRows,
+  type BotCodingRepoProject,
   type BotTodoRow,
   type BotQueuedRunCandidate,
   type BotQuestion,
@@ -1257,5 +1264,163 @@ describe("selectOfflineSyncedAgents", () => {
       liveSubagentIds: new Set(["sub-live"]),
     });
     expect(offline.map((entry) => entry.agent.title)).toEqual(["Newer title"]);
+  });
+});
+
+describe("groupBotAgentsByRepository", () => {
+  const makeRepoIdentity = (canonicalKey: string, name: string): RepositoryIdentity => ({
+    canonicalKey,
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: `https://example.com/${name}.git`,
+    },
+    rootPath: `/work/${name}`,
+    provider: SourceControlProviderKind.make("github"),
+    owner: "acme",
+    name,
+    displayName: `acme/${name}`,
+    origin: {
+      canonicalKey,
+      displayName: `acme/${name}`,
+    },
+  });
+
+  const makeProject = (input: {
+    readonly env: string;
+    readonly id: string;
+    readonly title: string;
+    readonly repoKey?: string;
+    readonly repoName?: string;
+    readonly isScratch?: true;
+  }): BotCodingRepoProject => ({
+    environmentId: EnvironmentId.make(input.env),
+    id: ProjectId.make(input.id),
+    title: input.title,
+    workspaceRoot: `/work/${input.title}`,
+    repositoryIdentity:
+      input.repoKey === undefined
+        ? null
+        : makeRepoIdentity(input.repoKey, input.repoName ?? input.title),
+    ...(input.isScratch ? { isScratch: true as const } : {}),
+  });
+
+  it("merges checkouts of the same repository across machines, keeps single-item repos, and buckets ungrouped items", () => {
+    const ledgerLinux = makeProject({
+      env: "env-linux",
+      id: "p-ledger-l",
+      title: "ledger-api",
+      repoKey: "github:acme/ledger-api",
+      repoName: "ledger-api",
+    });
+    const ledgerMac = makeProject({
+      env: "env-mac",
+      id: "p-ledger-m",
+      title: "ledger-api-work",
+      repoKey: "github:acme/ledger-api",
+      repoName: "ledger-api",
+    });
+    const checkoutMac = makeProject({
+      env: "env-mac",
+      id: "p-checkout",
+      title: "checkout-web",
+      repoKey: "github:acme/checkout-web",
+    });
+    const localNotes = makeProject({
+      env: "env-mac",
+      id: "p-notes",
+      title: "local-notes",
+    });
+    const scratch = makeProject({
+      env: "env-mac",
+      id: "p-scratch",
+      title: "No project",
+      isScratch: true,
+    });
+
+    const items = [
+      { key: "t1", at: 500, project: ledgerLinux, machine: "dev-linux" },
+      { key: "t2", at: 400, project: checkoutMac, machine: "mac-studio" },
+      { key: "t3", at: 350, project: ledgerMac, machine: "mac-studio" },
+      { key: "t4", at: 300, project: localNotes, machine: "mac-studio" },
+      { key: "t5", at: 200, project: null, machine: "mac-studio" },
+      { key: "t6", at: 100, project: scratch, machine: "dev-linux" },
+    ];
+
+    const groups = groupBotAgentsByRepository(items, (item) => ({
+      project: item.project,
+      machine: item.machine,
+    }));
+
+    expect(groups.map((g) => g.key)).toEqual([
+      "repo:github:acme/ledger-api",
+      "repo:github:acme/checkout-web",
+      "project:env-mac:p-notes",
+      BOT_CODING_UNGROUPED_REPO_KEY,
+    ]);
+
+    // Multi-machine repo merges via repositoryIdentity and resolves short repo name when titles differ.
+    expect(groups[0]).toMatchObject({
+      name: "ledger-api",
+      project: ledgerLinux,
+      fallbackProjects: [ledgerMac],
+      machines: ["dev-linux", "mac-studio"],
+      hasMultipleMachines: true,
+      latestAt: 500,
+    });
+    expect(groups[0]!.items.map((item) => item.key)).toEqual(["t1", "t3"]);
+
+    // Single-machine single-thread repo stays its own tree group with one machine.
+    expect(groups[1]).toMatchObject({
+      name: "checkout-web",
+      machines: ["mac-studio"],
+      hasMultipleMachines: false,
+      latestAt: 400,
+    });
+
+    // Non-git folder stays grouped by its environment+project id.
+    expect(groups[2]).toMatchObject({
+      name: "local-notes",
+      machines: ["mac-studio"],
+      hasMultipleMachines: false,
+    });
+
+    // Null-project tasks and scratch threads share the ungrouped bucket.
+    expect(groups[3]).toMatchObject({
+      name: null,
+      project: null,
+      machines: ["mac-studio", "dev-linux"],
+      hasMultipleMachines: true,
+      latestAt: 200,
+    });
+    expect(groups[3]!.items.map((item) => item.key)).toEqual(["t5", "t6"]);
+  });
+
+  it("toggles collapsed repo keys and prunes keys no longer shown", () => {
+    const present = new Set(["running:repo:a", "running:repo:b"]);
+    expect(
+      toggleCollapsedBotCodingRepo(new Set(["running:repo:stale"]), "running:repo:a", present),
+    ).toEqual(["running:repo:a"]);
+    expect(
+      toggleCollapsedBotCodingRepo(
+        new Set(["running:repo:a", "running:repo:b"]),
+        "running:repo:a",
+        present,
+      ),
+    ).toEqual(["running:repo:b"]);
+  });
+
+  it("groups offline synced agents by fallbackRepoName when no live checkout exists", () => {
+    const groups = groupBotAgentsByRepository(
+      [
+        { key: "off-1", at: 300, repo: "offline-only-repo", machine: "MBP4" },
+        { key: "off-2", at: 200, repo: null, machine: "MBP4" },
+      ],
+      (item) => ({ project: null, machine: item.machine, fallbackRepoName: item.repo }),
+    );
+    expect(groups.map((group) => ({ key: group.key, name: group.name }))).toEqual([
+      { key: "offline-repo:offline-only-repo", name: "offline-only-repo" },
+      { key: BOT_CODING_UNGROUPED_REPO_KEY, name: null },
+    ]);
   });
 });

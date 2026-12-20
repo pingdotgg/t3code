@@ -1,14 +1,16 @@
-import type {
-  BotPeerWorkSnapshot,
-  BotSyncedCodingAgent,
-  EnvironmentId,
-  MessageId,
-  NodeId,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
-  RunId,
-  ScopedThreadRef,
+import {
+  repositoryGroupingDisplayNameOf,
+  repositoryGroupingKeyOf,
+  type BotPeerWorkSnapshot,
+  type BotSyncedCodingAgent,
+  type EnvironmentId,
+  type MessageId,
+  type NodeId,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  type RunId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +21,11 @@ import * as Schema from "effect/Schema";
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
 import { threadKey } from "./entities.ts";
-import { delegatedChildIsWorking, type EnvironmentThreadShell } from "./models.ts";
+import {
+  delegatedChildIsWorking,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -1242,4 +1248,166 @@ export function selectOfflineSyncedAgents(input: {
     }
   }
   return result;
+}
+
+export const BOT_CODING_UNGROUPED_REPO_KEY = "__ungrouped";
+
+export type BotCodingRepoProject = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "title" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+>;
+
+export interface BotCodingRepoGroup<A, P extends BotCodingRepoProject = EnvironmentProject> {
+  /** Stable repo key across environments (`repositoryIdentity` canonical key when available). */
+  readonly key: string;
+  /** Repository display name, or null for tasks/threads with no repository. */
+  readonly name: string | null;
+  /** Representative checkout for favicon lookup, or null when ungrouped. */
+  readonly project: P | null;
+  /** Additional checkouts in the same repository group for favicon fallbacks. */
+  readonly fallbackProjects: ReadonlyArray<P>;
+  /** Distinct non-empty machine labels across items in this group, newest-item order first. */
+  readonly machines: ReadonlyArray<string>;
+  /** True when items in this group run on more than one distinct machine. */
+  readonly hasMultipleMachines: boolean;
+  /** Items in this group, preserving input order. */
+  readonly items: ReadonlyArray<A>;
+  /** Most recent `at` timestamp among items in this group. */
+  readonly latestAt: number;
+}
+
+function botCodingRepoKeyOf(
+  project: BotCodingRepoProject | null,
+  fallbackRepoName: string | null,
+): string {
+  if (project !== null && project.isScratch !== true) {
+    const canonical =
+      project.repositoryIdentity != null
+        ? repositoryGroupingKeyOf(project.repositoryIdentity)
+        : null;
+    if (canonical && !canonical.includes("\0")) return `repo:${canonical}`;
+    return `project:${project.environmentId}:${project.id}`;
+  }
+  const trimmedFallback = fallbackRepoName?.trim() ?? "";
+  if (trimmedFallback.length > 0) return `offline-repo:${trimmedFallback.toLowerCase()}`;
+  return BOT_CODING_UNGROUPED_REPO_KEY;
+}
+
+function botCodingRepoNameOf(
+  projects: ReadonlyArray<BotCodingRepoProject>,
+  fallbackRepoName: string | null,
+): string | null {
+  if (projects.length === 0) {
+    const trimmed = fallbackRepoName?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  const titles = new Set<string>();
+  for (const project of projects) {
+    const trimmed = project.title.trim();
+    if (trimmed.length > 0) titles.add(trimmed);
+  }
+  if (titles.size === 1) return [...titles][0]!;
+  for (const project of projects) {
+    const identity = project.repositoryIdentity;
+    if (identity == null) continue;
+    const shortName = identity.name?.trim() ?? "";
+    if (shortName.length > 0) return shortName;
+    const displayName = repositoryGroupingDisplayNameOf(identity)?.trim();
+    if (displayName) return displayName;
+  }
+  return [...titles][0] ?? null;
+}
+
+/**
+ * Groups coding agents within a section by repository, merging checkouts of the same repository
+ * across machines via `repositoryIdentity`. Single-item repositories keep their own group; tasks
+ * or scratch threads with no repository gather under `BOT_CODING_UNGROUPED_REPO_KEY`.
+ */
+export function groupBotAgentsByRepository<
+  A extends { readonly key: string; readonly at: number },
+  P extends BotCodingRepoProject = EnvironmentProject,
+>(
+  items: ReadonlyArray<A>,
+  describe: (item: A) => {
+    readonly project: P | null;
+    readonly machine: string | null;
+    readonly fallbackRepoName?: string | null;
+  },
+): ReadonlyArray<BotCodingRepoGroup<A, P>> {
+  const buckets = new Map<
+    string,
+    {
+      readonly items: A[];
+      readonly projects: P[];
+      readonly projectKeys: Set<string>;
+      readonly machines: string[];
+      readonly machineSet: Set<string>;
+      fallbackRepoName: string | null;
+      latestAt: number;
+    }
+  >();
+
+  for (const item of items) {
+    const { project, machine, fallbackRepoName = null } = describe(item);
+    const key = botCodingRepoKeyOf(project, fallbackRepoName);
+    let bucket = buckets.get(key);
+    if (bucket === undefined) {
+      bucket = {
+        items: [],
+        projects: [],
+        projectKeys: new Set(),
+        machines: [],
+        machineSet: new Set(),
+        fallbackRepoName: null,
+        latestAt: item.at,
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.items.push(item);
+    if (item.at > bucket.latestAt) bucket.latestAt = item.at;
+    if (key !== BOT_CODING_UNGROUPED_REPO_KEY && project !== null) {
+      const checkoutKey = `${project.environmentId}:${project.id}`;
+      if (!bucket.projectKeys.has(checkoutKey)) {
+        bucket.projectKeys.add(checkoutKey);
+        bucket.projects.push(project);
+      }
+    }
+    if (bucket.fallbackRepoName === null && fallbackRepoName) {
+      bucket.fallbackRepoName = fallbackRepoName;
+    }
+    const trimmedMachine = machine?.trim() ?? "";
+    if (trimmedMachine.length > 0 && !bucket.machineSet.has(trimmedMachine)) {
+      bucket.machineSet.add(trimmedMachine);
+      bucket.machines.push(trimmedMachine);
+    }
+  }
+
+  return Array.from(buckets, ([key, bucket]): BotCodingRepoGroup<A, P> => ({
+    key,
+    name:
+      key === BOT_CODING_UNGROUPED_REPO_KEY
+        ? null
+        : botCodingRepoNameOf(bucket.projects, bucket.fallbackRepoName),
+    project: bucket.projects[0] ?? null,
+    fallbackProjects: bucket.projects.slice(1),
+    machines: bucket.machines,
+    hasMultipleMachines: bucket.machines.length > 1,
+    items: bucket.items,
+    latestAt: bucket.latestAt,
+  })).sort((left, right) => {
+    if (right.latestAt !== left.latestAt) return right.latestAt - left.latestAt;
+    if (left.key === BOT_CODING_UNGROUPED_REPO_KEY) return 1;
+    if (right.key === BOT_CODING_UNGROUPED_REPO_KEY) return -1;
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+  });
+}
+
+/** The collapsed repo-node keys after toggling one node, pruning keys no longer shown. */
+export function toggleCollapsedBotCodingRepo(
+  collapsed: ReadonlySet<string>,
+  key: string,
+  presentKeys: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const next = [...collapsed].filter((existing) => existing !== key && presentKeys.has(existing));
+  return collapsed.has(key) ? next : [...next, key];
 }
