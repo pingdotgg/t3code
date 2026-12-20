@@ -185,9 +185,12 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     // keeps T3 from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
       // Codex also takes `{ name, source }`; T3 starts the server on its own host either way.
-      const variable =
+      const raw =
         typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined;
-      return variable === undefined ? [] : [{ name: variable, value: `\${${variable}:-}` }];
+      const variable = raw?.trim();
+      return variable === undefined || variable.length === 0
+        ? []
+        : [{ name: variable, value: `\${${variable}:-}` }];
     });
     const command = stringOf(entry.command);
     if (command !== undefined) {
@@ -199,15 +202,34 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
-    const bearer = stringOf(entry.bearer_token_env_var);
+    const bearer = stringOf(entry.bearer_token_env_var)?.trim();
+    const httpHeaders = isRecord(entry.http_headers)
+      ? Object.fromEntries(
+          firstByName(
+            Object.entries(entry.http_headers).flatMap(([header, value]) => {
+              const trimmed = header.trim();
+              return trimmed.length === 0 || typeof value !== "string"
+                ? []
+                : [{ name: trimmed, value }];
+            }),
+            (header) => header.toLowerCase(),
+          ).map(({ name: header, value }) => [header, value]),
+        )
+      : undefined;
     const headers = firstByName(
       [
-        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
-        ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
+        ...variables(httpHeaders, valuesToEnter, (header) => `${header} header`),
+        ...(bearer === undefined || bearer.length === 0
+          ? []
+          : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
         ...(isRecord(entry.env_http_headers)
-          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
-            )
+          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) => {
+              const trimmedHeader = header.trim();
+              const trimmedVariable = typeof variable === "string" ? variable.trim() : "";
+              return trimmedHeader.length === 0 || trimmedVariable.length === 0
+                ? []
+                : [{ name: trimmedHeader, value: `\${${trimmedVariable}:-}` }];
+            })
           : []),
       ],
       (header) => header.toLowerCase(),
