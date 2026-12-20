@@ -61,6 +61,11 @@ interface SourceFileSurfaceProps {
     readonly gesture: "tap" | "longPress";
   }) => void;
   readonly onRefresh?: () => Promise<void> | void;
+  /**
+   * Takes over copying a selection made in the web selection surface, so the owner can check the
+   * clipboard took it. Without it the page writes the selection to the clipboard itself.
+   */
+  readonly onCopySelection?: (text: string) => void;
 }
 
 type SourceHighlightStatus = "highlighting" | "ready" | "error";
@@ -317,7 +322,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Opening another file at the same line index, or leaving selection mode, scrolls the remounted list to it.
   }, [props.path, targetIndex, usesLineList]);
 
-  const { onPressLine, selectedRowIds } = props;
+  const { onCopySelection, onPressLine, selectedRowIds } = props;
   const selectedRowIdSet = new Set(selectedRowIds ?? []);
   const hasSelection = selectedRowIdSet.size > 0;
   const renderLine = ({ item, index }: { item: string; index: number }) => {
@@ -401,7 +406,11 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       originWhitelist={["*"]}
       // Android pastes copied HTML as styled text with collapsed whitespace, so copy plain text.
       // Wrapped text reflows once the WebView reaches its final width, so scroll again then.
-      injectedJavaScript={`addEventListener("copy",(event)=>{event.clipboardData.setData("text/plain",getSelection().toString());event.preventDefault();});${
+      injectedJavaScript={`addEventListener("copy",(event)=>{const text=getSelection().toString();${
+        onCopySelection
+          ? "window.ReactNativeWebView.postMessage(text);"
+          : 'event.clipboardData.setData("text/plain",text);'
+      }event.preventDefault();});${
         targetIndex === null
           ? ""
           : `const line=document.getElementById("L${targetIndex + 1}");const reveal=()=>line?.scrollIntoView({block:"center"});reveal();addEventListener("resize",reveal,{once:true});`
@@ -410,7 +419,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       cacheEnabled={false}
       setSupportMultipleWindows={false}
       // react-native-webview on iOS runs injectedJavaScript only when onMessage is set.
-      onMessage={() => {}}
+      onMessage={(event) => onCopySelection?.(event.nativeEvent.data)}
       // The WebView default is "never", which would start the text under the header on iOS.
       contentInsetAdjustmentBehavior={usesAutomaticInsets ? "automatic" : "never"}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}

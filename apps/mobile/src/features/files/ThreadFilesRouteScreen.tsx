@@ -260,6 +260,7 @@ function FileContent(props: {
     readonly gesture: "tap" | "longPress";
   }) => void;
   readonly onRefresh?: () => Promise<void> | void;
+  readonly onCopySelection?: (text: string) => void;
 }) {
   const gt = useGT();
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
@@ -374,6 +375,7 @@ function FileContent(props: {
           selectedRowIds={props.selectedRowIds}
           onPressLine={props.onPressLine}
           onRefresh={props.onRefresh}
+          onCopySelection={props.onCopySelection}
         />
       )}
     </View>
@@ -860,8 +862,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     textShareSource === undefined
       ? undefined
       : mediaActions.actions.find((action) => action.id === "save");
-  const handleCopyContents = async () => {
-    if (fileContents === null || (await tryCopyTextWithHaptic(fileContents, { verify: true }))) {
+  // Used for the whole file and for a selection of it, which on Android can pass the clip limit.
+  const handleCopyText = async (text: string | null) => {
+    if (text === null || text === "" || (await tryCopyTextWithHaptic(text, { verify: true }))) {
       return;
     }
     if (shareTextAction === undefined || shareTextAction.disabled) {
@@ -1096,7 +1099,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
             icon: "doc.on.doc",
             inline: false,
-            onPress: () => void handleCopyContents(),
+            onPress: () => void handleCopyText(fileContents),
           } as const)
         : null,
       shareTextAction
@@ -1296,6 +1299,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             setFileRefreshCount((count) => count + 1);
             return fileQuery.refresh();
           }}
+          onCopySelection={(text) => void handleCopyText(text)}
         />
         {canQuoteLines ? (
           <ReviewSelectionActionBar
