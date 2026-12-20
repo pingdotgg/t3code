@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Checkbox } from "../ui/checkbox";
+import { textDirection } from "~/textDirection";
 
 export function SidebarEnvironmentFilter(props: {
   readonly label: string;
@@ -83,7 +84,9 @@ export function SidebarEnvironmentFilter(props: {
                 kind={props.machineByEnvironmentId.get(environment.environmentId) ?? "server"}
                 className="size-3.5 shrink-0 text-muted-foreground"
               />
-              <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+              <span className="min-w-0 flex-1 truncate" dir={textDirection(environment.label)}>
+                {environment.label}
+              </span>
               {environment.environmentId === props.primaryEnvironmentId ? (
                 <span className="text-xs text-muted-foreground">{gt`This machine`}</span>
               ) : null}
