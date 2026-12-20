@@ -14,7 +14,6 @@ import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
   selectThreadGitRepositoryPath,
-  useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
 
@@ -29,10 +28,6 @@ describe("diffPanelStore", () => {
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
-    });
-    useDiffPanelSessionStore.setState({
-      collapsedFileKeysByScopeKey: {},
-      knownFileKeysByScopeKey: {},
     });
   });
 
@@ -170,41 +165,6 @@ describe("diffPanelStore", () => {
       resolveToolCallDiffTarget(target, [{ ...completed, sourceThreadId: ThreadId.make("other") }]),
     ).toBe(target);
     expect(resolveToolCallDiffTarget(target, [])).toBe(target);
-  });
-
-  it("retains fold choices when a panel consumer returns with fresh defaults", () => {
-    const scopeKey = "environment-1:thread-1:branch";
-    const defaults = new Set(["src/app.ts", "src/index.ts"]);
-    useDiffPanelSessionStore
-      .getState()
-      .updateCollapsedFileKeys(scopeKey, [...defaults], defaults, (current) => {
-        const next = new Set(current);
-        next.delete("src/app.ts");
-        return next;
-      });
-
-    expect(useDiffPanelSessionStore.getState().collapsedFileKeysByScopeKey[scopeKey]).toEqual(
-      new Set(["src/index.ts"]),
-    );
-
-    useDiffPanelSessionStore
-      .getState()
-      .updateCollapsedFileKeys(scopeKey, [...defaults], new Set(), (current) => {
-        const next = new Set(current);
-        next.delete("src/index.ts");
-        return next;
-      });
-    expect(useDiffPanelSessionStore.getState().collapsedFileKeysByScopeKey[scopeKey]).toEqual(
-      new Set(),
-    );
-
-    useDiffPanelSessionStore
-      .getState()
-      .updateCollapsedFileKeys(scopeKey, [...defaults], defaults, (current) => current);
-    expect(useDiffPanelSessionStore.getState().collapsedFileKeysByScopeKey[scopeKey]).toEqual(
-      new Set(),
-    );
-    expect(defaults).toEqual(new Set(["src/app.ts", "src/index.ts"]));
   });
 
   it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {

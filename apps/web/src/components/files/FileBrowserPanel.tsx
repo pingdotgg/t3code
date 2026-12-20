@@ -42,10 +42,11 @@ import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
-import { isMacPlatform } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { FileTreeLayoutToggleButton } from "./FileExplorerPane";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -61,6 +62,8 @@ interface FileBrowserPanelProps {
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+  layout?: "horizontal" | "vertical";
+  onToggleLayout?: () => void;
 }
 
 function treePath(entry: ProjectEntry): string {
@@ -176,6 +179,8 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  layout = "horizontal",
+  onToggleLayout,
 }: FileBrowserPanelProps) {
   const t = useUiTranslation();
   const panelPath = (relativePath: string) =>
@@ -613,8 +618,13 @@ export default function FileBrowserPanel({
       }}
     >
       <div
-        className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
-        data-surface-subheader
+        className={cn(
+          "flex shrink-0 items-center gap-1 bg-background px-2",
+          layout === "vertical"
+            ? "h-9 min-h-9"
+            : "h-10 min-h-10 border-b border-border/60 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent",
+        )}
+        data-surface-subheader={layout === "vertical" ? undefined : ""}
       >
         <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
         <FileSearchField
@@ -625,6 +635,9 @@ export default function FileBrowserPanel({
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
+        {onToggleLayout ? (
+          <FileTreeLayoutToggleButton layout={layout} onToggle={onToggleLayout} />
+        ) : null}
         {directoryPaths.length > 0 && !hostFolder ? (
           <SharedTooltipTrigger
             render={

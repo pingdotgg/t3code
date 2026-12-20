@@ -74,3 +74,28 @@ it("keeps a collapsed folder from a later page collapsed when that page loads ag
   await vi.waitFor(() => expect(findTreeRow("late/")).not.toBeNull());
   expect(findTreeRow("late/a.ts")).toBeNull();
 });
+
+it("renders the layout toggle button when onToggleLayout is provided and updates its label per layout", async () => {
+  const onToggleLayout = vi.fn();
+  const renderTree = (layout: "vertical" | "horizontal") => (
+    <div className="flex h-[400px] w-[300px]">
+      <DiffFileTree
+        ariaLabel="Files"
+        layout={layout}
+        onToggleLayout={onToggleLayout}
+        entries={[{ path: "src/index.ts", status: "modified" }]}
+        onSelectFile={() => {}}
+      />
+    </div>
+  );
+
+  await using screen = await render(renderTree("vertical"));
+  const toSideBySide = screen.getByRole("button", { name: "Switch to side-by-side layout" });
+  await toSideBySide.click();
+  expect(onToggleLayout).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(renderTree("horizontal"));
+  const toTopBottom = screen.getByRole("button", { name: "Switch to top-bottom layout" });
+  await toTopBottom.click();
+  expect(onToggleLayout).toHaveBeenCalledTimes(2);
+});

@@ -1173,6 +1173,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("stacked split side by side unified inline view")],
   },
   {
+    id: "file-tree-layout",
+    title: msg("File tree layout"),
+    to: "/settings/diffs",
+    searchTerms: [
+      msg(
+        "vertical horizontal top bottom side by side file tree directory explorer browser diff panel",
+      ),
+    ],
+  },
+  {
     id: "proactive-panels",
     title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",

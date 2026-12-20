@@ -96,8 +96,6 @@ function view(
         composerDraftTarget={target}
         options={{}}
         renderHeaderFilenameSuffix={() => null}
-        renderHeaderPrefix={() => null}
-        onFileCollapsedChange={() => {}}
       />
     </StrictMode>
   );

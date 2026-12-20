@@ -511,10 +511,12 @@ function PullRequestCodeTab({
   const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
+    fileTreeLayout: settings.fileTreeLayout,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
+  const fileTreeLayout = settings.fileTreeLayout;
   const [previewSelection, setPreviewSelection] = useState<{ scope: string; path: string } | null>(
     null,
   );
@@ -2072,7 +2074,13 @@ function PullRequestCodeTab({
           </Collapsible>
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 overflow-hidden",
+          fileTreeLayout === "vertical" && "flex-col",
+        )}
+        data-file-tree-layout={fileTreeLayout}
+      >
         <div
           className="relative min-h-0 min-w-0 flex-1"
           aria-keyshortcuts="Space Shift+Space"
@@ -2123,13 +2131,25 @@ function PullRequestCodeTab({
         {fileTreeOpen ? (
           <FileExplorerPane
             resizable
-            storageKey="t3code:diff-file-tree-width"
+            orientation={fileTreeLayout}
+            storageKey={
+              fileTreeLayout === "vertical"
+                ? "t3code:diff-file-tree-height"
+                : "t3code:diff-file-tree-width"
+            }
             defaultWidth={320}
             minWidth={192}
             defaultWidthFraction={0.3}
+            defaultHeightFraction={0.3}
             resizeLabel={gt`Resize PR Code files`}
           >
             <DiffFileTree
+              layout={fileTreeLayout}
+              onToggleLayout={() =>
+                void updateClientSettings({
+                  fileTreeLayout: fileTreeLayout === "vertical" ? "horizontal" : "vertical",
+                })
+              }
               ariaLabel={t("{term} #{number} files", {
                 term: t(capitalizeTerm(term)),
                 number: detail.number,
