@@ -1,6 +1,7 @@
 /**
  * GitLab's issue tracker over `glab api`. Comments use a GraphQL cursor and REST pages are numbered.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -34,6 +35,7 @@ import {
   decodeTemplateEntriesJson,
   decodeTemplateJson,
   decodeIssueCommentsJson,
+  decodeNoteAwards,
   issueCommentsQuery,
   ISSUE_STATES,
   PAGE_SIZE,
@@ -45,6 +47,7 @@ import {
   decodeOwnAwardIdJson,
   decodeViewerJson,
   gitLabAwardName,
+  toReactions,
 } from "./gitLabMergeRequestJson.ts";
 
 const isCommandError = Schema.is(GitLabCli.GitLabCliCommandError);
@@ -421,9 +424,52 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly operation: string;
       readonly cursor?: string | undefined;
     }) {
-      const fallback = () =>
-        notesPage(input).pipe(Effect.map(({ comments, nextCursor }) => ({ comments, nextCursor })));
-      if (input.page > 1 && !input.cursor) return yield* fallback();
+      const fallback = Effect.fn("GitLabIssueTracker.restComments")(function* (
+        withAwards: boolean,
+      ) {
+        const { comments, nextCursor } = yield* notesPage(input);
+        if (!withAwards) {
+          // A plain page number continues with ID lookups. Remember when GraphQL is unavailable.
+          return { comments, nextCursor: nextCursor === null ? null : `${nextCursor}:rest` };
+        }
+        // Each note costs six complexity points. GitLab allows 200 per anonymous query.
+        const batches = yield* Effect.forEach(
+          Arr.chunksOf(comments, 25),
+          (batch) => {
+            const fields = batch.map(
+              ({ id }) =>
+                `n${id}: note(id: "gid://gitlab/Note/${id}") { awardEmoji { nodes { name user { username } } } }`,
+            );
+            return read({
+              ...input,
+              path: "graphql",
+              method: "POST",
+              includeHeaders: true,
+              maxOutputBytes: ISSUE_PAGE_MAX_BYTES,
+              body: { query: `{ currentUser { username } ${fields.join(" ")} }` },
+              decode: (raw) => decodeNoteAwards(splitPagedResponse(raw).body),
+            }).pipe(
+              Effect.filterOrFail(
+                ({ data }) => batch.every(({ id }) => `n${id}` in data),
+                () => refused(input.operation, "GitLab returned incomplete comment reactions."),
+              ),
+              Effect.map(({ data }) =>
+                batch.map((comment) => ({
+                  ...comment,
+                  reactions: toReactions(
+                    data[`n${comment.id}`]?.awardEmoji,
+                    data.currentUser?.username ?? null,
+                  ),
+                })),
+              ),
+            );
+          },
+          { concurrency: 4 },
+        );
+        return { comments: batches.flat(), nextCursor };
+      });
+      if (input.cursor === "rest") return yield* fallback(false);
+      if (input.page > 1 && !input.cursor) return yield* fallback(true);
       const comments: IssueComment[] = [];
       let cursor = input.cursor ?? null;
       let filtered = true;
@@ -451,7 +497,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             filtered = false;
             continue;
           }
-          if (!cursor && failure === "unavailable") return yield* fallback();
+          if (!cursor && failure === "unavailable") return yield* fallback(false);
           if (cursor || failure !== "unreadable") return yield* result.failure;
         } else {
           if (result.success.stdoutTruncated) {
@@ -470,20 +516,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           }
           if (cursor) return yield* unreadable(input.operation, page.failure);
         }
-        if (retried) return yield* fallback();
+        if (retried) return yield* fallback(false);
         retried = true;
       }
       // Restart from the newest REST page only before handing out a GraphQL cursor.
       if (!input.cursor && mixedPages === MAX_ACTIVITY_PAGES) {
-        const page = yield* fallback();
-        const reactions = new Map(comments.map((comment) => [comment.id, comment.reactions]));
-        return {
-          comments: page.comments.map((comment) => ({
-            ...comment,
-            reactions: reactions.get(comment.id) ?? [],
-          })),
-          nextCursor: page.nextCursor,
-        };
+        return yield* fallback(true);
       }
       return { comments, nextCursor: cursor === null ? null : `${input.page + 1}:${cursor}` };
     });

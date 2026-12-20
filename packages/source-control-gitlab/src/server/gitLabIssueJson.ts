@@ -594,3 +594,14 @@ export function decodeIssueCommentsJson(raw: string, limit: number) {
     return { comments, nextCursor: next?.cursor ?? null };
   });
 }
+
+export const decodeNoteAwards = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.StructWithRest(Schema.Struct({ currentUser: Schema.NullOr(RawUserSchema) }), [
+      Schema.Record(
+        Schema.TemplateLiteral(["n", Schema.String]),
+        Schema.NullOr(Schema.Struct({ awardEmoji: RawAwardEmojiNodesSchema })),
+      ),
+    ]),
+  }),
+);
