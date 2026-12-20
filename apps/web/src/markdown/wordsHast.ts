@@ -1212,18 +1212,22 @@ function mathWrapper(svg: Element): Element {
   return {
     type: "element",
     tagName: "span",
-    properties: display
-      ? {
-          className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
-          dataMarkdownMath: "display",
-          dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
-        }
-      : {
-          // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
-          className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
-          dataMarkdownMath: "inline",
-          dataMarkdownCopy: `\\(${tex}\\)`,
-        },
+    properties: {
+      // An inherited rtl direction misplaces and clips the SVG's glyphs.
+      dir: "ltr",
+      ...(display
+        ? {
+            className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
+            dataMarkdownMath: "display",
+            dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
+          }
+        : {
+            // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
+            className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
+            dataMarkdownMath: "inline",
+            dataMarkdownCopy: `\\(${tex}\\)`,
+          }),
+    },
     children: [svg],
   };
 }
