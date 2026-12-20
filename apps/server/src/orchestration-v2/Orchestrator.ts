@@ -17356,34 +17356,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const childAwaitsFollowUp = (
-    child: Pick<DelegatedChildControls, "turnItems">,
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    resultRun: OrchestrationV2Run,
-    settledContinuationOf?: RunId,
-    onPendingContinuation?: (run: OrchestrationV2Run) => void,
-  ) => {
-    // A background task can settle before the terminal reaction has queued an unread steer.
-    // The same snapshot must show either the pending steer or its follow-up run.
-    if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
-      return Effect.succeed(true);
-    }
-    return Effect.findFirst(
-      runs.filter(
-        (run) =>
-          run.id !== settledContinuationOf &&
-          (run.id === resultRun.id || runRanAfter(run, resultRun)),
-      ),
-      awaitsRestartContinuation,
-    ).pipe(
-      Effect.map((pending) => {
-        if (Option.isNone(pending)) return false;
-        onPendingContinuation?.(pending.value);
-        return true;
-      }),
-    );
-  };
-
   // A restart cancels the run but keeps its question answerable by message, as in a top-level
   // thread; the answer continues the task. A stop the user asked for still ends it.
   const restartQuestionAwaitsAnswer = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -17404,6 +17376,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodes.some((node) => node.runId === run.id) &&
       !(yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
     );
+  });
+
+  const childAwaitsFollowUp = Effect.fnUntraced(function* (
+    child: Pick<DelegatedChildControls, "turnItems">,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    resultRun: OrchestrationV2Run,
+    options?: {
+      readonly settledContinuationOf?: RunId | undefined;
+      readonly onPendingContinuation?: ((run: OrchestrationV2Run) => void) | undefined;
+      /** A cancelled task does not wait for an answer to its child's question. */
+      readonly taskCancelled?: boolean | undefined;
+    },
+  ) {
+    // A background task can settle before the terminal reaction has queued an unread steer.
+    // The same snapshot must show either the pending steer or its follow-up run.
+    if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
+      return true;
+    }
+    const pending = yield* Effect.findFirst(
+      runs.filter(
+        (run) =>
+          run.id !== options?.settledContinuationOf &&
+          (run.id === resultRun.id || runRanAfter(run, resultRun)),
+      ),
+      awaitsRestartContinuation,
+    );
+    if (Option.isSome(pending)) {
+      options?.onPendingContinuation?.(pending.value);
+      return true;
+    }
+    return options?.taskCancelled !== true && (yield* restartQuestionAwaitsAnswer(resultRun));
   });
 
   const planDelegatedCompletionDelivery = Effect.fn(
@@ -17800,16 +17803,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           childControls,
           taskRuns.length === 0 ? childControls.runs : taskRuns,
           childRun,
-          options?.settledContinuationOf,
+          {
+            settledContinuationOf: options?.settledContinuationOf,
+            taskCancelled: options.task.cancelledRunId !== undefined,
+          },
         )
       ) {
         return;
       }
-      if (
-        options.task.cancelledRunId === undefined &&
-        (yield* restartQuestionAwaitsAnswer(childRun))
-      )
-        return;
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
@@ -18118,15 +18119,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const status = delegatedTaskTerminalStatus(runOutcome(resultRun));
     if (status !== "interrupted" && status !== "cancelled" && !taskCancelled) return;
     if (
-      yield* childAwaitsFollowUp(
-        childControls,
-        childControls.runs,
-        resultRun,
-        options?.settledContinuationOf,
-      )
+      yield* childAwaitsFollowUp(childControls, childControls.runs, resultRun, {
+        settledContinuationOf: options?.settledContinuationOf,
+        taskCancelled,
+      })
     )
       return;
-    if (!taskCancelled && (yield* restartQuestionAwaitsAnswer(resultRun))) return;
     // Callers hold the parent lock; dismiss takes the child lock, as follow-up intake does.
     const { runtimeRequests } = yield* projectionStore.getThreadRecords(childThreadId, [
       "runtimeRequests",
@@ -20391,18 +20389,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           delegatedTaskAwaitsWork(runs, child)
         )
           return true;
-        return yield* childAwaitsFollowUp(child, runs, run, undefined, onPendingContinuation);
+        return yield* childAwaitsFollowUp(child, runs, run, { onPendingContinuation });
       }
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsFollowUp(
-        child,
-        child.runs,
-        progress.resultRun,
-        undefined,
+      return yield* childAwaitsFollowUp(child, child.runs, progress.resultRun, {
         onPendingContinuation,
-      );
+      });
     },
     (effect, childThreadId, _taskId?, _onPendingContinuation?) =>
       effect.pipe(

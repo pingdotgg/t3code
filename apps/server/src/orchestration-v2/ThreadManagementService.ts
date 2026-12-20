@@ -43,7 +43,7 @@ import {
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   RunId,
-  type RuntimeRequestId,
+  RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
@@ -1374,6 +1374,24 @@ const make = Effect.gen(function* () {
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
+      // An answer to a question a restart kept open wakes the run that asked it.
+      const answeredRequestIds = laterMessages.flatMap((message) =>
+        message.id.startsWith("async-answer:")
+          ? [RuntimeRequestId.make(message.id.slice("async-answer:".length))]
+          : [],
+      );
+      const askingRunIds = new Map<string, RunId>(
+        answeredRequestIds.length === 0
+          ? []
+          : (yield* getProjectThreadRecords(input, ["turnItems"], {
+              turnItemTypes: ["user_input_request"],
+              turnItemRequestIds: answeredRequestIds,
+            })).turnItems.flatMap((item) =>
+              item.type === "user_input_request" && item.runId !== null
+                ? [[`async-answer:${item.requestId}`, item.runId] as const]
+                : [],
+            ),
+      );
       const dropped = new Set<RunId>();
       // Work an earlier run left open is that run's, unless the answering run continues it.
       if (input.runId !== undefined) {
@@ -1400,7 +1418,7 @@ const make = Effect.gen(function* () {
           if (message.delegatedCompletion !== undefined) {
             return [message.delegatedCompletion.parentRunId];
           }
-          const sourceRunId = message.notification?.sourceRunId;
+          const sourceRunId = message.notification?.sourceRunId ?? askingRunIds.get(message.id);
           return sourceRunId === undefined ? [] : [sourceRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;

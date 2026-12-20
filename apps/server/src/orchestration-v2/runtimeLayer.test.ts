@@ -4708,6 +4708,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* orchestrator.recoverDelegatedTasks;
 
       yield* expectAnswerable("after startup");
+      // What task status and the delegated-thread wait read: the task is not finished.
+      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(threadId));
       assert.notInclude(
         ["cancelled", "interrupted", "failed", "completed"],
         (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.status,
