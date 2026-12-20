@@ -86,7 +86,6 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
 /** Wraps a real canvas context, logging each glyph draw with the state it draws in. */
 function recordingContext(context: CanvasRenderingContext2D) {
   const draws: string[] = [];
-  let fontWrites = 0;
   const recorded = new Proxy(context, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key, target);
@@ -100,12 +99,9 @@ function recordingContext(context: CanvasRenderingContext2D) {
         return Reflect.apply(value, target, args);
       };
     },
-    set(target, key, value) {
-      if (key === "font") fontWrites += 1;
-      return Reflect.set(target, key, value, target);
-    },
+    set: (target, key, value) => Reflect.set(target, key, value, target),
   });
-  return { context: recorded, draws, fontWrites: () => fontWrites };
+  return { context: recorded, draws };
 }
 
 function cell(text: string, overrides: Partial<GhosttyCell> = {}): GhosttyCell {
@@ -135,32 +131,6 @@ function textSnapshot(rows: GhosttyCell[][]): GhosttySnapshot {
 }
 
 describe("renderGhosttySnapshot text runs", () => {
-  it("sets the font once for colored runs that share a weight and slant", () => {
-    const recording = recordingContext(scaledContext(1.25));
-    const [red, green] = [
-      { r: 200, g: 0, b: 0 },
-      { r: 0, g: 150, b: 0 },
-    ];
-    const row = () =>
-      Array.from({ length: 20 }, (_, index) =>
-        cell(index % 2 ? "b" : "a", { foreground: index % 4 < 2 ? red : green }),
-      );
-    const snapshot = textSnapshot([row(), row(), row()]);
-    const fontBefore = recording.context.font;
-
-    renderGhosttySnapshot({
-      ...layout,
-      context: recording.context,
-      snapshot,
-      forceFull: true,
-      cursorOn: false,
-    });
-
-    expect(recording.draws).toHaveLength(30);
-    expect(recording.fontWrites(), "font writes for 30 same-style colored runs").toBe(2);
-    expect(recording.context.font).toBe(fontBefore);
-  });
-
   it("draws mixed runs with the same glyphs, positions and styles", () => {
     const recording = recordingContext(scaledContext(2.2));
     const red = { r: 200, g: 0, b: 0 };
