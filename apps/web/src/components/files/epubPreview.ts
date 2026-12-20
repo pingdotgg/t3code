@@ -285,7 +285,14 @@ const mathGroup = (part: XmlNode[]) => {
   return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
 };
 
+const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
+
 function navLabelText(node: XmlNode): string {
+  return isAriaHidden(node) ? "" : labelText(node);
+}
+
+// An element that aria-labelledby references directly names the link even when it is aria-hidden.
+function labelText(node: XmlNode): string {
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
@@ -333,8 +340,7 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
     if (id && requested.delete(id)) {
       // A referenced element names itself by its own aria-label before its contents.
       const title =
-        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
-        normalizeTitleSpace(navLabelText(node));
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") || normalizeTitleSpace(labelText(node));
       if (title) titles.set(id, title.slice(0, 122));
     }
     if (requested.size) for (const child of node.children) visit(child);
