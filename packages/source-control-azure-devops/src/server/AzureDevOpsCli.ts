@@ -595,15 +595,14 @@ export const textOption = (option: string, value: string) =>
     ? { arg: `${option}=@-`, stdin: value }
     : { arg: `${option}=${value}`, stdin: undefined };
 
+/** Without it every az call writes a telemetry record and starts a detached uploader process. */
+export const WITHOUT_TELEMETRY = { AZURE_CORE_COLLECT_TELEMETRY: "false" };
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const invocation = yield* azureCliInvocation();
-  // Automated az polling otherwise writes ~/.azure/telemetry entries and spawns upload subprocesses per call.
-  const azEnv = {
-    ...invocation.env,
-    AZURE_CORE_COLLECT_TELEMETRY: "false",
-  };
+  const azEnv = { ...invocation.env, ...WITHOUT_TELEMETRY };
 
   const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
     function* (input) {
