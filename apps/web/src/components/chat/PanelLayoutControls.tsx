@@ -174,7 +174,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={t("Toggle thread details panel")}
       variant="ghost"
-      size="sm"
+      size="icon-sm"
     >
       <SquareMenuIcon className="size-4" />
       {showThreadPanelBadge ? (
@@ -280,6 +280,16 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                       className="min-w-0 flex-1"
                       disabled={!action.available}
                       aria-keyshortcuts={action.shortcut}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowRight") return;
+                        const pinBtn =
+                          event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                            "[data-panel-shortcut-pin]",
+                          );
+                        if (!pinBtn) return;
+                        event.preventDefault();
+                        pinBtn.focus();
+                      }}
                       onClick={action.onClick}
                     >
                       {action.icon}
@@ -289,10 +299,26 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                     <SharedTooltipTrigger
                       label={pinLabel}
                       render={
-                        <MenuItem
+                        <Button
                           aria-label={pinLabel}
-                          closeOnClick={false}
-                          onClick={() => togglePinnedShortcut(action.id)}
+                          aria-pressed={pinned}
+                          data-panel-shortcut-pin=""
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          onKeyDown={(event) => {
+                            if (event.key !== "ArrowLeft") return;
+                            const rowItem =
+                              event.currentTarget.parentElement?.querySelector<HTMLElement>(
+                                '[role="menuitem"]',
+                              );
+                            if (!rowItem) return;
+                            event.preventDefault();
+                            rowItem.focus();
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            togglePinnedShortcut(action.id);
+                          }}
                         />
                       }
                     >
@@ -303,6 +329,9 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               })}
             </MenuPopup>
           </Menu>
+          {showThreadPanelControl || showTerminalControl || showRightPanelControl ? (
+            <div aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border/60" />
+          ) : null}
         </>
       ) : null}
       {showThreadPanelControl ? threadPanelControl : null}
@@ -326,7 +355,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             onPressedChange={onToggleTerminal}
             aria-label={t("Toggle terminal drawer")}
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!terminalAvailable}
           >
             <PanelBottomIcon className="size-4" />
@@ -366,7 +395,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             aria-label={t("Toggle right panel")}
             data-right-panel-toggle
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             disabled={!rightPanelAvailable}
           >
             <PanelRightIcon className="size-4" />
@@ -395,7 +424,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
           onPressedChange={onToggle}
           aria-label={label}
           variant="ghost"
-          size="sm"
+          size="icon-sm"
         >
           {maximized ? <Minimize2Icon className="size-4" /> : <Maximize2Icon className="size-4" />}
         </Toggle>

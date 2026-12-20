@@ -11,6 +11,7 @@ import {
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
+  GripVerticalIcon,
   LayersIcon,
   PencilIcon,
   PlusIcon,
@@ -1167,31 +1168,53 @@ export function ProviderInstanceCard({
         ? gt`Unsupported`
         : gt`Limited support`
     : summary.detail;
+  const openRuntimeAdvanced = () => {
+    const section = document.getElementById(`provider-instance-${instanceId}-runtime`);
+    if (!section) return;
+    const trigger = section.querySelector<HTMLButtonElement>('[data-slot="collapsible-trigger"]');
+    if (trigger && trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+    section.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
   const editorStatusNode =
     isAuthenticated && authEmail && !showsAccountInSetup ? (
-      <>
-        {needsAttention ? statusDotNode : null}
-        <span className="min-w-0 max-w-full">
-          <T>
-            Authenticated as{" "}
-            <Var>
-              <ProviderAuthEmail email={authEmail} />
-            </Var>
-          </T>
-        </span>
-        {authLabel ? <span>· {authLabel}</span> : null}
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          {needsAttention ? statusDotNode : null}
+          <span className="min-w-0 max-w-full">
+            <T>
+              Authenticated as{" "}
+              <Var>
+                <ProviderAuthEmail email={authEmail} />
+              </Var>
+            </T>
+          </span>
+          {authLabel ? <span>· {authLabel}</span> : null}
+        </div>
         {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {t(inlineStatusDetail)}</span>
+          <p className="min-w-0 leading-relaxed [overflow-wrap:anywhere]">
+            {t(inlineStatusDetail)}
+          </p>
         ) : null}
-      </>
+      </div>
     ) : (
-      <>
-        {statusDotNode}
-        <span>{summary.headline}</span>
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {statusDotNode}
+          <span className="font-medium text-foreground/85">{summary.headline}</span>
+        </div>
         {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {t(inlineStatusDetail)}</span>
+          <p className="min-w-0 leading-relaxed [overflow-wrap:anywhere]">
+            {t(inlineStatusDetail)}
+          </p>
         ) : null}
-      </>
+        {liveProvider && !liveProvider.installed && !readOnly ? (
+          <div className="pt-0.5">
+            <Button type="button" size="xs" variant="outline" onClick={openRuntimeAdvanced}>
+              {gt`Configure binary path`}
+            </Button>
+          </div>
+        ) : null}
+      </div>
     );
   const versionAdvisoryNode = versionAdvisory ? (
     <Popover>
@@ -1295,6 +1318,12 @@ export function ProviderInstanceCard({
             aria-label={gt`Select ${{ provider: displayName }}`}
             aria-pressed={selected}
           />
+          {listButtonSortable ? (
+            <GripVerticalIcon
+              aria-hidden
+              className="mt-1 -ms-1 size-3.5 shrink-0 text-muted-foreground/45 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-70"
+            />
+          ) : null}
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
@@ -1708,7 +1737,11 @@ export function ProviderInstanceCard({
                   instanceId={instanceId}
                   displayName={displayName}
                   limits={liveProvider?.usageLimits}
-                  hideWhenUnavailable={!readsUsage}
+                  hideWhenUnavailable={
+                    !readsUsage ||
+                    liveProvider?.installed === false ||
+                    liveProvider?.status === "error"
+                  }
                 />
               </div>
               {!readOnly ? (

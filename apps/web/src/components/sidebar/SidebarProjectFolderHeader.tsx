@@ -49,6 +49,7 @@ export function sidebarFolderRowId(projectKey: string) {
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
+  disambiguator?: string | undefined;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   onDragProject: ((key: string | null) => void) | undefined;
@@ -64,7 +65,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const { group, disambiguator, collapsed, hiddenThreads } = props;
+  const fullDisplayName = disambiguator
+    ? `${group.displayName} · ${disambiguator}`
+    : group.displayName;
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
@@ -150,7 +154,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               ref={(name) => {
                 if (name === null) return;
                 return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
+                  setCutOffName(name.scrollWidth > name.clientWidth ? fullDisplayName : null),
                 );
               }}
               className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
@@ -160,15 +164,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           }
           label={
             group.isScratch ? (
-              group.displayName
+              fullDisplayName
             ) : (
-              <span data-privacy="project">{group.displayName}</span>
+              <span data-privacy="project">{fullDisplayName}</span>
             )
           }
           align="start"
-          disabled={cutOffName !== group.displayName}
+          disabled={cutOffName !== fullDisplayName}
         >
           {group.displayName}
+          {disambiguator ? (
+            <span className="font-normal text-sidebar-muted-foreground"> · {disambiguator}</span>
+          ) : null}
         </SharedTooltipTrigger>
         {group.pinned ? (
           <PinIcon

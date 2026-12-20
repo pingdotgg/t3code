@@ -1,6 +1,7 @@
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { observeResize } from "~/lib/observeResize";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -331,6 +332,50 @@ function ModelPickerList({
     bottom: false,
     overflows: false,
   });
+  const directScrollRef = useRef<HTMLDivElement | null>(null);
+  const directContentRef = useRef<HTMLDivElement | null>(null);
+  const useDirectList = itemKeys.length <= 80;
+  const updateDirectScrollFades = () => {
+    const scroller = directScrollRef.current;
+    if (!scroller) return;
+    const overflows =
+      scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1;
+    const top = overflows && scroller.scrollTop > 1;
+    const bottom =
+      overflows && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+    setScrollState((current) =>
+      current.top === top && current.bottom === bottom && current.overflows === overflows
+        ? current
+        : { top, bottom, overflows },
+    );
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures native scroll overflow and fades for short non-virtualized model lists
+  useLayoutEffect(() => {
+    if (!useDirectList) return;
+    const scroller = directScrollRef.current;
+    if (!scroller) return;
+    const sync = () => {
+      const overflows =
+        scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1;
+      const top = overflows && scroller.scrollTop > 1;
+      const bottom =
+        overflows && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+      setScrollState((current) =>
+        current.top === top && current.bottom === bottom && current.overflows === overflows
+          ? current
+          : { top, bottom, overflows },
+      );
+    };
+    sync();
+    const stopScroller = observeResize(scroller, sync);
+    const content = directContentRef.current;
+    const stopContent = content ? observeResize(content, sync) : undefined;
+    return () => {
+      stopScroller();
+      stopContent?.();
+    };
+  }, [useDirectList]);
+
   const updateScrollFades = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
@@ -344,6 +389,49 @@ function ModelPickerList({
     );
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
+
+  // Short lists (including live search results) render directly to avoid LegendList
+  // recycling/blank-frame flashes when container height shrinks during typing.
+  if (useDirectList) {
+    return (
+      <div
+        className={cn(
+          "relative min-h-0 overflow-hidden",
+          height === undefined
+            ? itemKeys.length > 0 && "flex-1"
+            : itemKeys.length > 0 && "min-h-0 shrink",
+        )}
+        style={height === undefined ? undefined : { height }}
+      >
+        <ComboboxListVirtualized flush>
+          <div
+            ref={directScrollRef}
+            onScroll={updateDirectScrollFades}
+            className={cn(
+              "h-full overflow-y-auto overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-1.5",
+              scrollState.overflows && "scrollbar-gutter-stable",
+              getVirtualizedScrollFadeClassName({
+                top: scrollState.top,
+                bottom: scrollState.bottom,
+              }),
+            )}
+          >
+            <div
+              ref={directContentRef}
+              className={cn(
+                "flex flex-col gap-0.5 py-1.5",
+                scrollState.overflows ? "ps-2 pe-1" : "px-2",
+              )}
+            >
+              {itemKeys.map((item, index) => (
+                <div key={item}>{renderItem({ item, index })}</div>
+              ))}
+            </div>
+          </div>
+        </ComboboxListVirtualized>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -364,7 +452,6 @@ function ModelPickerList({
           renderItem={renderItem}
           estimatedItemSize={estimatedItemSize}
           drawDistance={480}
-          recycleItems
           contentContainerStyle={MODEL_LIST_CONTENT_STYLE}
           contentContainerClassName={scrollState.overflows ? "ps-2 pe-1" : "px-2"}
           ItemSeparatorComponent={ModelListSeparator}
@@ -1229,8 +1316,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               <div
                 className={cn(
                   searchOpen
-                    ? "min-w-0 flex-1 cursor-text"
-                    : "size-8 shrink-0 rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
+                    ? "min-w-0 flex-1 cursor-text rounded-md focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring"
+                    : "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring",
                 )}
                 onPointerDown={() => {
                   if (!searchOpen) setSearchOpen(true);

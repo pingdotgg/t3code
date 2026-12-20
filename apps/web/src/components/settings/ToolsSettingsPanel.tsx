@@ -20,7 +20,14 @@ import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import {
+  BuildingIcon,
+  CheckIcon,
+  LayersIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -54,6 +61,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { ALL_PROJECTS_VALUE, selectProjectAxis } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   classifyMcpServerGroup,
@@ -105,7 +113,7 @@ export function ToolsSettingsPanel() {
 function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
-  const { scope, groups } = useSettingsScope();
+  const { scope, search, selectScope, groups } = useSettingsScope();
   const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
@@ -182,6 +190,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {canManage && projectScoped ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
+          <p className="min-w-0 flex-1 leading-relaxed">
+            {gt`These servers apply to the whole environment. Switch to All projects to add or edit environment-wide MCP servers.`}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => selectScope(selectProjectAxis(search, ALL_PROJECTS_VALUE))}
+          >
+            <LayersIcon aria-hidden />
+            {gt`Switch to environment scope`}
+          </Button>
+        </div>
+      ) : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map(

@@ -44,6 +44,15 @@ function compactEffortLabel(label: string) {
   return label.replaceAll("Extra High", "xhigh");
 }
 
+function translateOptionText(label: string, translate: (text: string) => string): string {
+  const translated = translate(label);
+  if (translated !== label) return translated;
+  // Handle mixed-case server option values like "priority" or "Extra high".
+  const capitalized = label.length > 0 ? label[0]!.toUpperCase() + label.slice(1) : label;
+  const translatedCap = translate(capitalized);
+  return translatedCap !== capitalized ? translatedCap : label;
+}
+
 /** Service tiers and Claude's speed options sit in the footer. */
 function splitSpeed(
   selects: ReadonlyArray<SelectDescriptor>,
@@ -94,6 +103,7 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = mSource,
+  translate: (text: string) => string = (text) => text,
 ): { suffix: ReactNode; detail: string | null } {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
@@ -152,10 +162,17 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
-  if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: compactEffortLabel(display.label) };
+  const localizedDetail = display.label
+    ? display.label
+        .split(" · ")
+        .map((part) => compactEffortLabel(translateOptionText(part, translate)))
+        .join(" · ")
+    : null;
+  const localizedWord = word ? compactEffortLabel(translateOptionText(word, translate)) : null;
+  if (!localizedWord && !glyph && !fast && !display.ultracode && !contextWindow)
+    return { suffix: null, detail: localizedDetail };
   return {
-    detail: compactEffortLabel(display.label),
+    detail: localizedDetail,
     suffix: (
       <span
         className={cn(
@@ -164,9 +181,9 @@ export function describeComposerEffort(
           size === "sm" && "-ms-0.5",
         )}
       >
-        {word ? (
+        {localizedWord ? (
           <span data-composer-control-label className="max-w-24 truncate">
-            {compactEffortLabel(word)}
+            {localizedWord}
           </span>
         ) : glyph ? (
           <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
@@ -263,11 +280,14 @@ function EffortSegments(props: {
   control: ColumnControl;
   traits: TraitsSelection;
   locked: boolean;
+  disabled?: boolean;
 }) {
   const t = useUiTranslation();
   const messages = useMessages();
-  const { control, traits, locked } = props;
+  const { control, traits, locked, disabled = false } = props;
+  const isDisabled = locked || disabled;
   const { descriptor } = control;
+  const descriptorLabel = translateOptionText(descriptor.label, t);
   const choices: ReadonlyArray<EffortChoice> =
     control.kind === "boolean"
       ? [
@@ -276,7 +296,7 @@ function EffortSegments(props: {
         ]
       : selectableProviderOptionChoices(control.descriptor).map((choice) => ({
           ...choice,
-          label: compactEffortLabel(choice.label),
+          label: compactEffortLabel(translateOptionText(choice.label, t)),
         }));
   const value =
     control.kind === "boolean"
@@ -291,11 +311,10 @@ function EffortSegments(props: {
     else traits.changeSelect(control.descriptor, id);
   };
   const equalColumns = choices.length <= 4 && choices.every((choice) => choice.label.length <= 8);
-  const selectedChoice = selectedIndex >= 0 ? choices[selectedIndex] : null;
   const radioGroup = (
     <div
       role="radiogroup"
-      aria-label={descriptor.label}
+      aria-label={descriptorLabel}
       className={cn(
         "grid gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5",
         control.kind === "boolean" && "shrink-0",
@@ -308,7 +327,7 @@ function EffortSegments(props: {
               .join(" "),
       }}
       onKeyDown={(event) => {
-        if (locked || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (isDisabled || event.altKey || event.ctrlKey || event.metaKey) return;
         const levels = Array.from(
           event.currentTarget.querySelectorAll<HTMLButtonElement>(
             "[data-effort-level]:not(:disabled)",
@@ -351,7 +370,7 @@ function EffortSegments(props: {
             type="button"
             role="radio"
             aria-checked={selected}
-            disabled={locked}
+            disabled={isDisabled}
             data-effort-row
             data-effort-level={choice.label}
             // Up and Down move between rows.
@@ -379,7 +398,7 @@ function EffortSegments(props: {
   if (control.kind === "boolean") {
     return (
       <div className="flex min-h-8 items-center justify-between gap-2 ps-2">
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{descriptor.label}</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{descriptorLabel}</span>
         {radioGroup}
       </div>
     );
@@ -387,10 +406,7 @@ function EffortSegments(props: {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2 px-2 text-2xs text-muted-foreground">
-        <span className="min-w-0 truncate font-medium">{descriptor.label}</span>
-        {selectedChoice ? (
-          <span className="shrink-0 tabular-nums opacity-80">{selectedChoice.label}</span>
-        ) : null}
+        <span className="min-w-0 truncate font-medium">{descriptorLabel}</span>
       </div>
       {radioGroup}
     </div>
@@ -398,6 +414,7 @@ function EffortSegments(props: {
 }
 
 function EffortLevels(props: { traits: TraitsSelectionInput }) {
+  const t = useUiTranslation();
   const traits = useTraitsSelection(props.traits);
   const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
   if (traits.modelIsUnavailable) {
@@ -408,9 +425,11 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
           return value ? (
             <div key={descriptor.id} className="flex h-7 items-center gap-2 px-2 text-xs">
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {descriptor.label}
+                {translateOptionText(descriptor.label, t)}
               </span>
-              <span className="shrink-0 text-muted-foreground">{value}</span>
+              <span className="shrink-0 text-muted-foreground">
+                {translateOptionText(value, t)}
+              </span>
             </div>
           ) : null;
         })}
@@ -418,12 +437,25 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
     );
   }
   if (!effort && others.length === 0) return null;
+  const thinkingToggleOff = others.some(
+    (control) =>
+      control.kind === "boolean" &&
+      control.descriptor.id.toLowerCase().includes("thinking") &&
+      control.descriptor.currentValue === false,
+  );
   // Ultrathink in the prompt locks the levels; the first option then holds the tab stop.
   const locked =
     effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
   return (
     <>
-      {effort ? <EffortSegments control={effort} traits={traits} locked={locked} /> : null}
+      {effort ? (
+        <EffortSegments
+          control={effort}
+          traits={traits}
+          locked={locked}
+          disabled={thinkingToggleOff}
+        />
+      ) : null}
       {others.length > 0 ? (
         <div className="flex flex-col gap-0.5">
           {others.map((control, index) =>
@@ -432,14 +464,14 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
                 key={control.descriptor.id}
                 descriptor={control.descriptor}
                 traits={traits}
-                tabStop={(!effort || locked) && index === 0}
+                tabStop={(!effort || locked || thinkingToggleOff) && index === 0}
               />
             ) : (
               <OptionMenuRow
                 key={control.descriptor.id}
                 descriptor={control.descriptor}
                 traits={traits}
-                tabStop={(!effort || locked) && index === 0}
+                tabStop={(!effort || locked || thinkingToggleOff) && index === 0}
               />
             ),
           )}
@@ -480,7 +512,11 @@ function OptionMenuRow(props: {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
-  const choices = selectableProviderOptionChoices(descriptor);
+  const descriptorLabel = translateOptionText(descriptor.label, t);
+  const choices = selectableProviderOptionChoices(descriptor).map((choice) => ({
+    ...choice,
+    label: translateOptionText(choice.label, t),
+  }));
   const value = traits.selectValue(descriptor);
   const current = choices.find((choice) => choice.id === value)?.label ?? "";
   return (
@@ -506,7 +542,7 @@ function OptionMenuRow(props: {
             type="button"
             data-effort-row
             tabIndex={props.tabStop ? 0 : -1}
-            aria-label={`${descriptor.label}: ${current}`}
+            aria-label={`${descriptorLabel}: ${current}`}
             className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.075]")}
             onKeyDown={(event) => {
               if (event.key !== "ArrowRight") return;
@@ -517,7 +553,7 @@ function OptionMenuRow(props: {
           />
         }
       >
-        <OptionRowText label={descriptor.label} value={current} />
+        <OptionRowText label={descriptorLabel} value={current} />
         <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
       <MenuPopup
@@ -586,20 +622,22 @@ function OptionSwitchRow(props: {
   traits: TraitsSelection;
   tabStop: boolean;
 }) {
+  const t = useUiTranslation();
   const gt = useGT();
   const { descriptor, traits } = props;
+  const descriptorLabel = translateOptionText(descriptor.label, t);
   const checked = descriptor.currentValue === true;
   return (
     <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.075]")}>
       <OptionRowText
-        label={descriptor.label}
+        label={descriptorLabel}
         value={checked ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`}
       />
       <Switch
         size="sm"
         checked={checked}
         onCheckedChange={(next) => traits.changeBoolean(descriptor.id, next)}
-        aria-label={descriptor.label}
+        aria-label={descriptorLabel}
         data-effort-row
         tabIndex={props.tabStop ? 0 : -1}
       />
@@ -670,7 +708,8 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
   const resetUltra = ultraToggle ? [{ id: ultraToggle.id, value: false }] : [];
   const standardTier =
     speedSelect?.options.find((option) => option.isDefault) ?? speedSelect?.options[0];
-  const label = speedSelect?.label ?? fastToggle?.label ?? ultraToggle?.label;
+  const rawLabel = speedSelect?.label ?? fastToggle?.label ?? ultraToggle?.label;
+  const label = rawLabel ? translateOptionText(rawLabel, t) : undefined;
   return (
     // A labelled row, like the other option rows above it; owns the top border when no effort rows sit above.
     <div className={cn("px-2 pb-2", !hasEffortAbove && "border-t border-border/60 pt-2")}>
@@ -688,7 +727,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
                 <SpeedSegment
                   key={option.id}
                   checked={!ultra && option.id === traits.selectValue(speedSelect)}
-                  label={option.label}
+                  label={translateOptionText(option.label, t)}
                   speed={getServiceTierSpeed(option.id)}
                   description={option.description}
                   onPick={() =>

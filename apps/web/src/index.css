@@ -184,9 +184,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    "Geist", "Geist Variable", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI",
+    system-ui, sans-serif;
   --font-mono:
-    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    "Geist Mono", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono",
+    monospace;
 }
 
 @theme inline {
@@ -598,10 +600,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);
   -webkit-mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);
 
+  /* Keep white titlebar controls above 4.5:1 even over light artwork channels. */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(
+      to bottom,
+      rgb(12 18 32 / 56%) 0%,
+      rgb(12 18 32 / 34%) 46%,
+      transparent 78%
+    );
+  }
+
   &::after {
     content: "";
     position: absolute;
     inset: 0;
+    z-index: 2;
     background: linear-gradient(
       to bottom,
       transparent 0%,
@@ -1412,13 +1429,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Keep nested settings groups flat instead of stacking card-inside-card borders. */
+[data-slot="settings-group"] [data-slot="settings-group"] {
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
 [data-provider-detail] section > [data-settings-scroll-target] > div > h2,
 [data-provider-detail] section [data-settings-scroll-target] > h2 > button {
-  min-height: 1.25rem;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 500;
-  color: var(--muted-foreground);
+  min-height: 1.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 [data-provider-detail] section [data-settings-scroll-target] > h2 > button svg {
@@ -1587,30 +1611,54 @@ html[data-theme-id] [data-chat-header] {
   color: var(--contrast-toolbar-foreground);
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"],
-html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"],
-html[data-theme-id] [data-chat-header] [data-toolbar-control] {
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-panel-layout-controls] *),
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="menu-trigger"]:not([data-panel-layout-controls] *),
+html[data-theme-id] [data-chat-header] [data-toolbar-control]:not([data-panel-layout-controls] *) {
   --control-icon-color: var(--contrast-toolbar-control-foreground);
   background-color: var(--toolbar-control);
   border-color: var(--contrast-toolbar-border);
   color: var(--contrast-toolbar-control-foreground);
 }
 
-/* The panel layout toggles stay ghost: they render both inside the header and
-   in the titlebar strip, so filling them would make them change appearance as
-   the panel opens. They only take the themed foreground; hover and pressed
-   keep the base ghost accent. The tooltip trigger's data-slot wins over the
-   toggle's when the trigger renders the toggle, so match both. */
-html[data-theme-id] [data-panel-layout-controls] [data-slot="toggle"],
-html[data-theme-id] [data-panel-layout-controls] [data-slot="tooltip-trigger"],
+/* The panel layout controls stay ghost: every button, menu trigger, and toggle
+   inside the strip shares one borderless surface in both default and themed modes. */
+html[data-theme-id]
+  [data-panel-layout-controls]
+  :is(
+    [data-slot="toggle"],
+    [data-slot="button"],
+    [data-slot="menu-trigger"],
+    [data-slot="tooltip-trigger"]
+  ),
 html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="toggle"],
 html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="tooltip-trigger"] {
   --control-icon-color: var(--contrast-toolbar-foreground);
+  background-color: transparent;
+  border-color: transparent;
   color: var(--contrast-toolbar-foreground);
 }
 
-html[data-theme-id] [data-panel-layout-controls] [data-slot="toggle"]:disabled,
-html[data-theme-id] [data-panel-layout-controls] [data-slot="tooltip-trigger"]:disabled,
+html[data-theme-id]
+  [data-panel-layout-controls]
+  :is(
+    [data-slot="toggle"],
+    [data-slot="button"],
+    [data-slot="menu-trigger"],
+    [data-slot="tooltip-trigger"]
+  ):is(:hover, [data-pressed], [data-popup-open]) {
+  background-color: var(--toolbar-control-hover);
+}
+
+html[data-theme-id]
+  [data-panel-layout-controls]
+  :is(
+    [data-slot="toggle"],
+    [data-slot="button"],
+    [data-slot="menu-trigger"],
+    [data-slot="tooltip-trigger"]
+  ):disabled,
 html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="toggle"]:disabled,
 html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="tooltip-trigger"]:disabled {
   --control-icon-color: color-mix(
@@ -1621,12 +1669,24 @@ html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="tooltip-trigg
   color: color-mix(in oklab, var(--contrast-toolbar-foreground) 55%, var(--toolbar-background));
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"]:hover,
-html[data-theme-id] [data-chat-header] [data-slot="button"][data-pressed],
-html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"]:hover,
-html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"][data-pressed],
-html[data-theme-id] [data-chat-header] [data-toolbar-control]:hover,
-html[data-theme-id] [data-chat-header] [data-toolbar-control][data-pressed] {
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="button"]:not([data-panel-layout-controls] *):hover,
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="button"]:not([data-panel-layout-controls] *)[data-pressed],
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="menu-trigger"]:not([data-panel-layout-controls] *):hover,
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="menu-trigger"]:not([data-panel-layout-controls] *)[data-pressed],
+html[data-theme-id]
+  [data-chat-header]
+  [data-toolbar-control]:not([data-panel-layout-controls] *):hover,
+html[data-theme-id]
+  [data-chat-header]
+  [data-toolbar-control]:not([data-panel-layout-controls] *)[data-pressed] {
   background-color: var(--toolbar-control-hover);
 }
 

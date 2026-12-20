@@ -153,6 +153,7 @@ function KeybindingsSearchInput({
         }}
         placeholder={t("Search keybindings")}
         aria-label={t("Search keybindings")}
+        data-settings-page-search="true"
         size="sm"
       />
     </InputGroup>
@@ -945,6 +946,38 @@ function KeybindingKeyControl({
   );
 }
 
+const WHEN_VARIABLE_LABELS: Readonly<Record<string, string>> = {
+  terminalFocus: "Terminal focused",
+  terminalOpen: "Terminal open",
+  previewOpen: "Preview open",
+  previewFocus: "Preview focused",
+  editableFocus: "Input focused",
+  composerFocus: "Composer focused",
+  composerEmpty: "Composer empty",
+  draftThreadRoute: "New thread draft",
+  turnRunning: "Agent running",
+  rightPanelOpen: "Right panel open",
+  modelPickerOpen: "Model picker open",
+  usagePageOpen: "Usage page open",
+  isWeb: "Web",
+  isDesktop: "Desktop",
+  isMac: "macOS",
+};
+
+function formatWhenClauseSummary(expression: string, t: (text: string) => string): string {
+  const trimmed = expression.trim();
+  if (!trimmed) return t("Always");
+  return trimmed
+    .replaceAll("&&", ` ${t("and")} `)
+    .replaceAll("||", ` ${t("or")} `)
+    .replace(/(!?)([a-zA-Z][a-zA-Z0-9]*)/g, (match, bang: string, name: string) => {
+      const labelKey = WHEN_VARIABLE_LABELS[name];
+      if (!labelKey) return match;
+      const label = t(labelKey);
+      return bang === "!" ? `${t("Not")}${label}` : label;
+    });
+}
+
 function WhenClauseControl({
   editLabel,
   expression,
@@ -967,6 +1000,7 @@ function WhenClauseControl({
     if (open) setOpenCount((count) => count + 1);
     else onValidityChange(true);
   };
+  const readableSummary = formatWhenClauseSummary(expression, t);
   return (
     <Popover onOpenChange={handleOpenChange}>
       <PopoverTrigger
@@ -975,11 +1009,12 @@ function WhenClauseControl({
             variant={expression ? "ghost" : "ghost-muted"}
             size="micro"
             className="min-w-0 shrink"
+            title={expression || undefined}
           />
         }
         aria-label={editLabel}
       >
-        <span className="truncate font-mono">{expression || t("Always")}</span>
+        <span className="truncate">{readableSummary}</span>
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>

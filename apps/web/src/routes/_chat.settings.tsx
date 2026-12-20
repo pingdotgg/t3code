@@ -1,9 +1,18 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import {
+  Outlet,
+  createFileRoute,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
+import { useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { ArrowLeftIcon } from "lucide-react";
 
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { AppRouteModal } from "../components/AppRouteModal";
+import { useCloseAppModal } from "../components/sidebar/mainAppLocation";
+import { Button } from "../components/ui/button";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -26,9 +35,13 @@ import {
 } from "../components/settings/settingsScopeNavigation";
 import {
   getSettingsSearchTargetScope,
+  getSettingsSubtabsForPath,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
+  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
+import { useUiTranslation } from "../hooks/useUiTranslation";
+import { cn } from "../lib/utils";
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { scope, connectedEnvironments } = useSettingsScope();
@@ -106,12 +119,57 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   return children;
 }
 
+function SettingsSubTabs({ pathname }: { pathname: string }) {
+  const t = useUiTranslation();
+  const m = useMessages();
+  const navigate = useNavigate();
+  const tabs = getSettingsSubtabsForPath(pathname);
+  if (!tabs || tabs.length < 2) return null;
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  return (
+    <div
+      role="tablist"
+      aria-label={t("Settings")}
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-4 py-1.5 sm:px-6 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      {tabs.map((tab) => {
+        const isActive = normalized === tab || normalized.startsWith(`${tab}/`);
+        return (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => {
+              if (!isActive) {
+                void navigate({ to: tab, hash: "", replace: true, hashScrollIntoView: false });
+              }
+            }}
+            className={cn(
+              "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isActive
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            {t(m(SETTINGS_SECTION_LABELS[tab]))}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function SettingsContentLayout() {
   const gt = useGT();
+  const t = useUiTranslation();
+  const closeAppModal = useCloseAppModal();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const escapeClearRef = useRef<(() => boolean) | null>(null);
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
@@ -122,19 +180,47 @@ function SettingsContentLayout() {
         ? "connections"
         : JSON.stringify(search);
   return (
-    <AppRouteModal label={gt`Settings`}>
+    <AppRouteModal
+      label={gt`Settings`}
+      presentation="submode"
+      onEscapeKey={() => {
+        if (escapeClearRef.current?.()) return true;
+        if (mobileMenuOpen) {
+          setMobileMenuOpen(false);
+          return true;
+        }
+        return false;
+      }}
+    >
       <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-start gap-3 border-b py-1.5 ps-5 pe-2">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
-              <SettingsBreadcrumb pathname={pathname} className="flex min-h-9 items-center" />
-              <SettingsScopeSentence pathname={pathname} className="max-w-full" />
+        <SettingsSidebarNav
+          pathname={navPathname}
+          onBack={() => void closeAppModal()}
+          mobileOpen={mobileMenuOpen}
+          onMobileSectionSelect={() => setMobileMenuOpen(false)}
+          escapeClearRef={escapeClearRef}
+        />
+        <div
+          {...contentArea}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobileMenuOpen && "max-md:hidden")}
+        >
+          <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/70 px-4 py-2 sm:px-6">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-ms-2 shrink-0 md:hidden"
+                onClick={() => setMobileMenuOpen(true)}
+              >
+                <ArrowLeftIcon aria-hidden className="size-4" />
+                <span>{t("Settings")}</span>
+              </Button>
+              <SettingsBreadcrumb pathname={pathname} />
             </div>
-            <div className="flex min-h-9 shrink-0 items-center">
-              <AppRouteModalClose />
-            </div>
+            <SettingsScopeSentence pathname={pathname} className="max-w-full" />
           </header>
+          <SettingsSubTabs pathname={pathname} />
           <div key={contentScopeKey} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />

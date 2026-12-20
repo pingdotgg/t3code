@@ -697,13 +697,11 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
           }
           aria-disabled={isInteractionDisabled || undefined}
           className={cn(
-            "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+            "relative inline-flex size-8 items-center justify-center rounded-(--control-radius) outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
             isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
             showUpdateIconState
               ? cn(
-                  isDownloading
-                    ? "text-(--sidebar-icon-color)"
-                    : "bg-sidebar-control-surface text-sidebar-foreground",
+                  isDownloading ? "text-(--sidebar-icon-color)" : "text-sidebar-foreground",
                   !isInteractionDisabled && "hover:bg-sidebar-row-hover",
                 )
               : cn(
@@ -738,6 +736,12 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
           }}
         >
           {statusIcon}
+          {showUpdateIconState && !isDownloading ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+            />
+          ) : null}
         </button>
       );
 

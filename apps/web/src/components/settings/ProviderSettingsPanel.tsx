@@ -68,7 +68,7 @@ import {
   reorderProviderInstanceOrder,
   sortByProviderInstanceOrder,
 } from "@t3tools/shared/providerOrder";
-import { PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { msg, plural, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -1222,8 +1222,13 @@ export function EnvironmentProviderSettings({
     },
   );
 
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const stableUpdateModelPreferences = useStableCallback(updateModelPreferences);
   const stableToggleModelFavorite = useStableCallback(toggleModelFavorite);
+  const selectInstance = (nextInstanceId: ProviderInstanceId) => {
+    setSelectedInstanceId(nextInstanceId);
+    setMobileDetailOpen(true);
+  };
   const actions: ProviderInstanceRowActions = {
     acceptUrlAuthentication,
     runProviderUpdate,
@@ -1234,7 +1239,7 @@ export function EnvironmentProviderSettings({
     writeProjectOverride,
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
-    selectInstance: setSelectedInstanceId,
+    selectInstance,
   };
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
@@ -1305,27 +1310,9 @@ export function EnvironmentProviderSettings({
       <SettingsSection
         {...searchableSetting("providers")}
         variant="plain"
-        titleAction={
-          canAddProvider ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  onClick={() => setIsAddInstanceDialogOpen(true)}
-                  aria-label={t("Add provider")}
-                >
-                  <PlusIcon />
-                </Button>
-              }
-              label={t("Add provider")}
-            />
-          ) : null
-        }
         headerAction={
           headerAction ?? (
-            // The ghost button's padding would inset its label, so pull the text to the card edge.
-            <div className="-me-2 flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2 sm:-me-2">
               <ProviderUpdatesAction environmentIds={[environmentId]} />
               <Tooltip>
                 <TooltipTrigger
@@ -1370,10 +1357,15 @@ export function EnvironmentProviderSettings({
           divided={false}
           className={cn(
             providerCardHeightClassName,
-            "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]",
+            "min-w-0 overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)] @min-[48rem]/providers:grid-rows-[minmax(0,1fr)]",
           )}
         >
-          <div className="border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+          <div
+            className={cn(
+              "min-w-0 border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0",
+              mobileDetailOpen && "@max-[48rem]/providers:hidden",
+            )}
+          >
             <ScrollArea
               scrollFade
               chainVerticalScroll
@@ -1445,7 +1437,27 @@ export function EnvironmentProviderSettings({
             ) : null}
           </div>
 
-          <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
+          <div
+            data-provider-detail
+            className={cn(
+              "min-w-0 @min-[48rem]/providers:min-h-0",
+              !mobileDetailOpen && "@max-[48rem]/providers:hidden",
+            )}
+          >
+            {mobileDetailOpen ? (
+              <div className="flex items-center border-b border-border/50 px-3 py-2 @min-[48rem]/providers:hidden">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ms-1"
+                  onClick={() => setMobileDetailOpen(false)}
+                >
+                  <ArrowLeftIcon aria-hidden className="size-4" />
+                  <span>{t("Providers")}</span>
+                </Button>
+              </div>
+            ) : null}
             {selectedRow ? (
               <ScrollArea scrollFade chainVerticalScroll className="@min-[48rem]/providers:h-full">
                 {/* Flat sections separate major groups with one hairline and keep inner rows airy. */}

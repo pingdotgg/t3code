@@ -23,7 +23,7 @@ export function RepositorySummary({
   git,
   editor,
   branch,
-  showIcon,
+  showIcon = true,
 }: {
   name: string;
   path: string;
@@ -37,10 +37,12 @@ export function RepositorySummary({
       aria-label={name}
       className="min-w-0 border-border/60 not-first:mt-2 not-first:border-t not-first:pt-2"
     >
-      <div className="flex min-h-8 items-center gap-1 ps-2.5 pe-1">
+      <div className="flex min-h-8 items-center gap-2.5 ps-2.5 pe-1">
         {showIcon ? (
-          <FolderGit2Icon className="me-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
-        ) : null}
+          <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        ) : (
+          <span aria-hidden="true" className="size-4 shrink-0" />
+        )}
         <Tooltip>
           <TooltipTrigger
             render={<span className="min-w-0 flex-1 truncate text-sm font-semibold" />}
@@ -54,10 +56,10 @@ export function RepositorySummary({
         {git?.showChanges ? <GitActionsControl {...git} inlinePart="changes" /> : null}
         {editor}
       </div>
-      <div className="flex min-w-0 items-start pe-1 empty:hidden">
+      <div className="flex min-w-0 items-start empty:hidden">
         {branch ? <div className="min-w-0 flex-1">{branch}</div> : null}
         {git?.showActions ? (
-          <div className="ms-auto flex max-w-[48%] shrink-0 items-center self-start py-1 empty:hidden">
+          <div className="ms-auto flex max-w-[48%] shrink-0 items-center self-start py-1 pe-1 empty:hidden">
             <GitActionsControl {...git} inlinePart="actions" />
           </div>
         ) : null}

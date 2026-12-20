@@ -50,7 +50,7 @@ describe("client settings hydration", () => {
     expect(getClientSettings()).toMatchObject({
       showTerminalDrawerButton: false,
       fontSizeInterface: 16,
-      environmentIdentificationMode: "artwork",
+      environmentIdentificationMode: "pill",
       threadPopoutWindowsEnabled: true,
     });
   });

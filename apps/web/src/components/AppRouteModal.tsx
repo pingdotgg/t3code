@@ -29,13 +29,20 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
  */
 export function AppRouteModal({
   label,
+  presentation = "modal",
+  onEscapeKey,
   actionsRef,
   children,
 }: {
   label: string;
+  /** "submode" fills the viewport as a dedicated workspace sub-mode instead of a floating card. */
+  presentation?: "modal" | "submode";
+  /** Return true to consume Escape (e.g. clearing an active search) without closing the route. */
+  onEscapeKey?: () => boolean;
   actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
   children: ReactNode;
 }) {
+  const isSubmode = presentation === "submode";
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
   // Text selection that ends on the backdrop is not a dismissal.
@@ -95,6 +102,9 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+        if (eventDetails.reason === "escape-key" && onEscapeKey?.()) {
+          return eventDetails.cancel();
+        }
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
@@ -117,16 +127,21 @@ export function AppRouteModal({
           }
           // Electron hit-tests drag regions under the backdrop regardless of z-index; without
           // this, presses above the modal move the window instead of dismissing it.
-          className="fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10"
+          className={
+            isSubmode
+              ? "fixed inset-0 z-50 flex items-stretch justify-stretch [-webkit-app-region:no-drag]"
+              : "fixed inset-0 z-50 flex items-center justify-center [-webkit-app-region:no-drag] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10"
+          }
           onPointerDown={(event) => {
-            backdropPressRef.current = event.target === event.currentTarget;
+            backdropPressRef.current = !isSubmode && event.target === event.currentTarget;
           }}
           // A press released inside the popup still clicks the viewport, their common ancestor.
           onPointerUp={(event) => {
             if (event.target !== event.currentTarget) backdropPressRef.current = false;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            if (!isSubmode && backdropPressRef.current && event.target === event.currentTarget)
+              setOpen(false);
             backdropPressRef.current = false;
           }}
         >
@@ -153,12 +168,21 @@ export function AppRouteModal({
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
-            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            data-app-submode={isSubmode ? "" : undefined}
+            className={
+              isSubmode
+                ? "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background pt-(--app-modal-top-inset) pb-safe text-foreground outline-none transition-opacity duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-starting-style:opacity-0"
+                : "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            }
           >
             {/* The emptied strip still moves the window, as the titlebar it replaces does. */}
             <div
               aria-hidden
-              className="absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
+              className={
+                isSubmode
+                  ? "absolute inset-x-0 top-0 h-(--app-modal-titlebar-height) [-webkit-app-region:drag]"
+                  : "absolute inset-x-0 top-0 hidden h-(--app-modal-titlebar-height) [-webkit-app-region:drag] max-sm:block"
+              }
             />
             {children}
             <GlobalVoiceInputIndicator />

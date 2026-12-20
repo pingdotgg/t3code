@@ -47,7 +47,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   const row = (
     <ComboboxItem
       hideIndicator
-      selectedFill={props.stacked === true}
+      selectedFill={false}
       size={props.stacked ? "roomy" : "default"}
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
@@ -58,15 +58,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
-      {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
+      {/* Keep the brand icon unobscured; multi-instance identity sits cleanly on the trailing rail. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
         acpRegistryAgentId={props.acpRegistryAgentId}
         acpRegistryIconUrl={props.acpRegistryIconUrl}
-        showBadge={props.showInstanceBadge}
-        className="h-4"
+        showBadge={false}
+        className="size-4"
         size="compact"
         iconClassName="size-4"
         indicatorBackground="var(--popover)"
@@ -75,7 +75,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         <div
           className={cn(
             "min-w-0 truncate text-sm leading-snug",
-            props.stacked && props.isSelected && "font-medium text-foreground",
+            props.isSelected && "font-medium text-foreground",
           )}
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
@@ -87,12 +87,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
-        {props.isSelected ? (
-          <CheckIcon
-            className={cn("size-3.5 shrink-0", props.stacked && "text-primary")}
-            aria-hidden="true"
-          />
-        ) : null}
         {props.subProvider ? (
           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
             {props.subProvider}
@@ -113,7 +107,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1.5">
+        {props.showInstanceBadge ? (
+          <span className="max-w-24 truncate text-xs text-muted-foreground/75">
+            {props.providerDisplayName}
+          </span>
+        ) : null}
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          {props.isSelected ? (
+            <CheckIcon className="size-3.5 text-primary" aria-hidden="true" />
+          ) : null}
+        </span>
         <SharedTooltipTrigger
           render={
             <Button
