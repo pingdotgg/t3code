@@ -93,6 +93,7 @@ const SearchRequest = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         token: Schema.String,
+        asciiToken: Schema.optional(Schema.String),
         accentInsensitive: Schema.String,
         needsGlob: Schema.Boolean,
       }),
@@ -243,6 +244,13 @@ function buildMessageSearch(
       : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
     ).map((token) => ({
       token,
+      // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
+      asciiToken:
+        NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
+          ? Array.from(token, (char) =>
+              ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
+            ).join("")
+          : undefined,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
         (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
@@ -395,23 +403,19 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 }
 
 // Settled predicates repeat the active shell index expressions so SQLite filters on the index
-// before it reads and parses payload_json.
+// before it reads and parses payload_json. One multi-path extract returns the scored fields as a
+// JSON array, in decodeOlderSettledFields order, so each row's payload is parsed once.
 export const olderSettledTitleCandidatesQuery = (
   sql: SqlClient.SqlClient,
   { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
 ) => sql`
   SELECT
     threads.thread_id AS id,
-    json_extract(threads.payload_json, '$.title') AS title,
-    json_extract(threads.payload_json, '$.branch') AS branch,
-    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-    json_extract(threads.payload_json, '$.issues') AS issues,
-    json_extract(threads.payload_json, '$.opens') AS opens,
-    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
+    json_extract(
+      threads.payload_json,
+      '$.title', '$.branch', '$.pullRequests', '$.linkedPullRequest', '$.branchPullRequest',
+      '$.issues', '$.opens', '$.createdAt', '$.createdBy', '$.pinnedAt'
+    ) AS fields,
     projects.title AS "projectTitle"
   FROM orchestration_v2_projection_threads AS threads
   INNER JOIN projection_projects AS projects
@@ -443,6 +447,24 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const substringMissWithGlob = sql`
+    instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+      AND NOT (
+        (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+        AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+      )
+  `;
+  // Only accented Latin filters have an ASCII alternative. Keep plain searches
+  // free of per-message length checks.
+  const substringMiss = substrings.includes('"asciiToken":')
+    ? sql`CASE
+        -- Equal UTF-8 byte and character counts exclude multibyte text and NULs.
+        WHEN json_extract(substring.value, '$.asciiToken') IS NOT NULL
+          AND length(message.text) = length(CAST(message.text AS BLOB))
+        THEN instr(lower(message.text), json_extract(substring.value, '$.asciiToken')) = 0
+        ELSE ${substringMissWithGlob}
+      END`
+    : substringMissWithGlob;
   const visibleThreads = sql`
     SELECT threads.thread_id, threads.project_id
     FROM orchestration_v2_projection_threads AS threads
@@ -453,6 +475,10 @@ export const messageHitsQuery = (
       ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
       AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
   `;
+  // SQLite checks the join to eligible after every WHERE term, so with a project scope most
+  // hits would pay for the run lookups and text checks below before eligible drops them.
+  // Wrapped in a CASE on eligible's row, they run only after that probe; AND still short-circuits.
+  const deferToEligible = indexMatch !== null && projectIds !== null;
   return sql`
     WITH ${
       indexMatch === null
@@ -529,7 +555,8 @@ export const messageHitsQuery = (
           CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${nonPlaceholderMessageCondition(sql)}
+          WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
+            ${nonPlaceholderMessageCondition(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -569,11 +596,7 @@ export const messageHitsQuery = (
             AND NOT EXISTS (
               SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
                 json_each(${substrings}) AS substring
-              WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-                AND NOT (
-                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-                  AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-                )
+              WHERE ${substringMiss}
             )
           `
       }
@@ -591,6 +614,7 @@ export const messageHitsQuery = (
             )
           `
       }
+    ${deferToEligible ? sql`THEN 1 ELSE 0 END` : sql``}
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${indexMatch === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC
@@ -656,18 +680,43 @@ const OLDER_SETTLED_TITLE_ROWS = 15;
 // Only the fields the palette scorer reads, so an interactive search does not decode payloads.
 const OlderSettledTitleRow = Schema.Struct({
   id: ThreadId,
-  title: Schema.String,
-  branch: Schema.NullOr(Schema.String),
-  pullRequests: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink))),
-  linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
-  branchPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
-  issues: Schema.NullOr(Schema.fromJsonString(Schema.Array(ThreadIssueLink))),
-  opens: Schema.NullOr(Schema.String),
-  createdAt: IsoDateTime,
-  createdBy: Schema.NullOr(Schema.String),
-  pinnedAt: Schema.NullOr(Schema.String),
+  fields: Schema.String,
   projectTitle: Schema.String,
 });
+const decodeOlderSettledFields = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([
+      Schema.String,
+      Schema.NullOr(Schema.String),
+      Schema.NullOr(Schema.Array(ThreadPullRequestLink)),
+      Schema.NullOr(ThreadLinkedPullRequest),
+      Schema.NullOr(ThreadLinkedPullRequest),
+      Schema.NullOr(Schema.Array(ThreadIssueLink)),
+      // Malformed opens score as never opened, as they always have.
+      Schema.Unknown,
+      IsoDateTime,
+      Schema.NullOr(Schema.String),
+      Schema.NullOr(Schema.String),
+    ]),
+  ),
+);
+const decodeOpensValue = Schema.decodeUnknownOption(OrchestrationV2ThreadOpens);
+
+// Older settled history rarely changes between keystrokes, so each search keeps the subjects it
+// scored and the next one reuses those whose extracted fields are unchanged. Reusing a subject
+// also reuses the palette scorer's prepared fields. Past these bounds nothing is kept.
+const OLDER_SETTLED_SUBJECTS_KEPT = 20_000;
+const OLDER_SETTLED_SUBJECT_CHARS_KEPT = 8_000_000;
+
+interface OlderSettledSubject {
+  readonly fields: string;
+  readonly projectTitle: string;
+  readonly environmentLabel: string | null;
+  readonly createdAt: string;
+  readonly createdBy: string | null;
+  /** Scored as `searchThreads` scores a thread without user messages. */
+  readonly base: ThreadSearchSubject & { readonly id: ThreadId };
+}
 
 const isUntouchedAutomated = (
   createdBy: string | null | undefined,
@@ -1042,49 +1091,110 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  let olderSettledSubjects = new Map<ThreadId, OlderSettledSubject>();
+  const olderSettledSubject = (
+    row: typeof OlderSettledTitleRow.Type,
+    environmentLabel: string | null,
+  ) =>
+    decodeOlderSettledFields(row.fields).pipe(
+      Effect.map(
+        ([
+          title,
+          branch,
+          pullRequests,
+          linkedPullRequest,
+          branchPullRequest,
+          issues,
+          rawOpens,
+          createdAt,
+          createdBy,
+          pinnedAt,
+        ]): OlderSettledSubject => {
+          const opens = rawOpens === null ? null : Option.getOrNull(decodeOpensValue(rawOpens));
+          return {
+            fields: row.fields,
+            projectTitle: row.projectTitle,
+            environmentLabel,
+            createdAt,
+            createdBy,
+            base: {
+              id: row.id,
+              title,
+              branch,
+              projectTitle: row.projectTitle,
+              environmentLabel,
+              pullRequests: threadSearchPullRequests({
+                pullRequests: pullRequests ?? undefined,
+                linkedPullRequest,
+                branchPullRequest,
+              }),
+              ...(issues ? { issues } : {}),
+              activityAt: Date.parse(createdAt),
+              opens,
+              untouchedAutomated: isUntouchedAutomated(createdBy, null, 0, opens),
+              settled: true,
+              pinned: pinnedAt !== null,
+            },
+          };
+        },
+      ),
+      Effect.mapError((cause) => new ThreadSearchError({ operation: "decode", cause })),
+    );
+
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
   )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const candidates = yield* read(
+    const rows = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
+    const label = environmentLabel ?? null;
+    const reused = olderSettledSubjects;
+    const candidates: OlderSettledSubject[] = [];
+    const next = new Map<ThreadId, OlderSettledSubject>();
+    let chars = 0;
+    for (const row of rows) {
+      const kept = reused.get(row.id);
+      const subject =
+        kept !== undefined &&
+        kept.fields === row.fields &&
+        kept.projectTitle === row.projectTitle &&
+        kept.environmentLabel === label
+          ? kept
+          : yield* olderSettledSubject(row, label);
+      candidates.push(subject);
+      next.set(row.id, subject);
+      chars += row.fields.length + row.projectTitle.length;
+    }
+    olderSettledSubjects =
+      next.size <= OLDER_SETTLED_SUBJECTS_KEPT && chars <= OLDER_SETTLED_SUBJECT_CHARS_KEPT
+        ? next
+        : new Map();
     const ranked = yield* rankTitles({
       candidates,
-      idOf: (row) => row.id,
-      subjectOf: (row, latest) => {
-        const opens = Option.getOrNull(decodeThreadOpens(row.opens));
+      idOf: (subject) => subject.base.id,
+      subjectOf: (subject, latest) => {
+        if (latest.latestUserMessageAt === null && latest.hasAnyUserRoleMessage === 0) {
+          return subject.base;
+        }
         return {
-          id: row.id,
-          title: row.title,
-          branch: row.branch,
-          projectTitle: row.projectTitle,
-          environmentLabel: environmentLabel ?? null,
-          pullRequests: threadSearchPullRequests({
-            pullRequests: row.pullRequests ?? undefined,
-            linkedPullRequest: row.linkedPullRequest,
-            branchPullRequest: row.branchPullRequest,
-          }),
-          ...(row.issues ? { issues: row.issues } : {}),
+          ...subject.base,
           // Like the clients: what the user last wrote, else when the thread began.
-          activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
-          opens,
+          activityAt: Date.parse(latest.latestUserMessageAt ?? subject.createdAt),
           untouchedAutomated: isUntouchedAutomated(
-            row.createdBy,
+            subject.createdBy,
             latest.latestUserMessageAt,
             latest.hasAnyUserRoleMessage,
-            opens,
+            subject.base.opens ?? null,
           ),
-          settled: true,
-          pinned: row.pinnedAt !== null,
         };
       },
       normalizedQuery,
       now,
       picks: true,
     });
-    const titleIds = ranked.slice(0, OLDER_SETTLED_TITLE_ROWS).map(({ item }) => item.id);
+    const titleIds = ranked.slice(0, OLDER_SETTLED_TITLE_ROWS).map(({ item }) => item.base.id);
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const older =
