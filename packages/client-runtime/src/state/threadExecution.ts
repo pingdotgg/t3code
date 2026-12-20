@@ -817,9 +817,14 @@ export interface PendingBackgroundWorkPresentation {
 
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: MFunctionType): string {
   if (parts.length <= 1) return parts.join("");
-  return resolve(
-    msg("{items} and {last}", { items: parts.slice(0, -1).join(", "), last: parts.at(-1)! }),
-  );
+  const items = parts
+    .slice(0, -1)
+    .reduceRight((rest, first) =>
+      resolve(
+        msg("{first}, {rest}", { first, rest, $context: "an item followed by the rest of a list" }),
+      ),
+    );
+  return resolve(msg("{items} and {last}", { items, last: parts.at(-1)! }));
 }
 
 export function compactBackgroundWorkLabels<Label>(
