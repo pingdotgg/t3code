@@ -155,13 +155,22 @@ vi.mock("./composerAttachments.ts", () => ({
   clearDraftAttachments: vi.fn(),
   moveDraftAttachments: vi.fn(),
   readDraftAttachments: () => [],
+  uploadAttachmentsForSend: async () => ({ _tag: "Uploaded", references: [] }),
+}));
+const editQueuedRun = vi.hoisted(() => vi.fn());
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runAtomCommand: async (_registry: unknown, _command: unknown, args: unknown) => {
+    editQueuedRun(args);
+    return { _tag: "Success" };
+  },
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: { snapshotAtom: () => Atom.make(null), editQueuedRun: {} },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
@@ -248,4 +257,31 @@ it("moves the unsent review note with the draft to the other machine", async () 
   } finally {
     stop();
   }
+});
+
+it("drops a queued message's mention when the edit deletes its chip", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
+    await import("./threadRun.ts");
+  const editedRunId = RunId.make("queued-mention");
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: editedRunId, status: "queued" }] } });
+  const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
+  const target = { ...ref, threadId: ThreadId.make("mention-thread") };
+  beginQueuedRunEdit(target, {
+    runId: editedRunId,
+    messageId: MessageId.make("mention-message"),
+    originalText: `Read ${formatComposerContextReference(record)}`,
+    existingAttachments: [],
+    context: { version: 1, records: [record] },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const revised = "Summarize the release";
+  const key = composerDraftKey(target);
+  setComposerDraftText(key, revised);
+
+  expect(await saveQueuedRunEdit(target, revised, [], composerDraftContext(key, revised))).toBe(
+    null,
+  );
+  expect(editQueuedRun.mock.lastCall?.[0].input.edit.context).toEqual({ version: 1, records: [] });
 });
