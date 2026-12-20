@@ -149,12 +149,17 @@ function sameCacheValue(previous: unknown, next: unknown, ignoreCheckStamps = fa
 
 const CHECK_STAMP_SAVE_INTERVAL_MS = 5 * 60_000;
 
+export interface LiveSyncedSettings {
+  readonly entries: SettingsSyncEntries;
+  readonly supportsItems: boolean;
+}
+
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
   function* (
     subscription: ServerConfigSubscriptionOptions,
     // Merged into the state, so the cache keeps the lists for the next launch and for offline.
     machineCatalogs: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>> = Stream.empty,
-    publishSync?: (entries: SettingsSyncEntries | undefined) => Effect.Effect<void>,
+    publishSync?: (sync: LiveSyncedSettings | undefined) => Effect.Effect<void>,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const cache = yield* Persistence.EnvironmentCacheStore;
@@ -314,7 +319,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const sessions = SubscriptionRef.changes(supervisor.session).pipe(
       Stream.map((): Update => (current) => current),
     );
-    let published: SettingsSyncEntries | undefined;
+    let published: LiveSyncedSettings | undefined;
     yield* Stream.merge(Stream.merge(configUpdates, catalogUpdates), sessions).pipe(
       Stream.runForEach((update) =>
         Effect.gen(function* () {
@@ -331,9 +336,13 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
               config.settings.syncSettingsEnabled
                 ? config.settings.syncedSettings
                 : undefined;
-            if (entries !== published) {
-              published = entries;
-              yield* publishSync(entries);
+            const supportsItems = config?.environment.capabilities.settingsSyncItems === true;
+            if (
+              entries !== published?.entries ||
+              (published && supportsItems !== published.supportsItems)
+            ) {
+              published = entries ? { entries, supportsItems } : undefined;
+              yield* publishSync(published);
             }
           }
           if (Option.isNone(next) || next.value === Option.getOrUndefined(current)) {
@@ -702,7 +711,7 @@ export class EnvironmentServers extends Context.Service<
     readonly registrationToken: (environmentId: EnvironmentId) => Effect.Effect<number>;
     /** Live replicated settings maps for connected, sync-enabled environments. */
     readonly liveSyncedSettings: SubscriptionRef.SubscriptionRef<
-      ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+      ReadonlyMap<EnvironmentId, LiveSyncedSettings>
     >;
     /** Keeps the machine lists, workspace snapshot and skill names a cwd refresh loaded. */
     readonly recordProviderRefresh: (
@@ -722,11 +731,11 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
   const liveSyncedSettings = yield* SubscriptionRef.make<
-    ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+    ReadonlyMap<EnvironmentId, LiveSyncedSettings>
   >(new Map());
   const updateLiveSyncedSettings = (
     environmentId: EnvironmentId,
-    entries: SettingsSyncEntries | undefined,
+    entries: LiveSyncedSettings | undefined,
   ) =>
     SubscriptionRef.update(liveSyncedSettings, (current) => {
       if (entries === undefined) {

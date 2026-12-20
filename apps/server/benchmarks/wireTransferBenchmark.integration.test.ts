@@ -185,6 +185,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   >
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
+  settingsSyncItems: true,
   omitKeybindings: false,
   keybindingsOverridesOnly: true,
   keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
@@ -1307,6 +1308,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       // Single-field settings edit + subscribed client settingsPatched broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
         patch: { sidebarAutoSettleOnMerge: false },
+        settingsSyncItems: true,
         sparseResult: true,
         settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);

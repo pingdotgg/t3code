@@ -1,8 +1,5 @@
 import {
   AuthSettingsWriteScope,
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
-  syncedItemCollectionForEntryKey,
   sessionGrantsScope,
   type EnvironmentId,
   type SettingsSyncEntries,
@@ -35,29 +32,6 @@ const retry = Schedule.exponential("2 seconds").pipe(
   ),
 );
 
-function filterEntriesForScopes(
-  entries: SettingsSyncEntries,
-  canManageProviders: boolean,
-  canOperateScripts: boolean,
-): SettingsSyncEntries {
-  if (canManageProviders && canOperateScripts) return entries;
-  const filtered: Record<string, SettingsSyncEntries[string]> = {};
-  for (const [key, entry] of Object.entries(entries)) {
-    const collection = syncedItemCollectionForEntryKey(key);
-    if (
-      !canManageProviders &&
-      (collection === "mcpServers" ||
-        collection === "providerInstances" ||
-        collection === "usageLimitSources")
-    ) {
-      continue;
-    }
-    if (!canOperateScripts && collection === "defaultProjectScripts") continue;
-    filtered[key] = entry;
-  }
-  return filtered;
-}
-
 /**
  * Reconciles `settings.syncedSettings` across connected, writable environments in 1 RTT without a leader.
  * Merges live maps already carried on `ServerConfig` and pushes `mergeSyncedSettings` to stale peers.
@@ -68,33 +42,29 @@ const make = Effect.fn("SettingsSync.make")(function* () {
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
 
   const reconcile = Effect.fn("SettingsSync.reconcile")(function* (
-    liveMaps: ReadonlyMap<EnvironmentId, SettingsSyncEntries>,
+    liveMaps: ReadonlyMap<EnvironmentId, EnvironmentServers.LiveSyncedSettings>,
   ) {
     if (liveMaps.size < 2) return false;
     const checked = yield* Effect.forEach(
       liveMaps,
-      ([environmentId, entries]) =>
-        sessions.grants(environmentId).pipe(
-          Effect.map((grants) => ({
-            environmentId,
-            entries: portableSettingsSyncEntries(entries),
-            grants,
-          })),
-        ),
+      ([environmentId, sync]) =>
+        sessions
+          .grants(environmentId)
+          .pipe(Effect.map((grants) => ({ environmentId, sync, grants }))),
       { concurrency: "unbounded" },
     );
     const incomplete = checked.some(({ grants }) => Option.isNone(grants));
-    const writable = checked.flatMap(({ environmentId, entries, grants }) => {
+    const writable = checked.flatMap(({ environmentId, sync, grants }) => {
       if (Option.isNone(grants) || !sessionGrantsScope(grants.value, AuthSettingsWriteScope))
         return [];
-      const canManageProviders = sessionGrantsScope(grants.value, AuthProvidersManageScope);
-      const canOperateScripts = sessionGrantsScope(grants.value, AuthOrchestrationOperateScope);
+      const itemScopes = sync.supportsItems
+        ? (grants.value.permissions ?? grants.value.scopes)
+        : [];
       return [
         {
           environmentId,
-          canManageProviders,
-          canOperateScripts,
-          entries: filterEntriesForScopes(entries, canManageProviders, canOperateScripts),
+          itemScopes,
+          entries: portableSettingsSyncEntries(sync.entries, itemScopes),
         },
       ];
     });
@@ -102,12 +72,10 @@ const make = Effect.fn("SettingsSync.make")(function* () {
 
     let merged: SettingsSyncEntries = {};
     for (const { entries } of writable) merged = mergeSettingsSyncEntries(merged, entries);
-    const stale = writable.flatMap(
-      ({ environmentId, entries, canManageProviders, canOperateScripts }) => {
-        const target = filterEntriesForScopes(merged, canManageProviders, canOperateScripts);
-        return sameSettingsSyncEntries(entries, target) ? [] : [{ environmentId, target }];
-      },
-    );
+    const stale = writable.flatMap(({ environmentId, entries, itemScopes }) => {
+      const target = portableSettingsSyncEntries(merged, itemScopes);
+      return sameSettingsSyncEntries(entries, target) ? [] : [{ environmentId, target }];
+    });
     const results = yield* Effect.forEach(
       stale,
       ({ environmentId, target }) =>

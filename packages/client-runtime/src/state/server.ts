@@ -1450,17 +1450,17 @@ export function createServerEnvironmentAtoms<R, E>(
     execute: Effect.fnUntraced(function* (input) {
       const { sparseSettings } = yield* configSubscription;
       const requestSparse = input.sparseResult ?? (sparseSettings === true ? true : undefined);
-      return yield* requestGuarded(
-        WS_METHODS.serverUpdateSettings,
-        requestSparse === true
+      return yield* requestGuarded(WS_METHODS.serverUpdateSettings, {
+        ...input,
+        settingsSyncItems: true,
+        ...(requestSparse === true
           ? {
-              ...input,
               sparseResult: true,
               settingsDefaultsDigest:
                 input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
             }
-          : input,
-      );
+          : {}),
+      });
     }),
   });
 

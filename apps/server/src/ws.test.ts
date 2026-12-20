@@ -508,7 +508,7 @@ const layerServerConfigRpcServices = (id: string) =>
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: false },
+          capabilities: { repositoryIdentity: false, settingsSync: true, settingsSyncItems: true },
         }),
       }),
     ),
@@ -4755,9 +4755,11 @@ it.effect(
         }),
       );
       const coldId = RpcMessage.RequestId("config-cold");
+      const itemsId = RpcMessage.RequestId("config-items");
       const unchangedId = RpcMessage.RequestId("config-unchanged");
       const changedId = RpcMessage.RequestId("config-changed");
       const makeEvents = () => Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const itemsEvents = yield* makeEvents();
       const [coldEvents, unchangedEvents, changedEvents] = yield* Effect.all([
         makeEvents(),
         makeEvents(),
@@ -4769,6 +4771,7 @@ it.effect(
       >();
       const streamQueues = new Map([
         [coldId, coldEvents],
+        [itemsId, itemsEvents],
         [unchangedId, unchangedEvents],
         [changedId, changedEvents],
       ]);
@@ -4793,12 +4796,18 @@ it.effect(
         checkStampDeltas: true,
         discoveryDeltas: true,
       };
-      const subscribe = (id: RpcMessage.RequestId, knownConfigDigest?: string) =>
+      const subscribe = (
+        id: RpcMessage.RequestId,
+        knownConfigDigest?: string,
+        settingsSyncItems = false,
+      ) =>
         server.write(0, {
           _tag: "Request",
           id,
           tag: WS_METHODS.subscribeServerConfig,
-          payload: knownConfigDigest ? { ...compactOptions, knownConfigDigest } : compactOptions,
+          payload: knownConfigDigest
+            ? { ...compactOptions, knownConfigDigest, settingsSyncItems }
+            : compactOptions,
           headers: Headers.empty,
         });
 
@@ -4813,6 +4822,14 @@ it.effect(
       yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
 
       const digest = serverConfigSnapshotDigest(heldConfig);
+      assert.isNotTrue(heldConfig.environment.capabilities.settingsSyncItems);
+      yield* subscribe(itemsId, digest, true);
+      const itemsBootstrap = yield* Queue.take(itemsEvents);
+      assert.equal(itemsBootstrap.type, "compactSnapshot");
+      if (itemsBootstrap.type !== "compactSnapshot") return;
+      assert.isTrue(itemsBootstrap.config.environment.capabilities.settingsSyncItems);
+      yield* server.write(0, { _tag: "Interrupt", requestId: itemsId, interruptors: [] });
+
       yield* subscribe(unchangedId, digest);
       const unchangedBootstrap = yield* Queue.take(unchangedEvents);
       assert.equal(unchangedBootstrap.type, "snapshotUnchanged");

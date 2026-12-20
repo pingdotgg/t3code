@@ -18,9 +18,29 @@ import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { settingsSyncEnabled } from "./sharedSettings.ts";
 
 interface ItemConfig {
-  readonly environment: { readonly capabilities: { readonly settingsSync?: boolean } };
+  readonly environment: {
+    readonly capabilities: {
+      readonly settingsSync?: boolean;
+      readonly settingsSyncItems?: boolean;
+    };
+  };
   readonly settings: ServerSettings;
   readonly managedPolicy?: ManagedPolicySummary;
+}
+
+function itemsEnabled(config: ItemConfig | null | undefined): config is ItemConfig {
+  return (
+    config?.environment.capabilities.settingsSyncItems === true &&
+    settingsSyncEnabled(config) === true
+  );
+}
+
+export function itemSyncHostCount(hosts: Iterable<{ readonly serverConfig: ItemConfig | null }>) {
+  let count = 0;
+  for (const host of hosts) {
+    if (itemsEnabled(host.serverConfig)) count++;
+  }
+  return count;
 }
 
 const actions = {
@@ -81,7 +101,7 @@ export function syncedItemControl(
   collection: SyncedItemCollection,
   itemId: string,
 ) {
-  if (!config || !settingsSyncEnabled(config)) return null;
+  if (!itemsEnabled(config)) return null;
   const exists =
     collection === "defaultProjectScripts"
       ? config.settings.defaultProjectScripts.some((script) => script.id === itemId)
@@ -121,7 +141,7 @@ export function syncedItemRows(
   config: ItemConfig,
   environmentCount: number,
 ) {
-  if (!settingsSyncEnabled(config)) return [];
+  if (!itemsEnabled(config)) return [];
   const rows = new Map<string, SyncedItemRow>();
   const add = (collection: SyncedItemCollection, id: string, label?: string) => {
     const item = itemControl(environmentId, config, environmentCount, collection, id, true);
@@ -150,7 +170,11 @@ export function syncedItemSection(
 ) {
   const host = environments.get(environmentId);
   if (host?.connection.phase !== "connected" || !host.serverConfig) return null;
-  const rows = syncedItemRows(environmentId, host.serverConfig, environments.size);
+  const rows = syncedItemRows(
+    environmentId,
+    host.serverConfig,
+    itemSyncHostCount(environments.values()),
+  );
   if (rows.length === 0) return null;
   return { title: msg`Item sharing · ${{ environment: host.entry.target.label }}`, rows };
 }

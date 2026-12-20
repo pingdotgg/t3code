@@ -37,6 +37,7 @@ import * as EnvironmentServers from "./environmentServers.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as SettingsSync from "./settingsSync.ts";
 import {
+  itemSyncHostCount,
   syncedItemApplied,
   syncedItemControl,
   syncedItemRows,
@@ -49,7 +50,7 @@ const envReadOnly = EnvironmentId.make("env-guest");
 
 describe("Per-item settings controls", () => {
   const config = {
-    environment: { capabilities: { settingsSync: true } },
+    environment: { capabilities: { settingsSync: true, settingsSyncItems: true } },
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       syncSettingsEnabled: true,
@@ -103,7 +104,12 @@ describe("Per-item settings controls", () => {
   });
 
   it("hides ineligible items and prevents a managed item from being shared", () => {
-    expect(syncedItemRows(envA, config, 1)).toEqual([]);
+    const preferencesOnly = { ...config, environment: { capabilities: { settingsSync: true } } };
+    const count = itemSyncHostCount([{ serverConfig: preferencesOnly }, { serverConfig: config }]);
+    expect(syncedItemRows(envA, preferencesOnly, 2)).toEqual([]);
+    expect(syncedItemControl(envA, preferencesOnly, 2, "mcpServers", "docs")).toBeNull();
+    expect(count).toBe(1);
+    expect(syncedItemRows(envA, config, count)).toEqual([]);
     expect(syncedItemRows(envA, { ...config, environment: { capabilities: {} } }, 2)).toEqual([]);
     expect(
       syncedItemRows(
@@ -192,12 +198,14 @@ describe("SettingsSync client carrier", () => {
 
   it.effect("withdraws a disconnected host until a capable session opts in", () =>
     Effect.gen(function* () {
-      const published = yield* Queue.unbounded<SettingsSyncEntries | undefined>();
+      const published = yield* Queue.unbounded<EnvironmentServers.LiveSyncedSettings | undefined>();
       const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
-      const snapshot = (capable: boolean, enabled: boolean): ServerConfig =>
+      const snapshot = (capable: boolean, enabled: boolean, items = false): ServerConfig =>
         ({
           providers: [],
-          environment: { capabilities: capable ? { settingsSync: true } : {} },
+          environment: {
+            capabilities: capable ? { settingsSync: true, settingsSyncItems: items } : {},
+          },
           settings: { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: enabled },
         }) as unknown as ServerConfig;
       const supervisor = {
@@ -226,8 +234,8 @@ describe("SettingsSync client carrier", () => {
               ),
           } as unknown as RpcSession),
         );
-      yield* connect(snapshot(true, true));
-      expect(yield* Queue.take(published)).toEqual({});
+      yield* connect(snapshot(true, true, true));
+      expect(yield* Queue.take(published)).toEqual({ entries: {}, supportsItems: true });
       yield* SubscriptionRef.set(session, Option.none());
       expect(yield* Queue.take(published)).toBeUndefined();
       for (const config of [snapshot(false, true), snapshot(true, false)]) {
@@ -247,7 +255,7 @@ describe("SettingsSync client carrier", () => {
         expect(yield* Queue.size(published)).toBe(0);
       }
       yield* connect(snapshot(true, true));
-      expect(yield* Queue.take(published)).toEqual({});
+      expect(yield* Queue.take(published)).toEqual({ entries: {}, supportsItems: false });
     }),
   );
 
@@ -255,6 +263,10 @@ describe("SettingsSync client carrier", () => {
     "pushes merged entries only to stale writable environments, skips read-only ones, and recovers from authorization timeout and consecutive write failures",
     () =>
       Effect.gen(function* () {
+        const legacy = EnvironmentId.make("preferences-only");
+        const oldPreference = {
+          defaultAutoPull: { value: true, stamp: { ms: 3000, counter: 0, envId: legacy } },
+        };
         const entryA: SettingsSyncEntries = {
           threadGroupsEnabled: { value: true, stamp: { ms: 2000, counter: 0, envId: envA } },
           "item:defaultProjectScripts:lint": {
@@ -274,6 +286,15 @@ describe("SettingsSync client carrier", () => {
               transport: { type: "stdio", command: "deadbolt", args: [], env: [] },
             },
             stamp: { ms: 2001, counter: 0, envId: envA },
+          },
+          "host:env-a:item:defaultProjectScripts:lint": {
+            value: null,
+            stamp: { ms: 2001, counter: 1, envId: envA },
+          },
+          "item:defaultProjectScripts:stopped": {
+            value: null,
+            cleared: true,
+            stamp: { ms: 2001, counter: 2, envId: envA },
           },
         };
         const entryReadOnly: SettingsSyncEntries = {
@@ -321,14 +342,19 @@ describe("SettingsSync client carrier", () => {
           [envA, yield* makeSupervisor(envA)],
           [envB, yield* makeSupervisor(envB)],
           [envReadOnly, yield* makeSupervisor(envReadOnly)],
+          [legacy, yield* makeSupervisor(legacy)],
         ]);
+        const live = (entries: SettingsSyncEntries, supportsItems = true) => ({
+          entries,
+          supportsItems,
+        });
         const liveSyncedSettings = yield* SubscriptionRef.make<
-          ReadonlyMap<EnvironmentId, SettingsSyncEntries>
+          ReadonlyMap<EnvironmentId, EnvironmentServers.LiveSyncedSettings>
         >(
           new Map([
             [
               envA,
-              {
+              live({
                 ...entryA,
                 storageCleanup: {
                   value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnDelete: true },
@@ -346,18 +372,32 @@ describe("SettingsSync client carrier", () => {
                   value: {},
                   stamp: { ms: 666, counter: 0, envId: envA },
                 },
-              },
+              }),
             ],
             [
               envB,
-              {
+              live({
                 "item:providerInstances:private": {
                   value: { driver: "codex", enabled: true },
                   stamp: { ms: 9000, counter: 0, envId: envB },
                 },
-              },
+              }),
             ],
-            [envReadOnly, entryReadOnly],
+            [envReadOnly, live(entryReadOnly)],
+            [
+              legacy,
+              live(
+                {
+                  ...oldPreference,
+                  "item:defaultProjectScripts:lint": {
+                    value: null,
+                    cleared: true,
+                    stamp: { ms: 9999, counter: 0, envId: legacy },
+                  },
+                },
+                false,
+              ),
+            ],
           ]),
         );
 
@@ -431,12 +471,26 @@ describe("SettingsSync client carrier", () => {
           yield* Deferred.await(firstAttempt);
           yield* TestClock.adjust("15 seconds");
           expect(yield* Deferred.isDone(bSucceeded)).toBe(true);
-          expect(pushes.get(envA)).toBeUndefined();
+          const preferenceWrites = pushes.get(legacy) ?? [];
+          expect(preferenceWrites.length).toBeGreaterThan(0);
+          for (const write of preferenceWrites) {
+            expect(write.mergeSyncedSettings).toEqual({
+              ...oldPreference,
+              threadGroupsEnabled: entryA.threadGroupsEnabled,
+            });
+          }
+          expect(pushes.get(envA)?.at(-1)?.mergeSyncedSettings?.defaultAutoPull).toEqual(
+            oldPreference.defaultAutoPull,
+          );
           expect(pushes.get(envReadOnly)).toBeUndefined();
           expect(pushes.get(envB)).toHaveLength(3);
           expect(pushes.get(envB)?.[2]).toEqual({
             mergeSyncedSettings: {
+              ...oldPreference,
               threadGroupsEnabled: entryA.threadGroupsEnabled,
+              "host:env-a:item:defaultProjectScripts:lint":
+                entryA["host:env-a:item:defaultProjectScripts:lint"],
+              "item:defaultProjectScripts:stopped": entryA["item:defaultProjectScripts:stopped"],
               "item:defaultProjectScripts:lint": {
                 value: {
                   id: "lint",

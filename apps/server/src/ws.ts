@@ -2253,6 +2253,7 @@ export const layerServerConfigWsRpc = (options: {
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
+      const itemClient = { ...settingsClient, itemScopes: currentSession.scopes };
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2294,6 +2295,7 @@ export const layerServerConfigWsRpc = (options: {
             });
 
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
+        readonly settingsSyncItems?: boolean;
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
         readonly deferOpenDiscovery: boolean;
@@ -2342,7 +2344,7 @@ export const layerServerConfigWsRpc = (options: {
           : commandProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
-          settingsClient,
+          loadOptions.settingsSyncItems ? itemClient : settingsClient,
         );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
@@ -2360,16 +2362,18 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
-          environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
-              ? {
-                  ...environment,
-                  capabilities: {
-                    ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
-                  },
-                }
-              : environment,
+          environment: {
+            ...environment,
+            capabilities: {
+              ...environment.capabilities,
+              settingsSyncItems:
+                loadOptions.settingsSyncItems === true &&
+                environment.capabilities.settingsSyncItems === true,
+              ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? { fileAttachments: directFileAttachments }
+                : {}),
+            },
+          },
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
@@ -2463,6 +2467,7 @@ export const layerServerConfigWsRpc = (options: {
           Effect.fnUntraced(function* ({
             patch,
             providerInstanceMutation,
+            settingsSyncItems,
             sparseResult,
             settingsDefaultsDigest,
           }) {
@@ -2480,7 +2485,10 @@ export const layerServerConfigWsRpc = (options: {
                   nextPatch,
                   updateOptions,
                 );
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsSyncItems ? itemClient : settingsClient,
+            );
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -2665,6 +2673,7 @@ export const layerServerConfigWsRpc = (options: {
                 Effect.forkScoped({ startImmediately: true }),
               );
               const serverConfig = yield* loadServerConfig({
+                settingsSyncItems: input.settingsSyncItems === true,
                 usageLimitsCommand,
                 workspaceSnapshotsOnDemand,
                 deferOpenDiscovery: true,
@@ -2763,7 +2772,10 @@ export const layerServerConfigWsRpc = (options: {
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                  ServerSettings.redactServerSettingsForClient(
+                    settings,
+                    input.settingsSyncItems ? itemClient : settingsClient,
+                  ),
                 ),
                 Stream.map((settings) => ({
                   version: 1 as const,

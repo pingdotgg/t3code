@@ -1192,6 +1192,8 @@ const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
+    /** Include permitted shared items in the returned settings. */
+    settingsSyncItems: Schema.optionalKey(Schema.Boolean),
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
     /** Opt-in: encode the reply as default-stripped sparse settings when `settingsDefaultsDigest` matches. */
     sparseResult: Schema.optionalKey(Schema.Boolean),
@@ -2544,6 +2546,8 @@ const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMeta
 
 export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
   payload: Schema.Struct({
+    /** Negotiated here because a native client can open the socket before JavaScript loads. */
+    settingsSyncItems: Schema.optionalKey(Schema.Boolean),
     /** Skip keybinding rules and updates for clients without a keybinding UI. */
     omitKeybindings: Schema.optional(Schema.Boolean),
     /** Send only keybinding rules that differ from defaults when `keybindingsDefaultsDigest` matches. */

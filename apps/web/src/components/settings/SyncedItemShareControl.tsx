@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ITEM_SHARING_WARNING,
+  itemSyncHostCount,
   type SyncedItemAction,
+  syncedItemApplied,
   syncedItemControl,
   syncedItemDisabledReason,
   syncedItemWrite,
@@ -18,6 +20,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { SettingsInertControl } from "./settingsLayout";
@@ -39,8 +42,8 @@ export function SyncedItemShareControl({
   const env = environments.find((candidate) => candidate.environmentId === environmentId);
   const state = syncedItemControl(
     environmentId,
-    env?.serverConfig,
-    environments.length,
+    env?.connection.phase === "connected" ? env.serverConfig : null,
+    itemSyncHostCount(environments),
     collection,
     itemId,
   );
@@ -63,34 +66,62 @@ export function SyncedItemShareControl({
       return;
     }
     void persistServer(write).then((result) => {
-      if (result._tag === "Success") return;
-      const failure = Cause.squash(result.cause);
+      if (result._tag === "Success" && syncedItemApplied(state, action, result.value)) return;
       toastManager.add({
         type: "error",
         title: m(msg("Setting not saved")),
-        description: errorDisplayMessage(failure, m) ?? m(msg("An unexpected error occurred.")),
+        ...(result._tag === "Failure"
+          ? {
+              description:
+                errorDisplayMessage(Cause.squash(result.cause), m) ??
+                m(msg("An unexpected error occurred.")),
+            }
+          : {}),
       });
     });
   };
 
+  const controlKey = JSON.stringify([environmentId, state.key]);
   const control = !state.shared ? (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={disabled || reason !== undefined}
-          onClick={() => send("share")}
-        />
-      }
-      label={m(ITEM_SHARING_WARNING)}
-    >
-      <GlobeIcon aria-hidden className="size-3" />
-      {m(state.actions[0].label)}
-    </SharedTooltipTrigger>
+    <Popover key={controlKey}>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={disabled || reason !== undefined}
+              />
+            }
+          />
+        }
+        label={m(ITEM_SHARING_WARNING)}
+      >
+        <GlobeIcon aria-hidden className="size-3" />
+        {m(state.actions[0].label)}
+      </SharedTooltipTrigger>
+      <PopoverPopup width="md" align="end" touchBackdrop>
+        <div className="flex flex-col gap-3">
+          <PopoverTitle>{m(state.actions[0].label)}</PopoverTitle>
+          <p className="text-sm text-muted-foreground">{m(ITEM_SHARING_WARNING)}</p>
+          <div className="flex justify-end gap-2">
+            <PopoverClose render={<Button size="sm" variant="outline" />}>
+              <T>Cancel</T>
+            </PopoverClose>
+            <PopoverClose
+              render={<Button size="sm" disabled={disabled || reason !== undefined} />}
+              onClick={() => send("share")}
+            >
+              {m(state.actions[0].label)}
+            </PopoverClose>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
   ) : (
-    <Menu>
+    <Menu key={controlKey}>
       <MenuTrigger
         render={
           <Button

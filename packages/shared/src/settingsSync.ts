@@ -1,4 +1,8 @@
 import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   containsSecretReference,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
@@ -130,12 +134,24 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
     : { kind: "unknown", key: rawKey };
 }
 
-/** Unknown entries stay on disk. Project legacy full items before sending them to any peer. */
-export function portableSettingsSyncEntries(entries: SettingsSyncEntries): SettingsSyncEntries {
+/** A preference-only peer can store opaque entries without knowing their required permissions. */
+export function portableSettingsSyncEntries(
+  entries: SettingsSyncEntries,
+  itemScopes: readonly AuthEnvironmentScope[] = [],
+): SettingsSyncEntries {
   let filtered: Record<string, SettingsSyncEntry> | undefined;
   for (const [key, entry] of Object.entries(entries)) {
     const parsed = parseEntryKey(key);
     if (parsed?.kind === "item" || parsed?.kind === "hostItemOverride") {
+      const required =
+        parsed.collection === "defaultProjectScripts"
+          ? AuthOrchestrationOperateScope
+          : AuthProvidersManageScope;
+      if (!itemScopes.includes(AuthSettingsWriteScope) || !itemScopes.includes(required)) {
+        filtered ??= { ...entries };
+        delete filtered[key];
+        continue;
+      }
       const value =
         entry.cleared || parsed.kind === "hostItemOverride"
           ? null

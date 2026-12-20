@@ -1,4 +1,5 @@
 import {
+  type AuthEnvironmentScope,
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
   type McpServerName,
@@ -192,6 +193,7 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly itemScopes?: ReadonlyArray<AuthEnvironmentScope>;
 }
 
 export function redactServerSettingsForClient(
@@ -213,7 +215,7 @@ export function redactServerSettingsForClient(
     ...shaped,
     settingsSyncLocal: DEFAULT_SERVER_SETTINGS.settingsSyncLocal,
     syncedSettings: shaped.syncSettingsEnabled
-      ? portableSettingsSyncEntries(shaped.syncedSettings)
+      ? portableSettingsSyncEntries(shaped.syncedSettings, client.itemScopes)
       : {},
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),

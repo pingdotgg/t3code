@@ -2642,7 +2642,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             { secretReferences: true },
           );
           assert.deepEqual(client.settingsSyncLocal, DEFAULT_SERVER_SETTINGS.settingsSyncLocal);
-          assert.deepEqual(client.syncedSettings[key], loaded.syncedSettings[key]);
+          assert.isUndefined(client.syncedSettings[key]);
+          assert.deepEqual(
+            client.syncedSettings.threadGroupsEnabled,
+            loaded.syncedSettings.threadGroupsEnabled,
+          );
+          const negotiated = ServerSettingsModule.redactServerSettingsForClient(loaded, {
+            secretReferences: true,
+            itemScopes: ["settings:write", "providers:manage"],
+          });
+          assert.deepEqual(negotiated.syncedSettings[key], loaded.syncedSettings[key]);
+          const restricted = ServerSettingsModule.redactServerSettingsForClient(loaded, {
+            secretReferences: true,
+            itemScopes: ["settings:write", "orchestration:operate"],
+          });
+          assert.isUndefined(restricted.syncedSettings[key]);
           assert.equal(yield* fs.readFileString(config.settingsPath), file);
           const saved = yield* service.updateSettings({ defaultAutoPull: true });
           assert.deepEqual(
