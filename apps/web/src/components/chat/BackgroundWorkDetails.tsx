@@ -167,7 +167,7 @@ function PendingSubagentRow({
     >
       <span
         dir={textDirection(displayTitle)}
-        className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+        className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
       >
         {displayTitle}
       </span>
