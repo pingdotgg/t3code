@@ -95,6 +95,11 @@ export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
+export function useQueuedRunEditSaving(threadKey: string | null): boolean {
+  const saving = useAtomValue(queuedRunEdits.savingAtom);
+  return threadKey !== null && threadKey in saving;
+}
+
 /**
  * The run started or was cancelled elsewhere. A changed edit goes back into
  * the thread's composer when that is empty; otherwise it is dropped. Either
@@ -155,6 +160,7 @@ export function beginQueuedRunEdit(
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
@@ -203,6 +209,7 @@ export function endQueuedRunEdit(
   threadKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const edit = getQueuedRunEdit(threadKey);
   if (edit === null) return;
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);

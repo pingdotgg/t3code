@@ -253,15 +253,19 @@ export function sideChatCommandIn(text: string): string | null {
 
 /**
  * Where the first `/side` or `/btw` line starts, its command, and where the question after it
- * starts. A line inside code is part of the code, so pasted docs and logs never split.
+ * starts. A line inside code is part of the code, so pasted docs and logs never split. A `/btw`
+ * repeated on that line counts once: Claude Code refuses a prompt that opens with `/btw` without
+ * calling the model. After `/side` it stays in the prompt, where it may name a `/btw` route.
  */
 export function sideChatCommandLine(
   text: string,
 ): { start: number; command: string; promptStart: number } | null {
-  for (const match of text.matchAll(/^([^\S\n]*)(\/(?:side|btw))(?=\s|$)[^\S\n]*/gim)) {
+  const lines = /^([^\S\n]*)(\/side|\/btw(?:[^\S\n]+\/btw)*)(?=\s|$)[^\S\n]*/gim;
+  for (const match of text.matchAll(lines)) {
     const commandAt = match.index + (match[1]?.length ?? 0);
     if (isInsideMarkdownCode(text, commandAt)) continue;
-    return { start: match.index, command: match[2]!, promptStart: match.index + match[0].length };
+    const command = match[2]!.split(/\s/, 1)[0]!;
+    return { start: match.index, command, promptStart: match.index + match[0].length };
   }
   return null;
 }

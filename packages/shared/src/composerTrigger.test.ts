@@ -213,6 +213,16 @@ describe("parseSideChatCommand", () => {
       prompt: "check @src/a.ts",
       mainText: "",
     });
+    expect(parseSideChatCommand("/btw /BTW why?")).toEqual({ prompt: "why?", mainText: "" });
+    expect(parseSideChatCommand("/side /btw returns 404")).toEqual({
+      prompt: "/btw returns 404",
+      mainText: "",
+    });
+    expect(parseSideChatCommand("fix it\n/btw /btw why?")).toEqual({
+      prompt: "why?",
+      mainText: "fix it",
+    });
+    expect(sideChatCommandIn("fix it\n/btw /btw why?")).toBe("/btw");
   });
 
   it("keeps the first line's indentation of a fragment on the lines after /side", () => {

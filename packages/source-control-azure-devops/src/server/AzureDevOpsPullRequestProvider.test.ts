@@ -163,6 +163,66 @@ describe("getChangeRequest", () => {
         expect(reads).toBe(1);
       }),
   );
+
+  it.effect("fetches iterations, policy checks, and labels concurrently after reading the PR", () =>
+    Effect.gen(function* () {
+      const iterationsStarted = yield* Deferred.make<void>();
+      const checksStarted = yield* Deferred.make<void>();
+      const labelsStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const check: PullRequestCheck = {
+        name: "PR validation",
+        status: "success",
+        description: null,
+        url: null,
+        required: true,
+      };
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () => Effect.succeed(PULL_REQUEST),
+            listIterations: () =>
+              Deferred.succeed(iterationsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([ITERATION]),
+              ),
+            listIterationChanges: () =>
+              Effect.succeed({ changes: [change("a.ts")], truncated: false }),
+            listPolicyChecks: () =>
+              Deferred.succeed(checksStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([check]),
+              ),
+            listLabels: () =>
+              Deferred.succeed(labelsStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as([{ name: "backend", color: null }]),
+              ),
+          }),
+        ),
+      );
+      const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+      const detailFiber = yield* Effect.forkChild(provider.getChangeRequest(input), {
+        startImmediately: true,
+      });
+
+      yield* Effect.all(
+        [
+          Deferred.await(iterationsStarted),
+          Deferred.await(checksStarted),
+          Deferred.await(labelsStarted),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      const detail = yield* Fiber.join(detailFiber);
+      expect(detail.headSha).toBe(ITERATION.headCommit);
+      expect(detail.changedFiles).toBe(1);
+      expect(detail.checks).toEqual([check]);
+      expect(detail.labels).toEqual([{ name: "backend", color: null }]);
+    }),
+  );
 });
 
 describe("policy checks", () => {
