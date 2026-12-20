@@ -109,8 +109,18 @@ export const readAloudController = createReadAloudController(
       for (const type of CLOCK_EVENTS) audio.addEventListener(type, created.refresh);
       return (timed = created);
     };
+    // Replacing src interrupts a pending play(). Keep the controller waiting for the new one.
+    let latestPlay: Promise<void>;
+    const play = () => {
+      const request: Promise<void> = audio.play().catch((error: unknown) => {
+        if (request !== latestPlay) return latestPlay;
+        throw error;
+      });
+      latestPlay = request;
+      return request;
+    };
     return {
-      play: () => audio.play(),
+      play,
       pause: () => audio.pause(),
       stop: () => {
         if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
@@ -132,7 +142,7 @@ export const readAloudController = createReadAloudController(
           const playing = !audio.paused;
           opensAt = seconds;
           audio.src = speech.urlAt(seconds);
-          if (playing) void audio.play().catch(() => {});
+          if (playing) void play().catch(() => {});
         }
         timed?.refresh();
         return true;
