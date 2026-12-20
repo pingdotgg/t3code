@@ -270,6 +270,11 @@ const makeHandler = Effect.gen(function* () {
       response = retried.value;
       if (response.status === 401) return yield* signInRequired;
     }
+    // A session the upstream answers 404 for is gone (MCP Streamable HTTP); the agent still gets
+    // the 404 and initializes anew. Not for GET: some servers without a stream answer it 404.
+    if (sessionId !== undefined && method !== "GET" && response.status === 404) {
+      route.dropSession(sessionId);
+    }
     if (response.status >= 300 && response.status < 400) {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,

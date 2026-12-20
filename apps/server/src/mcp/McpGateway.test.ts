@@ -60,6 +60,8 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        /** Session ids /mcp answers 404 for, as if they expired. */
+        readonly expired: Set<string>;
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -69,6 +71,7 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const expired = new Set<string>();
         let held: NodeHttp.ServerResponse | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
@@ -119,6 +122,7 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
+            if (expired.has(String(request.headers["mcp-session-id"]))) return json(404, {});
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
@@ -194,6 +198,7 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            expired,
             heldClosed,
             stallArrived,
             releaseHeld: () => held?.end(),
@@ -420,6 +425,7 @@ const call = (
   handler: (request: Request) => Promise<Response>,
   path: string,
   init: {
+    readonly method?: "GET";
     readonly bearer?: string;
     readonly body?: string | ReadableStream<Uint8Array>;
     readonly headers?: object;
@@ -429,8 +435,8 @@ const call = (
   Effect.promise(() =>
     handler(
       new Request(`http://t3.local${path}`, {
-        method: "POST",
-        body: init.body ?? rpc("initialize"),
+        method: init.method ?? "POST",
+        ...(init.method === "GET" ? {} : { body: init.body ?? rpc("initialize") }),
         // A streamed body has no Content-Length, which is what the size cap must not rely on.
         ...(init.body instanceof ReadableStream ? { duplex: "half" } : {}),
         ...(init.signal === undefined ? {} : { signal: init.signal }),
@@ -583,6 +589,31 @@ it.live("relays a routed session to its upstream with T3's token added only ther
       upstream.hits.slice(-2).map((entry) => entry.headers.authorization),
       ["Bearer first", "Bearer second"],
     );
+
+    // An expired session reaches the agent as the upstream's 404 once; the id is then forgotten,
+    // and the new session the agent initializes is claimed as usual.
+    upstream.expired.add("upstream-session");
+    const expiredCall = () =>
+      call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        body: rpc("tools/call", 9),
+        headers: { "mcp-session-id": "upstream-session" },
+      });
+    const hitsBefore = upstream.hits.length;
+    // A GET's 404 may just mean the server offers no stream, so the session stays.
+    const stream = yield* call(handler, "/mcp/up/logs", {
+      method: "GET",
+      bearer: "session-a",
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    assert.strictEqual(stream.status, 404);
+    assert.strictEqual((yield* expiredCall()).status, 404);
+    assert.strictEqual(upstream.hits.length, hitsBefore + 2);
+    assert.strictEqual((yield* expiredCall()).status, 404);
+    assert.strictEqual(upstream.hits.length, hitsBefore + 2);
+    upstream.expired.clear();
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 200);
+    assert.strictEqual((yield* expiredCall()).status, 200);
   }).pipe(Effect.scoped),
 );
 
