@@ -140,7 +140,7 @@ export default function SideThreadPane(props: {
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
 }) {
-  const { parentRef, surface } = props;
+  const { parentRef, surface, visible } = props;
   const { threadId } = surface;
   const gt = useGT();
   const m = useMessages();
@@ -149,8 +149,8 @@ export default function SideThreadPane(props: {
   const popoutHost = useOtherThreadPopout(threadRef);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
-    // A popped-out thread is not shown here, so its panel actions stay its own.
-    if (popoutHost) return;
+    // Neither a popped-out thread nor a hidden pane (kept mounted for its exit animation) hosts the thread, so its panel actions and Find stay with the window that shows it.
+    if (popoutHost || !visible) return;
     const ref = scopeThreadRef(parentRef.environmentId, threadId);
     const unhost = hostRightPanel(ref, parentRef);
     return () => {
@@ -160,7 +160,7 @@ export default function SideThreadPane(props: {
         if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref), view);
       });
     };
-  }, [parentRef, popoutHost, threadId, view]);
+  }, [parentRef, popoutHost, threadId, view, visible]);
   const shell = useQuietThreadShell(threadRef);
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
