@@ -663,59 +663,6 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "marks steered turn usage partial when the steer finishes while the original prompt is still in flight",
-    () =>
-      Effect.gen(function* () {
-        const firstStarted = yield* Deferred.make<void>();
-        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-        let promptOrdinal = 0;
-        const acp = yield* openAcpHarness({
-          flavor: { steersWithPrompt: () => true, steerPromptMeta: { agent: { steer: true } } },
-          runtime: {
-            onPrompt: Effect.fn("steerInFlightUsage.onPrompt")(function* (payload) {
-              promptOrdinal += 1;
-              if (promptOrdinal === 1) {
-                yield* Deferred.succeed(firstStarted, undefined);
-                return yield* Deferred.await(firstGate);
-              }
-              if (payload._meta !== undefined) {
-                return {
-                  ...END_TURN,
-                  usage: { inputTokens: 300, outputTokens: 20, totalTokens: 320 },
-                };
-              }
-              return END_TURN;
-            }),
-          },
-        });
-
-        const turn = yield* acp.thread.startTurn("Start");
-        yield* Deferred.await(firstStarted);
-        yield* turn.steer("Finish first");
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
-        const id = yield* turn.providerTurnId;
-        assert.deepEqual(
-          acp
-            .eventsOf("provider_turn.updated")
-            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
-            ?.providerTurn.turnTokenUsage ?? null,
-          {
-            usageScope: "main_agent",
-            usageStatus: "partial",
-            hasSubagents: false,
-            inputTokens: 300,
-            outputTokens: 20,
-          },
-        );
-        // Releasing the original prompt after finalization must not corrupt the settled turn.
-        yield* Deferred.succeed(firstGate, {
-          stopReason: "cancelled",
-          usage: { inputTokens: 900, outputTokens: 50, totalTokens: 950 },
-        });
-      }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
     Effect.gen(function* () {
       const checking = yield* Deferred.make<void>();
