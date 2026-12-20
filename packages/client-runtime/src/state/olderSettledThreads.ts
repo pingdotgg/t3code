@@ -351,9 +351,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     return Atom.make((get) => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const cut = state === null ? undefined : Option.getOrNull(state.snapshot)?.olderSettled;
-      // A cached shell (an environment not connected yet, or offline) must not hold the shelf
-      // back for other environments, so it lists what it holds until its first snapshot.
-      if (state === null || cut === undefined || state.generation === 0) return keep(NO_PAGES);
+      if (state === null || cut === undefined) return keep(NO_PAGES);
+      // Growing another environment remounts all rows. Keep this shelf's pages while it is
+      // paused, without a frontier that would hold the other environments back.
+      if (state.generation === 0) {
+        const held = Option.getOrNull(get.self<OlderSettledPages>());
+        return keep(held === null ? NO_PAGES : { ...NO_PAGES, reads: held.reads });
+      }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
       const reads: OrchestrationV2ThreadFamily[] = [];
@@ -384,7 +388,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   });
 
   const pageRowsAtom = Atom.family((key: string) =>
-    Atom.map(pagesAtom(key), (pages) => (pages === NO_PAGES ? null : pages.reads)).pipe(
+    Atom.map(pagesAtom(key), (pages) => pages.reads).pipe(
       Atom.withLabel(`environment-older-settled-page-rows:${key}`),
     ),
   );

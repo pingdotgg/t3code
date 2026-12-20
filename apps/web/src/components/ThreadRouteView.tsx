@@ -28,6 +28,7 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { environmentShell, useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
@@ -160,9 +161,8 @@ export function ThreadRouteView({
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
-  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
-  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
-  const offShellBlocked =
+  // A new visit cannot rely on cached detail to decide whether a root is visible.
+  const needsVisibilityCheck =
     hidingAnywhere &&
     unlistedThreadRef !== null &&
     !(
@@ -171,7 +171,7 @@ export function ThreadRouteView({
       !hiddenKeys.has(unlistedParentKey)
     );
   const checkingVisibility = useAtomValue(
-    offShellBlocked
+    needsVisibilityCheck
       ? threadFamilies.familyAtom(unlistedThreadRef.environmentId, unlistedThreadRef.threadId)
       : NO_THREAD,
     (family) => family !== undefined && threadFamilyRead(family) === "pending",
@@ -185,8 +185,23 @@ export function ThreadRouteView({
   // Only a continuously open route can keep its cached detail through a partial shell.
   const key = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const previouslyOpen = key !== null && openKey === key;
+  const hiddenTags = useAtomValue(
+    needsVisibilityCheck
+      ? serverEnvironment.hiddenThreadTagsAtom(unlistedThreadRef.environmentId)
+      : NO_THREAD,
+  );
+  // An already visible root can stay mounted while its family loads. Detail can learn a new tag first.
+  const offShellBlocked =
+    needsVisibilityCheck &&
+    !(
+      previouslyOpen &&
+      checkingVisibility &&
+      unlistedParentKey === null &&
+      !hiddenTags?.some((tag) => unlistedThread?.tags?.includes(tag))
+    );
   const renderState = resolveThreadRouteRenderState({
-    previouslyOpen: key !== null && openKey === key,
+    previouslyOpen,
     removedAt,
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,

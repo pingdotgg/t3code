@@ -278,7 +278,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
-      // Paused families and shelf pages return null. An empty search result clears its rows.
+      // Paused families return null. An empty search result clears its rows.
       const retained = state.generation === 0 ? previous : null;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.

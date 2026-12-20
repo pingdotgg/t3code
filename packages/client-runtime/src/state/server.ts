@@ -1170,11 +1170,14 @@ export function createServerEnvironmentAtoms<R, E>(
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
+      // A replacement with no config cache can still be displaying the previous shell.
+      if (settings === null) return Option.getOrNull(get.self<ReadonlyArray<string> | null>());
+      if (!settings.hideTaggedThreads) return null;
       // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
       const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
       return tags.length > 0 ? tags : null;
     }).pipe(
+      Atom.setIdleTTL(0),
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>

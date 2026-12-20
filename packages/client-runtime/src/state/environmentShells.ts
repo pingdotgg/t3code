@@ -1357,13 +1357,11 @@ const make = Effect.gen(function* () {
         const shell = yield* makeEnvironmentShellState(held.removedAt);
         yield* SubscriptionRef.changes(shell).pipe(
           Stream.runForEach((next) => {
-            // A resume can deliver removals before its completion marker. Keep the visible
-            // rows only until a new removal advances past them or the shell catches up.
+            // A resume can deliver tag changes and removals before its completion marker.
             if (
               next.generation === 0 &&
               Option.isSome(held.snapshot) &&
-              (next.removedAt === held.removedAt ||
-                (shellSnapshotSequence(next) ?? 0) <= held.snapshot.value.snapshotSequence)
+              (shellSnapshotSequence(next) ?? 0) <= held.snapshot.value.snapshotSequence
             ) {
               return SubscriptionRef.set(state, {
                 ...next,
