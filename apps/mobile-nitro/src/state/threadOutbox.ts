@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Persistence } from "@t3tools/client-runtime/platform";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -32,6 +31,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
@@ -60,6 +60,7 @@ const OUTBOX_FILE = "thread-outbox.json";
 
 const QueuedNewChat = Schema.Struct({
   environmentId: EnvironmentId,
+  pairingId: Schema.optional(Schema.String),
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
@@ -472,6 +473,14 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
 
 let started: Promise<boolean> | undefined;
 
+function readPairings() {
+  return OutboxPairings.pipe(
+    Effect.flatten,
+    provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    Effect.runPromise,
+  ).catch(() => null);
+}
+
 /**
  * Reads the saved outbox and sends whatever can go. Call once at app start. A failed read
  * resolves false and is retried by the next send, so the saved file is never overwritten unread.
@@ -485,13 +494,8 @@ export function startThreadOutbox(): Promise<boolean> {
         // One unreadable chat drops only itself.
         const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
         if (chats.length > 0) {
-          // A machine can be forgotten even when the outbox cleanup write fails.
-          const removed = await Persistence.ConnectionTargetStore.pipe(
-            Effect.flatMap((store) => store.listRemoved),
-            provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
-            Effect.runPromise,
-          ).catch(() => null);
-          if (removed === null) {
+          const pairings = await readPairings();
+          if (pairings === null) {
             started = undefined;
             return false;
           }
@@ -499,7 +503,7 @@ export function startThreadOutbox(): Promise<boolean> {
           const ids = new Set(outbox.map((chat) => chat.messageId));
           const restored = [...outbox];
           for (const chat of chats) {
-            if (removed.includes(chat.environmentId)) {
+            if (pairings.get(chat.environmentId) !== (chat.pairingId ?? null)) {
               (pendingDiskCleanup ??= []).push(...chat.attachments);
             } else if (!ids.has(chat.messageId)) restored.push(chat);
           }
@@ -530,8 +534,12 @@ export async function enqueueNewChat(
   const removed = () => removalEpochs.get(chat.environmentId) !== startEpoch;
   if (!(await startThreadOutbox())) return removed() ? "removed" : null;
   return runSerialized(async () => {
+    const pairings = await readPairings();
     if (removed()) return "removed";
-    const next = [...readOutbox(), chat];
+    if (pairings === null) return null;
+    const pairingId = pairings.get(chat.environmentId);
+    if (pairingId === undefined) return "removed";
+    const next = [...readOutbox(), { ...chat, pairingId: pairingId ?? undefined }];
     try {
       await writeOutbox(next);
     } catch {
