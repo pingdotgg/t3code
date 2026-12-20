@@ -717,12 +717,10 @@ const make = Effect.gen(function* () {
         ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
         ...[...checkouts].map(([cwd, branch]) => ({ cwd, branch })),
       ];
-      // After a restart the saved bundle lacks its branch list and LFS notice. The receiver
-      // checks for a committed import before rejecting a non-pending id for a new checkout.
-      const confirmOnly =
-        !replaceBundle && !recovery.upload && handoff.sentBundle
-          ? { ...handoff.sentBundle, attachmentId: "confirm-only" }
-          : undefined;
+      // The saved bundle can outlive its checkout. Only extra branches need commit ids
+      // missing from the saved state. Confirm those moves before rebuilding their bundle.
+      const saved = replaceBundle || recovery.upload ? undefined : handoff.sentBundle;
+      const confirmOnly = saved !== undefined && requested.length > 0;
       let scratch = handoff.sentScratch;
       if (projectId === undefined && scratch === undefined) {
         if (!project) {
@@ -748,7 +746,7 @@ const make = Effect.gen(function* () {
         });
       }
       const packed =
-        projectId === undefined || cwd === undefined || confirmOnly || recovery.upload
+        projectId === undefined || cwd === undefined || saved || recovery.upload
           ? undefined
           : yield* git
               .pack({
@@ -765,11 +763,14 @@ const make = Effect.gen(function* () {
                 ),
               );
       if (packed !== undefined) {
+        if (replaceBundle) uncertain = true;
         const attachmentId = yield* upload(scope, handoff.environmentId, packed);
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
-      const bundle = recovery.upload?.bundle ?? confirmOnly;
+      const bundle =
+        recovery.upload?.bundle ??
+        (confirmOnly ? { ...saved, attachmentId: "confirm-only" } : saved);
       const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
@@ -779,11 +780,13 @@ const make = Effect.gen(function* () {
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = recovery.upload?.lfs
-        ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-        : extras.some((extra) => extra.commit !== null && extra.lfs)
-          ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : "";
+      const lfsNotice = saved
+        ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
+        : recovery.upload?.lfs
+          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+          : extras.some((extra) => extra.commit !== null && extra.lfs)
+            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+            : "";
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -841,8 +844,11 @@ const make = Effect.gen(function* () {
             reply.failure.message === "The upload was not found. Upload it again.")
       ) {
         delete recovery.upload;
+        // Only a confirmed miss lets a missing checkout end the move. A second
+        // lost upload stays scheduled until the next sweep.
+        uncertain =
+          replaceBundle || !handoff.confirmingImport || reply.failure.code !== "thread_not_found";
         replaceBundle = true;
-        uncertain = true;
         return yield* fromRemote(reply.failure);
       }
       if (reply.failure.code !== "orchestration_error") {
