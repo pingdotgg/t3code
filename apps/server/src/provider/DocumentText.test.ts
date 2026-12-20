@@ -381,6 +381,11 @@ describe("DocumentText", () => {
           "Pages 1–5—‘left’“right”•\tα",
         ],
         [
+          "position-tabs",
+          String.raw`{\rtf1\ansi{\stylesheet{\*\cs8\v Hidden;}{\*\cs9\v0 Visible;}}A\pmartabql B\pmartabqc C\pmartabqr D\pindtabql E\pindtabqc F\pindtabqr G, H{\sub 2\v\pmartabql\v0 4}O, H{\sub 2\deleted\pmartabql\deleted0 4}O, H{\sub 2\cs8\pmartabql\cs9 4}O}`,
+          "A\tB\tC\tD\tE\tF\tG, H₂₄O, H₂₄O, H₂₄O",
+        ],
+        [
           "tracked-deletion",
           String.raw`{\rtf1\ansi The fee is {\deleted\revauthdel1\revdttmdel1 $500}{\revised\revauth1 $700}.}`,
           "The fee is $700.",
@@ -461,6 +466,8 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "position-tabs")
+          NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
