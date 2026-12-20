@@ -100,6 +100,12 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+// Under OOMPolicy=continue an emptied scope unloads at once with Result=success, taking the
+// kernel's OOM count with it. A holder in its own session, out of reach of the spawner's
+// process-group signals, keeps the scope until stop() has read that count and reaps it.
+const HOLD_SCRIPT = ["setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &", 'exec "$@"'].join(
+  "\n",
+);
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
@@ -408,9 +414,9 @@ export const make = Effect.gen(function* () {
     if (scopeByThread.size > MAX_TRACKED_THREADS) yield* evictOldest(systemctl);
   });
 
-  // A continuing scope records no OOM result. A kill counted after the root agent left,
-  // while a descendant keeps the cgroup readable, is the agent's own; kills counted
-  // while it still ran were its tools'. Without a descendant the evidence is gone.
+  // A continuing scope records no OOM result. A kill counted after the root agent left
+  // (the holder keeps the cgroup readable) is the agent's own; kills counted while it
+  // still ran were its tools'.
   const rootOomKilled = Effect.fn("agentScope.rootOomKilled")(function* (
     tracked: TrackedScope,
     state: ScopeState,
@@ -593,6 +599,7 @@ export const make = Effect.gen(function* () {
       // A shared scope serves other threads: on systemd 253+ it is neither force-stopped
       // nor reported for its launch thread, which only clears its previous scope.
       const owned = threadId !== undefined && !(shared === true && scope.supportsOomPolicy);
+      const held = owned && scope.supportsOomPolicy && survivesRestart !== true;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
       const systemdScope: AgentSystemdScope = {
@@ -609,7 +616,13 @@ export const make = Effect.gen(function* () {
         ],
       };
       return {
-        ...agentScopeCommand({ command: anchor(resolved), args, scope: systemdScope, shell }),
+        ...agentScopeCommand({
+          ...(held
+            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
+            : { command: anchor(resolved), args }),
+          scope: systemdScope,
+          shell,
+        }),
         unit,
       };
     }),

@@ -232,6 +232,7 @@ describe("AgentScope service", () => {
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
+          expect(codex.args.some((arg) => String(arg).startsWith("setsid sleep"))).toBe(false);
           units.set(unitOf(codex), { activeState: "active", result: "success" });
           expect(yield* scope.oomKilled("a")).toBe(false);
           units.set(unitOf(codex), { activeState: "failed", result: "oom-kill" });
@@ -262,6 +263,13 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
         exitedAgent(units, cgroupRoot, agent, { ...continuing, oomKills: 2, procs: [200] });
         expect(yield* scope.oomKilled("a")).toBe(true);
+
+        // The agent was the last process: only the holder keeps the scope and its count.
+        const alone = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "c" });
+        expect(alone.args.some((arg) => String(arg).startsWith("setsid sleep"))).toBe(true);
+        yield* scope.hold(unitOf(alone), 500);
+        exitedAgent(units, cgroupRoot, unitOf(alone), { ...continuing, oomKills: 1, procs: [501] });
+        expect(yield* scope.oomKilled("c")).toBe(true);
 
         // The adapter reaps the leftover tool before the failed turn asks.
         const reaped = unitOf(
