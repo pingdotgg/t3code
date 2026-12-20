@@ -658,7 +658,26 @@ it.effect("a reachable link still shows that its MCP session just failed to star
       expect((yield* Ref.get(seen)).reads).toHaveLength(0);
 
       // The listing right after must not read exactly like a healthy link.
-      expect((yield* list).structuredContent).not.toEqual(healthy);
+      const warned = (yield* list).structuredContent;
+      expect(warned).not.toEqual(healthy);
+      expect(warned).toMatchObject({
+        links: [
+          { status: "reachable", lastError: expect.stringMatching(/did not start a session/) },
+        ],
+      });
+
+      // A session that starts again clears the warning.
+      expect(
+        failureOf(
+          yield* a.call("thread:laptop-full", "t3_thread_read", {
+            environmentId: box.environmentId,
+            threadId: boxThread,
+          }),
+        ),
+      ).toBeUndefined();
+      expect((yield* list).structuredContent).toMatchObject({
+        links: [{ status: "reachable", lastError: null }],
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

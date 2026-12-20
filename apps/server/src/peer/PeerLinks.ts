@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -60,6 +61,8 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/** How long a listing that finds the peer answering still shows a transient call failure. */
+const TRANSIENT_ERROR_TTL = Duration.minutes(10);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -125,10 +128,14 @@ export class PeerLinks extends Context.Service<
     readonly resolve: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
-    /** Records the outcome of a call, so listing shows whether the peer answered last time. */
+    /**
+     * Records the outcome of a call, so listing shows whether the peer answered last time.
+     * A `transient` error is kept in memory and listed only while the peer answers, until a
+     * later call succeeds or it is a few minutes old.
+     */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
-      outcome: { readonly error: string | null },
+      outcome: { readonly error: string | null; readonly transient?: boolean },
     ) => Effect.Effect<void>;
     /** Records a later end the peer gives the link's session: using a link renews it there. */
     readonly recordExpiry: (
@@ -253,6 +260,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const transientErrors = yield* Ref.make<
+    ReadonlyMap<EnvironmentId, { readonly error: string; readonly at: DateTime.Utc }>
+  >(new Map());
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -666,7 +676,20 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    const transient = (yield* Ref.get(transientErrors)).get(link.environmentId);
+    // A call that succeeded, or linking again, since the failure moved `lastReachedAt` past it.
+    const lastError =
+      link.lastError ??
+      (transient !== undefined &&
+      (link.lastReachedAt === null || DateTime.isGreaterThan(transient.at, link.lastReachedAt)) &&
+      DateTime.isLessThan(now, DateTime.addDuration(transient.at, TRANSIENT_ERROR_TTL))
+        ? transient.error
+        : null);
+    return {
+      ...(yield* withLabel(link, answered.value.label)),
+      lastError,
+      status: "reachable",
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -844,23 +867,28 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
-    DateTime.now.pipe(
-      Effect.flatMap((now) =>
-        outcome.error === null
-          ? sql`
-              UPDATE peer_environment_links
-              SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
-              WHERE environment_id = ${environmentId}
-            `
-          : sql`
-              UPDATE peer_environment_links SET last_error = ${outcome.error}
-              WHERE environment_id = ${environmentId}
-            `,
-      ),
-      Effect.asVoid,
-      Effect.ignoreCause({ log: true }),
-    );
+  const recordOutcome: PeerLinks["Service"]["recordOutcome"] = Effect.fn("PeerLinks.recordOutcome")(
+    function* (environmentId, { error, transient }) {
+      const now = yield* DateTime.now;
+      if (error === null) {
+        yield* sql`
+          UPDATE peer_environment_links
+          SET last_reached_at = ${DateTime.formatIso(now)}, last_error = NULL
+          WHERE environment_id = ${environmentId}
+        `;
+      } else if (transient === true) {
+        yield* Ref.update(transientErrors, (current) =>
+          new Map(current).set(environmentId, { error, at: now }),
+        );
+      } else {
+        yield* sql`
+          UPDATE peer_environment_links SET last_error = ${error}
+          WHERE environment_id = ${environmentId}
+        `;
+      }
+    },
+    Effect.ignoreCause({ log: true }),
+  );
 
   const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (environmentId, expiresAt) =>
     sql`
