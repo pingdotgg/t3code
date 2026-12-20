@@ -27,10 +27,10 @@
     "packages/provider-kiro/",
     "packages/provider-fx/",
     "packages/provider-muse/",
-    "apps/server/src/orchestration-v2/Adapters/KiroAdapter.",
-    "apps/server/src/orchestration-v2/Adapters/FxAdapter.",
-    "apps/server/src/orchestration-v2/Adapters/MuseAdapter.",
-    "apps/server/src/provider/KiroProvider."
+    "apps/server/src/orchestration-v2/Adapters/KiroAdapter",
+    "apps/server/src/orchestration-v2/Adapters/FxAdapter",
+    "apps/server/src/orchestration-v2/Adapters/MuseAdapter",
+    "apps/server/src/provider/KiroProvider"
   ],
   "skipCommits": {}
 }

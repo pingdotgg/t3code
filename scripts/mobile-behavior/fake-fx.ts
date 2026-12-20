@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console -- a tiny stdio ACP agent spawned by the server; plain Node keeps it dependency-free.
 /**
- * A scripted stand-in for the `fx` CLI, registered as an Fx provider instance so the
+ * A scripted local ACP agent, registered as an `acpRegistry` provider instance so the
  * server streams deterministic replies with no model. A `[[eval:<script>]]` marker in
  * the prompt picks the reply; see `scriptOf`. `hold` scripts wait for a release file
  * named after the marker's key in `T3_EVAL_FX_CONTROL_DIR`.
@@ -204,8 +204,13 @@ async function handle(message: Message) {
       });
     case "session/new": {
       sessionCount += 1;
-      const sessionId = `eval-session-${process.pid}-${sessionCount}`;
-      return reply({ sessionId, configOptions, modes });
+      const newSessionId = `eval-session-${process.pid}-${sessionCount}`;
+      reply({ sessionId: newSessionId, configOptions, modes });
+      update(newSessionId, {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "$eval-notes", description: "Takes notes for the eval." }],
+      });
+      return;
     }
     case "session/load":
     case "session/resume":

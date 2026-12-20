@@ -25,14 +25,29 @@ export interface CommitClassification {
   readonly otherFiles: ReadonlyArray<string>;
 }
 
-const matchesPrefix = (file: string, prefixes: ReadonlyArray<string>) =>
-  prefixes.some((prefix) =>
-    prefix.endsWith("/") || prefix.endsWith(".") ? file.startsWith(prefix) : file === prefix,
+export interface RawGitCommit {
+  readonly hash: string;
+  readonly subject: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+const LOG_RECORD_SEPARATOR = "\u001e";
+
+const hasFileExtension = (value: string) => {
+  const slash = value.lastIndexOf("/");
+  return value.indexOf(".", slash + 1) !== -1;
+};
+
+const matchesPathRule = (file: string, rules: ReadonlyArray<string>) =>
+  rules.some((rule) =>
+    rule.endsWith("/") || !hasFileExtension(rule) ? file.startsWith(rule) : file === rule,
   );
 
 /** Rules store short hashes; git hands out full ones. */
 const ruleFor = <T>(record: Readonly<Record<string, T>>, hash: string): T | undefined => {
-  const key = Object.keys(record).find((candidate) => hash.startsWith(candidate));
+  const key = Object.keys(record).find(
+    (candidate) => candidate.length > 0 && hash.startsWith(candidate),
+  );
   return key === undefined ? undefined : record[key];
 };
 
@@ -40,7 +55,27 @@ export function isTrackedProviderPath(
   file: string,
   rules: Pick<UpstreamProviderSyncRules, "providerPaths" | "ignoredPaths">,
 ): boolean {
-  return matchesPrefix(file, rules.providerPaths) && !matchesPrefix(file, rules.ignoredPaths);
+  return matchesPathRule(file, rules.providerPaths) && !matchesPathRule(file, rules.ignoredPaths);
+}
+
+export function parseGitLog(output: string): ReadonlyArray<RawGitCommit> {
+  const commits: Array<RawGitCommit> = [];
+  for (const record of output.split(LOG_RECORD_SEPARATOR)) {
+    const trimmed = record.trim();
+    if (trimmed.length === 0) continue;
+    const lines = trimmed.split("\n");
+    const header = lines[0] ?? "";
+    const nul = header.indexOf("\u0000");
+    if (nul === -1) continue;
+    const hash = header.slice(0, nul).trim();
+    const subject = header.slice(nul + 1).trim();
+    const files = lines
+      .slice(1)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (hash.length > 0) commits.push({ hash, subject, files });
+  }
+  return commits;
 }
 
 /**
@@ -93,7 +128,11 @@ export function readRules(path: string): UpstreamProviderSyncRules {
 }
 
 const git = (cwd: string, args: ReadonlyArray<string>): string => {
-  const result = NodeChildProcess.spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = NodeChildProcess.spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
   return result.stdout;
 };
@@ -136,16 +175,20 @@ const main = () => {
 
   if (has("fetch")) git(root, ["fetch", upstream, "--prune"]);
 
-  const hashes = git(root, ["rev-list", "--reverse", `${since}..${upstreamRef}`])
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const rawLog = git(root, [
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--name-only",
+    `--format=${LOG_RECORD_SEPARATOR}%H%x00%s`,
+    `${since}..${upstreamRef}`,
+  ]);
 
-  const commits: PlannedCommit[] = hashes.map((hash) => {
-    const subject = git(root, ["show", "-s", "--format=%s", hash]).trim();
-    const files = git(root, ["show", "--name-only", "--format=", hash]).split("\n").filter(Boolean);
-    return { hash, subject, ...classifyCommit(hash, files, rules) };
-  });
+  const commits: PlannedCommit[] = parseGitLog(rawLog).map(({ hash, subject, files }) => ({
+    hash,
+    subject,
+    ...classifyCommit(hash, files, rules),
+  }));
 
   const counts = commits.reduce<Record<string, number>>((all, commit) => {
     all[commit.kind] = (all[commit.kind] ?? 0) + 1;

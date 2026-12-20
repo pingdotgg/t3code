@@ -28,7 +28,7 @@
       // worktree setup (from t3.json) run directly. electron-builder loads the
       // macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
-      // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
+      // ci.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
         // These fixture scripts are injected into a browser page by path.

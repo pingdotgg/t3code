@@ -5,27 +5,10 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('Dev client {0}
 # and shares it through the native-client cache, the one `vp run mobile:install`
 # reads on every machine. Builds use Gradle, ccache, and pnpm state on a sticky disk.
 #
-# - push to main: main's client is cached before anyone asks for it.
 # - workflow_dispatch: `mobile:install` starts this for the checkout's HEAD on a
-#   cache miss, when the person running it may dispatch workflows here, and
-#   waits for the client in the cache. The run name is how it finds its run.
+#   cache miss when a remote cache is configured. The run name is how it finds its run.
 # - pull_request (this file or the script): builds without sharing, as a check.
 on:
-  push:
-    branches: [main]
-    paths:
-      - apps/mobile/**
-      - native/libghostty-vt/**
-      - packages/client-runtime/**
-      - packages/contracts/**
-      - packages/shared/**
-      - assets/**
-      - patches/**
-      - scripts/mobile-native-client.ts
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - .github/workflows/mobile-dev-client.yml
   pull_request:
     paths:
       - .github/workflows/mobile-dev-client.yml

@@ -203,14 +203,13 @@ import {
   claudeProgramWasReplaced,
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import { claudeManagedPaths } from "../../provider/ClaudeInstallation.ts";
-import { claudeByokModelError } from "@t3tools/shared/claudeByok";
+import { CLAUDE_BYOK_PROTOCOL_VARIABLE, claudeByokModelError } from "@t3tools/shared/claudeByok";
 import {
   buildClaudeByokQuerySettings,
   openClaudeByokQuery,
   readClaudeUserInvocableSkills,
-  resolveClaudeForkSubagentPolicy,
-  shouldDisableClaudeByokProxyThinking,
 } from "./fork/claudeForkHooks.ts";
+import { readForkSubagentSettings } from "./fork/subagentForkPolicy.ts";
 import { CLAUDE_PROXY_THINKING_DISABLED_HEADER } from "../../provider/ClaudeChatCompletionsProxy.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
@@ -2949,11 +2948,11 @@ export function makeClaudeQueryOptions(input: {
     input.claudeInChrome === true && browserInstructions && baseEnvironment !== undefined
       ? { ...baseEnvironment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : baseEnvironment;
-  const disableProxyThinking = shouldDisableClaudeByokProxyThinking({
-    customModelsOnly: input.settings?.customModelsOnly,
-    environment,
-    effectiveQuerySettings,
-  });
+  const disableProxyThinking =
+    input.settings?.customModelsOnly &&
+    environment?.[CLAUDE_BYOK_PROTOCOL_VARIABLE] === "openai" &&
+    typeof effectiveQuerySettings === "object" &&
+    effectiveQuerySettings?.alwaysThinkingEnabled === false;
   const disallowedTools = disableNativeSubagents
     ? [...new Set([...(input.disallowedTools ?? []), "Agent"])]
     : input.disallowedTools;
@@ -15536,12 +15535,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const { disableNativeSubagents, nativeSubagentPolicy } =
-            yield* resolveClaudeForkSubagentPolicy({
-              serverSettings,
-              instanceId: adapterOptions.instanceId,
-              hasT3Mcp: mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined,
-            });
+          const subagentSettings = yield* readForkSubagentSettings(
+            serverSettings,
+            adapterOptions.instanceId,
+          );
+          const disableNativeSubagents =
+            subagentSettings.delegationMode === "mcp" &&
+            mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined;
+          const nativeSubagentPolicy = disableNativeSubagents ? undefined : subagentSettings.policy;
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,

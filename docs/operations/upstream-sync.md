@@ -29,4 +29,4 @@
 为了让后续移植上游 Provider 更新保持低成本，请守住两条约定：
 
 1. **保持 `packages/provider-core` 契约与 `@t3tools/provider-*` 包结构兼容**：不随意重命名包名或破坏 `ProviderDriver` / `ProviderAdapter` 公共接口。
-2. **适配器中的 fork 定制收口在 `Adapters/fork/`**：`ClaudeAdapter.ts` 与 `CodexAdapter.ts` 的 fork 专属逻辑（如 BYOK 隔离设置、Skills 调度、MCP 子智能体策略与连接校验）统一放在 [`apps/server/src/orchestration-v2/Adapters/fork/`](../../apps/server/src/orchestration-v2/Adapters/fork/)，适配器主文件仅保留最薄调用钩子，便于与上游 diff 对照。
+2. **适配器中的 fork 定制收口在 `Adapters/fork/`**：`ClaudeAdapter.ts` 与 `CodexAdapter.ts` 的 fork 专属逻辑（如 BYOK 隔离设置、Skills 调度与子智能体策略读取）统一放在 [`apps/server/src/orchestration-v2/Adapters/fork/`](../../apps/server/src/orchestration-v2/Adapters/fork/)，适配器主文件仅保留最薄调用钩子，便于与上游 diff 对照。

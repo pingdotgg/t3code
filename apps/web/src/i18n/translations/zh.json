@@ -14941,7 +14941,7 @@
   "7d15dc75ec276b91": "正在读取智能体的配置…",
   "14f96c8b70800339": "无法读取智能体的配置",
   "afa0931235ed3081": "未找到 MCP 服务",
-  "4002187b09b9de57": "Claude、Codex、Grok Build、Kiro、Antigravity 和 fx 的配置中都没有服务器。",
+  "949f08d9aff2ddd9": "Claude、Codex、Grok Build 和 Antigravity 的配置中都没有服务器。",
   "3a47c1420ef44a91": "所有智能体",
   "e9f4c03a60bb16e0": "来源",
   "1c5d25b5c3efcf91": "SSE 传输",

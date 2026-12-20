@@ -2,7 +2,7 @@ import type { NativeSubagentPolicy } from "@t3tools/contracts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { codexConnectionMode } from "@t3tools/shared/codexByok";
-import { makeCodexForkSubagentPolicy, validateCodexForkConnection } from "./fork/codexForkHooks.ts";
+import { readForkSubagentSettings } from "./fork/subagentForkPolicy.ts";
 import {
   recordCodexSteers,
   type CodexSteerState,
@@ -2469,18 +2469,31 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const nativeSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const { subagentDelegationMode, nativeSubagentPolicy } = makeCodexForkSubagentPolicy({
-    serverSettings: nativeSettings,
-    instanceId: adapterOptions.instanceId,
-  });
+  const subagentSettings = readForkSubagentSettings(nativeSettings, adapterOptions.instanceId);
+  const subagentDelegationMode = subagentSettings.pipe(Effect.map((s) => s.delegationMode));
+  const nativeSubagentPolicy = (hasT3Mcp: boolean) =>
+    subagentSettings.pipe(
+      Effect.map((s): NativeSubagentPolicy | undefined =>
+        s.delegationMode === "mcp" && hasT3Mcp ? { mode: "inherit", enabled: false } : s.policy,
+      ),
+    );
   const continuationRequests = adapterOptions.continuationRequests;
-  const validateConnection = (thread: OrchestrationV2ProviderThread) =>
-    validateCodexForkConnection({
-      driver: CODEX_PROVIDER,
-      thread,
-      settings: adapterOptions.settings,
-      connectionKey: adapterOptions.connectionKey,
-    });
+  const validateConnection = (thread: OrchestrationV2ProviderThread) => {
+    const saved = thread.nativeMetadata?.codexConnectionKey;
+    const current = adapterOptions.connectionKey;
+    return current &&
+      ((saved && saved !== current) ||
+        (!saved && codexConnectionMode(adapterOptions.settings) === "byok"))
+      ? Effect.fail(
+          new ProviderAdapter.ProviderAdapterConnectionMismatchError({
+            driver: CODEX_PROVIDER,
+            providerThreadId: thread.id,
+            detail:
+              "This thread belongs to a different Codex connection. Switch back to its original connection or start a new thread.",
+          }),
+        )
+      : Effect.void;
+  };
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,

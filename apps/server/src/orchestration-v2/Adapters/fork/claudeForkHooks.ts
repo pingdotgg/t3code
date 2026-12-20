@@ -1,16 +1,9 @@
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  ClaudeSettings,
-  NativeSubagentPolicy,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ClaudeSettings, ThreadId } from "@t3tools/contracts";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { CLAUDE_BYOK_PROTOCOL_VARIABLE } from "@t3tools/shared/claudeByok";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -18,7 +11,6 @@ import * as Stream from "effect/Stream";
 
 import { CLAUDE_BYOK_ENVIRONMENT_OVERRIDES } from "../../../provider/Drivers/ClaudeHome.ts";
 import { discoverClaudeSkills } from "../../../provider/Drivers/ClaudeSkills.ts";
-import type * as ServerSettings from "../../../serverSettings.ts";
 import type {
   ClaudeAgentSdkQueryOpenInput,
   ClaudeAgentSdkQueryRunnerError,
@@ -115,46 +107,6 @@ export function buildClaudeByokQuerySettings(input: {
     },
   } as ClaudeSdkSettings;
 }
-
-export function shouldDisableClaudeByokProxyThinking(input: {
-  readonly customModelsOnly: boolean | undefined;
-  readonly environment: NodeJS.ProcessEnv | undefined;
-  readonly effectiveQuerySettings: ClaudeSdkSettings | string | undefined;
-}): boolean {
-  return Boolean(
-    input.customModelsOnly &&
-    input.environment?.[CLAUDE_BYOK_PROTOCOL_VARIABLE] === "openai" &&
-    typeof input.effectiveQuerySettings === "object" &&
-    input.effectiveQuerySettings?.alwaysThinkingEnabled === false,
-  );
-}
-
-export const resolveClaudeForkSubagentPolicy = Effect.fnUntraced(function* (input: {
-  readonly serverSettings: Option.Option<ServerSettings.ServerSettingsService["Service"]>;
-  readonly instanceId: ProviderInstanceId;
-  readonly hasT3Mcp: boolean;
-}): Effect.fn.Return<{
-  readonly disableNativeSubagents: boolean;
-  readonly nativeSubagentPolicy: NativeSubagentPolicy | undefined;
-}> {
-  const subagentSettings = Option.isSome(input.serverSettings)
-    ? yield* input.serverSettings.value.getSettings.pipe(
-        Effect.map((settings) => ({
-          delegationMode: settings.subagentDelegationMode,
-          policy: settings.nativeSubagentDefaults[input.instanceId],
-        })),
-        Effect.orElseSucceed(() => ({
-          delegationMode: "native" as const,
-          policy: undefined,
-        })),
-      )
-    : { delegationMode: "native" as const, policy: undefined };
-  const disableNativeSubagents = subagentSettings.delegationMode === "mcp" && input.hasT3Mcp;
-  return {
-    disableNativeSubagents,
-    nativeSubagentPolicy: disableNativeSubagents ? undefined : subagentSettings.policy,
-  };
-});
 
 export const readClaudeUserInvocableSkills = Effect.fnUntraced(function* (input: {
   readonly threadId: ThreadId;

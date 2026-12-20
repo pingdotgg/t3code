@@ -576,15 +576,18 @@ describe("provider enabled defaults", () => {
     ).toBe(false);
   });
 
-  it("keeps the retired Grok ACP driver disabled even when explicitly enabled", () => {
-    expect(
-      resolveProviderInstanceEnabled({
-        driver: ProviderDriverKind.make("grok"),
-        enabled: true,
-        config: { enabled: true },
-      }),
-    ).toBe(false);
-  });
+  it.each(["grok", "fx", "kiro", "muse"])(
+    "keeps the retired %s driver disabled even when explicitly enabled",
+    (driver) => {
+      expect(
+        resolveProviderInstanceEnabled({
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+          config: { enabled: true },
+        }),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("ServerSettings worktree defaults", () => {
