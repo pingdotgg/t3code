@@ -1,3 +1,4 @@
+import { markdownWithAngledWindowsGroupDestinations } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -78,6 +79,11 @@ function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined):
   );
 }
 
+/** What the native view parses; link metadata keeps the prepared text's URLs, which it reports. */
+function nativeMarkdown(prepared: string): string {
+  return markdownWithAngledWindowsGroupDestinations(prepared, Platform.OS === "ios");
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -103,12 +109,22 @@ export function prewarmMarkdown(
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
       const prepared = preparedMarkdown(part.text, windowsDrivePaths);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarmHost.prewarm(
+        nativeMarkdown(prepared),
+        styleJson,
+        markdownLinksJson(prepared, fileColor),
+        width,
+      );
     }
     return;
   }
   const prepared = preparedMarkdown(text, windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarmHost.prewarm(
+    nativeMarkdown(prepared),
+    styleJson,
+    markdownLinksJson(prepared, fileColor),
+    width,
+  );
 }
 
 export type { MarkdownImage };
@@ -327,7 +343,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       preserveSoftBreaks={props.variant === "userBubble"}
       literalMath={props.variant === "userBubble"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
-      markdown={preparedText}
+      markdown={nativeMarkdown(preparedText)}
       streaming={props.streaming ?? false}
       ref={bind}
     />
