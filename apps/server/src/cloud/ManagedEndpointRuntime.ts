@@ -400,6 +400,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(activeRef, previous);
     const previousRunning = yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false));
     if (previousRunning) {
+      yield* Queue.offer(readinessChanges, undefined);
       return true;
     }
     yield* Ref.update(activeRef, (current) => (current === previous ? fallback : current));
@@ -411,6 +412,12 @@ export const make = Effect.gen(function* () {
     const previous = yield* Ref.getAndSet(connector.superseded, null);
     if (!previous) return null;
     if (yield* restorePreviousConnector(previous, connector)) {
+      const previousUsesHttp2 =
+        previous.automaticHttp2 || (yield* Ref.get(previous.protocol)) === "http2";
+      if (connector.automaticHttp2 && !previousUsesHttp2) {
+        yield* rollBackHttp2("exited before registering");
+        yield* Ref.update(savedHintRef, (hint) => (hint === "saved" ? "suspect" : hint));
+      }
       yield* stopConnector(connector);
       return previous;
     }
