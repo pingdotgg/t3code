@@ -53,7 +53,7 @@ it("redacts credentials and URL secrets from provider failures", () => {
   }
   for (const [input, expected] of [
     ["Authorization: Bearer or", "Authorization: [REDACTED]"],
-    ["Proxy-Authorization:\nBasic auth", "Proxy-Authorization:\n[REDACTED]"],
+    ["X-Auth-Token: Bearer auth", "X-Auth-Token: [REDACTED]"],
     ["Bearer token-abc123", "Bearer [REDACTED]"],
   ] as const) {
     assert.equal(makeProviderFailure({ message: input }).message, expected);
