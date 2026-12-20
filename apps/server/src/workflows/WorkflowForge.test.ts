@@ -12,28 +12,30 @@ import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
-const forge = WorkflowForge.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.mock(IssueService.IssueService)({ comment: () => Effect.void }),
-      Layer.mock(PullRequestService.PullRequestService)({
-        runAction: () => Effect.void as never,
-        detail: () =>
-          Effect.succeed({
-            projectId,
-            repository: "Me/App",
-            number: 7,
-            title: "Minutes wrap at the hour",
-            url: "https://github.com/Me/App/pull/7",
-            state: "merged",
-          } as never),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        getByWorkspaceRoot: () => Effect.succeedSome({ id: projectId } as never),
-      }),
+const forgeWith = (issues: Partial<IssueService.IssueService["Service"]>) =>
+  WorkflowForge.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(IssueService.IssueService)(issues),
+        Layer.mock(PullRequestService.PullRequestService)({
+          runAction: () => Effect.void as never,
+          detail: () =>
+            Effect.succeed({
+              projectId,
+              repository: "Me/App",
+              number: 7,
+              title: "Minutes wrap at the hour",
+              url: "https://github.com/Me/App/pull/7",
+              state: "merged",
+            } as never),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getByWorkspaceRoot: () => Effect.succeedSome({ id: projectId } as never),
+        }),
+      ),
     ),
-  ),
-);
+  );
+const forge = forgeWith({ comment: () => Effect.void });
 
 it.effect("what a step does through the forge is kept against it, one key per thing", () =>
   Effect.gen(function* () {
@@ -132,3 +134,57 @@ it("a step's pull requests are the ones its thread was linked to while it ran", 
     [['["github.com","me/app",2]', "https://github.com/me/app/pull/2"]],
   );
 });
+
+const issueListResult = {
+  entries: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+      displayKey: "#3",
+      title: "Issue 3",
+      url: "https://github.com/me/app/issues/3",
+      author: null,
+      state: { category: "open" as const, name: "open" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    },
+  ],
+  errors: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      scope: "ENG",
+      message: "Linear unavailable",
+    },
+  ],
+  trackers: [],
+  viewers: {},
+  nextCursors: {},
+};
+
+it.effect("an issue listing missing a tracker scope says it is incomplete", () =>
+  Effect.gen(function* () {
+    const project = "/home/me/app";
+    let current = issueListResult;
+    yield* Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const partial = yield* issues.listPage({ project });
+      assert.isTrue(partial.incomplete);
+      assert.lengthOf(partial.entries, 1);
+      assert.lengthOf(yield* issues.list({ project }), 1);
+
+      current = { ...issueListResult, errors: [] };
+      assert.isFalse((yield* issues.listPage({ project })).incomplete);
+    }).pipe(Effect.provide(forgeWith({ list: () => Effect.sync(() => current) })));
+  }),
+);
