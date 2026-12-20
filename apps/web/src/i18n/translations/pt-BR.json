@@ -23783,11 +23783,15 @@
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
   "cd87cdd348f8dc82": "Não foi possível carregar as issues",
-  "edf5d6e8ae63f9ab": "Settled subagents",
+  "edf5d6e8ae63f9ab": "Subagentes concluídos",
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+    [
+      "count",
+      "plural",
+      { "one": [["formatted"], " conversa"], "other": [["formatted"], " conversas"] }
+    ]
   ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "6a776d551694c28d": "Excluir histórico de subagentes concluídos",
+  "219ab69ba2e60f31": "Exclui as conversas de subagentes concluídos após esse número de dias para liberar espaço no banco de dados. As conversas principais são mantidas.",
+  "63b12f786840c05b": "disco armazenamento excluir artefatos antigos do navegador capturas de tela logs rotacionados histórico subagentes concluídos banco de dados limpeza retenção"
 }

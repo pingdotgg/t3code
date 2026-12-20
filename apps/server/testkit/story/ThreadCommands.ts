@@ -706,20 +706,61 @@ export const Thread = {
       }),
   }),
 
-  delete: (
-    threadId: ThreadId,
-    options: { readonly onlyIfUnused?: boolean } = {},
-  ): CommandBuilder => ({
+  pin: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: options.onlyIfUnused === true ? "thread.delete (onlyIfUnused)" : "thread.delete",
+    label: "thread.pin",
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
+        type: "thread.pin",
+        commandId: ctx.nextCommandId("pin"),
+        threadId: tid,
+      }),
+  }),
+
+  unpin: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.unpin",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.unpin",
+        commandId: ctx.nextCommandId("unpin"),
+        threadId: tid,
+      }),
+  }),
+
+  delete: (
+    threadId: ThreadId,
+    options: {
+      readonly onlyIfUnused?: boolean;
+      readonly onlyIfSettledSubagentOlderThanMs?: number;
+    } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label:
+      options.onlyIfUnused === true
+        ? "thread.delete (onlyIfUnused)"
+        : options.onlyIfSettledSubagentOlderThanMs !== undefined
+          ? "thread.delete (onlyIfSettledSubagentBefore)"
+          : "thread.delete",
+    threadId,
+    build: Effect.fn("Story.Thread.delete")(function* (ctx, tid) {
+      const onlyIfSettledSubagentBefore =
+        options.onlyIfSettledSubagentOlderThanMs === undefined
+          ? undefined
+          : DateTime.makeUnsafe(
+              DateTime.toEpochMillis(yield* DateTime.now) -
+                options.onlyIfSettledSubagentOlderThanMs,
+            );
+      return {
         type: "thread.delete",
         commandId: ctx.nextCommandId("delete"),
         threadId: tid,
         ...(options.onlyIfUnused === undefined ? {} : { onlyIfUnused: options.onlyIfUnused }),
-      }),
+        ...(onlyIfSettledSubagentBefore === undefined ? {} : { onlyIfSettledSubagentBefore }),
+      };
+    }),
   }),
 
   fork: (

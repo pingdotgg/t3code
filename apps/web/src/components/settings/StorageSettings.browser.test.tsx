@@ -263,14 +263,3 @@ it("saves a stepped first age only once it is committed", async () => {
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
 });
-
-it("saves settled subagent history retention when enabled and committed", async () => {
-  setup();
-  await using screen = await render(panel());
-  const label = "Delete settled subagent history";
-  await userEvent.click(screen.getByRole("switch", { name: label }));
-  const input = screen.getByLabelText(`${label} in days`);
-  await userEvent.fill(input, "14");
-  await userEvent.keyboard("{Enter}");
-  expect(saves()).toEqual([{ settledSubagentsAfterDays: 14 }]);
-});

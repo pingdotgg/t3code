@@ -424,4 +424,56 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect(
+    "onlyIfSettledSubagentBefore skips pinned or resumed subagents under the lock and deletes once settled past the cutoff",
+    () => {
+      const story = Story.make({ name: "lifecycle-settled-subagent-retention-lock" });
+      const parent = Thread.ref("retention-parent");
+      const child = Thread.ref("retention-child");
+      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1_000;
+      return story(
+        Story.runningTurn(parent, "delegate work"),
+        Story.when(Thread.delegate(parent, "inspect", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.settle(child)),
+        Story.advance("10 days"),
+
+        // Pinned subagent is kept untouched under the deletion lock.
+        Story.when(Thread.pin(child)),
+        Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+        Story.projection(child, (p) => {
+          assert.isNull(p.thread.deletedAt);
+          assert.isNotNull(p.thread.pinnedAt);
+        }),
+
+        // Unpinned but newly resumed subagent keeps its active run and history.
+        Story.when(Thread.unpin(child)),
+        Story.when(Thread.send(child, "keep working")),
+        Story.turnStarts(child, "keep working"),
+        Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+        Story.projection(child, (p) => {
+          assert.isNull(p.thread.deletedAt);
+          assert.equal(p.runs.at(-1)?.status, "running");
+        }),
+
+        // Once the resumed run completes, delivers to the parent, and settles past the cutoff, retention deletes it.
+        Story.emit(Provider.assistantMessage(child, "FINISHED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINISHED/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.settle(child)),
+        Story.advance("10 days"),
+        Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+        Story.projection(child, (p) => {
+          assert.isNotNull(p.thread.deletedAt);
+        }),
+      );
+    },
+  );
 });

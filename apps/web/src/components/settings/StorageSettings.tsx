@@ -331,8 +331,44 @@ function CleanupResults({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const settledSubagents = report.settledSubagents;
   return (
     <>
+      {settledSubagents && (
+        <SettingsRow
+          key="settled-subagents"
+          title={<span className="wrap-anywhere select-text">{gt`Settled subagents`}</span>}
+          description={
+            <span className="block space-y-2 wrap-anywhere select-text">
+              <span
+                className={`block ${settledSubagents.outcome === "failed" ? "text-destructive" : ""}`}
+              >
+                {settledSubagents.reason}
+              </span>
+              <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l border-border/60 pl-3">
+                <span>
+                  <T>Machine</T>
+                </span>
+                <span className="text-foreground/80">{environmentLabel}</span>
+              </span>
+            </span>
+          }
+          control={
+            settledSubagents.outcome === "removed" &&
+            settledSubagents.threads !== null && (
+              <span className="text-xs text-muted-foreground">
+                {gt`${plural(
+                  { count: settledSubagents.threads },
+                  {
+                    one: part`${{ formatted: settledSubagents.threads.toLocaleString(locale) }} thread`,
+                    other: part`${{ formatted: settledSubagents.threads.toLocaleString(locale) }} threads`,
+                  },
+                )}`}
+              </span>
+            )
+          }
+        />
+      )}
       {report.entries.map((entry, index) => {
         const name =
           entry.kind === "worktree"
@@ -341,9 +377,7 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt`Worktrees`)
             : entry.kind === "logs"
               ? gt`Rotated logs`
-              : entry.kind === "settled-subagents"
-                ? gt`Settled subagents`
-                : gt`Browser artifacts`;
+              : gt`Browser artifacts`;
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -390,23 +424,15 @@ function CleanupResults({
                 (entry.outcome === "kept" && entry.bytes !== null)) && (
                 <span className="text-xs text-muted-foreground">
                   {[
-                    entry.kind === "settled-subagents" && entry.files !== null
+                    entry.kind !== "worktree" && entry.files !== null
                       ? gt`${plural(
                           { count: entry.files },
                           {
-                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} thread`,
-                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} threads`,
+                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
                           },
                         )}`
-                      : entry.kind !== "worktree" && entry.files !== null
-                        ? gt`${plural(
-                            { count: entry.files },
-                            {
-                              one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
-                              other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
-                            },
-                          )}`
-                        : null,
+                      : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
                   ]
                     .filter(Boolean)
@@ -428,13 +454,15 @@ function CleanupResults({
           )}`}
         </p>
       )}
-      {report.entries.length === 0 && report.omittedCount === 0 && (
-        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-          <T>
-            <Var>{environmentLabel}</Var>: Nothing needed cleanup.
-          </T>
-        </p>
-      )}
+      {report.entries.length === 0 &&
+        report.settledSubagents === undefined &&
+        report.omittedCount === 0 && (
+          <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+            <T>
+              <Var>{environmentLabel}</Var>: Nothing needed cleanup.
+            </T>
+          </p>
+        )}
     </>
   );
 }
@@ -534,12 +562,15 @@ function CleanupSection() {
         .map(async (environment) => {
           const result = await run({ environmentId: environment.environmentId, input: {} });
           if (result._tag === "Success") {
-            const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
-            if (failures.length > 0)
+            const failureReason =
+              result.value.settledSubagents?.outcome === "failed"
+                ? result.value.settledSubagents.reason
+                : result.value.entries.find((entry) => entry.outcome === "failed")?.reason;
+            if (failureReason !== undefined)
               toastManager.add({
                 type: "error",
                 title: gt`Cleanup failed on ${{ label: environment.label }}`,
-                description: failures[0]!.reason,
+                description: failureReason,
               });
           } else if (!isAtomCommandInterrupted(result)) {
             toastManager.add({

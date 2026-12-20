@@ -516,6 +516,10 @@ const cleanupFixture = (
               threads = threads.map((thread) =>
                 thread.id === command.threadId ? { ...thread, deletedAt: at(0) } : thread,
               );
+              return {
+                sequence: 1,
+                storedEvents: [{ event: { type: "thread.deleted", threadId: command.threadId } }],
+              };
             }
             return { sequence: 0, storedEvents: [] };
           }),
@@ -4043,60 +4047,8 @@ describe("settled subagent history cleanup", () => {
       ...overrides,
     });
 
-  it("gates eligibility on subagent lineage, settlement age, pin, side chat, and idle state", () => {
-    const expired = subagentShell("sub-1", "parent-1");
-    expect(storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, 7)).toBe(
-      true,
-    );
-    expect(
-      storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, null),
-    ).toBe(false);
-    expect(
-      storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, 14),
-    ).toBe(false);
-    expect(
-      storageCleanupSettledSubagentEligible(
-        shell({ settledAt: at(-30 * DAY_MS) }),
-        NOW_MS,
-        DEFAULT_SERVER_SETTINGS,
-        7,
-      ),
-    ).toBe(false);
-    expect(
-      storageCleanupSettledSubagentEligible(
-        subagentShell("sub-pinned", "parent-1", { pinnedAt: at(-20 * DAY_MS) }),
-        NOW_MS,
-        DEFAULT_SERVER_SETTINGS,
-        7,
-      ),
-    ).toBe(false);
-    expect(
-      storageCleanupSettledSubagentEligible(
-        subagentShell("sub-side", "parent-1", {
-          lineage: {
-            rootThreadId: ThreadId.make("parent-1"),
-            parentThreadId: ThreadId.make("parent-1"),
-            relationshipToParent: "subagent",
-            sideChat: true,
-          },
-        }),
-        NOW_MS,
-        DEFAULT_SERVER_SETTINGS,
-        7,
-      ),
-    ).toBe(false);
-    expect(
-      storageCleanupSettledSubagentEligible(
-        subagentShell("sub-recent-msg", "parent-1", { latestUserMessageAt: at(-2 * DAY_MS) }),
-        NOW_MS,
-        DEFAULT_SERVER_SETTINGS,
-        7,
-      ),
-    ).toBe(false);
-  });
-
   it.effect(
-    "deletes expired settled subagents bottom-up while protecting forks, active tasks, outbox work, and live own worktrees",
+    "deletes expired settled subagents bottom-up while protecting forks, active tasks, outbox work, scheduled tasks, and live own worktrees",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
@@ -4114,6 +4066,20 @@ describe("settled subagent history cleanup", () => {
           const parent = shell({ id: ThreadId.make("parent-1"), worktreePath: null });
           const expiredParentSub = subagentShell("sub-mid", "parent-1");
           const expiredLeaf = subagentShell("sub-leaf", "sub-mid");
+          const pinnedSub = subagentShell("sub-pinned", "parent-1", {
+            pinnedAt: at(-20 * DAY_MS),
+          });
+          const sideChatSub = subagentShell("sub-side", "parent-1", {
+            lineage: {
+              rootThreadId: ThreadId.make("parent-1"),
+              parentThreadId: ThreadId.make("parent-1"),
+              relationshipToParent: "subagent",
+              sideChat: true,
+            },
+          });
+          const recentSub = subagentShell("sub-recent", "parent-1", {
+            latestUserMessageAt: at(-2 * DAY_MS),
+          });
           const forkSource = subagentShell("sub-fork-src", "parent-1");
           const liveFork = shell({
             id: ThreadId.make("live-fork"),
@@ -4125,6 +4091,8 @@ describe("settled subagent history cleanup", () => {
           });
           const activeTaskChild = subagentShell("sub-active-task", "parent-1");
           const outboxChild = subagentShell("sub-outbox", "parent-1");
+          const scheduledBoundSub = subagentShell("sub-scheduled", "parent-1");
+          const scheduledOutcomeSub = subagentShell("sub-scheduled-outcome", "parent-1");
           const ownWorktreeSub = subagentShell("sub-own-wt", "parent-1", {
             branch: "sub-branch",
             worktreePath: fixture.worktree,
@@ -4133,13 +4101,26 @@ describe("settled subagent history cleanup", () => {
             parent,
             expiredParentSub,
             expiredLeaf,
+            pinnedSub,
+            sideChatSub,
+            recentSub,
             forkSource,
             liveFork,
             activeTaskChild,
             outboxChild,
+            scheduledBoundSub,
+            scheduledOutcomeSub,
             ownWorktreeSub,
           ];
           fixture.setThreads(allThreads);
+          expect(
+            storageCleanupSettledSubagentEligible(
+              expiredLeaf,
+              NOW_MS,
+              DEFAULT_SERVER_SETTINGS,
+              null,
+            ),
+          ).toBe(false);
 
           for (const thread of allThreads) {
             yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
@@ -4186,18 +4167,54 @@ describe("settled subagent history cleanup", () => {
             created_at: ts,
             updated_at: ts,
           })}`;
+          yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+            task_id: "sched-bound",
+            title: "Paused schedule",
+            prompt: "check",
+            enabled: 0,
+            schedule_json: "{}",
+            project_id: "project-1",
+            thread_id: "sub-scheduled",
+            pending_outcome_thread_id: "sub-scheduled-outcome",
+            workspace_strategy_json: "{}",
+            model_selection_json: "{}",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_by: "user",
+            creation_source: "web",
+            created_at: ts,
+            updated_at: ts,
+            next_run_at: null,
+            last_run_at: null,
+            last_run_status: "idle",
+            last_run_error: null,
+            run_count: 0,
+          })}`;
 
           const report = yield* fixture.service.runNow;
-          const deletedIds = fixture.dispatchedCommands
-            .filter((cmd) => cmd.type === "thread.delete")
-            .map((cmd) => cmd.threadId);
-          expect(deletedIds).toEqual([ThreadId.make("sub-leaf"), ThreadId.make("sub-mid")]);
-          expect(report.entries.find((e) => e.kind === "settled-subagents")).toMatchObject({
-            kind: "settled-subagents",
+          const deleteCommands = fixture.dispatchedCommands.filter(
+            (
+              cmd,
+            ): cmd is Extract<OrchestrationV2ServerCommand, { readonly type: "thread.delete" }> =>
+              cmd.type === "thread.delete",
+          );
+          expect(deleteCommands.map((cmd) => cmd.threadId)).toEqual([
+            ThreadId.make("sub-leaf"),
+            ThreadId.make("sub-mid"),
+          ]);
+          expect(
+            deleteCommands.every(
+              (cmd) =>
+                cmd.onlyIfSettledSubagentBefore !== undefined &&
+                DateTime.toEpochMillis(cmd.onlyIfSettledSubagentBefore) === NOW_MS - 7 * DAY_MS,
+            ),
+          ).toBe(true);
+          expect(report.settledSubagents).toEqual({
             outcome: "removed",
             reason: "Removed 2 settled subagent threads",
-            files: 2,
+            threads: 2,
           });
+          expect(report.counts.removed).toBe(1);
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );

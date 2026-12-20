@@ -3637,6 +3637,12 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Delete only a thread with no runs and no messages; otherwise succeed without a change. */
     onlyIfUnused: Schema.optional(Schema.Boolean),
+    /**
+     * Delete only an unpinned, idle, non-side-chat settled subagent with no live child threads or
+     * retention blockers whose settlement and latest activity predate this instant; otherwise
+     * succeed without a change.
+     */
+    onlyIfSettledSubagentBefore: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.settle"),

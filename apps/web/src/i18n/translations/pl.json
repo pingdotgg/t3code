@@ -25479,11 +25479,20 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
-  "edf5d6e8ae63f9ab": "Settled subagents",
+  "edf5d6e8ae63f9ab": "Dokończeni subagenci",
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " wątki"],
+        "many": [["formatted"], " wątków"],
+        "one": [["formatted"], " wątek"],
+        "other": [["formatted"], " wątków"]
+      }
+    ]
   ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "6a776d551694c28d": "Usuwaj historię dokończonych subagentów",
+  "219ab69ba2e60f31": "Usuwa wątki dokończonych subagentów po tej liczbie dni, aby zwolnić miejsce po ich historii w bazie danych. Wątki główne są zachowywane.",
+  "63b12f786840c05b": "dysk pamięć usuwanie stare artefakty przeglądarki zrzuty ekranu przechwytywania rotowane logi historia dokończonych subagentów baza danych czyszczenie przechowywanie"
 }

@@ -269,7 +269,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { isSettledSubagentEligibleBefore, planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -18759,6 +18759,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
+        // Checked under the deletion and thread locks: resuming, pinning, unsettled activity,
+        // spawning a child, forking, or binding a scheduled task since the sweep looked keeps it.
+        if (command.onlyIfSettledSubagentBefore !== undefined) {
+          if (cascadeIds.length > 0) {
+            return { events: [], effects: [] };
+          }
+          const shell = yield* projectionStore
+            .getThreadShell(command.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            );
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+          if (
+            shell === null ||
+            !isSettledSubagentEligibleBefore(
+              shell,
+              DateTime.toEpochMillis(now),
+              settings,
+              DateTime.toEpochMillis(command.onlyIfSettledSubagentBefore),
+              QUEUED_TURN_START_GRACE_MS,
+            ) ||
+            (yield* projectionStore
+              .hasSettledSubagentRetentionBlockers(command.threadId)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+                ),
+              ))
+          ) {
+            return { events: [], effects: [] };
+          }
+          const activeWork = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], {
+              recentCommandRuns: { keepRunIds: [] },
+              runtimeRequestStatuses: ["pending"],
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            );
+          if (threadHasUnfinishedWork(activeWork)) {
+            return { events: [], effects: [] };
+          }
+        }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
@@ -19402,7 +19449,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" &&
+            (command.onlyIfUnused === true || command.onlyIfSettledSubagentBefore !== undefined)),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,

@@ -818,6 +818,10 @@ export interface ProjectionStoreV2Shape {
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** True when live forks, pending transfers/outbox/tasks, scheduled tasks, or live children reference this thread. */
+  readonly hasSettledSubagentRetentionBlockers: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -9463,6 +9467,73 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.mapError(controlReadError(childThreadId)),
         ),
       );
+    const hasSettledSubagentRetentionBlockers: ProjectionStoreV2Shape["hasSettledSubagentRetentionBlockers"] =
+      Effect.fn("ProjectionStore.hasSettledSubagentRetentionBlockers")((threadId) =>
+        sql`SELECT 1 WHERE
+          EXISTS (
+            SELECT 1
+            FROM scheduled_tasks AS task
+            WHERE task.thread_id = ${threadId}
+               OR task.pending_outcome_thread_id = ${threadId}
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM orchestration_v2_effect_outbox AS effect
+            WHERE effect.thread_id = ${threadId}
+              AND effect.status IN ('pending', 'running')
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_subagents AS task
+            JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+            WHERE task.child_thread_id = ${threadId}
+              AND parent.deleted_at IS NULL
+              AND (
+                task.status IN ('idle', 'pending', 'running', 'waiting')
+                OR (
+                  task.origin = 'app_owned'
+                  AND task.completion_delivery_state IS NOT NULL
+                  AND task.completion_delivery_state NOT IN ('delivered', 'acknowledged', 'disposed')
+                )
+              )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_threads AS child
+            WHERE child.deleted_at IS NULL
+              AND (CASE WHEN json_valid(child.payload_json)
+                THEN json_extract(child.payload_json, '$.lineage.parentThreadId') END) = ${threadId}
+          )
+          OR EXISTS (
+            WITH RECURSIVE shown(thread_id) AS (
+              SELECT CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+              FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL
+                AND (CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
+              UNION
+              SELECT transfer.source_thread_id
+              FROM orchestration_v2_projection_context_transfers AS transfer
+              JOIN orchestration_v2_projection_threads AS target
+                ON target.thread_id = transfer.target_thread_id
+              WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+                AND target.deleted_at IS NULL
+              UNION
+              SELECT CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+              FROM shown
+              JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+              WHERE (CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
+            )
+            SELECT 1 FROM shown WHERE thread_id = ${threadId}
+          )
+        LIMIT 1`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+      );
     const getNextTurnItemOrdinal: ProjectionStoreV2Shape["getNextTurnItemOrdinal"] = (threadId) =>
       sql<{ ordinal: number | null }>`SELECT MAX(ordinal) AS ordinal
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`.pipe(
@@ -14022,6 +14093,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
+      hasSettledSubagentRetentionBlockers: readOnReader(hasSettledSubagentRetentionBlockers),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),

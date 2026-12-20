@@ -1403,7 +1403,7 @@ export function databaseReclaimMinutes(status: DatabaseStorageStatus): number {
 }
 
 export const StorageCleanupReportEntry = Schema.Struct({
-  kind: Schema.Literals(["worktree", "browser-artifacts", "logs", "settled-subagents"]),
+  kind: Schema.Literals(["worktree", "browser-artifacts", "logs"]),
   outcome: Schema.Literals(["removed", "kept", "failed"]),
   reason: Schema.String,
   path: Schema.NullOr(Schema.String),
@@ -1414,6 +1414,13 @@ export const StorageCleanupReportEntry = Schema.Struct({
   files: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type StorageCleanupReportEntry = typeof StorageCleanupReportEntry.Type;
+export const StorageCleanupSettledSubagentsSummary = Schema.Struct({
+  outcome: Schema.Literals(["removed", "kept", "failed"]),
+  reason: Schema.String,
+  threads: Schema.NullOr(Schema.Number),
+});
+export type StorageCleanupSettledSubagentsSummary =
+  typeof StorageCleanupSettledSubagentsSummary.Type;
 export const StorageCleanupReport = Schema.Struct({
   trigger: Schema.Literals(["automatic", "manual"]),
   startedAt: Schema.String,
@@ -1422,6 +1429,8 @@ export const StorageCleanupReport = Schema.Struct({
   counts: Schema.Struct({ removed: Schema.Number, kept: Schema.Number, failed: Schema.Number }),
   omittedCount: Schema.Number,
   bytesFreed: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  /** Optional so older clients decode `StorageCleanupReport` without an unknown entry kind. */
+  settledSubagents: Schema.optional(StorageCleanupSettledSubagentsSummary),
 });
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 

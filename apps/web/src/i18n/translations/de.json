@@ -23845,11 +23845,11 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
-  "edf5d6e8ae63f9ab": "Settled subagents",
+  "edf5d6e8ae63f9ab": "Erledigte Subagenten",
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+    ["count", "plural", { "one": [["formatted"], " Thread"], "other": [["formatted"], " Threads"] }]
   ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "6a776d551694c28d": "Verlauf erledigter Subagenten löschen",
+  "219ab69ba2e60f31": "Löscht erledigte Subagenten-Threads nach dieser Anzahl von Tagen, damit ihr Verlauf in der Datenbank freigegeben werden kann. Threads der obersten Ebene bleiben erhalten.",
+  "63b12f786840c05b": "festplatte speicher löschen alte browser-artefakte bildschirmfotos aufnahmen rotierte logs verlauf erledigter subagenten datenbank bereinigung aufbewahrung"
 }

@@ -2,12 +2,148 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  ServerSettings,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+
+export type CleanupLimitRecoverySettings = Pick<
+  ServerSettings,
+  "autoResumeLimitedThreads" | "snoozeLimitedThreads"
+>;
+
+function shellMillis(value: DateTime.Utc | null | undefined): number | null {
+  return value == null ? null : DateTime.toEpochMillis(value);
+}
+
+function shellHasQueuedTurnStart(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    | "latestUserMessageAt"
+    | "latestRunRequestedAt"
+    | "latestRunStartedAt"
+    | "latestRunCompletedAt"
+    | "latestRunId"
+    | "status"
+  >,
+  nowMs: number,
+  queuedTurnStartGraceMs: number,
+): boolean {
+  const messageAtMs = shellMillis(thread.latestUserMessageAt);
+  if (messageAtMs === null || thread.status === "failed") return false;
+  const age = nowMs - messageAtMs;
+  if (Number.isNaN(age) || Math.abs(age) > queuedTurnStartGraceMs) return false;
+  if (thread.latestRunId === null) return true;
+  return [
+    shellMillis(thread.latestRunRequestedAt),
+    shellMillis(thread.latestRunStartedAt),
+    shellMillis(thread.latestRunCompletedAt),
+  ].every((value) => value === null || value < messageAtMs);
+}
+
+// A run held for its usage-limit reset has its work still ahead of it, and a
+// fresh worktree would otherwise look unchanged and be removed before it runs.
+function heldForLimitRecovery(
+  thread: OrchestrationV2ThreadShell,
+  nowMs: number,
+  settings: CleanupLimitRecoverySettings,
+): boolean {
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled"
+  )
+    return false;
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
+  const recovery = thread.limitRecovery;
+  // A refused continuation's armed retry stands in for a missing or expired reset.
+  const resetAt = usageLimitNoticeResetAt({
+    runId: thread.latestRunId,
+    resetAt: thread.usageLimitResetAt,
+    stoppedAtMs,
+    recovery,
+    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+    nowMs,
+  });
+  if (!resetAt) return false;
+  const resetMs = Date.parse(resetAt);
+  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
+    // An auto-resume holds until its continuation replaces the failed run.
+    return recovery.autoResume || (recovery.snooze === true && resetMs > nowMs);
+  // The recovery worker arms this failure on a later tick; hold it until then.
+  // Like the worker, skip a reset that had already passed when the run ended
+  // or that is too overdue to arm.
+  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || nowMs - resetMs > MAX_OVERDUE_ARM_MS)
+    return false;
+  return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > nowMs);
+}
+
+export function isThreadIdleForCleanup(
+  thread: OrchestrationV2ThreadShell,
+  nowMs: number,
+  settings: CleanupLimitRecoverySettings,
+  queuedTurnStartGraceMs: number,
+): boolean {
+  return (
+    thread.activeRunId === null &&
+    (thread.status === "idle" ||
+      thread.status === "completed" ||
+      thread.status === "interrupted" ||
+      thread.status === "failed" ||
+      thread.status === "cancelled" ||
+      thread.status === "rolled_back") &&
+    (thread.pendingBackgroundTasks?.length ?? 0) === 0 &&
+    thread.pendingRuntimeRequest === null &&
+    !shellHasQueuedTurnStart(thread, nowMs, queuedTurnStartGraceMs) &&
+    !heldForLimitRecovery(thread, nowMs, settings)
+  );
+}
+
+/** PR metadata refreshes must not reset the inactivity clock. */
+export function threadCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
+  return Math.max(
+    ...[
+      thread.createdAt,
+      thread.latestUserMessageAt,
+      thread.latestRunRequestedAt,
+      thread.latestRunStartedAt,
+      thread.latestRunCompletedAt,
+    ].flatMap((value) => (value == null ? [] : [DateTime.toEpochMillis(value)])),
+  );
+}
+
+export function isSettledSubagentEligibleBefore(
+  thread: OrchestrationV2ThreadShell,
+  nowMs: number,
+  settings: CleanupLimitRecoverySettings,
+  cutoffMs: number,
+  queuedTurnStartGraceMs: number,
+): boolean {
+  if (
+    thread.deletedAt !== null ||
+    thread.lineage.relationshipToParent !== "subagent" ||
+    thread.lineage.sideChat === true ||
+    thread.pinnedAt != null ||
+    thread.settledAt === null ||
+    thread.settledOverride === "active" ||
+    !isThreadIdleForCleanup(thread, nowMs, settings, queuedTurnStartGraceMs)
+  ) {
+    return false;
+  }
+  return (
+    DateTime.toEpochMillis(thread.settledAt) < cutoffMs &&
+    threadCleanupActivityAt(thread) < cutoffMs
+  );
+}
 
 export interface ThreadDeletionPlan {
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;

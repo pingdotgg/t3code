@@ -22699,11 +22699,9 @@
   "d474542c17ada902": "上書きを追加",
   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
   "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
-  "edf5d6e8ae63f9ab": "Settled subagents",
-  "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
-  ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "edf5d6e8ae63f9ab": "対応済みのサブエージェント",
+  "fa1d044cfa2effef": [["count", "plural", { "other": [["formatted"], " 件のスレッド"] }]],
+  "6a776d551694c28d": "対応済みサブエージェントの履歴を削除",
+  "219ab69ba2e60f31": "指定した日数が経過した対応済みサブエージェントのスレッドを削除し、データベースから履歴領域を解放できるようにします。トップレベルのスレッドは保持されます。",
+  "63b12f786840c05b": "ディスク ストレージ 削除 古い ブラウザー アーティファクト スクリーンショット キャプチャ ローテーション ログ 対応済み サブエージェント 履歴 データベース クリーンアップ 保持 screenshots logs"
 }

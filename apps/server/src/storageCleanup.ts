@@ -19,10 +19,10 @@ import type {
   ServerSettingsError,
   WorktreeCleanupRules,
   StorageCleanupReport,
+  StorageCleanupSettledSubagentsSummary,
   TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
-import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -58,8 +58,12 @@ import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointServi
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
-import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
+import {
+  type CleanupLimitRecoverySettings,
+  isSettledSubagentEligibleBefore,
+  isThreadIdleForCleanup,
+  threadCleanupActivityAt,
+} from "./orchestration-v2/ThreadDeletion.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -178,10 +182,7 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
   );
 }
 
-type LimitRecoverySettings = Pick<
-  ServerSettings,
-  "autoResumeLimitedThreads" | "snoozeLimitedThreads"
->;
+type LimitRecoverySettings = CleanupLimitRecoverySettings;
 
 export function storageCleanupThreadIdle(
   thread: OrchestrationV2ThreadShell,
@@ -197,21 +198,13 @@ export function storageCleanupSettledSubagentEligible(
   settings: LimitRecoverySettings,
   days: number | null,
 ): boolean {
-  if (
-    days === null ||
-    thread.deletedAt !== null ||
-    thread.lineage.relationshipToParent !== "subagent" ||
-    thread.lineage.sideChat === true ||
-    thread.pinnedAt != null ||
-    thread.settledAt === null ||
-    thread.settledOverride === "active" ||
-    !threadIdle(thread, now, settings)
-  ) {
-    return false;
-  }
-  const cutoff = now - days * DAY_MS;
-  return (
-    DateTime.toEpochMillis(thread.settledAt) < cutoff && storageCleanupActivityAt(thread) < cutoff
+  if (days === null) return false;
+  return isSettledSubagentEligibleBefore(
+    thread,
+    now,
+    settings,
+    now - days * DAY_MS,
+    Orchestrator.QUEUED_TURN_START_GRACE_MS,
   );
 }
 
@@ -220,72 +213,12 @@ function threadIdle(
   now: number,
   settings: LimitRecoverySettings,
 ): boolean {
-  return (
-    thread.activeRunId === null &&
-    (thread.status === "idle" ||
-      thread.status === "completed" ||
-      thread.status === "interrupted" ||
-      thread.status === "failed" ||
-      thread.status === "cancelled" ||
-      thread.status === "rolled_back") &&
-    (thread.pendingBackgroundTasks?.length ?? 0) === 0 &&
-    thread.pendingRuntimeRequest === null &&
-    !threadHasQueuedTurnStart(thread, now) &&
-    !heldForLimitRecovery(thread, now, settings)
-  );
-}
-
-// A run held for its usage-limit reset has its work still ahead of it, and a
-// fresh worktree would otherwise look unchanged and be removed before it runs.
-function heldForLimitRecovery(
-  thread: OrchestrationV2ThreadShell,
-  now: number,
-  settings: LimitRecoverySettings,
-): boolean {
-  if (
-    thread.status !== "failed" ||
-    thread.lastErrorClass !== "usage_limit" ||
-    thread.archivedAt !== null ||
-    thread.settledOverride === "settled"
-  )
-    return false;
-  const stoppedAtMs = DateTime.toEpochMillis(
-    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
-  );
-  const recovery = thread.limitRecovery;
-  // A refused continuation's armed retry stands in for a missing or expired reset.
-  const resetAt = usageLimitNoticeResetAt({
-    runId: thread.latestRunId,
-    resetAt: thread.usageLimitResetAt,
-    stoppedAtMs,
-    recovery,
-    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
-    nowMs: now,
-  });
-  if (!resetAt) return false;
-  const resetMs = Date.parse(resetAt);
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
-    // An auto-resume holds until its continuation replaces the failed run.
-    return recovery.autoResume || (recovery.snooze === true && resetMs > now);
-  // The recovery worker arms this failure on a later tick; hold it until then.
-  // Like the worker, skip a reset that had already passed when the run ended
-  // or that is too overdue to arm.
-  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
-    return false;
-  return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
+  return isThreadIdleForCleanup(thread, now, settings, Orchestrator.QUEUED_TURN_START_GRACE_MS);
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
 function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
-  return Math.max(
-    ...[
-      thread.createdAt,
-      thread.latestUserMessageAt,
-      thread.latestRunRequestedAt,
-      thread.latestRunStartedAt,
-      thread.latestRunCompletedAt,
-    ].flatMap((value) => (value == null ? [] : [DateTime.toEpochMillis(value)])),
-  );
+  return threadCleanupActivityAt(thread);
 }
 
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
@@ -2887,10 +2820,9 @@ const make = Effect.gen(function* () {
   const cleanSettledSubagents = Effect.fn("StorageCleanup.cleanSettledSubagents")(function* (
     serverSettings: ServerSettings,
     now: number,
-    entries: StorageCleanupReportEntry[],
   ) {
     const days = serverSettings.storageCleanup.settledSubagentsAfterDays;
-    if (days === null) return;
+    if (days === null) return undefined;
     const { threads } = yield* readThreads();
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
     const childrenByParent = new Map<ThreadId, Set<ThreadId>>();
@@ -2905,18 +2837,11 @@ const make = Effect.gen(function* () {
       storageCleanupSettledSubagentEligible(thread, now, serverSettings, days),
     );
     if (eligible.length === 0) {
-      entries.push({
-        kind: "settled-subagents",
-        outcome: "kept",
+      return {
+        outcome: "kept" as const,
         reason: "No expired settled subagent threads",
-        path: null,
-        projectPath: null,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: null,
-      });
-      return;
+        threads: null,
+      } satisfies StorageCleanupSettledSubagentsSummary;
     }
     const protectedRows = yield* sql<{ readonly threadId: ThreadId }>`
       WITH RECURSIVE shown(thread_id) AS (
@@ -2958,6 +2883,14 @@ const make = Effect.gen(function* () {
       SELECT effect.thread_id AS "threadId"
       FROM orchestration_v2_effect_outbox AS effect
       WHERE effect.status IN ('pending', 'running')
+      UNION
+      SELECT task.thread_id AS "threadId"
+      FROM scheduled_tasks AS task
+      WHERE task.thread_id IS NOT NULL
+      UNION
+      SELECT task.pending_outcome_thread_id AS "threadId"
+      FROM scheduled_tasks AS task
+      WHERE task.pending_outcome_thread_id IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     const protectedIds = new Set(protectedRows.map((row) => row.threadId));
     const depth = (thread: OrchestrationV2ThreadShell): number => {
@@ -2998,70 +2931,57 @@ const make = Effect.gen(function* () {
           pathKey(parent.worktreePath) === pathKey(thread.worktreePath);
         if (!sharedWithParent && (yield* fs.exists(thread.worktreePath))) continue;
       }
-      const fresh =
-        typeof projections.getThreadShell === "function"
-          ? yield* projections.getThreadShell(thread.id).pipe(Effect.orElseSucceed(() => null))
-          : thread;
-      if (
-        fresh === null ||
-        !storageCleanupSettledSubagentEligible(fresh, now, currentSettings, days)
-      ) {
-        continue;
-      }
+      // The orchestrator rechecks eligibility, pins, active work, children, and DB blockers
+      // atomically under its deletion and thread locks before committing `thread.deleted`.
+      const cutoff = DateTime.makeUnsafe(now - days * DAY_MS);
       selfDeletedSubagents.add(thread.id);
       const outcome = yield* engine
         .dispatch({
           type: "thread.delete",
           commandId: CommandId.make(`storage-cleanup:settled-subagent:${thread.id}:${now}`),
           threadId: thread.id,
+          onlyIfSettledSubagentBefore: cutoff,
         })
         .pipe(
-          Effect.as(null as string | null),
-          Effect.catch((error) => {
-            selfDeletedSubagents.delete(thread.id);
-            return Effect.succeed(cleanupFailureReason(error));
-          }),
+          Effect.map((result) =>
+            result.storedEvents.some((stored) => stored.event.type === "thread.deleted")
+              ? ({ kind: "deleted" } as const)
+              : ({ kind: "skipped" } as const),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed({ kind: "failed", reason: cleanupFailureReason(error) } as const),
+          ),
         );
-      if (outcome === null) {
+      if (outcome.kind === "deleted") {
         removed++;
         deletedThisSweep.add(thread.id);
+      } else if (outcome.kind === "skipped") {
+        selfDeletedSubagents.delete(thread.id);
       } else {
-        firstFailure ??= outcome;
+        selfDeletedSubagents.delete(thread.id);
+        firstFailure ??= outcome.reason;
         yield* Effect.logWarning("settled subagent cleanup failed", {
           threadId: thread.id,
-          reason: outcome,
+          reason: outcome.reason,
         });
       }
       yield* Effect.yieldNow;
     }
     if (firstFailure !== null) {
-      entries.push({
-        kind: "settled-subagents",
-        outcome: "failed",
+      return {
+        outcome: "failed" as const,
         reason: firstFailure,
-        path: null,
-        projectPath: null,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: removed > 0 ? removed : null,
-      });
-    } else {
-      entries.push({
-        kind: "settled-subagents",
-        outcome: removed > 0 ? "removed" : "kept",
-        reason:
-          removed === 0
-            ? "No expired settled subagent threads"
-            : `Removed ${removed} ${removed === 1 ? "settled subagent thread" : "settled subagent threads"}`,
-        path: null,
-        projectPath: null,
-        threadId: null,
-        threadTitle: null,
-        bytes: null,
-        files: removed > 0 ? removed : null,
-      });
+        threads: removed > 0 ? removed : null,
+      } satisfies StorageCleanupSettledSubagentsSummary;
     }
+    return {
+      outcome: removed > 0 ? ("removed" as const) : ("kept" as const),
+      reason:
+        removed === 0
+          ? "No expired settled subagent threads"
+          : `Removed ${removed} ${removed === 1 ? "settled subagent thread" : "settled subagent threads"}`,
+      threads: removed > 0 ? removed : null,
+    } satisfies StorageCleanupSettledSubagentsSummary;
   });
 
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
@@ -3078,21 +2998,15 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
-    yield* cleanSettledSubagents(serverSettings, now, entries).pipe(
+    const settledSubagents = yield* cleanSettledSubagents(serverSettings, now).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
-          entries.push({
-            kind: "settled-subagents",
-            outcome: "failed",
-            reason: cleanupFailureReason(error),
-            path: null,
-            projectPath: null,
-            threadId: null,
-            threadTitle: null,
-            bytes: null,
-            files: null,
-          });
           yield* Effect.logWarning("settled subagent cleanup failed", { error });
+          return {
+            outcome: "failed" as const,
+            reason: cleanupFailureReason(error),
+            threads: null,
+          };
         }),
       ),
     );
@@ -3195,6 +3109,9 @@ const make = Effect.gen(function* () {
       );
     }
     const counts = { removed: 0, kept: 0, failed: 0 };
+    if (settledSubagents !== undefined) {
+      counts[settledSubagents.outcome]++;
+    }
     let bytesFreed = 0;
     for (const entry of entries) {
       counts[entry.outcome]++;
@@ -3216,6 +3133,7 @@ const make = Effect.gen(function* () {
       counts,
       bytesFreed,
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
+      ...(settledSubagents === undefined ? {} : { settledSubagents }),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;

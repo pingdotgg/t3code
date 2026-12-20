@@ -22520,11 +22520,9 @@
   "d474542c17ada902": "재정의 추가",
   "8077d6efcae6cf94": "이슈 목록 불러오는 중",
   "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
-  "edf5d6e8ae63f9ab": "Settled subagents",
-  "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
-  ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "edf5d6e8ae63f9ab": "정리된 서브에이전트",
+  "fa1d044cfa2effef": [["count", "plural", { "other": ["스레드 ", ["formatted"], "개"] }]],
+  "6a776d551694c28d": "정리된 서브에이전트 기록 삭제",
+  "219ab69ba2e60f31": "지정한 일수가 지난 정리된 서브에이전트 스레드를 삭제해 데이터베이스에서 기록 공간을 회수할 수 있게 합니다. 최상위 스레드는 유지됩니다.",
+  "63b12f786840c05b": "디스크 저장 공간 오래된 브라우저 아티팩트 삭제 스크린샷 캡처 순환된 로그 정리된 서브에이전트 기록 데이터베이스 정리 보존"
 }

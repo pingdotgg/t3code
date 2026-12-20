@@ -23882,11 +23882,11 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
-  "edf5d6e8ae63f9ab": "Settled subagents",
+  "edf5d6e8ae63f9ab": "Sous-agents clos",
   "fa1d044cfa2effef": [
-    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+    ["count", "plural", { "one": [["formatted"], " fil"], "other": [["formatted"], " fils"] }]
   ],
-  "6a776d551694c28d": "Delete settled subagent history",
-  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
-  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
+  "6a776d551694c28d": "Supprimer l’historique des sous-agents clos",
+  "219ab69ba2e60f31": "Supprime les fils des sous-agents clos après ce nombre de jours afin de libérer leur espace dans la base de données. Les fils principaux sont conservés.",
+  "63b12f786840c05b": "disque stockage supprimer anciens artefacts navigateur captures d’écran captures journaux archivés historique sous-agents clos base de données nettoyage conservation"
 }
