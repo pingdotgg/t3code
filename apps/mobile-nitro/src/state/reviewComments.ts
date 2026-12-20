@@ -56,6 +56,7 @@ const pendingFamily = Atom.family((key: string) =>
 let loading: Promise<void> | undefined;
 let loaded = false;
 const clearedBeforeLoad = new Set<string>();
+const inFlight = new Map<string, { count: number }>();
 let writes: Promise<void> = Promise.resolve();
 
 function mergePendingComments(
@@ -66,7 +67,6 @@ function mergePendingComments(
   if (current.length === 0) return saved;
   const merged = [...saved];
   for (const item of current) {
-    if (merged.length >= COMPOSER_CONTEXT_MAX_RECORDS) break;
     const duplicate = saved.some(
       ({ record }) =>
         record.contextId === item.record.contextId ||
@@ -161,7 +161,9 @@ export function addReviewComment(
 ): boolean {
   const key = threadKey(ref);
   const current = readPending(key);
-  if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   const baseRecord = buildReviewCommentContextRecord(target, comment);
   if (!isReviewCommentContextRecord(baseRecord)) return false;
   const { text, context } = reidentifyComposerContext(
@@ -188,7 +190,9 @@ export function addPullRequestContext(
       existing.filePath === record.filePath,
   );
   if (attached) return true;
-  if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   setPending(key, [...current, { reference: formatComposerContextReference(record), record }]);
   return true;
 }
@@ -225,6 +229,7 @@ export function removeReviewComment(ref: ScopedThreadRef, contextId: string): vo
 
 export function clearReviewComments(ref: ScopedThreadRef): void {
   const key = threadKey(ref);
+  inFlight.delete(key);
   if (!loaded) {
     clearedBeforeLoad.add(key);
     void save();
@@ -241,20 +246,36 @@ export function takeReviewComments(
   ref: ScopedThreadRef,
   text: string,
   contextIds?: ReadonlySet<ComposerContextId>,
+  otherRecordCount = 0,
 ) {
   const key = threadKey(ref);
   const current = readPending(key);
-  const comments =
-    contextIds === undefined
-      ? current
-      : current.filter((comment) => contextIds.has(comment.record.contextId));
-  if (comments.length === 0) return { text, context: undefined, restore: () => {} };
-  setPending(
-    key,
-    contextIds === undefined
-      ? EMPTY
-      : current.filter((comment) => !contextIds.has(comment.record.contextId)),
-  );
+  // Loading the saved draft can uncover more accepted comments than one message can hold.
+  const available = COMPOSER_CONTEXT_MAX_RECORDS - otherRecordCount;
+  const comments: PendingReviewComment[] = [];
+  const remaining: PendingReviewComment[] = [];
+  for (const item of current) {
+    if (comments.length < available && (!contextIds || contextIds.has(item.record.contextId))) {
+      comments.push(item);
+    } else {
+      remaining.push(item);
+    }
+  }
+  if (comments.length === 0) {
+    return { text, context: undefined, restore: () => {}, commit: () => {} };
+  }
+  const reservation = inFlight.get(key) ?? { count: 0 };
+  reservation.count += comments.length;
+  inFlight.set(key, reservation);
+  let settled = false;
+  const finish = () => {
+    if (settled || inFlight.get(key) !== reservation) return false;
+    settled = true;
+    reservation.count -= comments.length;
+    if (reservation.count === 0) inFlight.delete(key);
+    return true;
+  };
+  setPending(key, remaining);
   const context: OrchestrationMessageContext = {
     version: 1,
     records: comments.map((comment) => comment.record),
@@ -264,12 +285,21 @@ export function takeReviewComments(
       .filter((part) => part.length > 0)
       .join("\n\n"),
     context,
-    restore: () => setPending(key, [...comments, ...readPending(key)]),
+    restore: () => {
+      if (!finish()) return;
+      const merged = [...comments, ...readPending(key)];
+      const byId = new Map(merged.map((item) => [item.record.contextId, item]));
+      setPending(key, [...byId.values()]);
+    },
+    commit: finish,
   };
 }
 
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
+  for (const key of inFlight.keys()) {
+    if (belongsToEnvironment(key, environmentId)) inFlight.delete(key);
+  }
   const current = appAtomRegistry.get(stateAtom);
   const next: Record<string, ReadonlyArray<PendingReviewComment>> = {};
   let changed = false;
