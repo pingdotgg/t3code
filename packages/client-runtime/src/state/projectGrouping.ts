@@ -55,7 +55,14 @@ function deriveRepositoryRelativeProjectPath(
   }
 
   const normalizedProjectPath = normalizeProjectPathForComparison(project.workspaceRoot);
-  const normalizedRootPath = normalizeProjectPathForComparison(rootPath);
+  // Git for Windows reports UNC roots with forward slashes. Fold a valid `//server/share`
+  // root to that form only for a backslash UNC project path; POSIX `//` and incomplete
+  // `//host` roots stay as-is.
+  const normalizedRootPath = normalizeProjectPathForComparison(
+    normalizedProjectPath.startsWith("\\\\") && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath)
+      ? `\\\\${rootPath.slice(2)}`
+      : rootPath,
+  );
   if (normalizedProjectPath.length === 0 || normalizedRootPath.length === 0) {
     return null;
   }
