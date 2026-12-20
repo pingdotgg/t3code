@@ -146,6 +146,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const MICROSOFT_OFFICE_NS = "urn:schemas-microsoft-com:office:office";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
@@ -1812,7 +1813,10 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
+      (extension === ".docx" &&
+        (node.name === "del" ||
+          (node.name === "OLEObject" &&
+            namespaceOf(tag.name, [...stack, node]) === MICROSOFT_OFFICE_NS))) ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
