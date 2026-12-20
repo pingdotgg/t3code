@@ -4,6 +4,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, View } from "react-native";
@@ -42,7 +43,7 @@ export function SettingsVoiceModelsRouteScreen({
   );
   const language = deviceSpeechLanguage();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   // Catalog order, not state order: re-sorting when a download finishes would move rows under a tap.
   const models = voice.models
     .map((model) => {
@@ -50,14 +51,13 @@ export function SettingsVoiceModelsRouteScreen({
       return benchmark ? { ...model, benchmark } : model;
     })
     .filter((model) =>
-      [
-        model.name,
-        model.description,
-        ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
+      foldSearchText(
+        [
+          model.name,
+          model.description,
+          ...model.languages.flatMap((code) => [code, languageLabel(code, locale)]),
+        ].join(" "),
+      ).includes(needle),
     );
   return (
     <PullRequestSearchSheet
