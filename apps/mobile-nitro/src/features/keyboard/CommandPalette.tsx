@@ -1,6 +1,11 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  buildHomeProjectScopes,
+  sortHomeProjectScopes,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -297,6 +302,7 @@ function OpenCommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
@@ -585,7 +591,17 @@ function OpenCommandPaletteContent() {
       }
     }
 
-    const projectItems: CommandPaletteItem[] = projects
+    const projectGroups = sortHomeProjectScopes({
+      scopes: buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
+      threads,
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    }).map(({ projectRefs, pinned, archived }) => ({
+      memberProjectRefs: projectRefs,
+      pinned,
+      archived,
+    }));
+    const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectGroups)
       .filter((project) => project.archivedAt == null)
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
@@ -653,6 +669,7 @@ function OpenCommandPaletteContent() {
     labelByEnvironmentId,
     m,
     presentations.length,
+    projectGroupingMode,
     projects,
     threads,
     triageEnvironmentId,
