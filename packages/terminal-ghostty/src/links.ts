@@ -167,9 +167,10 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
-// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`.
+// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`. The path runs to the line,
+// spaces included.
 const SWIG_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
   "u",
 );
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
@@ -883,6 +884,7 @@ function extractUnframedLinks(
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
   const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
+  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
@@ -894,10 +896,11 @@ function extractUnframedLinks(
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle or
-  // roff path or a Go frame may instead separate a build prefix or other paths, so its bare paths
-  // stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
+  // roff or SWIG path or a Go frame may instead separate a build prefix or other paths, so its bare
+  // paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -929,7 +932,6 @@ function extractUnframedLinks(
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const gitConfigFile = continues ? null : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
@@ -960,7 +962,7 @@ function extractUnframedLinks(
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
-      ...(swigFile ? [swigFile] : []),
+      ...(swigFile && swigFile !== spaced ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
