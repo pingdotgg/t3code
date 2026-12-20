@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -256,11 +257,20 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const request = launchInput({
-          command: "command:launch:concurrent",
-          message: "Race me",
-          workspace: { type: "worktree", baseRef: "main" },
-        });
+        const reviewPullRequest = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+        };
+        const request = {
+          reviewPullRequest,
+          ...launchInput({
+            command: "command:launch:concurrent",
+            message: "Race me",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        };
         const results = yield* Effect.all(
           [launches.launch(request).pipe(Effect.exit), launches.launch(request).pipe(Effect.exit)],
           { concurrency: "unbounded" },
@@ -288,6 +298,16 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.pullRequests, [
+          {
+            ...reviewPullRequest,
+            source: "agent",
+            reviewTarget: true,
+            linkedAt: DateTime.formatIso(projection.thread.createdAt),
+            snapshot: null,
+            stack: null,
+          },
+        ]);
         assert.equal(projection.messages.length, 1);
         assert.equal(projection.runs.length, 1);
         yield* Deferred.await(setupEntered);
@@ -651,6 +671,137 @@ it.live(
     ),
 );
 
+const launchInExistingTaskFolder = <E>(
+  prefix: string,
+  run: (folder: {
+    readonly projectPath: string;
+    readonly api: string;
+    readonly branch: string;
+    readonly current: (cwd: string) => Effect.Effect<string>;
+  }) => Effect.Effect<
+    void,
+    E,
+    ThreadLaunch.ThreadLaunchService | ThreadManagement.ThreadManagementService
+  >,
+) =>
+  withGitRepo(prefix, ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const folders = yield* TaskFolders.TaskFolders;
+        const branch = "t3/aaaa1111";
+        const plan = yield* folders.plan({ projectId });
+        assert(plan !== null);
+        const { taskFolder } = yield* folders.create({
+          plan,
+          branch,
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const current = (cwd: string) =>
+          git.execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] }).pipe(
+            Effect.map(({ stdout }) => stdout.trim()),
+            Effect.orDie,
+          );
+        yield* run({
+          projectPath: taskFolder.projectPath,
+          api: taskFolder.repositories[0]!.worktreePath,
+          branch,
+          current,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+it.live("an existing task folder moves every checkout and its threads to the new branch", () =>
+  launchInExistingTaskFolder("launch-existing-folder-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const siblingId = ThreadId.make("thread:api-sibling");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("sibling:create"),
+        threadId: siblingId,
+        projectId,
+        title: "API",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: api,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-folder",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(projectPath), "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(
+        (yield* threads.getThreadProjection(siblingId)).thread.branch,
+        "generated-branch",
+      );
+    }),
+  ),
+);
+
+it.live("a thread on one checkout of a task folder renames only that checkout", () =>
+  launchInExistingTaskFolder("launch-existing-nested-", ({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-nested",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: api, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(yield* current(projectPath), branch);
+    }),
+  ),
+);
+
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
@@ -697,4 +848,154 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.live(
+  "a worktree child of a thread at the root of a plain folder with more than 8 repositories gets a checkout",
+  () =>
+    withGitRepo("launch-child-many-repos-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = Array.from({ length: 9 }, (_, index) =>
+          path.join(umbrella, `repo${index + 1}`),
+        );
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: repositories.map((repository) => ({
+            path: repository,
+            name: path.basename(repository),
+          })),
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-many-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, yield* TaskFolders.TaskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            // delegate_task has no way to name repositories, so a parent at the project root
+            // must still get a worktree child that holds some of them.
+            const exit = yield* Effect.exit(
+              launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
+            );
+            assert.isTrue(Exit.isSuccess(exit), String(exit));
+            assert.deepStrictEqual(
+              Exit.isSuccess(exit) ? exit.value?.map((repository) => repository.path) : null,
+              repositories,
+            );
+            // A layout command chooses its own checkouts from an empty selection.
+            yield* fs.writeFileString(
+              path.join(umbrella, "t3.json"),
+              JSON.stringify({ worktreeLayout: { create: "true" } }),
+            );
+            assert.isUndefined(
+              yield* launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
+            );
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "a worktree child of a root thread with more than 8 discovered repositories skips a broken one",
+  () =>
+    withGitRepo("launch-child-broken-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const count = 9;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = Array.from({ length: count }, (_, index) =>
+          path.join(umbrella, `repo${index + 1}`),
+        );
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        // Make one auto-discovered nested repository unable to create a worktree.
+        yield* fs.writeFileString(path.join(repositories.at(-1)!, ".git", "worktrees"), "");
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: [],
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-broken-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const childRepositories = yield* launches.childWorktreeRepositories({
+              projectId,
+              parentWorktreePath: null,
+            });
+            const launched = yield* launches.launch({
+              ...launchInput({
+                command: "launch:child-broken",
+                thread: "thread:child-broken",
+                message: "Start",
+                workspace: {
+                  type: "worktree",
+                  baseRef: "HEAD",
+                  // As delegate_task passes them for a parent at the project root.
+                  ...(childRepositories === undefined
+                    ? {}
+                    : { repositories: childRepositories, discoveredOptional: true }),
+                },
+              }),
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            const settled = yield* preparationSettled(launched.threadId);
+            assert.equal(settled.runs[0]?.status, "starting");
+            const worktreePath = settled.thread.worktreePath;
+            assert(worktreePath !== null);
+            const createdFolder = yield* taskFolders.find(worktreePath);
+            assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
 );
