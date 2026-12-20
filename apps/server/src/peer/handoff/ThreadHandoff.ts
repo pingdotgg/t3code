@@ -48,7 +48,6 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
@@ -819,22 +818,14 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      const isAlreadyImported = ALREADY_IMPORTED_REFUSAL.test(reply.failure.message);
-      const provesNotImported =
-        !isAlreadyImported &&
-        (handoff.confirmingImport === true
-          ? PeerMcpClient.isPeerToolRefusal(reply.failure) &&
-            reply.failure.code === "invalid_request"
-          : reply.failure.code !== "orchestration_error");
-      if (provesNotImported) {
-        // On a confirming retry, only an invalid_request from the peer's import handler proves none landed.
-        uncertain = false;
+      if (reply.failure.code !== "orchestration_error") {
+        // On retry even a peer's invalid_request can precede the import lookup.
+        uncertain =
+          ALREADY_IMPORTED_REFUSAL.test(reply.failure.message) ||
+          (handoff.confirmingImport === true && reply.failure.code !== "thread_not_found");
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;
-      if (reply.failure.code !== "orchestration_error") {
-        return yield* fromRemote(reply.failure);
-      }
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {

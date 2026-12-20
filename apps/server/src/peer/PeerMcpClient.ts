@@ -75,12 +75,6 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
-const peerToolRefusals = new WeakSet<OrchestratorMcpFailure>();
-
-/** Whether `failure` came from a peer tool handler's `isError` response rather than link, auth, or transport layers. */
-export const isPeerToolRefusal = (failure: OrchestratorMcpFailure): boolean =>
-  peerToolRefusals.has(failure);
-
 const NOTHING_SENT =
   "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
 const OUTCOME_UNKNOWN =
@@ -360,19 +354,16 @@ const make = Effect.gen(function* () {
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
-        if (refused._tag === "Some") {
-          const failure = new OrchestratorMcpFailure({
-            code: refused.value.code,
-            message: refused.value.message,
-          });
-          peerToolRefusals.add(failure);
-          return Result.fail(failure);
-        }
         return Result.fail(
-          new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: text || "The linked environment refused the call.",
-          }),
+          refused._tag === "Some"
+            ? new OrchestratorMcpFailure({
+                code: refused.value.code,
+                message: refused.value.message,
+              })
+            : new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: text || "The linked environment refused the call.",
+              }),
         );
       }
       const success = Schema.fromJsonString(input.success);
