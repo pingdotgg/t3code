@@ -20137,7 +20137,7 @@
   "a899361f5deb3476": "Any local files",
   "8c92f29a2b29adb5": "Uncommitted changes",
   "deb572d6e83f3818": "Edited tracked files",
-  "5f0cc86576f55401": "Share a template. Credentials and activation stay local.",
+  "e504c5cb30c0302f": "Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.",
   "d359c0e820b71a1f": "Traces endpoint",
   "e3c9ceb7fbf1f7e7": "Metrics endpoint",
   "92331a279d905231": "Logs endpoint",

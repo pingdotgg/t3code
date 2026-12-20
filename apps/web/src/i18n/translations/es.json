@@ -20364,7 +20364,7 @@
   "a899361f5deb3476": "Cualquier archivo local",
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",
-  "5f0cc86576f55401": "Compartir una plantilla. Las credenciales y la activación se mantienen en cada equipo.",
+  "e504c5cb30c0302f": "Las plantillas pueden incluir comandos, argumentos y rutas de URL. Elimina los secretos que contengan antes de compartirlas. Los campos de credenciales y el estado de activación se mantienen en cada equipo.",
   "d359c0e820b71a1f": "Endpoint de trazas",
   "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
   "92331a279d905231": "Endpoint de registros",

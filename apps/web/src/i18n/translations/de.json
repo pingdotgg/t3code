@@ -20433,7 +20433,7 @@
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
-  "5f0cc86576f55401": "Vorlage teilen. Anmeldedaten und Aktivierung bleiben lokal.",
+  "e504c5cb30c0302f": "Vorlagen können Befehle, Argumente und URL-Pfade enthalten. Entferne vor dem Teilen alle geheimen Daten daraus. Anmeldefelder und Aktivierungsstatus bleiben lokal.",
   "d359c0e820b71a1f": "Traces-Endpunkt",
   "e3c9ceb7fbf1f7e7": "Metriken-Endpunkt",
   "92331a279d905231": "Logs-Endpunkt",

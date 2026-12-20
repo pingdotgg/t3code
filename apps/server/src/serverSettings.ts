@@ -21,6 +21,7 @@ import {
   ServerSettingsError,
   type ServerSettingsPatch,
   type ManagedPolicySummary,
+  type ServerProvider,
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
@@ -65,7 +66,9 @@ import {
 } from "@t3tools/shared/serverSettings";
 import {
   applyLocalPatchToSyncedSettings,
+  isSyncedModelAvailableOnEnvironment,
   mergeIncomingSyncedSettings,
+  portableSettingsSyncEntries,
   reapplyPendingSyncedSettings,
   reconcileDiskSyncedSettings,
   type SettingsSyncApplyOptions,
@@ -207,6 +210,9 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
+    syncedSettings: shaped.syncSettingsEnabled
+      ? portableSettingsSyncEntries(shaped.syncedSettings)
+      : {},
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -363,6 +369,10 @@ function applyProjectSettingsOverridesUpdate(
   };
 }
 
+interface SyncWriteOptions extends Pick<SettingsSyncApplyOptions, "isModelAvailable" | "local"> {
+  readonly providers?: Effect.Effect<ReadonlyArray<ServerProvider>>;
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -378,7 +388,7 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
-      options?: Pick<SettingsSyncApplyOptions, "isModelAvailable">,
+      options?: SyncWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly reapplySyncedSettings: (
@@ -388,7 +398,7 @@ export class ServerSettingsService extends Context.Service<
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
-      options?: Pick<SettingsSyncApplyOptions, "isModelAvailable">,
+      options?: SyncWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -1001,9 +1011,16 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   const isKeyLocked = (key: string) =>
     managedPolicy !== undefined && isManagedSettingPath(managedPolicy, key);
+  const syncOptions = {
+    isKeyLocked,
+    defaults: managed.defaults,
+    enabled: isKeyLocked("syncSettingsEnabled")
+      ? managed.applyLocks(managed.defaults).syncSettingsEnabled
+      : undefined,
+  };
   const knownDrivers = new Set(knownDriverLabels().map(({ driver }) => driver));
   const syncBaseOptions = (current: ServerSettings): SettingsSyncApplyOptions => ({
-    isKeyLocked,
+    ...syncOptions,
     isItemAllowed: (collection, itemId, value) => {
       const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
       if (isKeyLocked(path)) return false;
@@ -1022,7 +1039,9 @@ const make = Effect.gen(function* () {
       return managedProviders.vetWrite(current, candidate)._tag === "Allowed";
     },
   });
-  const lastLoadedRef = yield* Ref.make<ServerSettings | null>(null);
+  const lastLoadedRef = yield* Ref.make<{ disk: ServerSettings; resolved: ServerSettings } | null>(
+    null,
+  );
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
@@ -1263,31 +1282,35 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
-    const synced = settingsFileTrusted
+    const previous = yield* Ref.get(lastLoadedRef);
+    const syncEnabled =
+      settingsFileTrusted && (syncOptions.enabled ?? migrated.syncSettingsEnabled);
+    const finalSettings = syncEnabled
       ? reconcileDiskSyncedSettings({
           settings: migrated,
-          previousSettings: yield* Ref.get(lastLoadedRef),
+          previousSettings: previous?.disk ?? null,
+          previousResolved: previous?.resolved,
           envId: environmentId,
           nowMs: yield* Clock.currentTimeMillis,
-          isKeyLocked,
-          options: syncBaseOptions(migrated),
-        })
-      : { settings: migrated, changed: false };
-    const finalSettings = synced.settings;
-    const settingsFileExists = yield* readConfigExists;
-    if (
+          ...syncBaseOptions(migrated),
+        }).settings
+      : migrated;
+    // External editors don't hold the semaphore. Seeding alone must never replace their file.
+    const mustMigrate =
       migrated !== loaded ||
-      (synced.changed && settingsFileExists) ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
-      hasLegacySourceControl
-    ) {
+      hasLegacySourceControl;
+    if (mustMigrate) {
       yield* writeSettingsAtomically(finalSettings);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
     if (settingsFileTrusted) {
-      yield* Ref.set(lastLoadedRef, finalSettings);
+      yield* Ref.set(lastLoadedRef, {
+        disk: mustMigrate ? finalSettings : migrated,
+        resolved: finalSettings,
+      });
     }
     return { settings: finalSettings, parseFailure };
   });
@@ -1592,14 +1615,25 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const mixedMerge = Effect.fail(
+    new ServerSettingsError({ settingsPath, operation: "mixed-settings-merge" }),
+  );
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     guard?: (current: ServerSettings) => boolean,
-    applyOptions?: Pick<SettingsSyncApplyOptions, "isModelAvailable">,
+    applyOptions?: SyncWriteOptions,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        if (
+          patch.mergeSyncedSettings !== undefined &&
+          Object.entries(patch).some(
+            ([key, value]) => key !== "mergeSyncedSettings" && value !== undefined,
+          )
+        ) {
+          return yield* mixedMerge;
+        }
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
@@ -1613,13 +1647,33 @@ const make = Effect.gen(function* () {
           const snapshot = yield* getMaterializedSettings;
           if (!guard(snapshot)) return snapshot;
         }
+        const needsModels =
+          patch.mergeSyncedSettings !== undefined ||
+          Object.values(patch.settingsSyncLocalOverrides ?? {}).includes(false);
+        const providers =
+          needsModels && applyOptions?.providers ? yield* applyOptions.providers : undefined;
+        const baseOptions = syncBaseOptions(current);
+        const options: SettingsSyncApplyOptions =
+          providers === undefined
+            ? { ...baseOptions, ...applyOptions }
+            : {
+                ...baseOptions,
+                ...applyOptions,
+                isModelAvailable: (key, selection, settings) =>
+                  isSyncedModelAvailableOnEnvironment(
+                    key,
+                    selection,
+                    toEffective(settings),
+                    providers,
+                  ),
+              };
         let updated: ServerSettings;
         if (patch.mergeSyncedSettings !== undefined) {
           const merged = mergeIncomingSyncedSettings({
             selfEnvId: environmentId,
             currentSettings: current,
             incomingEntries: patch.mergeSyncedSettings,
-            options: { ...syncBaseOptions(current), ...applyOptions },
+            options,
           });
           if (!merged.changed) return yield* getMaterializedSettings;
           // Drop any kept secret whose provider/source endpoint was retargeted by an incoming item update.
@@ -1627,23 +1681,20 @@ const make = Effect.gen(function* () {
         } else {
           // An older client echoes a reference as the redacted marker; restore it before vetting so
           // a removed provider's reference is cleared below rather than restored by persistence.
+          const next = yield* update(current);
+          if (next === current && Object.keys(patch).length === 0)
+            return yield* getMaterializedSettings;
           const rawUpdated = withoutRedirectedSecrets(
             current,
-            withEchoedObservabilityUrls(
-              current,
-              withEchoedSecretReferences(current, yield* update(current)),
-            ),
+            withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, next)),
           );
-          if (rawUpdated === current && Object.keys(patch).length === 0) {
-            return yield* getMaterializedSettings;
-          }
           updated = applyLocalPatchToSyncedSettings({
             selfEnvId: environmentId,
             previousSettings: current,
             nextSettings: rawUpdated,
             patch,
             nowMs: yield* Clock.currentTimeMillis,
-            options: { ...syncBaseOptions(current), ...applyOptions },
+            options,
           });
         }
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
@@ -1694,7 +1745,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
-            yield* Ref.set(lastLoadedRef, next);
+            yield* Ref.set(lastLoadedRef, { disk: next, resolved: next });
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
@@ -1717,10 +1768,10 @@ const make = Effect.gen(function* () {
           const reapplied = reapplyPendingSyncedSettings({
             selfEnvId: environmentId,
             currentSettings: current,
-            options: { isKeyLocked, ...applyOptions },
+            options: { ...syncOptions, ...applyOptions },
           });
           appliedKeys = reapplied.appliedKeys;
-          return Effect.succeed(reapplied.appliedKeys.length > 0 ? reapplied.settings : current);
+          return Effect.succeed(reapplied.settings);
         },
         undefined,
         applyOptions,
@@ -1897,18 +1948,20 @@ const make = Effect.gen(function* () {
       ),
     reapplySyncedSettings,
     updateProviderInstance: (mutation, patch = {}, applyOptions) =>
-      updateAndPersistSettings(
-        patch,
-        (current) =>
-          Effect.gen(function* () {
-            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-            const patched = applyServerSettingsPatch(current, patch);
-            return applyProviderInstanceMutation(patched, mutation);
-          }),
-        undefined,
-        applyOptions,
-      ),
+      patch.mergeSyncedSettings !== undefined
+        ? mixedMerge
+        : updateAndPersistSettings(
+            patch,
+            (current) =>
+              Effect.gen(function* () {
+                yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+                yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+                const patched = applyServerSettingsPatch(current, patch);
+                return applyProviderInstanceMutation(patched, mutation);
+              }),
+            undefined,
+            applyOptions,
+          ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

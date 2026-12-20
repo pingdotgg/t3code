@@ -2603,6 +2603,100 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "ServerSettingsService settings sync",
   (it) => {
     it.effect(
+      "keeps legacy seeds in memory until a real save without replacing an editor's file",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const name = McpServerName.make("legacy");
+          const key = syncedItemEntryKey("mcpServers", name);
+          const file = JSON.stringify({
+            projectSettingsFolded: true,
+            providerDisplayNamesMigrated: true,
+            syncSettingsEnabled: true,
+            threadGroupsEnabled: true,
+            syncedSettings: {
+              [key]: {
+                value: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "example", args: [], env: [] },
+                },
+                stamp: { ms: 1, counter: 0, envId: "peer" },
+              },
+            },
+          });
+          yield* fs.writeFileString(config.settingsPath, file);
+          const loaded = yield* service.getSettings;
+          assert.equal(loaded.syncedSettings.threadGroupsEnabled?.stamp.ms, 0);
+          assert.isFalse(loaded.mcpServers[name]?.enabled);
+          assert.equal(yield* fs.readFileString(config.settingsPath), file);
+          const saved = yield* service.updateSettings({ defaultAutoPull: true });
+          assert.deepEqual(
+            saved.syncedSettings.threadGroupsEnabled,
+            loaded.syncedSettings.threadGroupsEnabled,
+          );
+          const stored = yield* decodeServerSettingsJson(
+            yield* fs.readFileString(config.settingsPath),
+          );
+          assert.deepEqual(stored.syncedSettings, saved.syncedSettings);
+          assert.deepEqual(stored.mcpServers[name], loaded.mcpServers[name]);
+        }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("keeps policy defaults local and honors a managed sync opt-out", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ syncSettingsEnabled: true }),
+        );
+        const current = yield* service.getSettings;
+        assert.isFalse(current.syncSettingsEnabled);
+        assert.deepEqual(current.syncedSettings, {});
+        const merged = yield* service.updateSettings({
+          mergeSyncedSettings: {
+            threadGroupsEnabled: {
+              value: true,
+              stamp: { ms: 1, counter: 0, envId: EnvironmentId.make("peer") },
+            },
+          },
+        });
+        assert.isFalse(merged.threadGroupsEnabled);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              promptSuggestionsEnabled: { value: false, locked: false },
+              syncSettingsEnabled: { value: false, locked: true },
+            },
+          }),
+        ),
+      ),
+    );
+
+    it.effect("rejects a sync merge combined with another operation", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const mixed = yield* Effect.exit(
+          service.updateSettings({ mergeSyncedSettings: {}, syncSettingsEnabled: true }),
+        );
+        assert.equal(mixed._tag, "Failure");
+        const mutation = yield* Effect.exit(
+          service.updateProviderInstance(
+            { operation: "remove", instanceId: ProviderInstanceId.make("test") },
+            { mergeSyncedSettings: {} },
+          ),
+        );
+        assert.equal(mutation._tag, "Failure");
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect(
       "persists stamps across restarts, stamps hand-edits, respects policy locks, re-applies deferred models, and honors opt-out",
       () => {
         const policy: ManagedPolicyDocument = {
@@ -2628,9 +2722,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const first = yield* Effect.gen(function* () {
             const service = yield* ServerSettingsModule.ServerSettingsService;
             yield* TestClock.setTime(10_000);
-            yield* service.updateSettings({ threadGroupsEnabled: true });
+            yield* service.updateSettings({ syncSettingsEnabled: true, threadGroupsEnabled: true });
             yield* TestClock.setTime(20_000);
             yield* service.updateSettings({ threadGroupsEnabled: false });
+            const local = yield* service.updateSettings({ threadGroupsEnabled: true }, undefined, {
+              local: true,
+            });
+            assert.equal(local.syncedSettings.threadGroupsEnabled?.value, false);
+            assert.isTrue(local.threadGroupsEnabled);
+            yield* service.updateSettings({
+              settingsSyncLocalOverrides: { threadGroupsEnabled: false },
+            });
             const merged = yield* service.updateSettings(
               {
                 mergeSyncedSettings: {
@@ -2721,6 +2823,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             },
           } as const;
           const shared = yield* service.updateSettings({
+            syncSettingsEnabled: true,
             providerInstances: { [id]: instance },
             mcpServers: { [name]: server },
             usageLimitSources: { [sourceId]: source },
@@ -2784,6 +2887,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           value: { driver, enabled: true },
           stamp: { ms: 1000, counter: 0, envId: peer },
         });
+        yield* service.updateSettings({ syncSettingsEnabled: true });
         const updated = yield* service.updateSettings({
           mergeSyncedSettings: {
             [syncedItemEntryKey("providerInstances", "codex")]: item("opencode"),

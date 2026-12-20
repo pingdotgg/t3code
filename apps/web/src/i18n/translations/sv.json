@@ -20258,7 +20258,7 @@
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
-  "5f0cc86576f55401": "Dela en mall. Inloggningsuppgifter och aktivering förblir lokala.",
+  "e504c5cb30c0302f": "Mallar kan innehålla kommandon, argument och URL-sökvägar. Ta bort eventuella hemligheter från dem innan du delar. Fält för inloggningsuppgifter och inställningar för aktivering förblir lokala.",
   "d359c0e820b71a1f": "Slutpunkt för spårningar",
   "e3c9ceb7fbf1f7e7": "Slutpunkt för mätvärden",
   "92331a279d905231": "Slutpunkt för loggar",

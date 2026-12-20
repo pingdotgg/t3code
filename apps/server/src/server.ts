@@ -794,10 +794,11 @@ const layerSyncedSettingsReapply = Layer.effectDiscard(
       providerList: Parameters<typeof isSyncedModelAvailableOnEnvironment>[3],
     ) {
       const currentSettings = yield* settings.getSettings;
-      if (currentSettings.deferredSyncedKeys.length === 0) return;
+      if (!currentSettings.syncSettingsEnabled || currentSettings.deferredSyncedKeys.length === 0)
+        return;
       yield* settings.reapplySyncedSettings({
-        isModelAvailable: (key, selection) =>
-          isSyncedModelAvailableOnEnvironment(key, selection, currentSettings, providerList),
+        isModelAvailable: (key, selection, current) =>
+          isSyncedModelAvailableOnEnvironment(key, selection, current, providerList),
       });
     });
 
@@ -806,9 +807,9 @@ const layerSyncedSettingsReapply = Layer.effectDiscard(
       providers.streamChanges,
     );
     const textGeneratorTriggers = settings.streamChanges.pipe(
-      Stream.map((current) => current.textGenerators),
-      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-      Stream.drop(1),
+      Stream.map((current) => (current.syncSettingsEnabled ? current.textGenerators : undefined)),
+      Stream.changesWith(Equal.equals),
+      Stream.filter((generators) => generators !== undefined),
       Stream.mapEffect(() => providers.getProviders),
     );
     yield* Stream.merge(providerTriggers, textGeneratorTriggers).pipe(

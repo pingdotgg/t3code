@@ -43,7 +43,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  readEnvironment: (() => ({ serverConfig: { settings: hook.settings } })) as never,
+  readEnvironment: (() => environment("Server", { settings: hook.settings! })) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -675,7 +675,10 @@ describe("scoped settings writes", () => {
       };
       const host = saving(copy);
       // No config push arrives, so the client's copy stays as it was before the first save.
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(() => ({
+        ...environment("Server"),
+        serverConfig: { settings: copy },
+      }));
       const save = (plan: Parameters<typeof write>[1]) =>
         write([environment("Server", { settings: copy })], plan, host.persistServer, vi.fn());
       await Promise.all([
@@ -704,7 +707,10 @@ describe("scoped settings writes", () => {
     it("keeps a state another client restores once its own saves have come back", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(() => ({
+        ...environment("Server"),
+        serverConfig: { settings: copy },
+      }));
       const edit = async (patch: ServerSettingsPatch) => {
         await write(
           [environment("Server", { settings: copy })],
@@ -732,7 +738,10 @@ describe("scoped settings writes", () => {
     it("keeps later saves when a repeated response's first echo arrives", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(() => ({
+        ...environment("Server"),
+        serverConfig: { settings: copy },
+      }));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],
@@ -765,7 +774,10 @@ describe("scoped settings writes", () => {
     it("plans from a copy that changed after the last save, and saves again after a failure", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(() => ({
+        ...environment("Server"),
+        serverConfig: { settings: copy },
+      }));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],
@@ -957,11 +969,56 @@ describe("synced settings local override planning", () => {
     return {
       ...base,
       serverConfig: {
-        settings: { ...DEFAULT_SERVER_SETTINGS, syncedSettings },
+        settings: { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true, syncedSettings },
         environment: { serverVersion: "0.0.0", capabilities: { settingsSync: true } },
       },
     };
   };
+
+  it("drops queued override changes when the destination opts out", async () => {
+    const a = syncedEnv("Laptop", true);
+    const scope = resolveSettingsScope({ machine: a.environmentId }, [], [a]);
+    const write = createScopedSettingsWriter(() => ({
+      ...a,
+      serverConfig: {
+        ...a.serverConfig,
+        settings: { ...a.serverConfig.settings, syncSettingsEnabled: false },
+      },
+    }));
+    const persist = vi.fn();
+    const plan = (current: Parameters<typeof write>[0]) =>
+      planScopedSettingsPatch(scope, current, {
+        settingsSyncLocalOverrides: { threadGroupsEnabled: false },
+      });
+    expect(plan([a]).serverWrites).toHaveLength(1);
+    await write([a], plan, persist, vi.fn());
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("leaves effective cleanup rules alone on a pinned host during a bulk edit", () => {
+    const a = syncedEnv("Laptop");
+    const b = syncedEnv("Server");
+    const pinned = {
+      ...a,
+      serverConfig: {
+        ...a.serverConfig,
+        settings: {
+          ...a.serverConfig.settings,
+          worktreeCleanup: { mode: "off" as const },
+          syncedSettings: {
+            "host:Laptop:storageCleanup": {
+              value: DEFAULT_SERVER_SETTINGS.storageCleanup,
+              stamp: { ms: 1000, counter: 0, envId: a.environmentId },
+            },
+          },
+        },
+      },
+    };
+    const plan = planScopedSettingsPatch(all, [pinned, b], {
+      storageCleanup: { worktreeOnDelete: true },
+    });
+    expect(plan.serverWrites[0]?.patch).toEqual({ storageCleanup: { worktreeOnDelete: true } });
+  });
 
   it("pins in multi-env machine scope, preserves existing pins in single-env mode, and sends plain writes in all scope", () => {
     const [a, b, pinnedA] = [syncedEnv("Laptop"), syncedEnv("Server"), syncedEnv("Laptop", true)];

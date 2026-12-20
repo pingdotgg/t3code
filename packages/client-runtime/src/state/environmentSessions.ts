@@ -219,6 +219,10 @@ export class EnvironmentSessions extends Context.Service<
     ) => Stream.Stream<Option.Option<RpcSession>>;
     /** Established sessions so far; a failed one-shot read can watch it to run again. */
     readonly sessionGeneration: (environmentId: EnvironmentId) => Stream.Stream<number>;
+    /** A failed read is distinct from a session that denied a scope. */
+    readonly grants: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<AuthSessionState>>;
     /** Fails unless the host's session grants every scope `method` needs for `input`. */
     readonly authorize: (
       environmentId: EnvironmentId,
@@ -413,6 +417,13 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const grants = (environmentId: EnvironmentId) =>
+    sessionState(environmentId).pipe(
+      Effect.timeoutOption(AUTHORIZE_TIMEOUT),
+      Effect.map(Option.flatten),
+      Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
+    );
+
   const authorize = Effect.fn("EnvironmentSessions.authorize")(function* (
     environmentId: EnvironmentId,
     method: string,
@@ -420,11 +431,7 @@ const make = Effect.gen(function* () {
   ) {
     const scopes = clientRpcRequiredScopes(method, input);
     if (scopes.length === 0) return;
-    const state = yield* sessionState(environmentId).pipe(
-      Effect.timeoutOption(AUTHORIZE_TIMEOUT),
-      Effect.map(Option.flatten),
-      Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
-    );
+    const state = yield* grants(environmentId);
     const missing = scopes.find(
       (scope) => Option.isNone(state) || !sessionGrantsScope(state.value, scope),
     );
@@ -436,6 +443,7 @@ const make = Effect.gen(function* () {
     preparedConnection: changes((entry) => entry.prepared),
     transportSession: changes((entry) => entry.session),
     sessionGeneration: changes((entry) => entry.generation),
+    grants,
     authorize,
   });
 });

@@ -88,7 +88,7 @@ export function SyncedItemShareControl({
             onClick={() => sendPatch({ settingsSyncSharedItems: { [itemKey]: true } })}
           />
         }
-        label={gt`Share a template. Credentials and activation stay local.`}
+        label={gt`Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.`}
       >
         <GlobeIcon aria-hidden className="size-3" />
         <T>Share</T>

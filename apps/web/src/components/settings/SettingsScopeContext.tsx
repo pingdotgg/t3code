@@ -110,6 +110,13 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     groups,
     search,
     allEnvironments: availableEnvironments,
+    hasSyncPeers:
+      availableEnvironments.filter(
+        (env) =>
+          env.connection.phase === "connected" &&
+          env.serverConfig?.environment.capabilities.settingsSync === true &&
+          env.serverConfig.settings.syncSettingsEnabled,
+      ).length > 1,
     ...selected,
     targets,
     target,

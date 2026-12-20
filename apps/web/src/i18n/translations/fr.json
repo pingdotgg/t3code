@@ -20468,7 +20468,7 @@
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
-  "5f0cc86576f55401": "Partager un modèle. Les identifiants et l’activation restent propres à chaque machine.",
+  "e504c5cb30c0302f": "Les modèles peuvent contenir des commandes, des arguments et des chemins d’URL. Retirez tout secret avant de les partager. Les champs d’identification et l’état d’activation restent propres à chaque machine.",
   "d359c0e820b71a1f": "Point de terminaison des traces",
   "e3c9ceb7fbf1f7e7": "Point de terminaison des métriques",
   "92331a279d905231": "Point de terminaison des journaux",
