@@ -338,6 +338,7 @@ const make = Effect.gen(function* () {
               ? {}
               : { expectedEnvironmentId: answer.environmentId }),
             ...(answer.label === undefined ? {} : { expectedLabel: answer.label }),
+            ...(answer.bridgeToken === undefined ? {} : { bridgeToken: answer.bridgeToken }),
           })
           .pipe(
             Effect.map(linkedOutcome),

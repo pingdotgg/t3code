@@ -27,7 +27,8 @@ internal class NoiseMediaListener(context: AppContext) : SharedObject(context) {
     "asset" to "/api/assets/",
     "device" to "/api/device-hub/",
     "browser" to "/api/preview-stream/",
-    "tunnel" to "/api/preview/tunnel?"
+    "tunnel" to "/api/preview/tunnel?",
+    "bridge" to "/api/ssh-bridge/"
   )
   private val prefixes = paths.mapValues { "/" + UUID.randomUUID().toString() }
   val origins = prefixes.mapValues { "http://127.0.0.1:${server.localPort}${it.value}" }

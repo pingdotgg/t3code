@@ -186,12 +186,13 @@ export async function openServerPictureInPicture(input: {
     const atom = previewStateAtom(scopedThreadKey(input));
     const closeForPdf = (state: ThreadPreviewState) => {
       const navigation = state.sessions[input.tabId]?.navStatus;
+      const live = readPreparedConnection(input.environmentId);
       if (
         navigation?._tag === "Success" &&
         // The base the client loads asset PDFs through now; a connection can change route.
         previewPdfAssetUrl(
           navigation.url,
-          readPreparedConnection(input.environmentId)?.httpBaseUrl ?? null,
+          live?.bridgeAuth?.assetBaseUrl ?? live?.httpBaseUrl ?? null,
         ) !== null
       ) {
         onLeave();

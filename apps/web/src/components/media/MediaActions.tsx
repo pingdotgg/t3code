@@ -99,7 +99,10 @@ export function useMediaActions(source: MediaActionSource) {
     const result = await createAssetUrl({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     assertCanReadMedia();
-    const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
+    const url = resolveAssetUrl(
+      connection.bridgeAuth?.assetBaseUrl ?? connection.httpBaseUrl,
+      result.value.relativeUrl,
+    );
     if (!url) throw new Error(m(msg("The environment returned an invalid media URL.")));
     return url;
   };

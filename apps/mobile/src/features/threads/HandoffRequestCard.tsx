@@ -37,6 +37,7 @@ import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks"
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { sshEnvironments } from "../../state/sshEnvironments";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadHasQueuedMessages, useQueuedThreadKeys } from "../../state/use-thread-outbox";
@@ -100,6 +101,16 @@ function PendingHandoffRequest(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const mintBridgePeer = useAtomCommand(sshEnvironments.mintBridgePeerPairing, {
+    label: "mint ssh bridge peer pairing",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const revokeBridgeToken = useAtomCommand(sshEnvironments.revokeBridgePeerToken, {
+    label: "revoke ssh bridge peer token",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
@@ -128,7 +139,12 @@ function PendingHandoffRequest(props: {
   const wanted = picked ?? item.environmentId;
   const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
   // This device creates the link's code there, which its session must be allowed to.
-  const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
+  const mayLink = useEnvironmentScope(
+    pickedLinkable
+      ? (pickedLinkable.bridge?.viaEnvironmentId ?? pickedLinkable.environmentId)
+      : null,
+    AuthAccessWriteScope,
+  );
   const toLink = mayLink ? pickedLinkable : undefined;
   const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
@@ -136,7 +152,7 @@ function PendingHandoffRequest(props: {
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+    ((toLink !== undefined && toLink.connected) || chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -177,20 +193,55 @@ function PendingHandoffRequest(props: {
   const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
     const [url, ...alternateUrls] = machine.urls;
     if (url === undefined) return "interrupted";
-    const code = await mintPairingCodeOn(machine.environmentId, access, props.environmentId);
-    if (Result.isFailure(code)) return code.failure;
+    let pairingCode: string;
+    let bridgeToken: string | undefined;
+    let mintedBridgeTokenId:
+      | NonNullable<
+          Extract<
+            Awaited<ReturnType<typeof mintBridgePeer>>,
+            { _tag: "Success" }
+          >["value"]["bridgeTokenId"]
+        >
+      | undefined;
+    if (machine.bridge !== undefined) {
+      const minted = await mintBridgePeer({
+        environmentId: machine.bridge.viaEnvironmentId,
+        input: {
+          bridgeId: machine.bridge.bridgeId,
+          access,
+          includeBridgeToken: !machine.bridge.directFromHost,
+        },
+      });
+      if (minted._tag === "Failure") {
+        return isAtomCommandInterrupted(minted) ? "interrupted" : squashAtomCommandFailure(minted);
+      }
+      pairingCode = minted.value.credential;
+      if (minted.value.bridgeToken !== null) bridgeToken = minted.value.bridgeToken;
+      if (minted.value.bridgeTokenId !== null) mintedBridgeTokenId = minted.value.bridgeTokenId;
+    } else {
+      const code = await mintPairingCodeOn(machine.environmentId, access, props.environmentId);
+      if (Result.isFailure(code)) return code.failure;
+      pairingCode = code.success;
+    }
     const linked = await link({
       environmentId: props.environmentId,
       input: {
         url,
         ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
-        pairingCode: code.success,
+        pairingCode,
+        ...(bridgeToken !== undefined ? { bridgeToken } : {}),
         access,
         expectedEnvironmentId: machine.environmentId,
         expectedLabel: machine.label,
       },
     });
     if (linked._tag !== "Failure") return null;
+    if (machine.bridge !== undefined && mintedBridgeTokenId !== undefined) {
+      void revokeBridgeToken({
+        environmentId: machine.bridge.viaEnvironmentId,
+        input: { tokenId: mintedBridgeTokenId },
+      });
+    }
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 

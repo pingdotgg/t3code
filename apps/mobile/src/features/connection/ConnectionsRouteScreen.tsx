@@ -15,6 +15,7 @@ import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
+import { SharedSshEnvironmentsSection } from "./SharedSshEnvironmentsSection";
 
 export function ConnectionsRouteScreen() {
   const t = useUiTranslation();
@@ -130,6 +131,10 @@ export function ConnectionsRouteScreen() {
                 environmentLabel={environment.environmentLabel}
               />
               <LinkSeveralEnvironmentsAction
+                environmentId={environment.environmentId}
+                environmentLabel={environment.environmentLabel}
+              />
+              <SharedSshEnvironmentsSection
                 environmentId={environment.environmentId}
                 environmentLabel={environment.environmentLabel}
               />

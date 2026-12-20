@@ -332,6 +332,7 @@ export function linkThroughRoutes(input: {
     for (const link of host.links) {
       if (
         link.environmentId === input.sourceEnvironmentId ||
+        link.bridged === true ||
         link.access !== "full-access" ||
         routes.has(link.environmentId) ||
         peerLinkHealth(link, input.now).kind !== "reachable"

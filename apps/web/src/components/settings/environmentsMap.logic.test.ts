@@ -340,6 +340,68 @@ describe("fleetLinkOffer", () => {
         environment("mbp", [own]),
       ]),
     ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
+    // A bridged link never offers through-link pairing and never leaks ssh-bridge:// as an address;
+    // a later non-bridged link still fills in a direct address for the target node.
+    const bridged = link("vm", {
+      access: "full-access",
+      bridged: true,
+      urls: ["ssh-bridge://bridge_1"],
+    });
+    expect(through([environment("mbp"), environment("nucbox", [bridged])])).toEqual([
+      "pairing-code",
+      {
+        kind: "address",
+        addresses: [],
+        saved: false,
+        expected: { environmentId: id("vm"), label: "vm" },
+      },
+    ]);
+    expect(
+      through([
+        environment("mbp"),
+        environment("nucbox", [bridged]),
+        environment("relay2", [link("vm", { access: "auto", urls: ["https://vm.direct.ts.net"] })]),
+      ]),
+    ).toEqual([
+      "pairing-code",
+      {
+        kind: "address",
+        addresses: ["https://vm.direct.ts.net"],
+        saved: false,
+        expected: { environmentId: id("vm"), label: "vm" },
+      },
+    ]);
+    // Renewing an existing bridged link never reuses its bridged/ssh-bridge:// URL as saved.
+    expect(through([environment("mbp", [bridged])])).toEqual([
+      "pairing-code",
+      {
+        kind: "address",
+        addresses: [],
+        saved: false,
+        expected: { environmentId: id("vm"), label: "vm" },
+      },
+    ]);
+    expect(
+      through([
+        environment("mbp", [
+          link("vm", {
+            access: "auto",
+            bridged: true,
+            urls: ["https://nucbox.ts.net/api/ssh-bridge/bridge_1"],
+          }),
+        ]),
+        environment("relay2", [full]),
+      ]),
+    ).toEqual([
+      "through-link",
+      {
+        kind: "address",
+        addresses: ["https://vm.example.ts.net"],
+        saved: false,
+        expected: { environmentId: id("vm"), label: "vm" },
+        through: { viaEnvironmentId: id("relay2"), environmentId: id("vm"), label: "vm" },
+      },
+    ]);
   });
 });
 

@@ -321,6 +321,10 @@
   "82410ee7e0b0a43f": "No address another machine can reach",
   "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
   "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
+  "68cbe90fda8411ec": [
+    ["target"],
+    " cannot link back: SSH-bridged machines only support one-way links in this version."
+  ],
   "8568ddd1a91a3dc7": [
     ["target"],
     " cannot link back: your session on ",
@@ -2775,6 +2779,14 @@
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
+  "adf8e2dbc54514c4": ["Encrypted media transport on ", ["host"], " is not ready yet."],
+  "1111204b222ba997": [
+    "Could not authorize SSH bridge access through ",
+    ["host"],
+    " (",
+    ["cause"],
+    ")."
+  ],
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -2912,6 +2924,8 @@
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
+  "465ec9c5fcd05367": [["host"], " must be connected before pairing."],
+  "1c1afe1e73f2f505": ["Could not mint a pairing code via ", ["host"], " (", ["cause"], ")."],
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
@@ -2925,8 +2939,16 @@
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
+  "4badaadf5b513d83": [
+    "Connection profile ",
+    ["connectionId"],
+    " is not an SSH bridge connection."
+  ],
+  "873edbf8d44ec332": ["Waiting for ", ["host"], " to connect."],
   "d794ec1b0592d85a": "This device",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
+  "0bbd88b394c04e15": ["Via ", ["host"], " (SSH)"],
+  "251fbbce7a6c2916": "Via SSH bridge",
   "ef14eca641b5417e": "Remote link",
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
   "29896686c8f8f380": [["host"], " did not respond during connection setup."],
@@ -7270,6 +7292,8 @@
   "50b9cb99643f1b8c": "Actions may use broader source control permissions than the original environment.",
   "bfb55a9e974a3475": "Allow T3 Connect without end-to-end encryption",
   "5aa9b027828a7375": "For official and older hosts. Without end-to-end encryption, the tunnel provider can read chats, files, and terminal traffic.",
+  "f89d1f8d3b943a37": ["Available via ", ["host"]],
+  "2972f2817ea47c52": "Connecting…",
   "d6cc08524015978e": "Waiting for approval",
   "3f7a4f552eb9ee75": "Connected",
   "6709f3d2bb833134": "Reconnecting",
@@ -9458,6 +9482,20 @@
   "4a5edce8eacf5f5a": "Remove incomplete connection",
   "76a590ec14e574b9": "Could not open the provider docs.",
   "54696ff0d5fe1b8e": "Connect",
+  "23a96c11e07eb8af": "Pair",
+  "d1c7564e805f4a05": "Paste pairing code from remote machine",
+  "d13d7e44b821f8df": "Connect with code",
+  "15d7ff0f0ac0756c": ["Hosted SSH on ", ["host"]],
+  "7eb92bbbfc7ecef7": "Allow access via this machine",
+  "b3c6dd9e7b331554": [
+    "Via ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (SSH)"
+  ],
+  "778f2b7d61bd74d0": "Allow access via this machine",
   "d2c60c72dce56502": "Sign in",
   "ee2a86b9e8fc959c": ["Connect to ", ["provider"]],
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],

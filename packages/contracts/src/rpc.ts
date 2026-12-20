@@ -89,6 +89,24 @@ import {
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
+import { DesktopDiscoveredSshHostSchema } from "./ipc.ts";
+import {
+  SharedSshEnvironmentSummary,
+  SshBridgeClientPairingInput,
+  SshBridgeClientPairingResult,
+  SshBridgePeerPairingInput,
+  SshBridgePeerPairingResult,
+  SshBridgePeerTokenRevokeInput,
+  SshBridgePeerTokenSummary,
+  SshBridgeTicketInput,
+  SshBridgeTicketResult,
+  SshEnvironmentAddInput,
+  SshEnvironmentConnectInput,
+  SshEnvironmentError,
+  SshEnvironmentIdInput,
+  SshEnvironmentSetBridgeEnabledInput,
+  SshEnvironmentSummary,
+} from "./sshBridge.ts";
 import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
@@ -854,6 +872,19 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  sshEnvironmentsList: "sshEnvironments.list",
+  sshEnvironmentsListShared: "sshEnvironments.listShared",
+  sshEnvironmentsDiscover: "sshEnvironments.discover",
+  sshEnvironmentsAdd: "sshEnvironments.add",
+  sshEnvironmentsRemove: "sshEnvironments.remove",
+  sshEnvironmentsSetBridgeEnabled: "sshEnvironments.setBridgeEnabled",
+  sshEnvironmentsConnect: "sshEnvironments.connect",
+  sshEnvironmentsDisconnect: "sshEnvironments.disconnect",
+  sshEnvironmentsIssueBridgeTicket: "sshEnvironments.issueBridgeTicket",
+  sshEnvironmentsMintBridgeClientPairing: "sshEnvironments.mintBridgeClientPairing",
+  sshEnvironmentsMintBridgePeerPairing: "sshEnvironments.mintBridgePeerPairing",
+  sshEnvironmentsListBridgePeerTokens: "sshEnvironments.listBridgePeerTokens",
+  sshEnvironmentsRevokeBridgePeerToken: "sshEnvironments.revokeBridgePeerToken",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1449,6 +1480,101 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
 });
+
+const SshEnvironmentRpcError = Schema.Union([SshEnvironmentError, EnvironmentAuthorizationError]);
+
+const WsSshEnvironmentsListRpc = Rpc.make(WS_METHODS.sshEnvironmentsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ environments: Schema.Array(SshEnvironmentSummary) }),
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsListSharedRpc = Rpc.make(WS_METHODS.sshEnvironmentsListShared, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ environments: Schema.Array(SharedSshEnvironmentSummary) }),
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsDiscoverRpc = Rpc.make(WS_METHODS.sshEnvironmentsDiscover, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ hosts: Schema.Array(DesktopDiscoveredSshHostSchema) }),
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsAddRpc = Rpc.make(WS_METHODS.sshEnvironmentsAdd, {
+  payload: SshEnvironmentAddInput,
+  success: SshEnvironmentSummary,
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsRemoveRpc = Rpc.make(WS_METHODS.sshEnvironmentsRemove, {
+  payload: SshEnvironmentIdInput,
+  success: Schema.Struct({ removed: Schema.Boolean }),
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsSetBridgeEnabledRpc = Rpc.make(WS_METHODS.sshEnvironmentsSetBridgeEnabled, {
+  payload: SshEnvironmentSetBridgeEnabledInput,
+  success: SshEnvironmentSummary,
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsConnectRpc = Rpc.make(WS_METHODS.sshEnvironmentsConnect, {
+  payload: SshEnvironmentConnectInput,
+  success: SshEnvironmentSummary,
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsDisconnectRpc = Rpc.make(WS_METHODS.sshEnvironmentsDisconnect, {
+  payload: SshEnvironmentIdInput,
+  success: Schema.Void,
+  error: SshEnvironmentRpcError,
+});
+
+const WsSshEnvironmentsIssueBridgeTicketRpc = Rpc.make(
+  WS_METHODS.sshEnvironmentsIssueBridgeTicket,
+  {
+    payload: SshBridgeTicketInput,
+    success: SshBridgeTicketResult,
+    error: SshEnvironmentRpcError,
+  },
+);
+
+const WsSshEnvironmentsMintBridgeClientPairingRpc = Rpc.make(
+  WS_METHODS.sshEnvironmentsMintBridgeClientPairing,
+  {
+    payload: SshBridgeClientPairingInput,
+    success: SshBridgeClientPairingResult,
+    error: SshEnvironmentRpcError,
+  },
+);
+
+const WsSshEnvironmentsMintBridgePeerPairingRpc = Rpc.make(
+  WS_METHODS.sshEnvironmentsMintBridgePeerPairing,
+  {
+    payload: SshBridgePeerPairingInput,
+    success: SshBridgePeerPairingResult,
+    error: SshEnvironmentRpcError,
+  },
+);
+
+const WsSshEnvironmentsListBridgePeerTokensRpc = Rpc.make(
+  WS_METHODS.sshEnvironmentsListBridgePeerTokens,
+  {
+    payload: Schema.Struct({}),
+    success: Schema.Struct({ tokens: Schema.Array(SshBridgePeerTokenSummary) }),
+    error: SshEnvironmentRpcError,
+  },
+);
+
+const WsSshEnvironmentsRevokeBridgePeerTokenRpc = Rpc.make(
+  WS_METHODS.sshEnvironmentsRevokeBridgePeerToken,
+  {
+    payload: SshBridgePeerTokenRevokeInput,
+    success: Schema.Struct({ revoked: Schema.Boolean }),
+    error: SshEnvironmentRpcError,
+  },
+);
 
 // No in-tree caller; installed Swift TestFlight builds still request it.
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
@@ -3778,4 +3904,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsSshEnvironmentsListRpc,
+  WsSshEnvironmentsListSharedRpc,
+  WsSshEnvironmentsDiscoverRpc,
+  WsSshEnvironmentsAddRpc,
+  WsSshEnvironmentsRemoveRpc,
+  WsSshEnvironmentsSetBridgeEnabledRpc,
+  WsSshEnvironmentsConnectRpc,
+  WsSshEnvironmentsDisconnectRpc,
+  WsSshEnvironmentsIssueBridgeTicketRpc,
+  WsSshEnvironmentsMintBridgeClientPairingRpc,
+  WsSshEnvironmentsMintBridgePeerPairingRpc,
+  WsSshEnvironmentsListBridgePeerTokensRpc,
+  WsSshEnvironmentsRevokeBridgePeerTokenRpc,
 ).middleware(RpcScopeAuthorization);

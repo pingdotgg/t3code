@@ -4,6 +4,7 @@
  * app's own `/ws` upgrade authenticates. Callers fetch a fresh one each time they (re)connect a
  * stream.
  */
+import { SSH_BRIDGE_TICKET_QUERY_PARAM } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,7 @@ import type { HttpClient } from "effect/http";
 
 import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { resolveBridgeApiTicket } from "../connection/bridgeHost.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -62,23 +64,35 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     const transport = input.prepared.browserMedia;
     if (transport) {
       const httpBase = "https://noise.invalid" + input.hubBasePath;
+      const query: Record<string, string> = {};
+      // Direct Noise authenticates at the session layer; bridged Host B over Noise still
+      // carries `httpAuthorization` and requires Host B's own media `wsTicket`.
+      if (input.prepared.httpAuthorization !== null) {
+        const ticket = yield* mintMediaTicket(input.prepared);
+        query.wsTicket = Redacted.value(ticket.ticket);
+      }
       return {
         httpBase,
         wsBase: httpBase.replace(/^http/, "ws"),
         credentials: false,
         encrypted: true,
-        query: {},
+        query,
         transport,
       };
     }
     if (media) {
       const base = input.hubBasePath === "/api/device-hub" ? media.device : media.browser;
       const httpBase = base + input.hubBasePath;
+      const query: Record<string, string> = {};
+      if (input.prepared.httpAuthorization !== null) {
+        const ticket = yield* mintMediaTicket(input.prepared);
+        query.wsTicket = Redacted.value(ticket.ticket);
+      }
       return {
         httpBase,
         wsBase: httpBase.replace(/^http/, "ws"),
         credentials: false,
-        query: {},
+        query,
         encrypted: true,
       };
     }
@@ -89,14 +103,19 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
       });
     const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
     const wsBase = httpBase.replace(/^http/, "ws");
+    const bridgeQuery: Record<string, string> = {};
+    const bridgeTicket = yield* resolveBridgeApiTicket(input.prepared.bridgeAuth);
+    if (bridgeTicket !== undefined) {
+      bridgeQuery[SSH_BRIDGE_TICKET_QUERY_PARAM] = bridgeTicket;
+    }
     if (input.prepared.httpAuthorization === null) {
-      return { httpBase, wsBase, query: {}, credentials: true };
+      return { httpBase, wsBase, query: bridgeQuery, credentials: true };
     }
     const ticket = yield* mintMediaTicket(input.prepared);
     return {
       httpBase,
       wsBase,
-      query: { wsTicket: Redacted.value(ticket.ticket) },
+      query: { ...bridgeQuery, wsTicket: Redacted.value(ticket.ticket) },
       credentials: false,
     };
   },

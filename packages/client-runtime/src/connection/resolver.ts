@@ -1,6 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import {
+  SSH_BRIDGE_TICKET_QUERY_PARAM,
+  type ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,9 +13,11 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { prepareBridgeTransport, SshBridgeHostGateway } from "./bridgeHost.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
+  BridgedConnectionProfile,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
 } from "./catalog.ts";
@@ -29,13 +34,18 @@ import {
 } from "./pullRequestRoutingPermissions.ts";
 import type {
   BearerConnectionTarget,
+  BridgedConnectionTarget,
   ConnectionTarget,
   PreparedConnection,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
 } from "./model.ts";
-import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type ConnectionAttemptError,
+} from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import {
   appendOrchestrationProtocol,
@@ -72,6 +82,7 @@ export class ConnectionResolver extends Context.Service<
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);
+const isBridgedProfile = Schema.is(BridgedConnectionProfile);
 const isBearerCredential = Schema.is(BearerConnectionCredential);
 
 function primarySocketUrl(target: PrimaryConnectionTarget): string {
@@ -263,12 +274,99 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
   });
 });
 
+const makeBridgedBroker = Effect.fn("clientRuntime.connection.broker.makeBridged")(function* () {
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const baseHttpClient = yield* HttpClient.HttpClient;
+  const gateway = yield* SshBridgeHostGateway;
+
+  return Effect.fn("clientRuntime.connection.broker.bridged")(function* (
+    entry: ConnectionCatalogEntry & { readonly target: BridgedConnectionTarget },
+  ) {
+    const target = entry.target;
+    const profile = yield* Effect.fromOption(entry.profile, () =>
+      profileMissingError(target.connectionId),
+    );
+    if (!isBridgedProfile(profile)) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg`Connection profile ${{ connectionId: target.connectionId }} is not an SSH bridge connection.`,
+        ),
+      });
+    }
+    if (profile.environmentId !== target.environmentId) {
+      return yield* environmentMismatchError({
+        expected: target.environmentId,
+        actual: profile.environmentId,
+      });
+    }
+    const host = yield* gateway.getHost(profile.viaEnvironmentId);
+    if (host === null) {
+      return yield* new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(msg`Waiting for ${{ host: profile.viaLabel }} to connect.`),
+      });
+    }
+    const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(credentialMissingError(target.connectionId)),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+    const transport = yield* prepareBridgeTransport({
+      host,
+      viaEnvironmentId: profile.viaEnvironmentId,
+      viaLabel: profile.viaLabel,
+      bridgeId: profile.bridgeId,
+      baseHttpClient,
+      resolveLiveHost: () => gateway.getHost(profile.viaEnvironmentId),
+    });
+    const authorized = yield* credential._tag === "DpopConnectionCredential"
+      ? remote.authorizeDirectDpop({
+          expectedEnvironmentId: target.environmentId,
+          connectionId: credentialConnectionId(target.connectionId),
+          httpBaseUrl: transport.httpBaseUrl,
+          wsBaseUrl: transport.wsBaseUrl,
+          httpClient: transport.httpClient,
+        })
+      : remote.authorizeBearer({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: transport.httpBaseUrl,
+          wsBaseUrl: transport.wsBaseUrl,
+          bearerToken: credential.token,
+          connectionMethod: "direct",
+          httpClient: transport.httpClient,
+        });
+    let socketUrl = authorized.socketUrl;
+    if (transport.bridgeAuth.wsTicketParam !== undefined) {
+      const parsedSocket = new URL(socketUrl);
+      parsedSocket.searchParams.set(
+        SSH_BRIDGE_TICKET_QUERY_PARAM,
+        transport.bridgeAuth.wsTicketParam,
+      );
+      socketUrl = parsedSocket.toString();
+    }
+    return {
+      ...authorized,
+      socketUrl,
+      target,
+      bridgeAuth: transport.bridgeAuth,
+      ...(transport.browserMedia !== undefined ? { browserMedia: transport.browserMedia } : {}),
+      ...(transport.mediaOrigins !== undefined ? { mediaOrigins: transport.mediaOrigins } : {}),
+    } satisfies PreparedConnection;
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const primary = yield* makePrimaryBroker();
   const bearer = yield* makeBearerBroker();
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
+  const bridged = yield* makeBridgedBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
@@ -292,6 +390,8 @@ export const make = Effect.gen(function* () {
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target }, options);
+        case "BridgedConnectionTarget":
+          return bridged({ ...entry, target });
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
@@ -301,7 +401,7 @@ export const make = Effect.gen(function* () {
         httpBaseUrl: prepared.httpBaseUrl,
       }).pipe(
         Effect.mapError(mapRemoteEnvironmentError),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(HttpClient.HttpClient, prepared.bridgeAuth?.httpClient ?? httpClient),
       ));
     if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({

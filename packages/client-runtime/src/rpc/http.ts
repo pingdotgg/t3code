@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 import {
   EnvironmentHttpApi,
   EnvironmentHttpCommonError,
+  parseSshBridgeBaseUrl,
   type EnvironmentAuthInvalidError,
   type EnvironmentConnectApprovalPendingError,
   type EnvironmentInternalError,
@@ -100,12 +101,22 @@ export const layerRemoteHttpClient = (
     HttpObservability.layer,
   );
 
+const LOOPBACK_MEDIA_BRIDGE_PATH = /^\/[A-Za-z0-9-]+\/api\/ssh-bridge\/[A-Za-z0-9_-]{8,64}$/u;
+
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
+  const bridged = parseSshBridgeBaseUrl(httpBaseUrl);
+  if (bridged !== null) {
+    return bridged.baseUrl;
+  }
   const url = new URL(httpBaseUrl);
-  url.pathname = "/";
-  url.search = "";
-  url.hash = "";
-  return url.toString();
+  const normalizedPath = url.pathname.replace(/\/+$/u, "");
+  if (
+    (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]") &&
+    LOOPBACK_MEDIA_BRIDGE_PATH.test(normalizedPath)
+  ) {
+    return `${url.origin}${normalizedPath}`;
+  }
+  return url.origin;
 };
 
 export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>

@@ -24,7 +24,8 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
   return (cwd: string, filePath: string | Promise<string>) =>
     void (async () => {
       const path = await filePath;
-      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+      const connection = readPreparedConnection(environmentId);
+      const httpBaseUrl = connection?.bridgeAuth?.assetBaseUrl ?? connection?.httpBaseUrl;
       if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
       const result = await createUrl({
         environmentId,

@@ -321,6 +321,10 @@
   "82410ee7e0b0a43f": "No address another machine can reach",
   "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
   "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
+  "68cbe90fda8411ec": [
+    ["target"],
+    " cannot link back: SSH-bridged machines only support one-way links in this version."
+  ],
   "8568ddd1a91a3dc7": [
     ["target"],
     " cannot link back: your session on ",
@@ -2775,6 +2779,14 @@
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
+  "adf8e2dbc54514c4": ["Encrypted media transport on ", ["host"], " is not ready yet."],
+  "1111204b222ba997": [
+    "Could not authorize SSH bridge access through ",
+    ["host"],
+    " (",
+    ["cause"],
+    ")."
+  ],
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -2912,6 +2924,8 @@
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
+  "465ec9c5fcd05367": [["host"], " must be connected before pairing."],
+  "1c1afe1e73f2f505": ["Could not mint a pairing code via ", ["host"], " (", ["cause"], ")."],
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
@@ -2925,8 +2939,16 @@
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
+  "4badaadf5b513d83": [
+    "Connection profile ",
+    ["connectionId"],
+    " is not an SSH bridge connection."
+  ],
+  "873edbf8d44ec332": ["Waiting for ", ["host"], " to connect."],
   "d794ec1b0592d85a": "This device",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
+  "0bbd88b394c04e15": ["Via ", ["host"], " (SSH)"],
+  "251fbbce7a6c2916": "Via SSH bridge",
   "ef14eca641b5417e": "Remote link",
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
   "29896686c8f8f380": [["host"], " did not respond during connection setup."],
@@ -13658,6 +13680,7 @@
     ": ",
     ["back"]
   ],
+  "948cc5eca744e056": "SSH bridge",
   "af62f47adc48f93d": "Public",
   "49176210c2822002": "Switched off",
   "0fe287ef0e9482b7": "Need an update",
@@ -14176,6 +14199,7 @@
     "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "Could not forget the link",
+  "8aa45e8bcc33bf98": "SSH bridge",
   "130e51beb6cf5aad": "Link an environment",
   "9920fdb274a59504": "Prefer",
   "ca272a649715dd4d": "Normal",
@@ -15599,6 +15623,36 @@
     },
     " folder."
   ],
+  "7a1c2f7ec3f7ede8": "No SSH config hosts found",
+  "80058a0a57382782": "Could not scan SSH config",
+  "2805402784e80002": "Invalid SSH port",
+  "e11e92d1cb735d5b": ["Added SSH host ", ["label"]],
+  "fe2213e341b6e179": "Could not add SSH host",
+  "61f36bf88181414f": "Isolated build host",
+  "de51f5a3a99197c6": "Leave blank to use SSH keys or agent",
+  "644f9bbe259834e4": [
+    "Imported ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Desktop SSH host"],
+        "other": [["count"], " Desktop SSH hosts"]
+      }
+    ]
+  ],
+  "aef29fc3b237f006": "Could not import Desktop SSH hosts",
+  "e4d43b0d168af2e2": ["Shared ", ["label"], " via this machine"],
+  "0926237ecba697f5": ["Stopped sharing ", ["label"]],
+  "5b78ebc589836104": "Could not update SSH sharing",
+  "db7cce724a7a3d89": ["Could not disconnect ", ["label"]],
+  "847b01aad9664d37": ["Could not connect ", ["label"]],
+  "d43fd9969b578e66": [
+    "Remove ",
+    ["label"],
+    "? This removes the SSH host from the server and immediately revokes any bridge peer tokens targeting it."
+  ],
+  "93036f2435b870e2": "Could not remove SSH host",
   "a075d846d0c9faef": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
   "d8db23c37e3b4683": "Reset worktree location to default",
   "95e2dbc011342486": ["Decrease ", ["label"]],
@@ -15857,6 +15911,117 @@
   "8244be81de37ed4b": ["Export ", ["label"]],
   "e49961fa6e1aa29c": ["Remove themes from ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Remove ", ["label"]],
+  "2ee710d2cbcd2c93": ["Connected to ", ["label"], " via ", ["host"]],
+  "b7637d8c892a1582": ["Could not connect to ", ["label"]],
+  "ef4c7052eb89e230": [
+    "Revoke bridge token for ",
+    ["label"],
+    "? The linked server will immediately lose access to this bridged SSH machine through this host."
+  ],
+  "86af4d522e5a12a2": ["Revoked bridge token for ", ["label"]],
+  "eab3fd75efb1fbee": "Could not revoke bridge token",
+  "7574bb41d3b5450f": [
+    "Add SSH host on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f037fa348b9b4acd": "Add SSH host",
+  "30dc357cb191e3c8": "Manage a remote SSH machine from this server and optionally allow your other devices and linked servers to reach it through this host.",
+  "c540d39fddb04f50": "Scan ~/.ssh/config on this host",
+  "c199a5dea9279a1e": "Scanning…",
+  "6c773eaf39965f87": "Discover hosts",
+  "6d205d34753968ac": "SSH alias",
+  "18191f1d123058ee": "Hostname",
+  "b16bd9225a89fd79": "Username (optional)",
+  "dd8414f13f403b7b": "Port (optional)",
+  "6c037e26ecbefe2e": "Display name (optional)",
+  "6ba7e766f511cbeb": "SSH password (optional)",
+  "87028f2b09f026bb": "Save password on this server for unattended reconnects",
+  "778f2b7d61bd74d0": "Allow access via this machine",
+  "ad4ee341081e69c6": "Expose this SSH host to your other connected clients and linked servers.",
+  "844d0b58acce190d": "Adding…",
+  "3525a790868a1d05": [
+    "Hosted SSH environments on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f771294f968f5798": "Hosted SSH environments",
+  "8a080da5c0e23b8e": "SSH machines managed by this server. Turning on sharing allows your other devices and linked servers to reach isolated SSH machines through this host.",
+  "f207560eef7a6e83": "Importing…",
+  "4c1d76a3e2ce06ef": "Import from Desktop",
+  "b87351eceaec13b7": "No hosted SSH machines",
+  "2f3323a854c78ca8": "Add an SSH host here to reach an offline or private-network machine from your other devices through this server.",
+  "012f2f5b52c0cbed": "Shared",
+  "d356add77d113720": "Disconnect",
+  "8b8f809f37517e56": [
+    "Available via ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b3c6dd9e7b331554": [
+    "Via ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (SSH)"
+  ],
+  "f48851fd98224ac4": "Shared SSH environment reachable through this host.",
+  "a316c3f44fea897b": "Requires a pairing code from the remote machine (`t3 pair`).",
+  "c404674ac931b4cd": "Connecting…",
+  "2afaf1177fd88f20": "Pair with code…",
+  "2019a2d3476a23e3": [
+    "Connect to ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3aeeefbf8a67e01e": [
+    "Enter a pairing code created on the remote machine (`t3 pair`) to connect through",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "7ebb23e6bf9b19e8": "Pairing code",
+  "77d79ca6dc445eb7": "SSH bridge peer tokens",
+  "0c34b946ea80dc49": "Revocable tokens issued to other T3 Code servers so their agents can reach shared SSH environments through this host.",
+  "d644467fefa58393": [
+    "Target: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Last used",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "26df904ddfb758a4": [
+    "Target: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Created",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "585c0e5178d4cbf0": "Revoking…",
   "e150e5d592b88663": "Remove themes",
   "26e72b087b08e2e9": "Remove theme",
   "f1e050b52ceeca5b": "Use the first variants for light and dark",

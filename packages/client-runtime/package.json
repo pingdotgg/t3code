@@ -392,6 +392,10 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
+    "./state/sshEnvironments": {
+      "types": "./src/state/sshEnvironments.ts",
+      "default": "./src/state/sshEnvironments.ts"
+    },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"

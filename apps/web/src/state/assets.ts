@@ -71,12 +71,17 @@ export const previewPdfUrlAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = get(environmentSession.preparedConnectionValueAtom(environmentId));
       if (!url || connection._tag === "None") return null;
-      const pdf = previewPdfAssetUrl(url, connection.value.httpBaseUrl);
-      if (!pdf || connection.value.transport !== "noise") return pdf;
+      const assetBase = connection.value.bridgeAuth?.assetBaseUrl ?? connection.value.httpBaseUrl;
+      const pdf = previewPdfAssetUrl(url, assetBase);
+      if (!pdf || (connection.value.transport !== "noise" && !connection.value.browserMedia))
+        return pdf;
       const { pathname, hash } = new URL(pdf);
       const origin = connection.value.mediaOrigins?.asset;
       if (origin) return origin + pathname + hash;
-      const result = get(decryptedUrl(environmentId)(pathname));
+      // Bridged browserMedia.fetch already prepends `/api/ssh-bridge/<id>`, and downloadNoiseAsset
+      // validates the inner `/api/assets/...` path.
+      const innerAssetPath = pathname.replace(/^\/api\/ssh-bridge\/[^/]+(?=\/api\/assets\/)/u, "");
+      const result = get(decryptedUrl(environmentId)(innerAssetPath));
       return result._tag === "Success" ? result.value + hash : null;
     }),
   ),
@@ -92,7 +97,9 @@ const resolvedAsset = Atom.family((key: string) => {
       const result = get(signed);
       if (
         connection._tag === "None" ||
-        connection.value.transport !== "noise" ||
+        (connection.value.transport !== "noise" &&
+          !connection.value.browserMedia &&
+          !connection.value.mediaOrigins?.asset) ||
         result._tag !== "Success"
       )
         return result;

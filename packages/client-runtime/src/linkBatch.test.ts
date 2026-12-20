@@ -131,7 +131,7 @@ describe("linkBackOffer", () => {
   };
   const target = { connected: true, offersLinks: true, writable: true, links: [] };
   const offer = (overrides: {
-    readonly source?: Partial<typeof source>;
+    readonly source?: Partial<Parameters<typeof linkBackOffer>[0]["source"]>;
     readonly target?: Partial<Parameters<typeof linkBackOffer>[0]["target"]> | null;
   }) =>
     linkBackOffer({
@@ -162,6 +162,17 @@ describe("linkBackOffer", () => {
     ]) {
       expect(hidden).toEqual({ kind: "hidden" });
     }
+  });
+
+  it("blocks reverse links when either the target or source is bridged-only", () => {
+    expect(offer({ target: { bridged: true } })).toEqual({
+      kind: "blocked",
+      reason: "target_bridged",
+    });
+    expect(offer({ source: { bridged: true } })).toEqual({
+      kind: "blocked",
+      reason: "target_bridged",
+    });
   });
 });
 

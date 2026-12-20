@@ -3,6 +3,7 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
+  type SharedSshLinkCandidate,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -18,9 +19,17 @@ import {
 } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { sshEnvironments } from "./sshEnvironments";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+const sharedSshListsAtom = Atom.family((key: string) => {
+  const ids = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
+  return Atom.make((get) =>
+    ids.map((environmentId) => get(sshEnvironments.listShared({ environmentId, input: {} }))),
+  );
+});
 
 const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
@@ -113,10 +122,34 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const sshBridgeHosts = enabled
+    ? environments.filter(
+        (environment) =>
+          environment.connection.phase === "connected" &&
+          environment.serverConfig?.environment.capabilities.sshBridge === true,
+      )
+    : [];
+  const sharedSshLists = useAtomValue(
+    sharedSshListsAtom(JSON.stringify(sshBridgeHosts.map((host) => host.environmentId))),
+  );
+  const sharedSsh: Array<SharedSshLinkCandidate> = [];
+  for (let index = 0; index < sshBridgeHosts.length; index += 1) {
+    const host = sshBridgeHosts[index]!;
+    const result = sharedSshLists[index];
+    if (result?._tag !== "Success") continue;
+    for (const item of result.value.environments) {
+      sharedSsh.push({
+        viaEnvironmentId: host.environmentId,
+        viaLabel: host.label,
+        item,
+      });
+    }
+  }
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    sharedSsh,
   });
 }

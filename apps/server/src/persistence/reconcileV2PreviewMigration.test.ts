@@ -78,6 +78,7 @@ describe("V2 preview upgrade", () => {
           [169, "ScheduledTaskSendMode"],
           [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
           [171, "EventPromptSequenceIndex"],
+          [172, "SshEnvironmentsAndBridge"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -127,6 +128,7 @@ describe("V2 preview upgrade", () => {
             { name: "ScheduledTaskSendMode" },
             { name: "WorkspaceCheckoutRootAndDeliveryIndexes" },
             { name: "EventPromptSequenceIndex" },
+            { name: "SshEnvironmentsAndBridge" },
           ],
         );
         assert.deepStrictEqual(
@@ -192,6 +194,7 @@ describe("V2 preview upgrade", () => {
                 [169, "ScheduledTaskSendMode"],
                 [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
                 [171, "EventPromptSequenceIndex"],
+                [172, "SshEnvironmentsAndBridge"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -225,6 +228,7 @@ describe("V2 preview upgrade", () => {
                 [169, "ScheduledTaskSendMode"],
                 [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
                 [171, "EventPromptSequenceIndex"],
+                [172, "SshEnvironmentsAndBridge"],
               ],
         );
         assert.deepStrictEqual(
@@ -262,6 +266,7 @@ describe("V2 preview upgrade", () => {
             { name: "ScheduledTaskSendMode" },
             { name: "WorkspaceCheckoutRootAndDeliveryIndexes" },
             { name: "EventPromptSequenceIndex" },
+            { name: "SshEnvironmentsAndBridge" },
           ],
         );
         assert.deepStrictEqual(
@@ -400,6 +405,7 @@ describe("V2 preview upgrade", () => {
         [169, "ScheduledTaskSendMode"],
         [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
         [171, "EventPromptSequenceIndex"],
+        [172, "SshEnvironmentsAndBridge"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -599,6 +605,7 @@ describe("V2 preview upgrade", () => {
         [169, "ScheduledTaskSendMode"],
         [170, "WorkspaceCheckoutRootAndDeliveryIndexes"],
         [171, "EventPromptSequenceIndex"],
+        [172, "SshEnvironmentsAndBridge"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

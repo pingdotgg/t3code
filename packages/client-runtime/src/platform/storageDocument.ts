@@ -71,6 +71,7 @@ function connectionIdOf(target: ConnectionTarget): string | null {
       return null;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "BridgedConnectionTarget":
       return target.connectionId;
   }
 }
@@ -150,6 +151,7 @@ export function registerConnectionInCatalog(
       return next;
     case "BearerConnectionRegistration":
     case "SshConnectionRegistration":
+    case "BridgedConnectionRegistration":
       return {
         ...next,
         profiles: replaceCatalogValue(

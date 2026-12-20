@@ -89,7 +89,9 @@ function BrowserPreviewScreen({
   const resolveMessage = useMessages();
   const { themeVariables } = useAppearancePreferences();
   const prepared = usePreparedConnection(environmentId);
-  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = Option.isSome(prepared)
+    ? (prepared.value.bridgeAuth?.assetBaseUrl ?? prepared.value.httpBaseUrl)
+    : null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const [selectedTabId, setSelectedTabId] = useState(initialTabId);

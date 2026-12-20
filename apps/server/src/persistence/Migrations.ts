@@ -188,6 +188,7 @@ import Migration0168 from "./Migrations/168_WorkflowStepThreadIndex.ts";
 import Migration0169 from "./Migrations/169_ScheduledTaskSendMode.ts";
 import Migration0170 from "./Migrations/170_WorkspaceCheckoutRootAndDeliveryIndexes.ts";
 import Migration0171 from "./Migrations/171_EventPromptSequenceIndex.ts";
+import Migration0172 from "./Migrations/172_SshEnvironmentsAndBridge.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -364,6 +365,7 @@ const migrationEntries = [
   [169, "ScheduledTaskSendMode", Migration0169],
   [170, "WorkspaceCheckoutRootAndDeliveryIndexes", Migration0170],
   [171, "EventPromptSequenceIndex", Migration0171],
+  [172, "SshEnvironmentsAndBridge", Migration0172],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -2070,7 +2070,7 @@ export default function ChatView(props: ChatViewProps) {
       const url = await resolveFileAttachmentUrl({
         attachment,
         environmentId,
-        httpBaseUrl: connection.httpBaseUrl,
+        httpBaseUrl: connection.bridgeAuth?.assetBaseUrl ?? connection.httpBaseUrl,
         createAssetUrl: createAttachmentAssetUrl,
       });
       const anchor = document.createElement("a");

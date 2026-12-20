@@ -37,6 +37,16 @@ import { registerNoiseHttpSession } from "./noiseHttp.ts";
 import * as SessionStore from "./SessionStore.ts";
 
 const deviceHub = "/api/device-hub/";
+const sshBridge = "/api/ssh-bridge/";
+const sshBridgeClientHeaders = [
+  "authorization",
+  "dpop",
+  "x-t3-orchestration-protocol",
+  "if-none-match",
+  "if-modified-since",
+  "content-encoding",
+  "sec-websocket-protocol",
+];
 class MediaConnectionClosed extends Schema.TaggedError<
   MediaConnectionClosed,
   { readonly brand: unique symbol }
@@ -48,10 +58,14 @@ function isNoiseMediaRoute(method: string, path: string, upgrade: boolean) {
     !url ||
     url.origin !== "http://media.invalid" ||
     path !== url.pathname + url.search ||
-    /[%](?:2f|5c|2e|25)/i.test(url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1)) ||
-    url.searchParams.has("wsTicket")
+    /[%](?:2f|5c|2e|25)/i.test(url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1))
   )
     return false;
+  if (url.pathname.startsWith(sshBridge)) {
+    // SshBridgeProxy enforces bridge_enabled, inner WS allowlist, and target binding; B's own wsTicket travels in search.
+    return upgrade ? method === "GET" : ["GET", "HEAD", "POST"].includes(method);
+  }
+  if (url.searchParams.has("wsTicket")) return false;
   if (url.pathname.startsWith(deviceHub)) {
     // DeviceHubProxy owns the vendor path/method allowlist and the read/control scope split.
     return upgrade ? method === "GET" : ["GET", "HEAD", "POST"].includes(method);
@@ -128,6 +142,7 @@ export const serveNoiseMedia = Effect.fn("connectNoise.serveMedia")(
         return HttpServerResponse.empty({ status: 403 });
       accepted = true;
       // Peer links carry their MCP bearer here. Device and guest identity comes from the handshake.
+      const isBridgeRequest = request.url.startsWith(sshBridge);
       for (const name of Object.keys(source.headers)) {
         if (
           ![
@@ -143,17 +158,23 @@ export const serveNoiseMedia = Effect.fn("connectNoise.serveMedia")(
             "if-range",
             "accept",
             ...(host ? peerRequestHeaders : []),
+            ...(!host && !guest && isBridgeRequest ? sshBridgeClientHeaders : []),
           ].includes(name)
         )
           delete source.headers[name];
       }
-      source.headers.host = host ? new URL(host.origin).host : "localhost";
+      const outerHost = outer.headers.host;
+      source.headers.host = host
+        ? new URL(host.origin).host
+        : !guest && isBridgeRequest && outerHost
+          ? outerHost
+          : "localhost";
       const inner = request.modify({
         headers: Headers.fromInput(source.headers),
         protocol: host?.origin.startsWith("https:") ? "https" : "http",
       });
       if (host) {
-        if (request.url === "/mcp" || request.url.startsWith("/api/")) {
+        if (!isBridgeRequest && (request.url === "/mcp" || request.url.startsWith("/api/"))) {
           const auth = yield* Effect.serviceOption(EnvironmentAuth);
           if (Option.isNone(auth)) return HttpServerResponse.empty({ status: 403 });
           const caller = yield* auth.value.authenticateMcpClient(inner).pipe(Effect.option);

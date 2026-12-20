@@ -369,6 +369,19 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.sshEnvironmentsList]: "ssh",
+  [WS_METHODS.sshEnvironmentsListShared]: "ssh",
+  [WS_METHODS.sshEnvironmentsDiscover]: "ssh",
+  [WS_METHODS.sshEnvironmentsAdd]: "ssh",
+  [WS_METHODS.sshEnvironmentsRemove]: "ssh",
+  [WS_METHODS.sshEnvironmentsSetBridgeEnabled]: "ssh",
+  [WS_METHODS.sshEnvironmentsConnect]: "ssh",
+  [WS_METHODS.sshEnvironmentsDisconnect]: "ssh",
+  [WS_METHODS.sshEnvironmentsIssueBridgeTicket]: "ssh",
+  [WS_METHODS.sshEnvironmentsMintBridgeClientPairing]: "ssh",
+  [WS_METHODS.sshEnvironmentsMintBridgePeerPairing]: "ssh",
+  [WS_METHODS.sshEnvironmentsListBridgePeerTokens]: "ssh",
+  [WS_METHODS.sshEnvironmentsRevokeBridgePeerToken]: "ssh",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

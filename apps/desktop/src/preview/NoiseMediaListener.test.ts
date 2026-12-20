@@ -1,7 +1,7 @@
 import { it, expect } from "@effect/vitest";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { createNoiseMediaListener } from "./NoiseMediaListener.ts";
 
@@ -44,6 +44,48 @@ it.live(
       expect(response.headers["access-control-allow-origin"]).toBe(origin);
       expect(response.text).toBe("data");
       bridge.close(channel);
+
+      // Verify SSH bridge capability route admits /api/ssh-bridge/* and CORS preflight headers.
+      expect(bridge.origins.bridge).toBeDefined();
+      const bridgePath = "/api/ssh-bridge/bridge_1234/.well-known/t3/environment";
+      const bridgeResult = yield* Effect.forkChild(
+        get(bridge.origins.bridge! + bridgePath, origin),
+      );
+      const bridgeChannel = yield* Effect.promise(() => bridge.accept());
+      const bridgeHead = new TextDecoder().decode(
+        yield* Effect.promise(() => bridge.read(bridgeChannel)),
+      );
+      expect(bridgeHead).toContain("GET " + bridgePath + " HTTP/1.1");
+      yield* Effect.promise(async () => {
+        await bridge.write(
+          bridgeChannel,
+          Buffer.from("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"),
+        );
+      });
+      const bridgeResponse = yield* Fiber.join(bridgeResult);
+      expect(bridgeResponse.text).toBe("ok");
+      expect(bridgeResponse.headers["access-control-expose-headers"]).toContain("etag");
+      expect(bridgeResponse.headers["access-control-expose-headers"]).toContain("x-t3-bridge-auth");
+      bridge.close(bridgeChannel);
+
+      const preflight = yield* HttpClient.execute(
+        HttpClientRequest.options(bridge.origins.bridge! + bridgePath).pipe(
+          HttpClientRequest.setHeader("origin", origin),
+        ),
+      );
+      expect(preflight.status).toBe(204);
+      for (const header of [
+        "authorization",
+        "x-t3-orchestration-protocol",
+        "b3",
+        "traceparent",
+        "if-none-match",
+        "if-modified-since",
+        "content-encoding",
+      ]) {
+        expect(preflight.headers["access-control-allow-headers"]).toContain(header);
+      }
+
       yield* Effect.promise(async () => {
         const url = bridge.origins.tunnel.replace(/^http/, "ws") + "/api/preview/tunnel?port=5173";
         const socket = new NodeWS.WebSocket(url);

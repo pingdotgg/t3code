@@ -52,6 +52,9 @@ export function environmentTransportLabel(
   ) {
     return `SSH ${formatDesktopSshTarget(entry.profile.value.target)}`;
   }
+  if (entry.target._tag === "BridgedConnectionTarget" && routes.length > 0) {
+    return connectionRouteLabelText(routes[0]!, resolve);
+  }
   return environment.displayUrl ?? resolve(msg("Remote link"));
 }
 

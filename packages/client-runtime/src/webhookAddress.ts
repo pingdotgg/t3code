@@ -24,6 +24,18 @@ export function webhookAddress(
       note: resolve(msg("Link this environment to T3 Connect for a public URL.")),
     };
   }
+  const parsedBase = URL.parse(httpBaseUrl);
+  if (
+    parsedBase === null ||
+    parsedBase.hostname.endsWith(".invalid") ||
+    parsedBase.pathname.includes("/api/ssh-bridge/")
+  ) {
+    return {
+      address: endpoint.path,
+      copyable: false,
+      note: resolve(msg("Link this environment to T3 Connect for a public URL.")),
+    };
+  }
   const url = new URL(endpoint.path, httpBaseUrl);
   return {
     address: url.href,

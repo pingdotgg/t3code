@@ -228,5 +228,9 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
       return Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile"
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
+    case "BridgedConnectionTarget":
+      return Option.isSome(entry.profile) && entry.profile.value._tag === "BridgedConnectionProfile"
+        ? entry.profile.value.viaLabel
+        : null;
   }
 }

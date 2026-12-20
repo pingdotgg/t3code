@@ -6,8 +6,14 @@ import * as UrlParams from "effect/http/UrlParams";
 export const layer = Layer.mergeAll(
   Layer.effect(
     Headers.CurrentRedactedNames,
-    // `expo-session` carries the `eas login` session secret on Expo API requests.
-    Effect.map(Headers.CurrentRedactedNames, (names) => [...names, "dpop", "expo-session"]),
+    // `expo-session` carries the `eas login` session secret on Expo API requests;
+    // `x-t3-bridge-authorization` carries outer SSH bridge tickets and peer tokens.
+    Effect.map(Headers.CurrentRedactedNames, (names) => [
+      ...names,
+      "dpop",
+      "expo-session",
+      "x-t3-bridge-authorization",
+    ]),
   ),
   Layer.effect(
     UrlParams.CurrentRedactedNames,
@@ -16,6 +22,7 @@ export const layer = Layer.mergeAll(
     Effect.map(UrlParams.CurrentRedactedNames, (names) => [
       ...names,
       "wsTicket",
+      "t3BridgeTicket",
       "dpop",
       "token",
       "pairingUrl",

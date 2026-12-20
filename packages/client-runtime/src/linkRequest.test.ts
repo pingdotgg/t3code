@@ -1,12 +1,26 @@
-import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  SshBridgeId,
+  SshBridgePeerTokenId,
+  type ServerConfig,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { BearerConnectionProfile } from "./connection/catalog.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
+import { BearerConnectionProfile, BridgedConnectionProfile } from "./connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  BridgedConnectionTarget,
+  RelayConnectionTarget,
+} from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import { handoffLinkCandidates } from "./handoffRequest.ts";
+import { linkBatchCandidates, linkWithMintedCode } from "./linkBatch.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
@@ -324,6 +338,318 @@ describe("linkableMachines", () => {
         connect: new Map([["environment-local", published]]),
       })[0]?.urls,
     ).toEqual([]);
+  });
+
+  it("handles bridged-only vs direct+bridged routes and revokes leaked bridge tokens on batch failure", async () => {
+    const envA = EnvironmentId.make("env-host-a");
+    const envB = EnvironmentId.make("env-host-b");
+    const envC = EnvironmentId.make("env-host-c");
+    const bridgeId = SshBridgeId.make("bridge_1234");
+    const hostAEntry = {
+      environmentId: envA,
+      entry: {
+        target: new BearerConnectionTarget({
+          environmentId: envA,
+          label: "Host A",
+          connectionId: "conn-a",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            environmentId: envA,
+            label: "Host A",
+            connectionId: "conn-a",
+            httpBaseUrl: "https://host-a.example.com",
+            wsBaseUrl: "wss://host-a.example.com/ws",
+          }),
+        ),
+        enabled: true,
+        pinned: false,
+      },
+      connection: { phase: "connected" as const, error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [] as const,
+    } satisfies EnvironmentPresentation & { readonly environmentId: EnvironmentId };
+    const bridgedProfile = new BridgedConnectionProfile({
+      environmentId: envB,
+      label: "Host B",
+      connectionId: "conn-b-bridge",
+      viaEnvironmentId: envA,
+      viaLabel: "Host A",
+      bridgeId,
+    });
+    const bridgedOnlyB = {
+      environmentId: envB,
+      entry: {
+        target: new BridgedConnectionTarget({
+          environmentId: envB,
+          label: "Host B",
+          connectionId: "conn-b-bridge",
+        }),
+        profile: Option.some(bridgedProfile),
+        enabled: true,
+        pinned: false,
+      },
+      connection: { phase: "connected" as const, error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [] as const,
+    } satisfies EnvironmentPresentation & { readonly environmentId: EnvironmentId };
+    const bridgedResult = linkableMachines({
+      environments: [hostAEntry, bridgedOnlyB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+    });
+    const bViaBridge = bridgedResult.find((m) => m.environmentId === envB)!;
+    expect(bViaBridge.urls).toEqual(["https://host-a.example.com/api/ssh-bridge/bridge_1234"]);
+    expect(bViaBridge.bridge).toEqual({
+      viaEnvironmentId: envA,
+      viaLabel: "Host A",
+      bridgeId,
+      directFromHost: false,
+      viaConnected: true,
+    });
+
+    // A bridged-only host that advertises a plain-HTTP private LAN directEndpoint must still
+    // route peer links over its SSH bridge (PeerLinks rejects plain-HTTP non-Tailscale URLs).
+    const bridgedWithLanEndpoint = {
+      ...bridgedOnlyB,
+      serverConfig: {
+        environment: { platform: { os: "linux", arch: "x64" } },
+        directEndpoints: [
+          { httpBaseUrl: "http://10.0.0.2:3773/", wsBaseUrl: "ws://10.0.0.2:3773/ws" },
+        ],
+      } as unknown as EnvironmentPresentation["serverConfig"],
+    };
+    const bWithLanViaBridge = linkableMachines({
+      environments: [hostAEntry, bridgedWithLanEndpoint],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+    }).find((m) => m.environmentId === envB)!;
+    expect(bWithLanViaBridge.urls).toEqual([
+      "https://host-a.example.com/api/ssh-bridge/bridge_1234",
+    ]);
+    expect(bWithLanViaBridge.bridge?.bridgeId).toBe(bridgeId);
+
+    // Shared-only SSH machines (not connected locally in catalog) remain eligible for batch & handoff linking via connected Host A.
+    const envShared = EnvironmentId.make("env-host-shared");
+    const sharedBridgeId = SshBridgeId.make("bridge_shared_1");
+    const sharedResult = linkableMachines({
+      environments: [hostAEntry],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [
+        {
+          viaEnvironmentId: envA,
+          viaLabel: "Host A",
+          item: {
+            bridgeId: sharedBridgeId,
+            environmentId: envShared,
+            label: "Shared Host",
+            machine: "linux",
+            status: "connected",
+            lastReachedAt: null,
+          },
+        },
+      ],
+    });
+    const sharedMachine = sharedResult.find((m) => m.environmentId === envShared)!;
+    expect(sharedMachine.connected).toBe(false);
+    expect(sharedMachine.bridge?.viaConnected).toBe(true);
+    expect(linkBatchCandidates([sharedMachine], new Set([envA]), "loaded")[0]?.blocked).toBeNull();
+    expect(handoffLinkCandidates([sharedMachine]).map((m) => m.environmentId)).toEqual([envShared]);
+
+    // When B also has a direct URL, unauthenticated bridge URLs must NOT be appended.
+    const directAndBridgedB = {
+      ...bridgedOnlyB,
+      entry: {
+        target: new BearerConnectionTarget({
+          environmentId: envB,
+          label: "Host B",
+          connectionId: "conn-b-direct",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            environmentId: envB,
+            label: "Host B",
+            connectionId: "conn-b-direct",
+            httpBaseUrl: "https://host-b.example.com",
+            wsBaseUrl: "wss://host-b.example.com/ws",
+          }),
+        ),
+        alternateRoutes: [
+          {
+            target: new BridgedConnectionTarget({
+              environmentId: envB,
+              label: "Host B",
+              connectionId: "conn-b-bridge",
+            }),
+            profile: Option.some(bridgedProfile),
+          },
+        ],
+        enabled: true,
+        pinned: false,
+      },
+    };
+    const mixedResult = linkableMachines({
+      environments: [hostAEntry, directAndBridgedB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+    });
+    const bDirect = mixedResult.find((m) => m.environmentId === envB)!;
+    expect(bDirect.bridge).toBeUndefined();
+    expect(bDirect.urls).toEqual(["https://host-b.example.com"]);
+
+    // Saved desktop SSH targets (without a BridgedConnectionProfile) fall back to a matching
+    // sharedSsh bridge candidate, and bridgeUrlsFor filters out plain-HTTP LAN Host A addresses.
+    const lanOnlyHostA = {
+      ...hostAEntry,
+      entry: {
+        ...hostAEntry.entry,
+        profile: Option.some(
+          new BearerConnectionProfile({
+            environmentId: envA,
+            label: "Host A",
+            connectionId: "conn-a",
+            httpBaseUrl: "http://192.168.1.25:3773",
+            wsBaseUrl: "ws://192.168.1.25:3773/ws",
+          }),
+        ),
+      },
+    };
+    const savedSshB = presentation(envB, "Host B", { saved: ["http://127.0.0.1:43123"] });
+    const sharedB = {
+      viaEnvironmentId: envA,
+      viaLabel: "Host A",
+      item: {
+        bridgeId,
+        environmentId: envB,
+        label: "Host B",
+        machine: "linux" as const,
+        status: "connected" as const,
+        lastReachedAt: null,
+      },
+    };
+    const desktopImportedViaHttpsA = linkableMachines({
+      environments: [hostAEntry, savedSshB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedB],
+    }).find((m) => m.environmentId === envB)!;
+    expect(desktopImportedViaHttpsA.urls).toEqual([
+      "https://host-a.example.com/api/ssh-bridge/bridge_1234",
+    ]);
+    expect(desktopImportedViaHttpsA.bridge?.bridgeId).toBe(bridgeId);
+
+    const desktopImportedViaLanOnlyA = linkableMachines({
+      environments: [lanOnlyHostA, savedSshB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedB],
+    }).find((m) => m.environmentId === envB)!;
+    expect(desktopImportedViaLanOnlyA.urls).toEqual([]);
+    expect(desktopImportedViaLanOnlyA.bridge?.bridgeId).toBe(bridgeId);
+
+    // Multi-relay ranking: when both a LAN-only relay and a reachable/local relay share the
+    // same SSH host, prefer the local host (`ssh-bridge://`) or connected HTTPS relay.
+    const envA2 = EnvironmentId.make("env-host-a2");
+    const hostA2Entry = {
+      ...hostAEntry,
+      environmentId: envA2,
+      entry: {
+        ...hostAEntry.entry,
+        target: new BearerConnectionTarget({
+          environmentId: envA2,
+          label: "Host A2",
+          connectionId: "conn-a2",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            environmentId: envA2,
+            label: "Host A2",
+            connectionId: "conn-a2",
+            httpBaseUrl: "https://host-a2.example.com",
+            wsBaseUrl: "wss://host-a2.example.com/ws",
+          }),
+        ),
+      },
+    };
+    const sharedBFromA2 = {
+      viaEnvironmentId: envA2,
+      viaLabel: "Host A2",
+      item: { ...sharedB.item, bridgeId: SshBridgeId.make("bridge_a2") },
+    };
+    const multiRelayFromC = linkableMachines({
+      environments: [lanOnlyHostA, hostA2Entry, savedSshB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedB, sharedBFromA2],
+    }).find((m) => m.environmentId === envB)!;
+    expect(multiRelayFromC.urls).toEqual(["https://host-a2.example.com/api/ssh-bridge/bridge_a2"]);
+    expect(multiRelayFromC.bridge?.viaEnvironmentId).toBe(envA2);
+
+    const multiRelayFromA2 = linkableMachines({
+      environments: [hostAEntry, hostA2Entry],
+      threadEnvironmentId: envA2,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedB, sharedBFromA2],
+    }).find((m) => m.environmentId === envB)!;
+    expect(multiRelayFromA2.urls).toEqual(["ssh-bridge://bridge_a2"]);
+    expect(multiRelayFromA2.bridge?.directFromHost).toBe(true);
+
+    // Saved bridged catalog entries also participate in multi-relay ranking: when Host A1 is
+    // LAN-only/offline and Host A2 shares the same Host B over HTTPS (or locally), prefer A2.
+    const savedBridgedOverLanA1 = linkableMachines({
+      environments: [lanOnlyHostA, hostA2Entry, bridgedOnlyB],
+      threadEnvironmentId: envC,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedBFromA2],
+    }).find((m) => m.environmentId === envB)!;
+    expect(savedBridgedOverLanA1.urls).toEqual([
+      "https://host-a2.example.com/api/ssh-bridge/bridge_a2",
+    ]);
+    expect(savedBridgedOverLanA1.bridge?.viaEnvironmentId).toBe(envA2);
+
+    const savedBridgedLocalA2 = linkableMachines({
+      environments: [hostAEntry, hostA2Entry, bridgedOnlyB],
+      threadEnvironmentId: envA2,
+      links: [],
+      connect: new Map(),
+      sharedSsh: [sharedBFromA2],
+    }).find((m) => m.environmentId === envB)!;
+    expect(savedBridgedLocalA2.urls).toEqual(["ssh-bridge://bridge_a2"]);
+    expect(savedBridgedLocalA2.bridge?.directFromHost).toBe(true);
+
+    // Batch candidates check `viaEnvironmentId` (Host A) in writable set, and revoke leaked tokens on failure.
+    const candidates = linkBatchCandidates([bViaBridge], new Set([envA]), "loaded");
+    expect(candidates[0]?.blocked).toBeNull();
+
+    const revoked: Array<string> = [];
+    const tokenId = SshBridgePeerTokenId.make("token_123456");
+    const outcome = await linkWithMintedCode({
+      machine: bViaBridge,
+      access: "auto",
+      mint: async () => Result.fail("should not call direct mint"),
+      mintBridge: async () =>
+        Result.succeed({
+          code: "pair-code",
+          bridgeToken: "t3br_secret",
+          bridgeTokenId: tokenId,
+        }),
+      revokeBridgeToken: async (via, id) => {
+        revoked.push(`${via}:${id}`);
+      },
+      link: async () => Result.fail(new Error("boom")),
+    });
+    expect(outcome.kind).toBe("failed");
+    expect(revoked).toEqual([`${envA}:${tokenId}`]);
   });
 });
 

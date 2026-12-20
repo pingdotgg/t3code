@@ -428,8 +428,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    const effectiveWebSocketConstructor: typeof webSocketConstructor =
+      connection.bridgeAuth?.openBrowserSocket !== undefined
+        ? (url) => connection.bridgeAuth!.openBrowserSocket!(url) as unknown as WebSocket
+        : webSocketConstructor;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
+      const socket = effectiveWebSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();

@@ -86,7 +86,10 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
-  const canEditRoute = !props.environment.isRelayManaged;
+  const canEditRoute =
+    !props.environment.isRelayManaged &&
+    canRetry &&
+    presentation?.entry.target._tag === "BearerConnectionTarget";
   const showRouteEditor = canEditRoute && editingRoute;
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
     props.environment.environmentId,

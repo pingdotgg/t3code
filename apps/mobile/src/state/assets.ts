@@ -304,7 +304,10 @@ function useDerivedAssetUrlState(
           : { _tag: "Loading" as const }
       : assetUrlStateFromResult(
           result,
-          preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+          preparedConnection._tag === "Some"
+            ? (preparedConnection.value.bridgeAuth?.assetBaseUrl ??
+                preparedConnection.value.httpBaseUrl)
+            : null,
           mediaOrigin,
         ));
   return deriveAssetUrlState({
@@ -339,7 +342,9 @@ export function useRefreshAssetUrlSuccess(
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl =
     connection._tag === "Some"
-      ? (connection.value.mediaOrigins?.asset ?? connection.value.httpBaseUrl)
+      ? (connection.value.mediaOrigins?.asset ??
+        connection.value.bridgeAuth?.assetBaseUrl ??
+        connection.value.httpBaseUrl)
       : null;
   const fileKey = JSON.stringify(noiseFileResource(resource));
   const leaseRef = useRef<{ controller: AbortController; release?: () => void } | null>(null);
@@ -457,7 +462,11 @@ async function refreshAssetUrlSuccess(
     connection.value.mediaOrigins !== initial.value.mediaOrigins
   )
     return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl, mediaOrigin);
+  const state = assetUrlStateFromResult(
+    result,
+    connection.value.bridgeAuth?.assetBaseUrl ?? connection.value.httpBaseUrl,
+    mediaOrigin,
+  );
   return state._tag === "Success" ? state : null;
 }
 
@@ -549,7 +558,9 @@ export function useFreshAssetUrl(
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl =
     connection._tag === "Some"
-      ? (connection.value.mediaOrigins?.asset ?? connection.value.httpBaseUrl)
+      ? (connection.value.mediaOrigins?.asset ??
+        connection.value.bridgeAuth?.assetBaseUrl ??
+        connection.value.httpBaseUrl)
       : null;
   const atom =
     resource === null

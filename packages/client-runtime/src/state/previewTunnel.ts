@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { SSH_BRIDGE_TICKET_QUERY_PARAM, type EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import type { HttpClient } from "effect/http";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { resolveBridgeApiTicket } from "../connection/bridgeHost.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { mintMediaTicket } from "./deviceHubAccess.ts";
@@ -31,27 +32,34 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
         const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
         // Mid-reconnect, wait for the connection rather than refuse the page; the read times out.
         if (prepared === null) return Effect.never;
-        // The proxy cannot send cookies, so only ticketed connections tunnel.
-        if (prepared.mediaOrigins)
+        // Direct Noise tunnels authenticate via the Noise session; bridged Host B over Noise
+        // still carries `httpAuthorization` and needs Host B's own media `wsTicket`.
+        if (prepared.mediaOrigins && prepared.httpAuthorization === null)
           return Effect.succeed({
             url: prepared.mediaOrigins.tunnel.replace(/^http/, "ws") + "/api/preview/tunnel",
             expiresAtMillis: Infinity,
           });
         if (prepared.httpAuthorization === null) return Effect.succeed(null);
         return mintMediaTicket(prepared).pipe(
-          Effect.map((ticket) => {
-            const url = new URL(
-              environmentEndpointUrl(prepared.httpBaseUrl, "/api/preview/tunnel").replace(
-                /^http/,
-                "ws",
-              ),
-            );
-            url.searchParams.set("wsTicket", Redacted.value(ticket.ticket));
-            return {
-              url: url.toString(),
-              expiresAtMillis: DateTime.toEpochMillis(ticket.expiresAt),
-            };
-          }),
+          Effect.flatMap((ticket) =>
+            Effect.gen(function* () {
+              const url = new URL(
+                environmentEndpointUrl(prepared.httpBaseUrl, "/api/preview/tunnel").replace(
+                  /^http/,
+                  "ws",
+                ),
+              );
+              url.searchParams.set("wsTicket", Redacted.value(ticket.ticket));
+              const bridgeTicket = yield* resolveBridgeApiTicket(prepared.bridgeAuth);
+              if (bridgeTicket !== undefined) {
+                url.searchParams.set(SSH_BRIDGE_TICKET_QUERY_PARAM, bridgeTicket);
+              }
+              return {
+                url: url.toString(),
+                expiresAtMillis: DateTime.toEpochMillis(ticket.expiresAt),
+              };
+            }),
+          ),
         );
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-tunnel-access:${environmentId}`)),

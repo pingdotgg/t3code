@@ -1,16 +1,25 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, SshBridgeId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  BearerConnectionCredential,
   BearerConnectionProfile,
+  BridgedConnectionProfile,
+  BridgedConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, BridgedConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import {
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  registerConnectionInCatalog,
+} from "../platform/storageDocument.ts";
+import { environmentDpopTargetUrl, environmentEndpointUrl } from "../environment/endpoint.ts";
+import { resolveAssetUrl } from "../state/assets.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
@@ -406,5 +415,67 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+
+  it("ranks SSH-bridged routes behind direct/relay, formats labels, preserves path prefixes, and round-trips catalog storage", () => {
+    const viaEnvId = EnvironmentId.make("env-host-a");
+    const bridgeId = SshBridgeId.make("bridge_box_b");
+    const bridgedTarget = new BridgedConnectionTarget({
+      environmentId: ENVIRONMENT_ID,
+      label: "Box B",
+      connectionId: `ssh-bridge:${viaEnvId}:${bridgeId}`,
+    });
+    const bridgedProfile = new BridgedConnectionProfile({
+      connectionId: bridgedTarget.connectionId,
+      environmentId: ENVIRONMENT_ID,
+      label: "Box B",
+      viaEnvironmentId: viaEnvId,
+      viaLabel: "Host A",
+      bridgeId,
+    });
+    const bridgedRoute: ConnectionRoute = {
+      target: bridgedTarget,
+      profile: Option.some(bridgedProfile),
+    };
+
+    expect(connectionRouteKind(bridgedRoute)).toBe("ssh-bridge");
+    expect(connectionRouteLabelText(bridgedRoute)).toBe("Via Host A (SSH)");
+    expect(
+      isDirectUploadConnection({
+        target: bridgedTarget,
+        httpBaseUrl: `https://a.ts.net/api/ssh-bridge/${bridgeId}`,
+      }),
+    ).toBe(false);
+    expect(ids(insertRoute([LAN, RELAY], bridgedRoute))).toEqual([
+      "lan",
+      "relay",
+      bridgedTarget.connectionId,
+    ]);
+
+    const bridgedBase = `https://a.ts.net/api/ssh-bridge/${bridgeId}`;
+    expect(environmentEndpointUrl(bridgedBase, "/oauth/token")).toBe(
+      `https://a.ts.net/api/ssh-bridge/${bridgeId}/oauth/token`,
+    );
+    expect(environmentDpopTargetUrl(bridgedBase, "/oauth/token")).toBe(
+      "https://a.ts.net/oauth/token",
+    );
+    expect(
+      resolveAssetUrl(
+        `https://a.ts.net/api/ssh-bridge/${bridgeId}/a/ticket123`,
+        "/api/assets/tok/index.html",
+      ),
+    ).toBe(`https://a.ts.net/api/ssh-bridge/${bridgeId}/a/ticket123/api/assets/tok/index.html`);
+
+    const stored = registerConnectionInCatalog(
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      new BridgedConnectionRegistration({
+        target: bridgedTarget,
+        profile: bridgedProfile,
+        credential: new BearerConnectionCredential({ token: "b-token" }),
+      }),
+    );
+    expect(stored.targets).toHaveLength(1);
+    expect(stored.profiles).toHaveLength(1);
+    expect(stored.credentials).toHaveLength(1);
   });
 });

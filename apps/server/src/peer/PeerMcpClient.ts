@@ -160,12 +160,17 @@ const make = Effect.gen(function* () {
   // sessions in memory, so a restart there answers 404 and we start a new one.
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
-  const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
+  const post = (
+    url: string,
+    auth: Pick<PeerLinks.ResolvedPeerLink, "token" | "bridgeToken">,
+    body: unknown,
+    headers: Record<string, string>,
+  ) =>
     httpClient.execute(
       HttpClientRequest.post(`${url}/mcp`).pipe(
         HttpClientRequest.setHeaders({
           accept: "application/json, text/event-stream",
-          authorization: `Bearer ${token}`,
+          ...PeerLinks.peerAuthHeaders(auth),
           ...headers,
         }),
         HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
@@ -192,13 +197,11 @@ const make = Effect.gen(function* () {
     );
 
   const openSession = Effect.fn("PeerMcpClient.openSession")(
-    function* (
-      { link, url, token }: PeerLinks.ResolvedPeerLink,
-      limitHeader: Record<string, string>,
-    ) {
+    function* (resolved: PeerLinks.ResolvedPeerLink, limitHeader: Record<string, string>) {
+      const { link, url } = resolved;
       const initialized = yield* post(
         url,
-        token,
+        resolved,
         {
           jsonrpc: "2.0",
           id: 0,
@@ -228,7 +231,7 @@ const make = Effect.gen(function* () {
       yield* recordLinkExpiry(link, initialized.headers);
       const notified = yield* post(
         url,
-        token,
+        resolved,
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
@@ -238,9 +241,9 @@ const make = Effect.gen(function* () {
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
-    (effect, { url }) =>
+    (effect, resolved) =>
       effect.pipe(
-        Effect.timeout(PeerLinks.probeTimeout(url)),
+        Effect.timeout(PeerLinks.probeTimeout(resolved.url, resolved.link.bridged === true)),
         Effect.catchTags({
           HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
           TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
@@ -278,7 +281,7 @@ const make = Effect.gen(function* () {
       const callOnce = (sessionId: string) =>
         post(
           resolved.url,
-          resolved.token,
+          resolved,
           {
             jsonrpc: "2.0",
             id: 1,

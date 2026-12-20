@@ -1,6 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -8,10 +10,18 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
+import {
+  type HostTransportIdentity,
+  hostTransportIdentity,
+  type LiveSshBridgeHost,
+  sameHostTransport,
+  SshBridgeHostGateway,
+} from "./bridgeHost.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
+import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
@@ -212,34 +222,191 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
   },
 );
 
+/**
+ * Watches relay hosts referenced by saved `BridgedConnectionProfile` routes so bridged
+ * environments connect as soon as their host A connects and automatically re-prepare if A
+ * switches routes (e.g. T3 Connect <-> Tailscale/LAN) or disconnects.
+ */
+const watchBridgedHosts = Effect.fn("connection.watchBridgedHosts")(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const scope = yield* Effect.scope;
+  const watchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
+
+  const notifyDependents = Effect.fn("connection.watchBridgedHosts.notify")(function* (
+    viaEnvironmentId: EnvironmentId,
+    hostConnected: boolean,
+    replaceActiveLeases: boolean,
+  ) {
+    const entries = yield* SubscriptionRef.get(registry.entries);
+    for (const [environmentId, entry] of entries) {
+      if (!entry.enabled) continue;
+      const dependsOnHost = connectionRoutes(entry).some(
+        (route) =>
+          Option.isSome(route.profile) &&
+          route.profile.value._tag === "BridgedConnectionProfile" &&
+          route.profile.value.viaEnvironmentId === viaEnvironmentId,
+      );
+      if (!dependsOnHost) continue;
+      const status = yield* registry
+        .run(
+          environmentId,
+          Effect.gen(function* () {
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            const [state, prepared] = yield* Effect.all([
+              SubscriptionRef.get(supervisor.state),
+              SubscriptionRef.get(supervisor.prepared),
+            ]);
+            return { state, prepared };
+          }),
+        )
+        .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.undefined }));
+      if (status === undefined) continue;
+      const usingThisBridge =
+        Option.isSome(status.prepared) &&
+        status.prepared.value.bridgeAuth?.viaEnvironmentId === viaEnvironmentId;
+      // When host A switches transport/origin or drops while B is live over it, replace B's lease
+      // rather than probing with retryNow (which keeps an already-connected socket on the old host
+      // session). For initial sync or backed-off environments, wake them without tearing down live leases.
+      if (replaceActiveLeases && usingThisBridge) {
+        yield* registry
+          .run(
+            environmentId,
+            Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+              supervisor.disconnect.pipe(Effect.andThen(supervisor.connect)),
+            ),
+          )
+          .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+      } else if (hostConnected && status.state.phase === "backoff") {
+        yield* registry.retryNow(environmentId);
+      }
+    }
+  });
+
+  const syncWatchers = Effect.fn("connection.watchBridgedHosts.sync")(function* (
+    entries: ReadonlyMap<EnvironmentId, import("./catalog.ts").ConnectionCatalogEntry>,
+  ) {
+    const neededHosts = new Set<EnvironmentId>();
+    for (const entry of entries.values()) {
+      for (const route of connectionRoutes(entry)) {
+        if (
+          Option.isSome(route.profile) &&
+          route.profile.value._tag === "BridgedConnectionProfile"
+        ) {
+          neededHosts.add(route.profile.value.viaEnvironmentId);
+        }
+      }
+    }
+    for (const [hostId, fiber] of watchers) {
+      if (!neededHosts.has(hostId)) {
+        watchers.delete(hostId);
+        yield* Fiber.interrupt(fiber);
+      }
+    }
+    for (const hostId of neededHosts) {
+      if (watchers.has(hostId)) continue;
+      let previousIdentity: HostTransportIdentity | null | undefined;
+      const fiber = yield* registry
+        .followStream(
+          hostId,
+          Stream.unwrap(
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.map((supervisor) =>
+                Stream.merge(
+                  SubscriptionRef.changes(supervisor.prepared),
+                  SubscriptionRef.changes(supervisor.session),
+                ).pipe(
+                  Stream.mapEffect(() =>
+                    Effect.all([
+                      SubscriptionRef.get(supervisor.prepared),
+                      SubscriptionRef.get(supervisor.session),
+                    ]).pipe(
+                      Effect.map(([prepared, session]) =>
+                        hostTransportIdentity(prepared, Option.isSome(session)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Stream.runForEach((nextIdentity) => {
+            if (previousIdentity === undefined) {
+              previousIdentity = nextIdentity;
+              return nextIdentity !== null ? notifyDependents(hostId, true, false) : Effect.void;
+            }
+            if (sameHostTransport(nextIdentity, previousIdentity)) return Effect.void;
+            previousIdentity = nextIdentity;
+            return notifyDependents(hostId, nextIdentity !== null, true);
+          }),
+          Effect.ignoreCause,
+          Effect.forkIn(scope),
+        );
+      watchers.set(hostId, fiber);
+    }
+  });
+
+  yield* SubscriptionRef.changes(registry.entries).pipe(Stream.runForEach(syncWatchers));
+});
+
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
+  let resolveBridgeHost: (
+    viaEnvironmentId: EnvironmentId,
+  ) => Effect.Effect<LiveSshBridgeHost | null> = () => Effect.succeed(null);
+  const layerBridgeHostGateway = Layer.succeed(SshBridgeHostGateway, {
+    getHost: Effect.fn("SshBridgeHostGateway.getHost")(function* (viaEnvironmentId) {
+      return yield* resolveBridgeHost(viaEnvironmentId);
+    }),
+  });
+  const layerResolver = ConnectionResolver.layer.pipe(Layer.provide(layerBridgeHostGateway));
   const layerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ConnectionResolver.layer,
+        layerResolver,
         RpcSession.layer(options),
         Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
       ),
     ),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
-  const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerOnboarding = ConnectionOnboarding.layer.pipe(
+    Layer.provide(layerRegistry),
+    Layer.provide(layerBridgeHostGateway),
+  );
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
     RelayEnvironmentDiscovery.layer.pipe(Layer.provide(layerRegistry)),
     layerOnboarding,
-    ConnectionResolver.layer,
+    layerResolver,
+    layerBridgeHostGateway,
   );
   const layerConnectionStartup = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
+      resolveBridgeHost = (viaEnvironmentId) =>
+        registry
+          .run(
+            viaEnvironmentId,
+            Effect.gen(function* () {
+              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+              const [prepared, session] = yield* Effect.all([
+                SubscriptionRef.get(supervisor.prepared),
+                SubscriptionRef.get(supervisor.session),
+              ]);
+              if (Option.isNone(prepared) || Option.isNone(session)) return null;
+              return { prepared: prepared.value, session: session.value };
+            }),
+          )
+          .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.succeed(null) }));
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
+      yield* watchBridgedHosts().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the

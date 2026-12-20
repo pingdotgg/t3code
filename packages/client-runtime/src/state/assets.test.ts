@@ -36,6 +36,7 @@ import {
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  resolveAssetUrl,
   retainShownAssetUrl,
 } from "./assets.ts";
 
@@ -54,6 +55,24 @@ describe("project favicon URL cache", () => {
       url: "http://127.0.0.1:43210/api/assets/signed/icon.png",
       expiresAt: 1_000,
     });
+    expect(resolveAssetUrl("t3noise://environment", "blob:https://app.t3.codes/uuid-1")).toBe(
+      "blob:https://app.t3.codes/uuid-1",
+    );
+    expect(resolveAssetUrl("t3noise://environment", "data:image/png;base64,abc")).toBe(
+      "data:image/png;base64,abc",
+    );
+    expect(
+      resolveAssetUrl(
+        "http://127.0.0.1:43210/uuid-1/api/ssh-bridge/bridge_1234",
+        "http://127.0.0.1:43210/uuid-1/api/ssh-bridge/bridge_1234/api/assets/signed/icon.png",
+      ),
+    ).toBe("http://127.0.0.1:43210/uuid-1/api/ssh-bridge/bridge_1234/api/assets/signed/icon.png");
+    expect(
+      resolveAssetUrl(
+        "https://host-a.test/api/ssh-bridge/bridge_1234/a/ticket-1",
+        "/api/assets/signed/icon.png",
+      ),
+    ).toBe("https://host-a.test/api/ssh-bridge/bridge_1234/a/ticket-1/api/assets/signed/icon.png");
   });
 
   it("keeps projects sharing a workspace in separate URL queries", () => {

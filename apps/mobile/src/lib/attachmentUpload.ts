@@ -1,4 +1,7 @@
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import {
+  ConnectionTransientError,
+  resolveBridgeApiTicket,
+} from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -19,6 +22,7 @@ import {
   ATTACHMENT_TRANSFER_CHUNK_BYTES,
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  SSH_BRIDGE_AUTH_HEADER,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -266,6 +270,20 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
   const m = yield* Effect.promise(() => getMessages());
   const fs = yield* Effect.promise(() => import("expo-file-system"));
   const file = yield* uploadSource(attachment, fs);
+  const connectionOpt = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  const bridgeHeaders: Record<string, string> = {};
+  if (
+    Option.isSome(connectionOpt) &&
+    connectionOpt.value.bridgeAuth !== undefined &&
+    connectionOpt.value.mediaOrigins === undefined
+  ) {
+    const bridgeTicket = yield* resolveBridgeApiTicket(connectionOpt.value.bridgeAuth);
+    if (bridgeTicket !== undefined) {
+      bridgeHeaders[SSH_BRIDGE_AUTH_HEADER] = `Bearer ${bridgeTicket}`;
+    }
+  }
   const result = yield* Effect.tryPromise({
     try: async (signal) => {
       const m = await getMessages();
@@ -291,7 +309,10 @@ const uploadFileBytes = Effect.fn("ComposerAttachments.uploadFileBytes")(functio
         result = await file.upload(url, {
           httpMethod: "POST",
           uploadType: fs.UploadType.BINARY_CONTENT,
-          headers: { "Content-Type": composerAttachmentWireMimeType(attachment, m) },
+          headers: {
+            "Content-Type": composerAttachmentWireMimeType(attachment, m),
+            ...bridgeHeaders,
+          },
           signal,
           // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
           onProgress: ({ bytesSent, totalBytes }) => {

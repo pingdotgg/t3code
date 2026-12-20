@@ -259,6 +259,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   noisePeerLink: Schema.optionalKey(Schema.Boolean),
+  /** Server hosts SSH environments and exposes opted-in targets via `/api/ssh-bridge/:bridgeId/*`. */
+  sshBridge: Schema.optionalKey(Schema.Boolean),
   /** `t3_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
       `resultRun`, never a run another send started or its restart. */
   runScopedThreadWait: Schema.optionalKey(Schema.Boolean),

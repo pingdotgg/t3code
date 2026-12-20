@@ -10,11 +10,15 @@ import {
   type ExecutionEnvironmentCapabilities,
   managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
+  parseInternalSshBridgeUrl,
+  parseSshBridgeBaseUrl,
   type PeerLink,
   type PeerLinkCreateInput,
   PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
+  SSH_BRIDGE_AUTH_HEADER,
+  SSH_BRIDGE_INTERNAL_SCHEME,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -38,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
@@ -47,6 +52,7 @@ import * as NoiseTrust from "../auth/noiseTrust.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerSshEnvironmentManager from "../ssh/ServerSshEnvironmentManager.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
@@ -58,10 +64,18 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
- * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
+ * as unreachable. A tailnet, relayed, or SSH-bridged route to a machine that is waking up takes longer.
  */
-export const probeTimeout = (origin: string) =>
-  isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
+export const probeTimeout = (origin: string, bridged = false) => {
+  if (
+    bridged ||
+    parseSshBridgeBaseUrl(origin) !== null ||
+    parseInternalSshBridgeUrl(origin) !== null
+  ) {
+    return Duration.seconds(45);
+  }
+  return isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
+};
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(5);
 
@@ -88,9 +102,21 @@ export interface ResolvedPeerLink {
   /** The first address that answered as this peer. */
   readonly url: string;
   readonly token: string;
+  /** Optional outer SSH bridge peer token when reaching the peer through an SSH relay host. */
+  readonly bridgeToken?: string | undefined;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
 }
+
+/** Auth headers for calling a resolved peer (inner MCP bearer + optional outer SSH bridge bearer). */
+export const peerAuthHeaders = (
+  resolved: Pick<ResolvedPeerLink, "token" | "bridgeToken">,
+): Record<string, string> => ({
+  authorization: `Bearer ${resolved.token}`,
+  ...(resolved.bridgeToken !== undefined
+    ? { [SSH_BRIDGE_AUTH_HEADER]: `Bearer ${resolved.bridgeToken}` }
+    : {}),
+});
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
@@ -148,6 +174,7 @@ export class PeerLinks extends Context.Service<
 interface PeerLinkRow {
   readonly environment_id: string;
   readonly secret_name: string;
+  readonly bridge_secret_name: string | null;
   readonly noise_pin: string | null;
   readonly label: string;
   readonly urls_json: string;
@@ -179,35 +206,48 @@ const failStorage = (cause: unknown) =>
   );
 
 /**
- * The base URL a peer is reached at, normalised to its origin. The pairing
- * code and then the link's token travel to it, so plain http is accepted only
- * where the network already encrypts: this machine, or a Tailscale address.
+ * The base URL a peer is reached at, preserving validated `/api/ssh-bridge/:bridgeId` prefixes and
+ * internal `ssh-bridge://<bridgeId>` addresses while normalising ordinary URLs to their origin.
+ * Plain http is accepted only where the network already encrypts: this machine, or a Tailscale address.
  */
-const peerOrigin = (url: string) => {
+const normalizePeerBaseUrl = Effect.fn("PeerLinks.normalizePeerBaseUrl")(function* (url: string) {
+  const internalBridgeId = parseInternalSshBridgeUrl(url);
+  if (internalBridgeId !== null) {
+    return `${SSH_BRIDGE_INTERNAL_SCHEME}${internalBridgeId}`;
+  }
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
-    return Effect.fail(
-      new PeerLinkError({
-        reason: "unreachable",
-        // Never the address as given: it may hold a username, password or query.
-        message: "That address is not an http or https address.",
-      }),
-    );
+    return yield* new PeerLinkError({
+      reason: "unreachable",
+      // Never the address as given: it may hold a username, password or query.
+      message: "That address is not an http or https address.",
+    });
   }
   if (
     parsed.protocol === "http:" &&
     !isLocalLoopbackHost(parsed.hostname) &&
     !isTailnetHost(parsed.hostname)
   ) {
-    return Effect.fail(
-      new PeerLinkError({
-        reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
-      }),
-    );
+    return yield* new PeerLinkError({
+      reason: "unreachable",
+      message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+    });
   }
-  return Effect.succeed(parsed.origin);
-};
+  if (parsed.pathname.startsWith("/api/ssh-bridge")) {
+    const bridged = parseSshBridgeBaseUrl(url);
+    if (bridged === null) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: "That SSH bridge address is not valid.",
+      });
+    }
+    return bridged.baseUrl;
+  }
+  return parsed.origin;
+});
+
+const isBridgedUrl = (url: string): boolean =>
+  parseSshBridgeBaseUrl(url) !== null || parseInternalSshBridgeUrl(url) !== null;
 
 /** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
 const connectionCode = (cause: unknown) =>
@@ -289,35 +329,81 @@ const make = Effect.gen(function* () {
   }
   const trusted = yield* NoiseTrust.peerOrigins;
   const strictNoise = yield* NoiseTrust.noiseOnly;
+  const sshManager = yield* Effect.serviceOption(
+    ServerSshEnvironmentManager.ServerSshEnvironmentManager,
+  );
   const allowedUrls = Effect.fn("PeerLinks.allowedUrls")(function* (
     urls: ReadonlyArray<string>,
     id?: string,
     recordedPin?: string | null,
     options?: { readonly stored?: boolean },
   ) {
-    const pinned =
-      pins?.peers.find((peer) => peer.environmentId === id) ??
-      pins?.peers.find((peer) => urls.includes(peer.origin));
-    if (recordedPin && pinned?.pin !== recordedPin) return [];
-    if (pinned)
-      return urls.includes(pinned.origin) && (!id || id === pinned.environmentId)
-        ? [pinned.origin]
-        : [];
-    if (
-      trusted === null &&
-      !strictNoise &&
-      (options?.stored === true || !(yield* NoiseTrust.NoiseCaller))
-    )
-      return urls;
-    return urls.flatMap((value) => {
-      const url = URL.parse(value);
-      return url &&
-        !url.username &&
-        !url.password &&
-        (trusted?.has(url.origin) || pins?.peers.some((peer) => peer.origin === url.origin))
-        ? [url.origin]
-        : [];
-    });
+    const noiseCaller = options?.stored === true ? false : yield* NoiseTrust.NoiseCaller;
+    const directUrls = urls.filter((value) => !isBridgedUrl(value));
+    const bridgedUrls = urls.filter(isBridgedUrl);
+
+    const directAllowed: Array<string> = [];
+    if (directUrls.length > 0) {
+      const pinned =
+        pins?.peers.find((peer) => peer.environmentId === id) ??
+        pins?.peers.find((peer) => directUrls.includes(peer.origin));
+      if (recordedPin && pinned?.pin !== recordedPin) {
+        // Recorded pin no longer matches configured Noise pin.
+      } else if (pinned) {
+        if (directUrls.includes(pinned.origin) && (!id || id === pinned.environmentId)) {
+          directAllowed.push(pinned.origin);
+        }
+      } else if (trusted === null && !strictNoise && !noiseCaller) {
+        directAllowed.push(...directUrls);
+      } else {
+        for (const value of directUrls) {
+          const url = URL.parse(value);
+          if (
+            url &&
+            !url.username &&
+            !url.password &&
+            (trusted?.has(url.origin) || pins?.peers.some((peer) => peer.origin === url.origin))
+          ) {
+            directAllowed.push(url.origin);
+          }
+        }
+      }
+    }
+
+    const bridgedAllowed: Array<string> = [];
+    for (const value of bridgedUrls) {
+      if (parseInternalSshBridgeUrl(value) !== null) {
+        if (Option.isSome(sshManager) && !recordedPin) {
+          bridgedAllowed.push(value);
+        }
+        continue;
+      }
+      const parsedBridge = parseSshBridgeBaseUrl(value);
+      if (parsedBridge === null) continue;
+      const parsedUrl = URL.parse(value);
+      if (parsedUrl === null || parsedUrl.username || parsedUrl.password) continue;
+      // Under Noise-only / Noise peer pinning, pinning relay host A transitively authorizes the
+      // C -> A encrypted hop while B's environmentId + MCP OAuth are still verified end-to-end.
+      const hopPin = pins?.peers.find((peer) => peer.origin === parsedBridge.origin);
+      if (recordedPin) {
+        if (hopPin?.pin === recordedPin) {
+          bridgedAllowed.push(parsedBridge.baseUrl);
+        }
+        continue;
+      }
+      if (hopPin !== undefined) {
+        bridgedAllowed.push(parsedBridge.baseUrl);
+        continue;
+      }
+      if (
+        (trusted === null && !strictNoise && !noiseCaller) ||
+        trusted?.has(parsedBridge.origin) === true
+      ) {
+        bridgedAllowed.push(parsedBridge.baseUrl);
+      }
+    }
+
+    return [...directAllowed, ...bridgedAllowed];
   });
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -329,19 +415,89 @@ const make = Effect.gen(function* () {
     Effect.map((bytes) => `peer-link-${Hex.encode(bytes)}`),
     Effect.orDie,
   );
+  const newBridgeSecretName = random.randomBytes(16).pipe(
+    Effect.map((bytes) => `peer-link-bridge-${Hex.encode(bytes)}`),
+    Effect.orDie,
+  );
 
-  // Only the origin `peerOrigin` checked may receive a pairing code or token:
+  const readBridgeToken = Effect.fn("PeerLinks.readBridgeToken")(function* (
+    bridgeSecretName: string | null,
+  ) {
+    if (bridgeSecretName === null) return undefined;
+    const raw = yield* secrets
+      .get(bridgeSecretName)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read peer link bridge token", { cause }).pipe(
+            Effect.as(Option.none()),
+          ),
+        ),
+      );
+    return Option.isSome(raw) ? new TextDecoder().decode(raw.value) : undefined;
+  });
+
+  const resolveTransportUrl = Effect.fn("PeerLinks.resolveTransportUrl")(function* (url: string) {
+    const internalBridgeId = parseInternalSshBridgeUrl(url);
+    if (internalBridgeId === null) return url;
+    if (Option.isNone(sshManager)) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: "Local SSH host manager is unavailable on this environment.",
+      });
+    }
+    const upstream = yield* sshManager.value
+      .ensureBridgeUpstream(internalBridgeId, { requireBridgeEnabled: false })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new PeerLinkError({
+              reason: "unreachable",
+              message: error.message,
+              cause: error,
+            }),
+        ),
+      );
+    return upstream.httpBaseUrl;
+  });
+
+  const invalidateOnInternalTransportError = (url: string) => {
+    const internalBridgeId = parseInternalSshBridgeUrl(url);
+    if (internalBridgeId === null || Option.isNone(sshManager)) {
+      return <A, E, R>(effect: Effect.Effect<A, E, R>) => effect;
+    }
+    const manager = sshManager.value;
+    return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.tapError((error) =>
+          HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"
+            ? manager.invalidateTunnel(internalBridgeId)
+            : Effect.void,
+        ),
+      );
+  };
+
+  // Only the base URL `normalizePeerBaseUrl` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
-  const clientFor = (origin: string) =>
-    HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
-      Effect.provideService(HttpClient.HttpClient, lookupHttpClient),
+  const clientFor = (baseUrl: string, bridgeToken?: string) => {
+    const scopedClient =
+      bridgeToken === undefined || parseSshBridgeBaseUrl(baseUrl) === null
+        ? lookupHttpClient
+        : HttpClient.mapRequest(
+            lookupHttpClient,
+            HttpClientRequest.setHeader(SSH_BRIDGE_AUTH_HEADER, `Bearer ${bridgeToken}`),
+          );
+    return HttpApiClient.make(PeerHttpApi, { baseUrl }).pipe(
+      Effect.provideService(HttpClient.HttpClient, scopedClient),
     );
+  };
 
-  /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
-    const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
+  /** The environment answering at `url`, or why nothing there answers as T3 Code. */
+  const probe = Effect.fn("PeerLinks.probe")(function* (url: string, bridgeToken?: string) {
+    const timeout = probeTimeout(url);
+    return yield* resolveTransportUrl(url).pipe(
+      Effect.flatMap((effectiveUrl) => clientFor(effectiveUrl, bridgeToken)),
       Effect.flatMap((client) => client.metadata.descriptor()),
+      invalidateOnInternalTransportError(url),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
         times: 1,
@@ -350,29 +506,29 @@ const make = Effect.gen(function* () {
       }),
       Effect.timeout(timeout),
       // No cause: a decode error can carry the response body to the client.
-      Effect.mapError((error) => probeFailure(origin, error, timeout)),
+      Effect.mapError((error) =>
+        error._tag === "PeerLinkError" ? error : probeFailure(url, error, timeout),
+      ),
     );
-  };
+  });
 
   /** Whether `url` answers as `environmentId`, counting any failure as no. */
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
+    bridgeToken?: string,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
+    const found = yield* probe(url, bridgeToken).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
+    const rawUrls = yield* decodeUrls(row.urls_json);
+    const bridged = row.bridge_secret_name !== null || rawUrls.some(isBridgedUrl);
     return {
       environmentId: EnvironmentId.make(row.environment_id),
       label: row.label,
-      urls: yield* allowedUrls(
-        yield* decodeUrls(row.urls_json),
-        row.environment_id,
-        row.noise_pin,
-        { stored: true },
-      ),
+      urls: yield* allowedUrls(rawUrls, row.environment_id, row.noise_pin, { stored: true }),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
       // Its token predates link fencing, so the peer would not fence its work:
@@ -380,6 +536,7 @@ const make = Effect.gen(function* () {
       expiresAt: DateTime.makeUnsafe(row.fenced === 1 ? row.expires_at : row.linked_at),
       lastReachedAt: row.last_reached_at === null ? null : DateTime.makeUnsafe(row.last_reached_at),
       lastError: row.last_error,
+      ...(bridged ? { bridged: true } : {}),
     } satisfies PeerLink;
   }, Effect.catch(failStorage));
 
@@ -398,8 +555,14 @@ const make = Effect.gen(function* () {
 
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
-    function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const client = yield* clientFor(origin);
+    function* (
+      baseUrl: string,
+      input: PeerLinkCreateInput,
+      clientName: string,
+      bridgeToken?: string,
+    ) {
+      const effectiveUrl = yield* resolveTransportUrl(baseUrl);
+      const client = yield* clientFor(effectiveUrl, bridgeToken);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
       const registered = yield* client.mcpOAuth
@@ -426,7 +589,9 @@ const make = Effect.gen(function* () {
         yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)).pipe(Effect.orDie),
       );
       const state = Base64Url.encode(yield* random.randomBytes(16));
-      const resource = `${origin}/mcp`;
+      // B validates `resource` against `${proto}://${Host}/mcp` (where A forwards its own Host
+      // + X-Forwarded-Proto), so the resource is always `${effectiveOrigin}/mcp`.
+      const resource = `${new URL(effectiveUrl).origin}/mcp`;
       const decided = yield* client.mcpOAuth
         .decision({
           headers: {},
@@ -455,7 +620,7 @@ const make = Effect.gen(function* () {
       if (redirect === null) {
         return yield* new PeerLinkError({
           reason: "incompatible",
-          message: `${origin} answered the sign-in with an address this version cannot read. Update both environments.`,
+          message: `${baseUrl} answered the sign-in with an address this version cannot read. Update both environments.`,
         });
       }
       const code = redirect.searchParams.get("code");
@@ -491,6 +656,7 @@ const make = Effect.gen(function* () {
     },
     (effect, origin) =>
       effect.pipe(
+        invalidateOnInternalTransportError(origin),
         // Endpoint errors are mapped above; what is left is the transport or an
         // answer this version cannot decode.
         Effect.catchTags({
@@ -524,28 +690,33 @@ const make = Effect.gen(function* () {
     urls: ReadonlyArray<string>,
     environmentId: EnvironmentId,
     name: string,
+    bridgeToken?: string,
   ) {
     const checked = yield* Effect.forEach(
       urls,
       (url) =>
         Effect.gen(function* () {
-          const origin = yield* peerOrigin(url);
+          const normalized = yield* normalizePeerBaseUrl(url);
           // Loopback is this machine, where anything may answer as the one picked.
-          if (isOwnLoopback(new URL(origin).hostname)) {
+          // Internal `ssh-bridge://` tunnels reach a remote SSH host and are explicitly allowed.
+          if (
+            parseInternalSshBridgeUrl(normalized) === null &&
+            isOwnLoopback(new URL(normalized).hostname)
+          ) {
             return yield* new PeerLinkError({
               reason: "unreachable",
-              message: `${origin} is this machine, not ${name}.`,
+              message: `${normalized} is this machine, not ${name}.`,
             });
           }
-          const descriptor = yield* probe(origin);
+          const descriptor = yield* probe(normalized, bridgeToken);
           if (descriptor.environmentId !== environmentId) {
             return yield* new PeerLinkError({
               reason: "unreachable",
-              message: `${origin} answered as another environment, ${descriptor.label}.`,
+              message: `${normalized} answered as another environment, ${descriptor.label}.`,
               answeredAs: descriptor.label,
             });
           }
-          return { origin, descriptor };
+          return { origin: normalized, descriptor };
         }).pipe(Effect.result),
       { concurrency: "unbounded" },
     );
@@ -564,16 +735,19 @@ const make = Effect.gen(function* () {
         ...(answeredAs === undefined ? {} : { answeredAs }),
       });
     }
-    // Each address is kept once, even when two spellings share an origin.
+    // Each address is kept once, even when two spellings share a base URL.
     const origins = [...new Set(matching.map((found) => found.origin))];
     return { primary: first.origin, peer: first.descriptor, origins };
   });
 
   /** The peer at `url`, with every address checked for credentials first. */
-  const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
-    const origins = yield* Effect.forEach(urls, peerOrigin);
+  const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (
+    urls: ReadonlyArray<string>,
+    bridgeToken?: string,
+  ) {
+    const origins = yield* Effect.forEach(urls, normalizePeerBaseUrl);
     const primary = origins[0]!;
-    return { primary, peer: yield* probe(primary), origins };
+    return { primary, peer: yield* probe(primary, bridgeToken), origins };
   });
 
   const linkWith = Effect.fn("PeerLinks.link")(function* (
@@ -583,14 +757,39 @@ const make = Effect.gen(function* () {
     if (disabled !== undefined) {
       return yield* new PeerLinkError({ reason: "disabled", message: disabled });
     }
+    if (input.bridgeToken !== undefined) {
+      const parsedPrimaryBridge = parseSshBridgeBaseUrl(input.url);
+      if (
+        parsedPrimaryBridge === null ||
+        input.alternateUrls?.some((alt) => {
+          const parsedAlt = parseSshBridgeBaseUrl(alt);
+          return parsedAlt === null || parsedAlt.bridgeId !== parsedPrimaryBridge.bridgeId;
+        })
+      ) {
+        return yield* new PeerLinkError({
+          reason: "pairing_rejected",
+          message:
+            "A bridge peer token may only be used with matching /api/ssh-bridge/:bridgeId URLs.",
+        });
+      }
+    }
     if (input.expectedNoisePin !== undefined) {
-      const target = pins?.peers.find(
-        (peer) => peer.environmentId === input.expectedEnvironmentId && peer.origin === input.url,
-      );
+      const parsedInputBridge = parseSshBridgeBaseUrl(input.url);
+      const target =
+        parsedInputBridge !== null
+          ? pins?.peers.find((peer) => peer.origin === parsedInputBridge.origin)
+          : pins?.peers.find(
+              (peer) =>
+                peer.environmentId === input.expectedEnvironmentId && peer.origin === input.url,
+            );
       if (
         !target ||
         peerHostPin(target) !== input.expectedNoisePin ||
-        input.alternateUrls?.some((url) => url !== target.origin)
+        input.alternateUrls?.some((url) =>
+          parsedInputBridge !== null
+            ? parseSshBridgeBaseUrl(url)?.origin !== target.origin
+            : url !== target.origin,
+        )
       ) {
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
@@ -614,14 +813,19 @@ const make = Effect.gen(function* () {
     // it, so one that now answers as another never receives the pairing code.
     const { primary, peer, origins } =
       input.expectedEnvironmentId === undefined
-        ? yield* answeringAt(urls)
+        ? yield* answeringAt(urls, input.bridgeToken)
         : yield* answeringAs(
             urls,
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
+            input.bridgeToken,
           );
-    const pinned = pins?.peers.find((target) => target.environmentId === peer.environmentId);
-    if (pinned && primary !== pinned.origin)
+    const parsedPrimaryBridge = parseSshBridgeBaseUrl(primary);
+    const pinned =
+      parsedPrimaryBridge !== null
+        ? pins?.peers.find((target) => target.origin === parsedPrimaryBridge.origin)
+        : pins?.peers.find((target) => target.environmentId === peer.environmentId);
+    if (parsedPrimaryBridge === null && pinned && primary !== pinned.origin)
       return yield* new PeerLinkError({
         reason: "pairing_rejected",
         message: "Use the pinned Noise address configured for that environment.",
@@ -664,8 +868,14 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
-    const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
+    const issued = yield* signIn(
+      primary,
+      input,
+      `${LINK_CLIENT_NAME_PREFIX}${self.label}`,
+      input.bridgeToken,
+    );
     const now = yield* DateTime.now;
+    const bridged = input.bridgeToken !== undefined || origins.some(isBridgedUrl);
     const linked: PeerLink = {
       environmentId: peer.environmentId,
       label: peer.label,
@@ -675,6 +885,7 @@ const make = Effect.gen(function* () {
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
       lastReachedAt: now,
       lastError: null,
+      ...(bridged ? { bridged: true } : {}),
     };
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
@@ -682,21 +893,31 @@ const make = Effect.gen(function* () {
     yield* secrets
       .set(secretName, new TextEncoder().encode(issued.access_token))
       .pipe(Effect.catch(failStorage));
+    let bridgeSecretName: string | null = null;
+    if (input.bridgeToken !== undefined) {
+      const nextBridgeSecretName = yield* newBridgeSecretName;
+      yield* secrets.set(nextBridgeSecretName, new TextEncoder().encode(input.bridgeToken)).pipe(
+        Effect.catch(failStorage),
+        Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)),
+      );
+      bridgeSecretName = nextBridgeSecretName;
+    }
     // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
       yield* sql`
         INSERT INTO peer_environment_links (
-          environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+          environment_id, secret_name, bridge_secret_name, label, urls_json, access, linked_at, expires_at,
           last_reached_at, last_error, fenced, noise_pin
         ) VALUES (
-          ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
+          ${linked.environmentId}, ${secretName}, ${bridgeSecretName}, ${linked.label}, ${urlsJson}, ${linked.access},
           ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
           ${DateTime.formatIso(now)}, NULL, 1, ${pinned?.pin ?? null}
         )
         ON CONFLICT (environment_id) DO UPDATE SET
           secret_name = excluded.secret_name,
+          bridge_secret_name = excluded.bridge_secret_name,
           fenced = excluded.fenced,
           noise_pin = excluded.noise_pin,
           label = excluded.label,
@@ -708,11 +929,30 @@ const make = Effect.gen(function* () {
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
       return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    }).pipe(
+      Effect.onError(() =>
+        Effect.all(
+          [
+            secrets.remove(secretName).pipe(Effect.ignore),
+            bridgeSecretName === null
+              ? Effect.void
+              : secrets.remove(bridgeSecretName).pipe(Effect.ignore),
+          ],
+          { discard: true },
+        ),
+      ),
+    );
     // Linking again replaces the old token. A racing link may leave its own
     // behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+    }
+    if (
+      Option.isSome(previous) &&
+      previous.value.bridge_secret_name !== null &&
+      previous.value.bridge_secret_name !== bridgeSecretName
+    ) {
+      yield* secrets.remove(previous.value.bridge_secret_name).pipe(Effect.ignore);
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -733,14 +973,16 @@ const make = Effect.gen(function* () {
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
+    bridgeSecretName: string | null,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
+    const bridgeToken = yield* readBridgeToken(bridgeSecretName);
     const answered = yield* Effect.raceAll(
       link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+        answersAs(url, link.environmentId, bridgeToken).pipe(Effect.flatMap(Effect.fromOption)),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
@@ -748,18 +990,23 @@ const make = Effect.gen(function* () {
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const rows = yield* readRows;
+    const items = yield* Effect.forEach(rows, (row) =>
+      toLink(row).pipe(Effect.map((link) => ({ row, link }))),
+    );
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
-      return links.map((link) => ({
+      return items.map(({ link }) => ({
         ...link,
         status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
         lastError: disabled,
       }));
     }
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
-      concurrency: "unbounded",
-    });
+    return yield* Effect.forEach(
+      items,
+      ({ row, link }) => statusOf(link, row.bridge_secret_name, now),
+      { concurrency: "unbounded" },
+    );
   });
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
@@ -789,6 +1036,7 @@ const make = Effect.gen(function* () {
       urlsJson: string,
       recordedPin: string | null,
       token: string,
+      bridgeToken?: string,
     ) {
       const urls = yield* allowedUrls(yield* decodeUrls(urlsJson), environmentId, recordedPin, {
         stored: true,
@@ -798,13 +1046,14 @@ const make = Effect.gen(function* () {
       yield* Effect.raceAll(
         urls.map((url) =>
           // An address can change hands after linking; only the linked peer may see the token.
-          answersAs(url, environmentId).pipe(
+          answersAs(url, environmentId, bridgeToken).pipe(
             Effect.flatMap(Effect.fromOption),
-            Effect.andThen(clientFor(url)),
+            Effect.andThen(resolveTransportUrl(url)),
+            Effect.flatMap((effectiveUrl) => clientFor(effectiveUrl, bridgeToken)),
             Effect.flatMap((client) =>
               client.mcpOAuth
                 .revoke({ payload: { token: Redacted.make(token) } })
-                .pipe(Effect.timeout(probeTimeout(url))),
+                .pipe(invalidateOnInternalTransportError(url), Effect.timeout(probeTimeout(url))),
             ),
           ),
         ),
@@ -822,11 +1071,12 @@ const make = Effect.gen(function* () {
     function* (environmentId) {
       const deleted = yield* sql<{
         secret_name: string;
+        bridge_secret_name: string | null;
         urls_json: string;
         noise_pin: string | null;
       }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
-        RETURNING secret_name, urls_json, noise_pin
+        RETURNING secret_name, bridge_secret_name, urls_json, noise_pin
       `.pipe(Effect.catch(failStorage));
       let endedThere = false;
       for (const row of deleted) {
@@ -840,13 +1090,18 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        const bridgeToken = yield* readBridgeToken(row.bridge_secret_name);
         yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
+        if (row.bridge_secret_name !== null) {
+          yield* secrets.remove(row.bridge_secret_name).pipe(Effect.catch(failStorage));
+        }
         if (Option.isSome(token)) {
           endedThere = yield* revokeAtPeer(
             environmentId,
             row.urls_json,
             row.noise_pin,
             new TextDecoder().decode(token.value),
+            bridgeToken,
           );
         }
       }
@@ -896,6 +1151,7 @@ const make = Effect.gen(function* () {
           message: `The link to ${link.label} lost its credential. Link it again.`,
         });
       }
+      const bridgeToken = yield* readBridgeToken(row.value.bridge_secret_name);
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it. The
       // addresses race, so a silent one never delays one that answers.
@@ -904,7 +1160,7 @@ const make = Effect.gen(function* () {
           ? Option.none()
           : yield* Effect.raceAll(
               link.urls.map((url) =>
-                answersAs(url, environmentId).pipe(
+                answersAs(url, environmentId, bridgeToken).pipe(
                   Effect.flatMap(Effect.fromOption),
                   Effect.map((peer) => ({ url, peer })),
                 ),
@@ -928,10 +1184,14 @@ const make = Effect.gen(function* () {
           message: `${link.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
         });
       }
+      const effectiveUrl = yield* resolveTransportUrl(url);
+      const effectiveBridgeToken =
+        bridgeToken !== undefined && parseSshBridgeBaseUrl(url) !== null ? bridgeToken : undefined;
       return {
         link: yield* withLabel(link, peer.label),
-        url,
+        url: effectiveUrl,
         token: new TextDecoder().decode(stored.value),
+        ...(effectiveBridgeToken !== undefined ? { bridgeToken: effectiveBridgeToken } : {}),
         capabilities: peer.capabilities,
       };
     },

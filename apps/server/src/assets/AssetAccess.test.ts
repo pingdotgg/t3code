@@ -631,6 +631,67 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         yield* Effect.promise(() =>
           expect(document.read(page.relativeUrl, false)).rejects.toThrow(),
         );
+
+        // Non-Noise/bridged sessions (context = undefined) also serve signed workspace and exact
+        // media preview documents locally without exposing a relay host asset ticket to Host B.
+        const bridgedPage = yield* issueAssetUrl({
+          resource: {
+            _tag: "workspace-file",
+            threadId: ThreadId.make("thread"),
+            path: "preview.html",
+          },
+          workspaceRoot: root,
+        }).pipe(Effect.provide(known));
+        const outsideHtml = path.join(dir, "outside.html");
+        yield* fs.writeFileString(outsideHtml, "<p>outside</p>");
+        const bridgedMedia = yield* issueAssetUrl({
+          resource: {
+            _tag: "media-file",
+            threadId: ThreadId.make("thread"),
+            path: outsideHtml,
+          },
+          workspaceRoot: root,
+        }).pipe(Effect.provide(known));
+        const bridgedLifetime = yield* Scope.fork(yield* Effect.scope);
+        const bridgedSignal = yield* Effect.abortSignal.pipe(
+          Effect.provideService(Scope.Scope, bridgedLifetime),
+        );
+        const bridgedDoc = yield* makeNoisePreviewDocument(
+          new URL(bridgedPage.relativeUrl, NOISE_PREVIEW_ORIGIN),
+          undefined,
+          bridgedSignal,
+        );
+        if (!bridgedDoc) throw new Error("Missing bridged workspace document");
+        expect(
+          (yield* Effect.promise(() =>
+            bridgedDoc.read(bridgedPage.relativeUrl, false),
+          ))?.body.toString(),
+        ).toContain('<img src="media/icon.svg">');
+        const bridgedMediaDoc = yield* makeNoisePreviewDocument(
+          new URL(bridgedMedia.relativeUrl, NOISE_PREVIEW_ORIGIN),
+          undefined,
+          bridgedSignal,
+        );
+        if (!bridgedMediaDoc) throw new Error("Missing bridged media document");
+        expect(
+          (yield* Effect.promise(() =>
+            bridgedMediaDoc.read(bridgedMedia.relativeUrl, false),
+          ))?.body.toString(),
+        ).toBe("<p>outside</p>");
+        // Noise-scoped tokens must still be rejected when verified with context = undefined.
+        const rejectedNoiseDoc = yield* makeNoisePreviewDocument(
+          new URL(page.relativeUrl, NOISE_PREVIEW_ORIGIN),
+          undefined,
+          bridgedSignal,
+        );
+        expect(
+          yield* Effect.promise(() =>
+            rejectedNoiseDoc
+              ? rejectedNoiseDoc.read(page.relativeUrl, false)
+              : Promise.resolve(null),
+          ),
+        ).toBeNull();
+        yield* Scope.close(bridgedLifetime, Exit.void);
       }
       const first = yield* read(0);
       expect(first.data).toEqual(Uint8Array.of(0, 127));

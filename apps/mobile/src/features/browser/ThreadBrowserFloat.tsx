@@ -93,7 +93,9 @@ function FloatingBrowserPlayer(props: {
   const gt = useGT();
   const resolveMessage = useMessages();
   const prepared = usePreparedConnection(props.environmentId);
-  const httpBaseUrl = Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const httpBaseUrl = Option.isSome(prepared)
+    ? (prepared.value.bridgeAuth?.assetBaseUrl ?? prepared.value.httpBaseUrl)
+    : null;
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const aspect = Math.min(Math.max(viewport ? viewport.width / viewport.height : 16 / 10, 0.5), 2);
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);

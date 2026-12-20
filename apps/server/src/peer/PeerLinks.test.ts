@@ -1,6 +1,20 @@
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { AuthAccessWriteScope } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  AuthAccessWriteScope,
+  buildSshBridgePathPrefix,
+  SSH_BRIDGE_INTERNAL_SCHEME,
+} from "@t3tools/contracts";
+import * as NetService from "@t3tools/shared/Net";
+import * as SshTunnel from "@t3tools/ssh/tunnel";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSshEnvironmentManager from "../ssh/ServerSshEnvironmentManager.ts";
+import * as SshBridgeProxy from "../ssh/SshBridgeProxy.ts";
+import * as SshBridgeTickets from "../ssh/SshBridgeTickets.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { initializeConnectNoise, noiseHostPublicKey } from "@t3tools/shared/connectNoiseWasm";
 import * as ConnectNoise from "../auth/connectNoise.ts";
 import { noiseHostKeyName } from "../auth/noiseHostIdentity.ts";
@@ -45,6 +59,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   descriptorOf,
+  layerEnvironmentAuth,
   layerLinkingEnvironment,
   servePeer,
   type ServedPeer,
@@ -1078,4 +1093,407 @@ it.effect(
         ).toMatchObject({ urls: [b.url] });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live(
+  "links C -> A (SshBridgeProxy) -> B end-to-end, supports direct A -> B ssh-bridge://, and supports Noise transitive hop pinning",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // 1. Start isolated peer B (never directly contacted by C).
+        const b = yield* serveApart(
+          descriptorOf(box.environmentId, box.label, {
+            linkClientPairing: true,
+            linkPairingForLink: true,
+          }),
+        );
+        const bWsUrl = b.url.replace(/^http:/u, "ws:");
+
+        // 2. Start relay host A hosting ServerSshEnvironmentManager + SshBridgeProxy + ConnectNoise.
+        yield* Effect.promise(initializeConnectNoise);
+        const relayServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const relayAddr = Context.get(relayServer, HttpServer.HttpServer).address;
+        if (relayAddr._tag === "UnixPathAddress") throw new Error("test expected TCP listener");
+        const relayOrigin = `http://127.0.0.1:${relayAddr.port}`;
+        const relayDescriptor = descriptorOf("environment-relay-a", "Relay A");
+        const relayKey = Buffer.alloc(32, 71);
+        const sharedNoiseToken = Buffer.alloc(32, 9).toString("base64url");
+        const relayPinned: TrustedPeer = {
+          origin: relayOrigin,
+          environmentId: relayDescriptor.environmentId,
+          pin: Buffer.from(noiseHostPublicKey(relayKey)).toString("base64url"),
+          token: sharedNoiseToken,
+        };
+        const serverCOrigin = "http://127.0.0.1:49999";
+        const serverCDescriptor = descriptorOf("environment-server-c", "Server C");
+        const serverCKey = Buffer.alloc(32, 73);
+        const serverCPinned: TrustedPeer = {
+          origin: serverCOrigin,
+          environmentId: serverCDescriptor.environmentId,
+          pin: Buffer.from(noiseHostPublicKey(serverCKey)).toString("base64url"),
+          token: sharedNoiseToken,
+        };
+
+        let overrideTunnelUrl: string | null = null;
+        let tunnelEnsures = 0;
+        const fakeTunnel = Layer.succeed(
+          SshTunnel.SshEnvironmentManager,
+          SshTunnel.SshEnvironmentManager.of({
+            ensureEnvironment: (target) =>
+              Effect.sync(() => {
+                tunnelEnsures += 1;
+                if (overrideTunnelUrl !== null) {
+                  const nextUrl = overrideTunnelUrl;
+                  overrideTunnelUrl = null;
+                  return {
+                    target,
+                    remotePort: Number(new URL(nextUrl).port),
+                    httpBaseUrl: nextUrl,
+                    wsBaseUrl: nextUrl.replace(/^http/, "ws") + "/ws",
+                    pairingToken: null,
+                    remoteServerKind: "managed" as const,
+                  };
+                }
+                return {
+                  target,
+                  remotePort: new URL(b.url).port ? Number(new URL(b.url).port) : 80,
+                  httpBaseUrl: b.url,
+                  wsBaseUrl: bWsUrl,
+                  pairingToken: null,
+                  remoteServerKind: "managed" as const,
+                };
+              }),
+            finishTunnelClaim: () => Effect.void,
+            disconnectEnvironment: () => Effect.void,
+            closeAllTunnels: Effect.void,
+            markTunnelsUnverified: Effect.void,
+          }),
+        );
+        const relayBase = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FetchHttpClient.layer,
+          NetService.layer,
+        );
+        const relayConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-ssh-relay-" }).pipe(
+          Layer.provide(relayBase),
+        );
+        const relaySqlite = SqlitePersistence.layerMemory;
+        const relaySecrets = ServerSecretStore.layer.pipe(
+          Layer.provide(relayConfig),
+          Layer.provide(relayBase),
+        );
+        const relayPolicy = ManagedPolicy.layerTest();
+        const relaySettings = ServerSettings.layer.pipe(
+          Layer.provide(relayPolicy),
+          Layer.provide(relaySecrets),
+          Layer.provide(relaySqlite),
+          Layer.provide(relayConfig),
+          Layer.provide(relayBase),
+        );
+        const relayEnv = Layer.mergeAll(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(relayDescriptor.environmentId),
+            getDescriptor: Effect.succeed(relayDescriptor),
+          }),
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(relayDescriptor.environmentId),
+          }),
+        );
+        const relayAuth = EnvironmentAuth.layer.pipe(
+          Layer.provideMerge(relaySqlite),
+          Layer.provide(relayPolicy),
+          Layer.provide(relaySecrets),
+          Layer.provide(relayEnv),
+          Layer.provide(relayConfig),
+          Layer.provide(relayBase),
+        );
+        const relayTickets = SshBridgeTickets.layer.pipe(
+          Layer.provide(relaySecrets),
+          Layer.provide(relayConfig),
+          Layer.provide(relayBase),
+        );
+        const relaySshManager = ServerSshEnvironmentManager.layerWithTunnelManager.pipe(
+          Layer.provide(fakeTunnel),
+          Layer.provide(relayTickets),
+          Layer.provide(relayEnv),
+          Layer.provide(relaySecrets),
+          Layer.provide(relaySqlite),
+          Layer.provide(relayConfig),
+          Layer.provide(relayBase),
+        );
+        const relayPeerTrust = Layer.succeed(PeerTrust, {
+          origin: relayOrigin,
+          peers: [serverCPinned],
+        });
+        const relayNoiseRoutes = Layer.unwrap(
+          Effect.gen(function* () {
+            const router = yield* HttpRouter.HttpRouter;
+            yield* (yield* ServerSecretStore.ServerSecretStore).set(noiseHostKeyName, relayKey);
+            return ConnectNoise.routeLayer(
+              () => Effect.die("A peer obtained device access"),
+              undefined,
+              (request, principal, socket) =>
+                serveNoiseMedia(request, principal, socket, router).pipe(
+                  Effect.provideService(GuestShareService, {
+                    untilRevoked: () => Effect.never,
+                  } as unknown as GuestShareService["Service"]),
+                ),
+            );
+          }),
+        ).pipe(Layer.provide(relayPolicy));
+
+        const relayAllRoutes = Layer.mergeAll(SshBridgeProxy.layer, relayNoiseRoutes);
+        const relayPeerServices = Layer.mergeAll(PeerMcpClient.layer, PeerClientPairing.layer).pipe(
+          Layer.provideMerge(PeerLinks.layer),
+        );
+        const relayRuntime = Layer.mergeAll(
+          HttpRouter.serve(relayAllRoutes, { disableListenLog: true, disableLogger: true }),
+          relayPeerServices,
+        ).pipe(
+          Layer.provideMerge(relaySshManager),
+          Layer.provide(relayTickets),
+          Layer.provideMerge(relayAuth),
+          Layer.provide(relaySettings),
+          Layer.provide(relayEnv),
+          Layer.provide(relaySecrets),
+          Layer.provide(relaySqlite),
+          Layer.provide(relayConfig),
+          Layer.provide(relayPeerTrust),
+          Layer.provide(relayBase),
+          Layer.provide(Layer.succeedContext(relayServer)),
+          Layer.fresh,
+        );
+        const relayCtx = yield* Layer.build(relayRuntime);
+        const sshManager = Context.get(
+          relayCtx,
+          ServerSshEnvironmentManager.ServerSshEnvironmentManager,
+        );
+        const relayPeerLinks = Context.get(relayCtx, PeerLinks.PeerLinks);
+        const relayPeerMcp = Context.get(relayCtx, PeerMcpClient.PeerMcpClient);
+        const relayClientPairing = Context.get(relayCtx, PeerClientPairing.PeerClientPairing);
+        const relayAuthSvc = Context.get(relayCtx, EnvironmentAuth.EnvironmentAuth);
+
+        // Add B on relay host A with bridge_enabled = false initially.
+        const added = yield* sshManager.add({
+          target: { alias: "isolated-b", hostname: "10.0.0.2", username: "dev", port: 22 },
+          label: "Box",
+        });
+        expect(added.bridgeEnabled).toBe(false);
+
+        // Direct A -> B peer link over internal ssh-bridge:// works WITHOUT enabling bridge sharing.
+        const directPairing = yield* b.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        const directLink = yield* relayPeerLinks.link({
+          url: `${SSH_BRIDGE_INTERNAL_SCHEME}${added.id}`,
+          pairingCode: directPairing.credential,
+          access: "full-access",
+        });
+        expect(directLink.bridged).toBe(true);
+        expect(directLink.urls).toEqual([`${SSH_BRIDGE_INTERNAL_SCHEME}${added.id}`]);
+        expect(
+          yield* relayPeerMcp.call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: Probe,
+          }),
+        ).toMatchObject({ caller: "T3 Code · Relay A" });
+
+        // A dead cached ssh-bridge:// tunnel is invalidated on TransportError and re-dialed on retry.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const ephemeral = yield* serveApart(box);
+            yield* sshManager.invalidateTunnel(added.id);
+            overrideTunnelUrl = ephemeral.url;
+            const seededUpstream = yield* sshManager.ensureBridgeUpstream(added.id, {
+              requireBridgeEnabled: false,
+            });
+            expect(seededUpstream.httpBaseUrl).toBe(ephemeral.url);
+          }),
+        );
+        // Ephemeral server is now closed, simulating an SSH tunnel dying while cached.
+        const ensuresBeforeRecovery = tunnelEnsures;
+        expect(
+          yield* relayPeerMcp.call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: Probe,
+          }),
+        ).toMatchObject({ caller: "T3 Code · Relay A" });
+        expect(tunnelEnsures).toBeGreaterThan(ensuresBeforeRecovery);
+        const relayAdminSession = yield* relayAuthSvc.issueSession({
+          scopes: [AuthAccessWriteScope],
+        });
+        expect(
+          yield* relayClientPairing.request(
+            { environmentId: box.environmentId },
+            { sessionId: relayAdminSession.sessionId, scopes: [AuthAccessWriteScope] },
+          ),
+        ).toEqual({
+          type: "unsupported",
+          environmentId: box.environmentId,
+          label: box.label,
+          urls: [],
+          reason: "refused",
+        });
+
+        // 3. Enable bridge sharing on A and link Server C -> A -> B over HTTP bridge + bridgeToken.
+        yield* sshManager.setBridgeEnabled(added.id, true);
+        const bridgeToken = yield* sshManager.createBridgePeerToken({
+          bridgeId: added.id,
+          label: "Server C",
+        });
+        const bridgeUrl = `${relayOrigin}${buildSshBridgePathPrefix(added.id)}`;
+        const cLinkingCtx = yield* Layer.build(layerLinkingEnvironment(serverCDescriptor));
+        const cAuthCtx = yield* Layer.build(
+          layerEnvironmentAuth("t3-c-bridge-auth-", serverCDescriptor.environmentId),
+        );
+        const cAuth = Context.get(cAuthCtx, EnvironmentAuth.EnvironmentAuth);
+        const cPairingCtx = yield* PeerClientPairing.layer.pipe(
+          Layer.provide(Layer.succeedContext(cLinkingCtx)),
+          Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, cAuth)),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.build,
+        );
+        const cLinks = Context.get(cLinkingCtx, PeerLinks.PeerLinks);
+        const cMcp = Context.get(cLinkingCtx, PeerMcpClient.PeerMcpClient);
+        const cClientPairing = Context.get(cPairingCtx, PeerClientPairing.PeerClientPairing);
+
+        // Bridge peer tokens are rejected unless primary and all alternate URLs match the same bridgeId.
+        const rejectedNonBridge = yield* cLinks
+          .link({
+            url: relayOrigin,
+            pairingCode: "unused",
+            bridgeToken: bridgeToken.secret,
+            access: "full-access",
+          })
+          .pipe(Effect.flip);
+        expect(rejectedNonBridge.reason).toBe("pairing_rejected");
+
+        const rejectedMixedAlternate = yield* cLinks
+          .link({
+            url: bridgeUrl,
+            alternateUrls: [relayOrigin],
+            pairingCode: "unused",
+            bridgeToken: bridgeToken.secret,
+            access: "full-access",
+          })
+          .pipe(Effect.flip);
+        expect(rejectedMixedAlternate.reason).toBe("pairing_rejected");
+
+        const rejectedMismatchedBridge = yield* cLinks
+          .link({
+            url: bridgeUrl,
+            alternateUrls: [`${relayOrigin}/api/ssh-bridge/bridge_other`],
+            pairingCode: "unused",
+            bridgeToken: bridgeToken.secret,
+            access: "full-access",
+          })
+          .pipe(Effect.flip);
+        expect(rejectedMismatchedBridge.reason).toBe("pairing_rejected");
+
+        const cPairing = yield* b.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        const cLinked = yield* cLinks.link({
+          url: bridgeUrl,
+          pairingCode: cPairing.credential,
+          bridgeToken: bridgeToken.secret,
+          access: "full-access",
+        });
+        expect(cLinked.environmentId).toBe(box.environmentId);
+        expect(cLinked.urls).toEqual([bridgeUrl]);
+        expect(cLinked.bridged).toBe(true);
+
+        const cListed = yield* cLinks.list;
+        expect(cListed).toHaveLength(1);
+        expect(cListed[0]?.status).toBe("reachable");
+        expect(cListed[0]?.bridged).toBe(true);
+
+        expect(
+          yield* cMcp.call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: Probe,
+          }),
+        ).toMatchObject({ caller: "T3 Code · Server C" });
+
+        // PeerClientPairing refuses bridged C -> A -> B links cleanly.
+        const cAdminSession = yield* cAuth.issueSession({ scopes: [AuthAccessWriteScope] });
+        expect(
+          yield* cClientPairing.request(
+            { environmentId: box.environmentId },
+            { sessionId: cAdminSession.sessionId, scopes: [AuthAccessWriteScope] },
+          ),
+        ).toEqual({
+          type: "unsupported",
+          environmentId: box.environmentId,
+          label: box.label,
+          urls: [],
+          reason: "refused",
+        });
+
+        // Revoking the bridge peer token on A immediately blocks C's calls.
+        expect(yield* sshManager.revokeBridgePeerToken(bridgeToken.token.id)).toBe(true);
+        const afterRevoke = yield* cMcp
+          .call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: Probe,
+          })
+          .pipe(Effect.flip);
+        expect(afterRevoke.code).toBe("orchestration_error");
+        expect(yield* cLinks.unlink(box.environmentId)).toMatchObject({ removed: true });
+
+        // 4. Noise-only transitive hop pinning: Server C pins ONLY Relay A (never B),
+        //    yet pairs and runs MCP tools on B through A's encrypted Noise peer channel.
+        const noiseBridgeToken = yield* sshManager.createBridgePeerToken({
+          bridgeId: added.id,
+          label: "Noise Server C",
+        });
+        const noiseC = yield* makeA(serverCDescriptor).pipe(
+          Effect.provideService(PeerTrust, { origin: serverCOrigin, peers: [relayPinned] }),
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_NOISE_ONLY: "true" } })),
+          ),
+        );
+        const noisePairing = yield* b.auth.issuePairingCredential({
+          access: "auto",
+          purpose: "peer-link",
+        });
+        const noiseLinked = yield* noiseC.links.link({
+          url: bridgeUrl,
+          pairingCode: noisePairing.credential,
+          bridgeToken: noiseBridgeToken.secret,
+          access: "auto",
+        });
+        expect(noiseLinked.environmentId).toBe(box.environmentId);
+        expect(noiseLinked.urls).toEqual([bridgeUrl]);
+        expect(noiseLinked.bridged).toBe(true);
+        expect(
+          yield* noiseC.peer.call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "auto", interactionMode: "default" },
+            success: Probe,
+          }),
+        ).toMatchObject({ caller: "T3 Code · Server C", modes: "auto/default" });
+        expect(yield* noiseC.links.unlink(box.environmentId)).toEqual({
+          removed: true,
+          endedThere: true,
+        });
+      }),
+    ),
 );

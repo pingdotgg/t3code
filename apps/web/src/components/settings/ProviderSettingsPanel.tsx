@@ -360,6 +360,8 @@ function providerEnvironmentDetail(
     return resolve(msg("Primary device"));
   if (environment.relayManaged) return T3_CONNECT_NAME;
   if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
+  if (environment.entry.target._tag === "BridgedConnectionTarget")
+    return resolve(msg("SSH bridge"));
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return resolve(msg("Local device"));
   return environment.displayUrl ?? resolve(msg("Remote device"));
 }

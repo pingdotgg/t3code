@@ -2,6 +2,7 @@ import {
   PEER_LINK_THREAD_STREAM_ROUTE,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
+  SSH_BRIDGE_AUTH_HEADER,
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Config from "effect/Config";
@@ -92,18 +93,36 @@ const posts = new Set([
   "/mcp",
   "/api/peer-link/client-pairing",
 ]);
-export function isPeerRoute(method: string, path: string) {
-  const url = URL.parse(path, "https://peer.invalid");
-  if (!url || url.origin !== "https://peer.invalid" || path !== url.pathname + url.search)
-    return false;
-  if (method === "GET") return reads.has(url.pathname) || path === "/.well-known/t3/environment";
+const SSH_BRIDGE_PEER_PREFIX = /^\/api\/ssh-bridge\/[A-Za-z0-9_-]{8,64}(\/.*)$/;
+
+function isDirectPeerRoute(method: string, pathname: string, pathWithSearch: string) {
+  if (method === "GET") {
+    return reads.has(pathname) || pathWithSearch === "/.well-known/t3/environment";
+  }
   return (
     method === "POST" &&
-    (posts.has(path) || /^\/api\/attachments\/upload\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(path))
+    (posts.has(pathWithSearch) ||
+      /^\/api\/attachments\/upload\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(pathWithSearch))
   );
+}
+
+export function isPeerRoute(method: string, path: string) {
+  const url = URL.parse(path, "https://peer.invalid");
+  if (
+    !url ||
+    url.origin !== "https://peer.invalid" ||
+    path !== url.pathname + url.search ||
+    /[%](?:2f|5c|2e|25)/i.test(url.pathname)
+  )
+    return false;
+  if (isDirectPeerRoute(method, url.pathname, path)) return true;
+  const bridged = SSH_BRIDGE_PEER_PREFIX.exec(url.pathname);
+  if (!bridged?.[1]) return false;
+  return isDirectPeerRoute(method, bridged[1], `${bridged[1]}${url.search}`);
 }
 export const peerRequestHeaders = [
   "authorization",
+  SSH_BRIDGE_AUTH_HEADER,
   "mcp-session-id",
   "mcp-protocol-version",
   "t3-mode-limit",

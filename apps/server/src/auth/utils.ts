@@ -1,7 +1,8 @@
-import type {
-  AuthClientMetadata,
-  AuthClientMetadataDeviceType,
-  AuthClientPresentationMetadata,
+import {
+  type AuthClientMetadata,
+  type AuthClientMetadataDeviceType,
+  type AuthClientPresentationMetadata,
+  SSH_BRIDGE_MARKER_HEADER,
 } from "@t3tools/contracts";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; the cookie name stays a plain function.
@@ -191,7 +192,13 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
  * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
  */
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  if (request.headers["cf-ray"] !== undefined) return false;
+  if (
+    request.headers["cf-ray"] !== undefined ||
+    request.headers[SSH_BRIDGE_MARKER_HEADER] !== undefined ||
+    request.headers["forwarded"] !== undefined
+  ) {
+    return false;
+  }
   const address = resolveClientIpAddress(request);
   return (
     address !== undefined &&
@@ -208,6 +215,7 @@ export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequ
   return (
     peer !== undefined &&
     (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
+    request.headers[SSH_BRIDGE_MARKER_HEADER] === undefined &&
     request.headers["x-forwarded-for"] === undefined &&
     request.headers["forwarded"] === undefined
   );

@@ -14,6 +14,7 @@ import { readPreparedConnection } from "../../state/session";
 export const isLocalConnection = (connection: PreparedConnection | null) =>
   connection !== null &&
   connection.target._tag !== "SshConnectionTarget" &&
+  connection.target._tag !== "BridgedConnectionTarget" &&
   isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
 
 const isLocalEnvironment = (environmentId: EnvironmentId) =>
