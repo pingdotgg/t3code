@@ -957,8 +957,13 @@ const LEAKED_SYSTEM_MESSAGE_BOUNDARIES = new Set<string>([
 ]);
 
 function leakedSystemMessageNotice(block: string) {
-  const open = block.lastIndexOf(SYSTEM_MESSAGE_OPEN);
-  const body = (open === -1 ? block : block.slice(open + SYSTEM_MESSAGE_OPEN.length)).trim();
+  const afterStart = block.startsWith(LEAKED_SYSTEM_MESSAGE_START)
+    ? LEAKED_SYSTEM_MESSAGE_START.length
+    : 0;
+  const open = block.indexOf(SYSTEM_MESSAGE_OPEN, afterStart);
+  const body = (
+    open === -1 ? block.slice(afterStart) : block.slice(open + SYSTEM_MESSAGE_OPEN.length)
+  ).trim();
   const contentIndex = body.startsWith("[Message]") ? body.indexOf(" content=") : -1;
   const header = contentIndex === -1 ? "" : body.slice(0, contentIndex);
   const sender = /\bsender=(\S+)/u.exec(header)?.[1];
@@ -1037,7 +1042,8 @@ export function makeAntigravityLeakedSystemMessages() {
     const previous = sessions.get(sessionId);
     const out =
       previous !== undefined &&
-      (previous.chunk.update.messageId ?? null) !== (update.messageId ?? null)
+      ((previous.chunk.update.messageId ?? null) !== (update.messageId ?? null) ||
+        Boolean(previous.chunk._meta?.isReplay) !== Boolean(chunk._meta?.isReplay))
         ? flush(sessionId)
         : [];
     const state = sessions.get(sessionId) ?? { pending: "", inBlock: false, chunk };
