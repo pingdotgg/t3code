@@ -1061,7 +1061,7 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
-      let heldHistory = false;
+      let heldHandoff: OrchestrationV2ContextHandoff | undefined;
       let firstHandoff =
         switchHandoff !== undefined &&
         (switchHandoff.delivery === undefined || switchHandoff.delivery.status === "pending") &&
@@ -1081,22 +1081,26 @@ export const layer: Layer.Layer<
             handoff.toProviderThreadId !== providerThread.id ||
             handoff.fromProviderThreadIds.length !== 1 ||
             handoff.fromProviderThreadIds[0] !== providerThread.id ||
-            handoff.coveredRunOrdinals.from < contextBoundary ||
-            !projection.runs.some(
-              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-            )
+            handoff.coveredRunOrdinals.from < contextBoundary
           )
             continue;
-          // A promoted prompt keeps the cancelled queue entry's ID but belongs to the steered run.
-          const state = yield* projectionStore.getRecoveryHistoryState(threadId, [
-            ...handoff.history.messages.map((item) => item.itemId),
-            ...(handoff.history.omittedItemIds ?? []),
-          ]);
+          const target = projection.runs.find((source) => source.id === handoff.targetRunId);
+          if (
+            target?.status !== "rolled_back" &&
+            !(target?.status === "completed" && slashCommandMessageIds.has(target.userMessageId))
+          )
+            continue;
+          // Queue IDs survive both promotion to steer and draining after the summary was taken.
+          const { messages, omittedItemIds = [] } = handoff.history;
+          const state = yield* projectionStore.getRecoveryHistoryState(
+            threadId,
+            [...messages.map((item) => item.itemId), ...omittedItemIds],
+            handoff.coveredRunOrdinals.to,
+          );
           if (state === "rolled_back") continue;
-          heldHistory =
-            state === "held" ||
-            handoff.history.messages.some((item) => item.runStatus === "queued");
-          firstHandoff = handoff;
+          if (state === "held" || messages.some((item) => item.runStatus === "queued"))
+            heldHandoff = handoff;
+          if (target.status === "rolled_back") firstHandoff = handoff;
           break;
         }
       }
@@ -2325,10 +2329,7 @@ export const layer: Layer.Layer<
         },
       );
       // Older summaries can include a held prompt even in their omitted IDs and coverage.
-      const heldIndex =
-        heldHistory && deferredRewoundHandoff !== undefined
-          ? handoffs.indexOf(deferredRewoundHandoff)
-          : -1;
+      const heldIndex = heldHandoff === undefined ? -1 : handoffs.indexOf(heldHandoff);
       if (heldIndex >= 0) {
         const prior = handoffs[heldIndex]!;
         const clean = yield* prepareRecoveryHandoff(
@@ -3258,7 +3259,11 @@ export const layer: Layer.Layer<
               updatedAt: now,
             },
           ];
-          if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
+          if (
+            prompt?.type === "user_message" &&
+            prompt.modelSwitch !== undefined &&
+            prompt.modelSwitch.from.model !== prompt.modelSwitch.to.model
+          ) {
             const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
             items.push(userItem);
           }
@@ -3310,6 +3315,7 @@ export const layer: Layer.Layer<
             },
             ...(handoff.id === deferredRewoundHandoff?.id &&
             handoff.id !== switchHandoff?.id &&
+            recoveryTurnItem === undefined &&
             (handoff.delivery?.status === "inline" || handoff.delivery?.status === "injected")
               ? yield* moveHandoff(handoff)
               : []),
@@ -3587,6 +3593,7 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
+          recoveryTurnItem = turnItem;
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,

@@ -1016,6 +1016,7 @@ export interface ProjectionStoreV2Shape {
   readonly getRecoveryHistoryState: (
     threadId: ThreadId,
     itemIds: ReadonlyArray<TurnItemId>,
+    coveredThrough: number,
   ) => Effect.Effect<"intact" | "held" | "rolled_back", ProjectionStoreV2Error>;
   /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
   readonly sumTurnStartHistory: (
@@ -7951,12 +7952,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getRecoveryHistoryState: ProjectionStoreV2Shape["getRecoveryHistoryState"] = Effect.fn(
       "ProjectionStore.getRecoveryHistoryState",
     )(
-      function* (threadId, itemIds) {
+      function* (threadId, itemIds, coveredThrough) {
         const rows = yield* sql<{ state: "held" | "rolled_back" | null }>`
           SELECT CASE
             WHEN item.type = 'user_message'
-              AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
-              AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn' THEN 'held'
+              AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+              AND (run.ordinal > ${coveredThrough} OR run.status = 'queued'
+                OR json_extract(run.payload_json, '$.startedAt') IS NULL) THEN 'held'
             WHEN run.status = 'rolled_back' THEN 'rolled_back'
           END AS state
           FROM json_each(${encodeIdList(itemIds)}) AS wanted
