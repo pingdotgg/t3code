@@ -2172,6 +2172,7 @@ export function SearchResultRow(
           ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
           : "text-foreground",
     )
+    .attr("dir", textDirection(thread.title))
     .children(
       thread.title,
       regenerating &&
