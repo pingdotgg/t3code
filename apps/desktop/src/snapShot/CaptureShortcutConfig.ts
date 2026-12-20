@@ -33,6 +33,9 @@ const decodeHyprlandBindings = Schema.decodeUnknownSync(
         key: Schema.String,
         dispatcher: Schema.String,
         arg: Schema.String,
+        submap: Schema.optional(Schema.String),
+        // Hyprland's hyprctl -j binds currently quotes submap_universal as "true"/"false".
+        submap_universal: Schema.optional(Schema.Union([Schema.Boolean, Schema.String])),
       }),
     ),
   ),
@@ -121,6 +124,9 @@ export class CaptureShortcutConfig {
     if (
       bindings.some(
         (binding) =>
+          (!binding.submap ||
+            binding.submap_universal === true ||
+            binding.submap_universal === "true") &&
           binding.modmask === keys.mask &&
           binding.key.toUpperCase() === keys.key &&
           !(binding.dispatcher === "global" && binding.arg === `${appId}:capture-window`),

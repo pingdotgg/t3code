@@ -69,9 +69,18 @@ function niriCaptureNode(node: KdlNode, appId: string) {
 }
 
 function hyprlandBinds(source: string, lua: boolean) {
-  const bindings: { start: number; end: number; keys: string; action: string }[] = [];
+  const bindings: {
+    start: number;
+    end: number;
+    keys: string;
+    action: string;
+    namedSubmap?: boolean;
+  }[] = [];
   let start = 0;
+  let submap = "";
   for (const line of source.split(/(?<=\n)/)) {
+    const submapLine = !lua && /^\s*submap\s*=\s*([^#]*?)\s*(?:#.*)?$/.exec(line.trimEnd());
+    if (submapLine) submap = submapLine[1] === "reset" ? "" : submapLine[1]!;
     const legacy =
       !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
     const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
@@ -93,6 +102,7 @@ function hyprlandBinds(source: string, lua: boolean) {
                 .join(",")
                 .trim()
             : "",
+        namedSubmap: Boolean(submap) && !legacy[1]!.includes("u"),
       });
     }
     if (modern)
@@ -190,7 +200,9 @@ export function editCaptureConfig(
   if (operation === "remove") return { after, shortcut: keys };
   const conflict = niri
     ? niriConfigConflict(after, appId, keys)
-    : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));
+    : hyprlandBinds(after, format === "hyprland-lua").some(
+        (bind) => !bind.namedSubmap && sameKeys(bind.keys, keys),
+      );
   if (conflict) throw new Error(`${keys} is already used in this config. Choose another shortcut.`);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const binding = captureConfigBinding(format, appId, keys);

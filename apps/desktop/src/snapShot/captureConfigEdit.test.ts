@@ -85,6 +85,30 @@ describe("Hyprland capture config edits", () => {
     expect(editCaptureConfig(source, "hyprland", app, "install").after).toBe(source);
     expect(editCaptureConfig(source, "hyprland", app, "remove").after).toBe("");
   });
+  it("ignores non-universal bindings inside a Hyprland named submap", () => {
+    const submap =
+      "submap = resize # enter\nbind = CTRL SHIFT, 2, exec, kitty\nsubmap = reset # exit\n";
+    expect(editCaptureConfig(submap, "hyprland", app, "install").after).toBe(
+      `${submap}\n${captureConfigBinding("hyprland", app, "Ctrl+Shift+2")}\n`,
+    );
+    expect(() =>
+      editCaptureConfig(`${submap}bind = CTRL SHIFT, 2, exec, foot\n`, "hyprland", app, "install"),
+    ).toThrow("already used");
+    expect(() =>
+      editCaptureConfig(
+        "submap = resize\nbindu = CTRL SHIFT, 2, exec, kitty\nsubmap = reset\n",
+        "hyprland",
+        app,
+        "install",
+      ),
+    ).toThrow("already used");
+    const unclosed = "submap = resize\nbind = CTRL SHIFT, 2, exec, kitty\n";
+    const installed = editCaptureConfig(unclosed, "hyprland", app, "install").after;
+    expect(editCaptureConfig(installed, "hyprland", app, "install").after).toBe(installed);
+    expect(editCaptureConfig(installed, "hyprland", app, "remove").after.trim()).toBe(
+      unclosed.trim(),
+    );
+  });
   it.each(["return {}"])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
   });

@@ -14,7 +14,9 @@ let setup: CaptureShortcutConfig;
 const tools = {
   validateNiri: vi.fn<(path: string) => Promise<void>>(),
   hyprlandBindings:
-    vi.fn<() => Promise<{ modmask: number; key: string; dispatcher: string; arg: string }[]>>(),
+    vi.fn<
+      NonNullable<ConstructorParameters<typeof CaptureShortcutConfig>[1]>["hyprlandBindings"]
+    >(),
   reloadHyprland: vi.fn<() => Promise<void>>(),
 };
 const appId = "com.t3tools.T3Code";
@@ -118,6 +120,23 @@ it.each(["preview", "apply"] as const)(
     expect(tools.reloadHyprland).not.toHaveBeenCalled();
   },
 );
+it("ignores non-universal Hyprland named-submap bindings", async () => {
+  const hypr = {
+    ...target(),
+    desktop: "hyprland" as const,
+    path: NodePath.join(directory, "hyprland.conf"),
+  };
+  await NodeFSP.writeFile(hypr.path, "");
+  const binding = { modmask: 5, key: "2", dispatcher: "exec", arg: "kitty", submap: "resize" };
+  tools.hyprlandBindings.mockResolvedValue([{ ...binding, submap_universal: "false" }]);
+  const preview = await setup.preview(hypr, install);
+  expect(preview.after).toContain(captureConfigBinding("hyprland", appId, "Ctrl+Shift+2"));
+  await setup.apply(preview.id, "hyprland");
+  expect(tools.reloadHyprland).toHaveBeenCalledOnce();
+
+  tools.hyprlandBindings.mockResolvedValue([{ ...binding, submap_universal: "true" }]);
+  await expect(setup.preview(hypr, install)).rejects.toThrow("already used");
+});
 it("detects conflicts in included Niri configs without changing either file", async () => {
   await NodeFSP.appendFile(path, 'include "keys.kdl"\n');
   await NodeFSP.writeFile(NodePath.join(directory, "keys.kdl"), "binds { Shift+Ctrl+2 { quit; } }");
