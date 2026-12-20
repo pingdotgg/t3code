@@ -22,6 +22,7 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  FILESYSTEM_METADATA_BATCH_LIMIT,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -1117,7 +1118,8 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    const searchRoot = async (root: string) => {
+    // `warmOnly` keeps a lookup in a folder the user is not working in from scanning its tree.
+    const searchRoot = async (root: string, warmOnly = false) => {
       const rootQuery = workspaceLinkLookupQuery(workspaceRelativePath, root);
       if (rootQuery === null) return { root, entries: [] };
       const result = await searchProjectEntries({
@@ -1127,6 +1129,7 @@ function useChatMarkdownState(
           query: rootQuery,
           limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
           kind: "file",
+          ...(warmOnly ? { warmOnly } : {}),
         },
       });
       return { root, entries: result._tag === "Success" ? result.value.entries : [] };
@@ -1142,6 +1145,25 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
+    const findLiteralProjectFiles = async (roots: ReadonlyArray<string>) => {
+      const queries = roots.flatMap((root) => {
+        const query = workspaceLinkLookupQuery(workspaceRelativePath, root);
+        return query === null ? [] : [{ root, query }];
+      });
+      const hits = new Map<string, string>();
+      for (let start = 0; start < queries.length; start += FILESYSTEM_METADATA_BATCH_LIMIT) {
+        const batch = queries.slice(start, start + FILESYSTEM_METADATA_BATCH_LIMIT);
+        const metadata = await getFilesystemMetadata({
+          environmentId,
+          input: { paths: batch.map(({ root, query }) => resolveWorkspaceFilePath(query, root)) },
+        });
+        if (metadata._tag !== "Success") continue;
+        batch.forEach(({ root, query }, index) => {
+          if (metadata.value.entries[index]?.kind === "file") hits.set(root, query);
+        });
+      }
+      return hits;
+    };
     let projectSearches: ReadonlyArray<typeof own> = [];
     const caseInsensitiveMatch = () =>
       pickCaseInsensitiveLinkMatch(workspaceRelativePath, own, projectSearches);
@@ -1155,7 +1177,16 @@ function useChatMarkdownState(
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
     if (otherRoots.length > 0) {
-      projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      // Other projects are guesses, so none is indexed for one: the path as written is statted in
+      // each, and only an index already warm is searched for a shortened or differently cased one.
+      const warmSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
+      const literalHits = await findLiteralProjectFiles(otherRoots);
+      projectSearches = warmSearches.map((search) => {
+        const literal = literalHits.get(search.root);
+        return literal === undefined || search.entries.some((entry) => entry.path === literal)
+          ? search
+          : { root: search.root, entries: [...search.entries, { path: literal, kind: "file" }] };
+      });
       const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
       if (projectMatch !== null) return projectMatch;
     }

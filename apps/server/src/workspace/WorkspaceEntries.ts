@@ -382,6 +382,9 @@ export const make = Effect.gen(function* () {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
+      if (input.warmOnly && !(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
+        return { entries: [], truncated: false };
+      }
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;

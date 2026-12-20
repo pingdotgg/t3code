@@ -64,6 +64,7 @@ const searchWorkspaceEntries = (input: {
   query: string;
   limit: number;
   kind?: "file" | "directory";
+  warmOnly?: boolean;
 }) =>
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -287,6 +288,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(["src/index.ts", "src/internal.ts"]).toContain(result.entries[0]?.path);
         expect(result.truncated).toBe(true);
       }),
+    );
+
+    it.effect(
+      "searches a warm workspace but does not build the index of a cold one for warmOnly",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ prefix: "t3code-workspace-warm-only-" });
+          yield* writeTextFile(cwd, "src/index.ts");
+
+          const cold = yield* searchWorkspaceEntries({
+            cwd,
+            query: "index",
+            limit: 5,
+            warmOnly: true,
+          });
+          expect(cold).toEqual({ entries: [], truncated: false });
+          // The refusal built nothing, so a plain search still starts cold and finds the file.
+          const warming = yield* searchWorkspaceEntries({ cwd, query: "index", limit: 5 });
+          expect(warming.entries.map((entry) => entry.path)).toEqual(["src/index.ts"]);
+
+          const warm = yield* searchWorkspaceEntries({
+            cwd,
+            query: "index",
+            limit: 5,
+            warmOnly: true,
+          });
+          expect(warm.entries.map((entry) => entry.path)).toEqual(["src/index.ts"]);
+        }),
     );
 
     it.effect("matches glob metacharacters in the query literally", () =>

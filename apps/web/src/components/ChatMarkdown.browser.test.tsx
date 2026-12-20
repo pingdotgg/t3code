@@ -138,14 +138,22 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const registeredProjects = vi.hoisted(() => [] as Array<{ id: string; workspaceRoot: string }>);
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
-      return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
+      return worktreePath === undefined
+        ? actual.readThreadShell(ref as never)
+        : { worktreePath, projectId: "project-self" };
     }) as never,
+    useProjects: (() =>
+      registeredProjects.map((project) => ({
+        ...project,
+        environmentId: "workspace",
+      }))) as never,
   };
 });
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -545,6 +553,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  registeredProjects.length = 0;
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -910,6 +919,56 @@ describe("ChatMarkdown workspace file opens", () => {
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
+  });
+
+  // regression: #60679, a broken link must not index every other project the user has
+  it("looks for a missing file in other projects without building their search indexes", async () => {
+    setup();
+    registeredProjects.push(
+      { id: "project-self", workspaceRoot: "/repo" },
+      { id: "project-cold-a", workspaceRoot: "/cold-a" },
+      { id: "project-cold-b", workspaceRoot: "/cold-b" },
+    );
+    threadWorktrees.set(threadRef.threadId, "/repo");
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[Gone](src/gone.ts)", { cwd: "/repo", threadRef });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    const searched = workspaceSearch.mock.calls.map((call) => {
+      const { input } = call[0] as { input: { cwd: string; warmOnly?: boolean } };
+      return [input.cwd, input.warmOnly];
+    });
+    expect(searched).toContainEqual(["/repo", undefined]);
+    // Only the folder the thread works in may be indexed for the lookup.
+    expect(searched.filter(([cwd]) => cwd !== "/repo")).toEqual([
+      ["/cold-a", true],
+      ["/cold-b", true],
+    ]);
+  });
+
+  it("opens another project's file the link names as written, without any index", async () => {
+    setup();
+    registeredProjects.push(
+      { id: "project-self", workspaceRoot: "/repo" },
+      { id: "project-other", workspaceRoot: "/other" },
+      { id: "project-cold", workspaceRoot: "/cold" },
+    );
+    threadWorktrees.set(threadRef.threadId, "/repo");
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path === "/other/src/cited.ts" ? { kind: "file" } : null,
+        ),
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[Cited](src/cited.ts)", { cwd: "/repo", threadRef });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() =>
+      expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/other/src/cited.ts", undefined),
+    );
   });
 
   // regression: a reply cites a file its delegate wrote with a leading `./`
