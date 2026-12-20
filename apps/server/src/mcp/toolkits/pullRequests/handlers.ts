@@ -578,6 +578,7 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>
             threadNotFound(engine, scope, error.threadId, error.message),
+          PullRequestOperationError: (error) => Effect.fail(forgeFailure(error)),
         }),
       );
   });

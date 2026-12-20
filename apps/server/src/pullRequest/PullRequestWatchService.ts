@@ -209,9 +209,11 @@ const make = Effect.gen(function* () {
           ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
           ...(watching && input.until !== undefined && { until: input.until }),
           ...(watching && { expectedEndedWatch }),
-          ...((checksStateAtStart === "pending" || checksStateAtStart === "passing") && {
-            checksPending: checksStateAtStart === "pending",
-          }),
+          ...(checksStateAtStart === "pending" || checksStateAtStart === "passing"
+            ? { checksPending: checksStateAtStart === "pending" }
+            : watching && wasWatching && before?.watch?.checksPending === true
+              ? { checksPending: true }
+              : {}),
         })
         .pipe(
           Effect.catchCause((cause) =>
