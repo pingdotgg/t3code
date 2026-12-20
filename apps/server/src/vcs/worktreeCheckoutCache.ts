@@ -522,6 +522,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly refName: string;
     readonly checkoutWorkers: string;
     readonly lockReason?: string | undefined;
+    readonly rollback: (path: string) => Effect.Effect<void, GitCommandError>;
   }) {
     if (!(yield* gitSupported)) return false;
     const worktreePath = path.resolve(input.cwd, input.worktreePath);
@@ -630,16 +631,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       input.lockReason
         ? git("unlockRollback", input.cwd, ["worktree", "unlock", "--", worktreePath])
         : Effect.void
-    ).pipe(
-      Effect.andThen(
-        git("rollback", input.cwd, ["worktree", "remove", "--force", "--", worktreePath]),
-      ),
-      Effect.flatMap((removed) =>
-        removed === null
-          ? Effect.logWarning("could not remove a partially created worktree", { worktreePath })
-          : Effect.void,
-      ),
-    );
+    ).pipe(Effect.andThen(input.rollback(worktreePath)));
     // Registration and the rollback that undoes it can't be separated by an interruption.
     const target = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {

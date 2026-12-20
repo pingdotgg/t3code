@@ -10459,6 +10459,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   refName: checkoutRef,
                   checkoutWorkers,
                   lockReason,
+                  rollback,
                 })
                 .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockCheckout)))
             : stockCheckout
