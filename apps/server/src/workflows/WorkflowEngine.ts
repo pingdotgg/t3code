@@ -177,6 +177,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
   );
+  // Only versions with an `onEnd` have anything to clean up once cancelled.
+  const endTags = [...definitionByTag]
+    .filter(([, definition]) => definition.onEnd !== undefined)
+    .map(([tag]) => tag);
   const latest = (name: string) =>
     registered
       .filter(([definition]) => definition.name === name)
@@ -473,6 +477,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (trigger.kind !== "schedule") continue;
         const id = stateId(definition, trigger);
         const due = yield* store.triggerNext(id);
+        let intervalDueAt: DateTime.DateTime | undefined;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           if (DateTime.isLessThan(now, dueAt)) continue;
@@ -501,8 +506,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             // Not moved past a time it has not started: the next sweep tries that one again.
             if (!started) continue;
           }
+          if (!missed) intervalDueAt = dueAt;
         }
-        const next = nextScheduledRunAt(trigger.schedule, now);
+        const next = nextScheduledRunAt(trigger.schedule, now, intervalDueAt);
         if (next === null) continue;
         const nextAt = DateTime.toDateUtc(next);
         if (Number.isNaN(nextAt.getTime())) {
@@ -878,14 +884,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
-    if (resuming.has(row.run_id) || (yield* store.placesReturning(row.run_id))) return;
+    if (resuming.has(row.run_id) || (yield* store.placesPending(row.run_id))) return;
     const cause = result.value.cause;
     // Held as it was: a run that waited for a person still does.
-    yield* store.runPaused(
+    const paused = yield* store.runPaused(
       row.run_id,
       cause === undefined ? "A step failed." : text(Cause.squash(cause)),
+      undefined,
+      {
+        pauses: Number(row.pauses),
+        updatedAt: row.updated_at,
+        held: Number(row.held),
+        status: row.status,
+      },
     );
-    yield* placesFreed;
+    if (paused) yield* placesFreed;
   });
 
   // A cancelled run's body is gone, so its `onEnd` runs here, outside the engine. The sweep asks
@@ -909,10 +922,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
-      yield* store.stepStarted(row.run_id, END_STEP, "step");
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
-      yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
+      const cleanup = decode(
+        row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json),
+      ).pipe(
         Effect.flatMap((input) =>
           withoutRoutineSpans(
             onEnd(input as never, {
@@ -930,6 +944,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           onFailure: (cause) =>
             store.stepEnded(row.run_id, END_STEP, "failed", text(Cause.squash(cause))),
         }),
+      );
+      // A shutdown or a definitions reload cuts the cleanup off without a failure. That start is
+      // given back, or a few restarts mid-cleanup would use up its tries and leave it running.
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.andThen(
+          store.stepStarted(row.run_id, END_STEP, "step"),
+          restore(cleanup).pipe(Effect.onInterrupt(() => store.stepCutOff(row.run_id, END_STEP))),
+        ),
       );
     }).pipe(Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))));
   });
@@ -994,7 +1016,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.
-    for (const row of yield* store.runsToEnd(END_STEP, END_TRIES)) {
+    for (const row of yield* store.runsToEnd(END_STEP, END_TRIES, endTags)) {
       const rest = END_AFTER[Number(row.end_attempts ?? 0) - 1];
       if (row.end_ended_at !== null && rest !== undefined) {
         const due = DateTime.addDuration(
@@ -1560,12 +1582,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
-      Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES)]),
+      Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES, endTags)]),
       ([open, ending]) => [
         ...open,
-        ...ending
-          .filter((row) => definitionByTag.get(row.engine_tag)?.onEnd !== undefined)
-          .map((row) => ({ workflow: row.workflow, version: Number(row.version) })),
+        ...ending.map((row) => ({ workflow: row.workflow, version: Number(row.version) })),
       ],
     ),
     deliver,
@@ -1719,8 +1739,10 @@ export const layer = (
       registered.length === 0
         ? WorkflowEngine.layerMemory
         : ClusterWorkflowEngine.layer.pipe(
-            // Merged so the sweep can prune ended runs' journals from the same storage.
-            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql" })),
+            // Merged so the sweep can prune ended runs' journals from the same storage. Shard locks
+            // stay in memory: the server ownership lock already keeps other processes off this
+            // database, and a slow SQL lock refresh would otherwise interrupt every running step.
+            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "memory" })),
           ),
     ),
     Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),

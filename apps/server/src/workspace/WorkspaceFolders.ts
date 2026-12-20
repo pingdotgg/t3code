@@ -28,6 +28,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -212,14 +213,51 @@ const folderProbes = Effect.gen(function* () {
     return { ...folder, state: (yield* exists(folder.path)) ? "plain" : "missing" };
   });
 
-  // A linked worktree and a submodule keep `.git` as a file; both follow another repository.
-  const gitEntryType = (folder: string) =>
-    fileSystem.stat(path.join(folder, ".git")).pipe(
-      Effect.map((info) => info.type),
+  const stat = (target: string) =>
+    fileSystem.stat(target).pipe(Effect.orElseSucceed(() => undefined));
+  const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
+  // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
+  const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
+    for (let parent = path.dirname(folder); ; parent = path.dirname(parent)) {
+      if ((yield* gitEntry(parent)) !== undefined) {
+        const declarations = yield* readRegularFile(path.join(parent, ".gitmodules")).pipe(
+          Effect.orElseSucceed(() => ""),
+        );
+        const relative = path.relative(parent, folder).split(path.sep).join("/");
+        return parseGitmodulesPaths(declarations).includes(relative);
+      }
+      if (path.dirname(parent) === parent) return false;
+    }
+  });
+  const ownsHistory = Effect.fnUntraced(function* (
+    folder: string,
+    knownGitEntry?: FileSystem.File.Info,
+  ) {
+    const info = knownGitEntry ?? (yield* gitEntry(folder));
+    if (info?.type === "Directory") return true;
+    // Git itself only reads gitfiles up to 1 MiB.
+    if (info?.type !== "File" || info.size > 1024n * 1024n) return false;
+    const target = yield* fileSystem.readFileString(path.join(folder, ".git")).pipe(
+      Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );
-  const ownsHistory = (folder: string) =>
-    gitEntryType(folder).pipe(Effect.map((type) => type === "Directory"));
+    if (target === undefined) return false;
+    const checkout = yield* realPath(folder);
+    const gitDir = path.resolve(checkout, target);
+    // A linked worktree's metadata names the repository that owns its history.
+    if (yield* exists(path.join(gitDir, "commondir"))) return false;
+    const [head, objects, refs] = yield* Effect.all([
+      stat(path.join(gitDir, "HEAD")),
+      stat(path.join(gitDir, "objects")),
+      stat(path.join(gitDir, "refs")),
+    ]);
+    return (
+      head?.type === "File" &&
+      objects?.type === "Directory" &&
+      refs?.type === "Directory" &&
+      !(yield* isDeclaredSubmodule(checkout))
+    );
+  });
 
   // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
   const readEntries = (folder: string) =>
@@ -239,7 +277,7 @@ const folderProbes = Effect.gen(function* () {
       Effect.orElseSucceed(() => []),
     );
 
-  return { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders };
+  return { exists, realPath, classify, gitEntry, ownsHistory, readEntries, childFolders };
 });
 
 const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFolders")(function* (
@@ -279,7 +317,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   FileSystem.FileSystem | Path.Path
 > {
   const path = yield* Path.Path;
-  const { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders } =
+  const { exists, realPath, classify, gitEntry, ownsHistory, readEntries, childFolders } =
     yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
@@ -313,12 +351,17 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
-        const gitType = yield* gitEntryType(folderPath);
-        if (gitType === "Directory") return [{ path: folderPath, name: boundedName(name) }];
-        if (gitType !== undefined || name.startsWith(".")) return [];
-        const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
-          concurrency: DETECTION_CONCURRENCY,
-        });
+        const entry = yield* gitEntry(folderPath);
+        if (entry !== undefined && (yield* ownsHistory(folderPath, entry)))
+          return [{ path: folderPath, name: boundedName(name) }];
+        if (entry !== undefined || name.startsWith(".")) return [];
+        const nested = yield* Effect.filter(
+          yield* childFolders(folderPath),
+          (folder) => ownsHistory(folder),
+          {
+            concurrency: DETECTION_CONCURRENCY,
+          },
+        );
         return nested.map((nestedPath) => ({
           path: nestedPath,
           name: boundedName(path.basename(nestedPath)),

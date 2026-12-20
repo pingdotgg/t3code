@@ -27,10 +27,11 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
+import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import {
   use,
   useCallback,
@@ -49,7 +50,14 @@ import {
   composerAttachmentsStillUploading,
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  type AnimatedRef,
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedReaction,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -116,7 +124,9 @@ import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
+  FORK_UNAVAILABLE,
   type ActiveTurnComposerAction,
+  type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
@@ -127,6 +137,7 @@ import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { watchShownPage } from "./threadForkNavigation";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -161,7 +172,11 @@ export interface ThreadComposerProps {
   readonly promptSuggestion?: string | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
+  readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
+  /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
+  readonly rowRef?: AnimatedRef<Animated.View>;
+  readonly rowHeight?: SharedValue<number>;
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
   readonly selectedThread: EnvironmentThreadShell;
@@ -175,6 +190,7 @@ export interface ThreadComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
@@ -290,6 +306,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
+  const { rowRef, rowHeight } = props;
   const acceptedSuggestionRef = useRef<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const settingsRoutePresentedRef = useRef(false);
@@ -399,6 +416,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
     );
+  const handlesFork = queuedEdit === null && !props.redirectsApproval;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
     holdsOnlyText: draftAttachments.length === 0,
@@ -406,6 +424,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sideChat: !props.redirectsApproval,
     usageLimits: usageLimitsOffered,
     codexFeedback: selectedProviderStatus?.driver === "codex",
+    fork: handlesFork && draftContext === undefined,
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
   const sendPresentation = resolveComposerSendPresentation(
@@ -452,7 +471,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage: draftMessage,
     ownerKey: composerDraftKey,
     environmentId: props.environmentId,
-    threadShells: useVisibleThreadShells(),
+    threadShells: useVisibleThreadShells(draftMessage.includes("@")),
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
@@ -473,6 +492,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
+    onForkLatest: props.onForkLatest,
     offersSideChat: props.offersSideChat === true,
   });
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
@@ -602,6 +622,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
   );
+  useAnimatedReaction(
+    () => compactEditor.rowHeight.get(),
+    (height) => rowHeight?.set(height),
+  );
   const nativePasteSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
     readResetGeneration,
@@ -700,6 +724,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
+    const stillOnSourcePage = watchShownPage();
     const flushed = await inputRef.current?.flushPendingInput();
     if (
       !flushed ||
@@ -711,6 +736,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    if (
+      handlesFork &&
+      draftAtSend.attachments.length === 0 &&
+      draftAtSend.context === undefined &&
+      isForkComposerCommand(draftAtSend.text)
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      if (!stillOnSourcePage()) return;
+      if (!props.onForkLatest) {
+        Dialog.alert(messages(FORK_UNAVAILABLE));
+        return;
+      }
+      await props.onForkLatest(() => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
+        if (
+          !ownsActiveDraft() ||
+          nativePasteSubmit.isPending() ||
+          appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+          draft.text !== draftAtSend.text ||
+          draft.attachments.length > 0 ||
+          draft.context !== undefined
+        )
+          return false;
+        onChangeDraftMessage("");
+        return true;
+      });
+      return;
+    }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
@@ -910,7 +963,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
-            <View className="gap-2">
+            <Animated.View
+              className="gap-2"
+              style={showsCommandMenu ? props.commandMenuStyle : undefined}
+            >
               {showsCommandMenu && composerMenu.trigger ? (
                 <ComposerCommandPopover
                   items={composerMenu.items}
@@ -926,9 +982,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     }
                     const generation = readResetGeneration();
+                    const stillOnSourcePage = watchShownPage();
                     const flushed = await inputRef.current?.flushPendingInput();
                     if (
                       !flushed ||
+                      !stillOnSourcePage() ||
                       !inputRef.current ||
                       !ownsActiveDraft() ||
                       !voiceInput.canApplySuggestion() ||
@@ -943,7 +1001,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               {showDictationLevel ? (
                 <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
               ) : null}
-            </View>
+            </Animated.View>
           </ComposerPopoverAnchor>
         ) : null}
 
@@ -1026,6 +1084,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 onPickFiles={props.onPickDraftFiles}
               />
               <Animated.View
+                ref={rowRef}
                 className="min-w-0 flex-1"
                 onLayout={compactEditor.onEditorLayout}
                 style={[
