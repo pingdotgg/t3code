@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
+import {
+  createCsvPreviewDetector,
+  filePreviewDelimiter,
+  parseDelimitedPreview,
+} from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
   it("reads a CSV that Windows with Excel labels as an Excel sheet", () => {
@@ -83,6 +87,29 @@ describe("delimited file previews", () => {
       [""],
       ["1", "2"],
     ]);
+    expect(parseDelimitedPreview("Name;Qty;Note\nTea;2\nCoffee;1;hot", ",").rows).toEqual([
+      ["Name", "Qty", "Note"],
+      ["Tea", "2"],
+      ["Coffee", "1", "hot"],
+    ]);
+  });
+  it("respects a standalone sep=; first line without dropping it from the preview", () => {
+    expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
+      ["sep=;"],
+      ["Item", "Qty", "Price"],
+      ["Tea", "2", "2,50"],
+    ]);
+    const detector = createCsvPreviewDetector();
+    expect(detector.push("\ufeffse")).toBeUndefined();
+    expect(detector.push("p=;")).toBeUndefined();
+    expect(detector.push("\r\nItem;Qty;Price\r\n")).toBe(";");
+    expect(parseDelimitedPreview('"sep=;",price\nTea,2', ",").rows[1]).toEqual(["Tea", "2"]);
+  });
+  it("recognizes a sep=; directive in any letter case", () => {
+    const unquoted = createCsvPreviewDetector();
+    expect(unquoted.push("\ufeffSeP")).toBeUndefined();
+    expect(unquoted.push("=;\r")).toBe(";");
+    expect(createCsvPreviewDetector().push('"SEP=;"\nItem;Qty')).toBe(";");
   });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(

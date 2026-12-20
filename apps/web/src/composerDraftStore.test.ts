@@ -6,6 +6,7 @@ import {
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
   type EnvironmentShellStatus,
+  type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
@@ -58,7 +59,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
-} from "./components/chat/composerDraftHistoryCache";
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
@@ -74,6 +75,7 @@ import {
   resolveDraftPromotionNavigationTarget,
   restoreFailedDraftThread,
   subscribeDraftThreadPromotion,
+  subscribeMovedComposerDrafts,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   composerFileNeedsReattach,
@@ -84,15 +86,15 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { insertInlineContextReference } from "./lib/composerContextReferences";
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
 import {
-  buildMessageContext,
   environmentContextRecord,
-  terminalContextReference,
-} from "./lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
+import { questionAttachmentDraftId } from "./questionAttachments";
 
 function makeImage(input: {
   id: string;
@@ -965,6 +967,58 @@ describe("composerDraftStore project draft thread mapping", () => {
     }
   });
 
+  it("clears an environment's question attachment drafts", () => {
+    const store = useComposerDraftStore.getState();
+    const localQuestionDraftId = questionAttachmentDraftId(
+      TEST_ENVIRONMENT_ID,
+      threadId,
+      "request-1",
+      "question-1",
+    );
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const revokeSpy = vi.fn<(url: string) => void>();
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      store.setPrompt(localQuestionDraftId, "question answer");
+      store.addImages(localQuestionDraftId, [
+        makeImage({ id: "img-question", previewUrl: "blob:local-question" }),
+      ]);
+
+      clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+
+      const next = useComposerDraftStore.getState();
+      expect(next.getComposerDraft(localQuestionDraftId)).toBeNull();
+      expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
+        localQuestionDraftId,
+      );
+      expect(revokeSpy).toHaveBeenCalledWith("blob:local-question");
+    } finally {
+      URL.revokeObjectURL = originalRevokeObjectUrl;
+    }
+  });
+
+  it("does not save an environment's message that is still uploading after it is removed", () => {
+    const store = useComposerDraftStore.getState();
+    const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const localThreadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
+    const upload = Promise.withResolvers<void>();
+    store.setPrompt(localThreadRef, "message being sent");
+    store.clearComposerContent(localThreadRef, { keepSavedUntil: upload.promise });
+    expect(useComposerDraftStore.getState().sendingDraftsByThreadKey).toHaveProperty(
+      localThreadKey,
+    );
+
+    clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+
+    const next = useComposerDraftStore.getState();
+    expect(next.sendingDraftsByThreadKey).not.toHaveProperty(localThreadKey);
+    expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
+      localThreadKey,
+    );
+    upload.resolve();
+  });
+
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
     const store = useComposerDraftStore.getState();
     const group = { id: "group-1", name: "Launch" };
@@ -1351,6 +1405,40 @@ function draftPromotionHarness() {
     },
   };
 }
+
+it("takes an unsent draft along when its thread moves to another machine", () => {
+  resetComposerDraftStore();
+  const here = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-moving"));
+  const there = scopeThreadRef(EnvironmentId.make("environment-there"), ThreadId.make("moved"));
+  type Shell = Pick<EnvironmentThreadShell, "handoff">;
+  const move = { handoffId: "handoff", environmentId: there.environmentId, label: "There" };
+  const shellAtom = Atom.make<Shell | null>({ handoff: { ...move, state: "departing" } });
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      task();
+      return () => {};
+    },
+  });
+  onTestFinished(() => registry.dispose());
+  onTestFinished(
+    subscribeMovedComposerDrafts({
+      registry,
+      threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([here]),
+      threadShellAtom: () => shellAtom,
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+    }),
+  );
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(here, "Half-written message");
+  expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
+
+  registry.set(shellAtom, {
+    handoff: { ...move, state: "departed", threadId: there.threadId },
+  });
+
+  expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
+  expect(store.getComposerDraft(here)).toBeNull();
+});
 
 describe("composerDraftStore draft promotion", () => {
   const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-promotion"));

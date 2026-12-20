@@ -10,7 +10,8 @@ import {
 } from "@t3tools/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import { AcpRegistryAdapterDriver, AcpRegistryDriver } from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,
@@ -515,6 +516,7 @@ describe("AcpRegistryAdapter", () => {
     }) {
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
       let controller: FakeAcpRuntimeController | undefined;
+      let modelChanges: ReadonlyArray<unknown> = [];
       yield* Effect.gen(function* () {
         const reg = yield* openRegistryHarness({
           settings: {
@@ -560,6 +562,9 @@ describe("AcpRegistryAdapter", () => {
           configurations.push(reg.latestPublished());
           current = target;
         }
+        modelChanges = reg.harness
+          .eventsOf("thread_model_selection.updated")
+          .flatMap((e) => (e.modelChange === undefined ? [] : [e.modelChange]));
       }).pipe(
         Effect.match({
           onFailure: (error) => {
@@ -573,7 +578,7 @@ describe("AcpRegistryAdapter", () => {
         }),
         Effect.scoped,
       );
-      return { configurations, controller: controller! };
+      return { configurations, controller: controller!, modelChanges };
     });
 
     it.effect.each([
@@ -804,7 +809,7 @@ describe("AcpRegistryAdapter", () => {
     it.effect("keeps unadvertised default and auto selections agent-controlled", () =>
       Effect.gen(function* () {
         let turn = 0;
-        const { configurations, controller } = yield* openPicks({
+        const { configurations, controller, modelChanges } = yield* openPicks({
           runtime: {
             models: {
               currentModelId: "hermes",
@@ -833,6 +838,7 @@ describe("AcpRegistryAdapter", () => {
           configurations.map((c) => c?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
+        assert.deepEqual(modelChanges, []);
       }).pipe(Effect.provide(layerTest)),
     );
   });
@@ -1140,7 +1146,7 @@ describe("AcpRegistryAdapter", () => {
             }),
           },
         });
-        for (const n of [1, 2]) {
+        for (const _turnOrdinal of [1, 2]) {
           const { turn } = yield* reg.thread.turn("test prompt");
           const msgs = reg.harness
             .eventsOf("message.updated")
@@ -1149,7 +1155,7 @@ describe("AcpRegistryAdapter", () => {
           const items = reg.harness.turnItems(turn).filter((i) => i.type === "user_message");
           assert.deepEqual(
             new Set(msgs.map((m) => m.text)),
-            new Set([textOf(n), "Continue the review."]),
+            new Set(["test prompt", "Continue the review."]),
           );
           assert.equal(new Set(msgs.map((m) => m.id)).size, 3);
           assert.equal(items.length, 3);
