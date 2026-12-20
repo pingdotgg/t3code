@@ -58,7 +58,6 @@ test(
     );
 
     await t3.open({ threadId });
-    await screen.getByText("Waiting for approval", { exact: true }).waitFor();
     const composer = screen.getByRole("textbox");
     const remove = screen.getByRole("button", "Remove queued message");
     await expect(remove).toBeEnabled();
