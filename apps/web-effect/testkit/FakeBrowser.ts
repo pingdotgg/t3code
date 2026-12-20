@@ -7,7 +7,13 @@ import { msg } from "gt-i18n";
 import * as UploadTransport from "../src/services/UploadTransport.ts";
 
 class MemoryStorage implements Storage {
-  private readonly values = new Map<string, string>();
+  private readonly values: Map<string, string>;
+  constructor(initial: Readonly<Record<string, string>> = {}) {
+    this.values = new Map(Object.entries(initial));
+  }
+  entries(): Readonly<Record<string, string>> {
+    return Object.fromEntries(this.values);
+  }
   get length() {
     return this.values.size;
   }
@@ -29,37 +35,47 @@ class MemoryStorage implements Storage {
 }
 
 /**
- * Empty browser storage for one Play, on `globalThis` (where the app reads it) until the Play
- * ends. Storage is read synchronously across the app, so it is patched rather than injected; a
- * second Play opening while one holds it fails, so two can never share it.
+ * Browser storage for one Play, `local` as an earlier visit left it, on `globalThis` (where the
+ * app reads it) until the Play ends. Storage is read synchronously across the app, so it is
+ * patched rather than injected; a second Play opening while one holds it fails, so two can
+ * never share it.
  */
-export const layerStorage = Layer.effectDiscard(
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      if (globalThis.localStorage instanceof MemoryStorage) {
-        throw new Error("Another Play's browser storage is still installed.");
-      }
-      const saved = (["localStorage", "sessionStorage"] as const).map(
-        (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
-      );
-      for (const [name] of saved) {
-        Object.defineProperty(globalThis, name, {
-          value: new MemoryStorage(),
-          configurable: true,
-          writable: true,
-        });
-      }
-      return saved;
-    }),
-    (saved) =>
+export const layerStorage = (local: Readonly<Record<string, string>> = {}) =>
+  Layer.effectDiscard(
+    Effect.acquireRelease(
       Effect.sync(() => {
-        for (const [name, descriptor] of saved) {
-          if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
-          else Object.defineProperty(globalThis, name, descriptor);
+        if (globalThis.localStorage instanceof MemoryStorage) {
+          throw new Error("Another Play's browser storage is still installed.");
         }
+        const saved = (["localStorage", "sessionStorage"] as const).map(
+          (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+        );
+        for (const [name] of saved) {
+          Object.defineProperty(globalThis, name, {
+            value: new MemoryStorage(name === "localStorage" ? local : {}),
+            configurable: true,
+            writable: true,
+          });
+        }
+        return saved;
       }),
-  ),
-);
+      (saved) =>
+        Effect.sync(() => {
+          for (const [name, descriptor] of saved) {
+            if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+            else Object.defineProperty(globalThis, name, descriptor);
+          }
+        }),
+    ),
+  );
+
+/** What the Play's page keeps in local storage now, for the next visit a reload would make. */
+export const storedLocally = Effect.sync(() => {
+  const storage = globalThis.localStorage;
+  if (!(storage instanceof MemoryStorage))
+    throw new Error("No Play's browser storage is installed.");
+  return storage.entries();
+});
 
 /** Uploads through `fetch`, which a Play routes to its fake servers, reporting whole-file progress. */
 export const layerUploadTransport = (fetch: typeof globalThis.fetch) =>

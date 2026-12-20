@@ -6,6 +6,7 @@ import {
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
+  AssetAttachmentNotFoundError,
   CommandId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
@@ -20,7 +21,7 @@ import {
 import { Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Clock from "effect/Clock";
@@ -54,6 +55,7 @@ import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
 import { reviewCommentContextId } from "../src/components/panel/reviewCommentContext.ts";
+import type { PromptEditorRecord } from "../src/components/composer/promptEditor/chips.ts";
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
 import { explainPullRequestHandoff } from "../src/components/pullRequest/pullRequestHandoff.ts";
 import { attachmentContextId, attachmentReference } from "../src/domain/composer/composerLogic.ts";
@@ -82,11 +84,13 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import {
   makePlayApp,
+  type PlayAppOptions,
   PlayDevice,
   PlayServers,
   PRIMARY_ENVIRONMENT_ID,
 } from "../testkit/PlayApp.ts";
 import { answer, reject } from "../testkit/FakeWire.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
 import {
   CLEAN_MAIN_CHECKOUT,
@@ -131,7 +135,7 @@ const HostedComposer = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+  .pipe(Component.provide([Confirmations.layer]));
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
 const edited = (value: string): PromptEditorEvent => ({
@@ -189,7 +193,7 @@ const HostedNewThreadView = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+  .pipe(Component.provide([Confirmations.layer]));
 
 const modelOptions = [
   {
@@ -259,13 +263,29 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   }).pipe(Effect.provide(playComposer())),
 );
 
+/**
+ * The app's real services over fake servers, with the image lightbox App provides above every
+ * composer, which a story can publish a saved drawing through.
+ */
+const composerApp = (options: PlayAppOptions = {}) =>
+  Layer.merge(makePlayApp(options), ImageLightbox.layer);
+
+/** The chips the composer hands its prompt editor, which the editor draws. */
+const editorChips = Effect.map(TestHost.TestHost, (test) => {
+  const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
+  const args = editor?.mount.args as
+    | { readonly records: ReadonlyArray<PromptEditorRecord> }
+    | undefined;
+  return args?.records ?? [];
+});
+
 /** A machine this browser saved a connection to. */
 const LAPTOP = EnvironmentId.make("laptop");
 
 /** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
 const playComposer = (
   server: FakeServerOptions & { readonly setup?: (server: FakeServer) => void } = {},
-) => makePlayApp({ url: "/threads/thread-1", primary: server });
+) => composerApp({ url: "/threads/thread-1", primary: server });
 
 /** The messages the composer dispatched to its server, in order. */
 const sentMessages = Effect.map(PlayServers, (servers) => servers.primary.messages());
@@ -527,7 +547,7 @@ const speak = Effect.map(FakeMicrophone.FakeMicrophone, (microphone) =>
 );
 
 /** The composer over a server whose Codex models hear audio, so a recording can attach raw. */
-const playComposerHearingAudio = makePlayApp({
+const playComposerHearingAudio = composerApp({
   url: "/threads/thread-1",
   primary: {
     serverConfig: {
@@ -669,7 +689,7 @@ const TwoThreadComposers = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
+  .pipe(Component.provide([Confirmations.layer, Toaster.layer]));
 
 it.effect(
   "dictation keeps going in a thread switched away from, other mics wait, and the indicator stops it",
@@ -743,7 +763,7 @@ const DraftComposerPage = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
+  .pipe(Component.provide([Confirmations.layer, Toaster.layer]));
 
 it.effect(
   "a new-thread draft's recording survives leaving its page, is taken back on return, and lands in its stored draft",
@@ -909,7 +929,7 @@ const QuestionComposerPage = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
+  .pipe(Component.provide([Confirmations.layer, Toaster.layer]));
 
 it.effect(
   "a question's dictation finished after its thread was left cleans up against the answer and lands in it, as apps/web",
@@ -1137,7 +1157,7 @@ it.effect("on this computer, the first mic press picks its environment and recor
   }).pipe(
     // The page is this computer's own server, reached on loopback.
     Effect.provide(
-      makePlayApp({ url: "/threads/thread-1", primary: { origin: "http://localhost:3773" } }),
+      composerApp({ url: "/threads/thread-1", primary: { origin: "http://localhost:3773" } }),
     ),
   ),
 );
@@ -1245,11 +1265,10 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("a failed upload stays as its chip, and Send uploads it again", () =>
-  Effect.gen(function* () {
+it.effect("a failed upload stays as its chip, and Send uploads it again", () => {
+  let attempts = 0;
+  return Effect.gen(function* () {
     const server = (yield* PlayServers).primary;
-    // The first upload fails, as a dropped connection would; the retry goes through.
-    server.uploadStatus.current = 503;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
@@ -1258,12 +1277,16 @@ it.effect("a failed upload stays as its chip, and Send uploads it again", () =>
       .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
       .toBeAbsent();
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-    server.uploadStatus.current = 200;
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     assert.strictEqual(server.uploads.length, 2);
     assert.strictEqual(server.messages()[0]?.attachments.length, 1);
-  }).pipe(Effect.provide(playComposer())),
-);
+  }).pipe(
+    // The first upload fails, as a dropped connection would; the retry goes through.
+    Effect.provide(
+      playComposer({ upload: () => Effect.sync(() => (attempts++ === 0 ? 503 : 200)) }),
+    ),
+  );
+});
 
 it.effect("files the provider can't take are refused before they are read", () =>
   Effect.gen(function* () {
@@ -1288,7 +1311,7 @@ it.effect("Attach is hidden when the server takes no uploads", () =>
     yield* play.expect(HtmlLocator.role("button", { name: "Attach files" })).toBeAbsent();
   }).pipe(
     Effect.provide(
-      makePlayApp({
+      composerApp({
         url: "/threads/thread-1",
         primary: { capabilities: { repositoryIdentity: true } },
       }),
@@ -1392,7 +1415,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     assert.strictEqual(server.launches[0]?.initialMessage?.text, "Ship the composer");
     const router = yield* Router.Router;
     assert.strictEqual(router.location().url, `/local/${server.launches[0]?.threadId}`);
-  }).pipe(Effect.provide(makePlayApp({ url: "/new", primary: { vcs: CLEAN_MAIN_CHECKOUT } }))),
+  }).pipe(Effect.provide(composerApp({ url: "/new", primary: { vcs: CLEAN_MAIN_CHECKOUT } }))),
 );
 
 it.effect(
@@ -1429,7 +1452,7 @@ it.effect(
       yield* play.keydown(search, "Enter");
       yield* play.expect(search).toBeAbsent();
       yield* play.expect(HtmlLocator.role("heading", { name: /docs-site/ })).toExist();
-    }).pipe(Effect.provide(makePlayApp({ url: "/new" }))),
+    }).pipe(Effect.provide(composerApp({ url: "/new" }))),
 );
 
 it.effect("a file dropped anywhere on a new thread's canvas attaches to its composer", () =>
@@ -1455,7 +1478,7 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
     });
     // The prompt holds the draft's text until its editor loads, which a Play never mounts.
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-  }).pipe(Effect.provide(makePlayApp({ url: "/new" }))),
+  }).pipe(Effect.provide(composerApp({ url: "/new" }))),
 );
 
 it.effect(
@@ -1512,7 +1535,7 @@ it.effect(
       yield* play.expect(HtmlLocator.role("alert")).toBeAbsent();
     }).pipe(
       Effect.provide(
-        makePlayApp({
+        composerApp({
           url: "/threads/thread-1",
           saved: [{ environmentId: LAPTOP, label: "Laptop" }],
         }),
@@ -2131,7 +2154,7 @@ const linkedWork = linkedThreadShell("thread-9", "Linked work");
 
 /** The composer whose server is peer-linked to the saved laptop, which holds `threads`. */
 const playComposerLinkedTo = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-  makePlayApp({
+  composerApp({
     url: "/threads/thread-1",
     primary: { peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }] },
     saved: [{ environmentId: LAPTOP, label: "Laptop", threads }],
@@ -2493,7 +2516,7 @@ it.effect("Left in an empty model search moves focus to the provider rail", () =
 
 /** The composer over a server whose Codex provider reports `changes`. */
 const playComposerWithCodex = (changes: Partial<typeof ServerProvider.Encoded>) =>
-  makePlayApp({
+  composerApp({
     url: "/threads/thread-1",
     primary: {
       serverConfig: {
@@ -2532,7 +2555,7 @@ it.effect("a provider with several backends lists each as a section that opens i
     yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toExist();
   }).pipe(
     Effect.provide(
-      makePlayApp({
+      composerApp({
         url: "/threads/thread-1",
         primary: { serverConfig: { providers: [fxProvider] } },
       }),
@@ -2631,7 +2654,7 @@ const usageLimitsComposer = (
   resetCredits = 0,
   setup?: (server: FakeServer) => void,
 ) =>
-  makePlayApp({
+  composerApp({
     url: "/threads/thread-1",
     primary: {
       serverConfig: { providers: [replay, codexWithLimits(usageLimits, resetCredits)] },
@@ -2776,7 +2799,7 @@ it.effect("files dropped on another thread's row join its draft on that thread's
     assert.strictEqual(attachment?.name, "notes.txt");
     // As a file attached in the composer: a machine switch later knows where it is.
     assert.strictEqual(attachment?.environmentId, PRIMARY_ENVIRONMENT_ID);
-  }).pipe(Effect.provide(Layer.merge(makePlayApp(), TestMediaQueries.layer))),
+  }).pipe(Effect.provide(Layer.merge(composerApp(), TestMediaQueries.layer))),
 );
 
 // apps/web's `composerEmpty` in the composer's own shortcuts: a rule gated on it runs only while
@@ -2796,7 +2819,7 @@ it.effect("a composer shortcut gated on composerEmpty skips a draft that holds t
     yield* play.expect(picker).toBeAbsent();
   }).pipe(
     Effect.provide(
-      makePlayApp({
+      composerApp({
         url: "/threads/thread-1",
         primary: {
           serverConfig: {
@@ -3102,4 +3125,295 @@ it.effect("a rewound file uploads again and goes with the send, not as unavailab
       ["notes.txt"],
     );
   }).pipe(Effect.provide(playComposer())),
+);
+
+/** A new-thread draft's composer, whose draft follows it to whichever machine is picked. */
+const draftComposerProps = (environmentId: EnvironmentId) => ({
+  ...threadComposerProps,
+  threadId: undefined,
+  sendsDirectly: false,
+  draftKey: "draft:draft-1",
+  environmentId,
+});
+
+const surface = Locator.attr("data-chat-composer-surface", "true");
+// A 1×1 PNG, whole enough for the composer to read its size.
+const ONE_PIXEL_PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  ),
+  (character) => character.charCodeAt(0),
+);
+const pngFile = (name: string) => new File([ONE_PIXEL_PNG], name, { type: "image/png" });
+
+it.effect(
+  "a draft voice note whose URL can't be minted reads Unavailable at once, as apps/web [#55091]",
+  () =>
+    Effect.gen(function* () {
+      const voice = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("upload-voice"),
+        name: "recording-1765000000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 44 + 32_000 * 3,
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+      };
+      const api = yield* ComposerApi.ComposerApi;
+      yield* api.saveDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        { text: attachmentReference(voice), attachments: [voice] },
+      );
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const contextId = attachmentContextId(voice);
+      const chip = Effect.map(editorChips, (chips) =>
+        chips.find((record) => record.contextId === contextId),
+      );
+      assert.deepInclude(yield* chip, { voiceSeconds: 3, previewUnavailable: false });
+      yield* play.mounted(MountPromptEditor, { _tag: "RequestedVoiceSource", contextId });
+      assert.deepInclude(yield* chip, { previewUrl: null, previewUnavailable: true });
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          setup: (server) =>
+            reject(
+              server.host,
+              WS_METHODS.assetsCreateUrl,
+              new AssetAttachmentNotFoundError({
+                resource: { _tag: "attachment", attachmentId: "upload-voice" },
+              }),
+            ),
+        }),
+      ),
+    ),
+);
+
+it.effect("a reloaded draft's image goes up again on the new machine from its kept bytes", () =>
+  Effect.gen(function* () {
+    const laptop = (yield* PlayServers).byId.get(LAPTOP);
+    const image = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("upload-image"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      environmentId: PRIMARY_ENVIRONMENT_ID,
+    };
+    const api = yield* ComposerApi.ComposerApi;
+    // The draft kept the image's bytes; this page's upload queue has none of them.
+    yield* api.saveDraft("draft:draft-1", {
+      text: "",
+      attachments: [image],
+      imageBytes: { [image.id]: "data:image/png;base64,iVBORw==" },
+    });
+    yield* HtmlPlay.make(HostedComposer, draftComposerProps(LAPTOP));
+    assert.deepStrictEqual(
+      laptop?.uploads.map((upload) => upload.contentType),
+      ["image/png"],
+    );
+  }).pipe(
+    Effect.provide(
+      composerApp({ url: "/new", saved: [{ environmentId: LAPTOP, label: "Laptop" }] }),
+    ),
+  ),
+);
+
+it.effect(
+  "an image pasted over selected text takes its place as a chip, as apps/web [#51660]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Draft"));
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedFiles",
+        files: [pngFile("shot.png")],
+        selection: { start: 0, end: 5 },
+      });
+      yield* TestClock.adjust("300 millis");
+      const api = yield* ComposerApi.ComposerApi;
+      const draft = Option.getOrThrow(
+        yield* api.loadDraft(
+          threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        ),
+      );
+      assert.notInclude(draft.text, "Draft");
+      assert.strictEqual(collectComposerContextReferences(draft.text).length, 1);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a picked image keeps its uploaded bytes in the saved draft", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+    yield* TestFiles.choose([pngFile("shot.png")]);
+    yield* TestClock.adjust("1 second");
+    const api = yield* ComposerApi.ComposerApi;
+    const draft = Option.getOrThrow(
+      yield* api.loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      ),
+    );
+    const uploaded = server.uploads[0]?.attachmentId ?? "";
+    assert.match(draft.imageBytes?.[uploaded] ?? "", /^data:image\/png;base64,/);
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
+);
+
+it.effect("a draft saved while its file was uploading reopens with that file to attach again", () =>
+  Effect.gen(function* () {
+    const stored = yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, {
+        files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+      });
+      yield* TestClock.adjust("300 millis");
+      return yield* storedLocally;
+    }).pipe(
+      Effect.scoped,
+      // The upload never lands before the page reloads.
+      Effect.provide(
+        composerApp({ url: "/threads/thread-1", primary: { upload: () => Effect.never } }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const chips = yield* editorChips;
+      assert.deepInclude(
+        chips.find((record) => record.title === "notes.txt"),
+        { reattach: true },
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(composerApp({ url: "/threads/thread-1", storage: stored })),
+    );
+  }),
+);
+
+it.effect(
+  "a draft saved while its image was uploading reopens with that image uploading again",
+  () =>
+    Effect.gen(function* () {
+      const held = { primary: { upload: () => Effect.never } } as const;
+      const stored = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+        // With text in the prompt the image gets its own chip, as in apps/web.
+        yield* play.mounted(MountPromptEditor, edited("Look "));
+        yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+        yield* TestFiles.choose([pngFile("shot.png")]);
+        yield* TestClock.adjust("1 second");
+        return yield* storedLocally;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.merge(composerApp({ url: "/threads/thread-1", ...held }), TestFiles.layer),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const server = (yield* PlayServers).primary;
+        yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+        const chip = (yield* editorChips).find((record) => record.title === "shot.png");
+        assert.deepInclude(chip, { upload: "uploading" });
+        assert.isNotNull(chip?.previewUrl ?? null);
+        assert.strictEqual(server.uploads.length, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(composerApp({ url: "/threads/thread-1", storage: stored, ...held })),
+      );
+    }),
+);
+
+it.effect("a drawing saved over a draft image takes its chip and is sent in its place", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const shot = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-shot"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      request: {
+        seq: 1,
+        ask: ComposerAsk.Insert({
+          text: `Look at ${attachmentReference(shot)}`,
+          attachments: [shot],
+        }),
+      },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    const lightbox = yield* ImageLightbox;
+    yield* lightbox.saveEdit({ key: shot.id, file: pngFile("shot.png") });
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const [message] = yield* sentMessages;
+    assert.strictEqual(server.uploads.length, 1);
+    assert.deepStrictEqual(
+      message?.attachments.map((attachment) => attachment.id),
+      [server.uploads[0]?.attachmentId],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a draft moved to another machine uploads its kept files there, marks the rest to attach again, and moving back restores them",
+  () =>
+    Effect.gen(function* () {
+      // An earlier visit uploaded lost.txt to this computer; this page has no bytes for it.
+      const stored = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          HostedComposer,
+          draftComposerProps(PRIMARY_ENVIRONMENT_ID),
+        );
+        yield* play.drop(surface, {
+          files: [new File(["lost"], "lost.txt", { type: "text/plain" })],
+        });
+        yield* TestClock.adjust("300 millis");
+        return yield* storedLocally;
+      }).pipe(Effect.scoped, Effect.provide(composerApp({ url: "/new" })));
+
+      yield* Effect.gen(function* () {
+        const servers = yield* PlayServers;
+        const laptop = servers.byId.get(LAPTOP);
+        const api = yield* ComposerApi.ComposerApi;
+        const play = yield* HtmlPlay.make(
+          HostedComposer,
+          draftComposerProps(PRIMARY_ENVIRONMENT_ID),
+        );
+        yield* play.drop(surface, {
+          files: [new File(["data"], "local.txt", { type: "text/plain" })],
+        });
+        const local = Option.getOrThrow(yield* api.loadDraft("draft:draft-1")).attachments.find(
+          (attachment) => attachment.name === "local.txt",
+        );
+        assert.strictEqual(servers.primary.uploads.length, 1);
+
+        play.root.setProps(draftComposerProps(LAPTOP));
+        yield* play.expect(HtmlLocator.label("Message")).toExist();
+        assert.deepStrictEqual(
+          laptop?.uploads.map((upload) => upload.size),
+          [new File(["data"], "local.txt").size],
+        );
+        assert.deepInclude(
+          (yield* editorChips).find((record) => record.title === "lost.txt"),
+          { reattach: true },
+        );
+
+        // Back on this computer, the draft takes up the upload it kept here.
+        play.root.setProps(draftComposerProps(PRIMARY_ENVIRONMENT_ID));
+        yield* play.expect(HtmlLocator.label("Message")).toExist();
+        yield* TestClock.adjust("300 millis");
+        const back = Option.getOrThrow(yield* api.loadDraft("draft:draft-1"));
+        assert.deepInclude(back.attachments, local);
+        assert.strictEqual(servers.primary.uploads.length, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          composerApp({
+            url: "/new",
+            storage: stored,
+            saved: [{ environmentId: LAPTOP, label: "Laptop" }],
+          }),
+        ),
+      );
+    }),
 );

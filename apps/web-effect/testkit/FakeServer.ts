@@ -55,6 +55,8 @@ export interface FakeVoice {
 }
 
 export interface FakeServerOptions {
+  /** Prefixes the attachment ids this server mints, so reopened pages never see an id twice. */
+  readonly idPrefix?: string;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   /** The workspace by path, searched and read; `WORKSPACE_FILES` when omitted. */
@@ -63,6 +65,8 @@ export interface FakeServerOptions {
   readonly suggestion?: string;
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>;
   readonly voice?: FakeVoice;
+  /** The status the upload endpoint answers each upload with; 200 unless set. */
+  readonly upload?: (attachmentId: string) => Effect.Effect<number>;
   /** What the checkout's status reports first; open with no status yet unless set. */
   readonly vcs?: VcsStatusStreamEvent;
   /** The machines this server is peer-linked to, whose threads its agents can read. */
@@ -205,12 +209,14 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     };
   });
 
+  const uploadPrefix = `upload-${options.idPrefix ?? "a"}`;
   let uploadCount = 0;
   answer(host, WS_METHODS.attachmentsCreateUploadUrl, () => {
     uploadCount += 1;
+    const attachmentId = `${uploadPrefix}-${uploadCount}`;
     return {
-      attachmentId: `upload-${uploadCount}`,
-      relativeUrl: `/api/attachments/upload/upload-${uploadCount}`,
+      attachmentId,
+      relativeUrl: `/api/attachments/upload/${attachmentId}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
     };
   });
@@ -219,20 +225,19 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     readonly contentType: string | null;
     readonly size: number;
   }> = [];
-  /** The status the upload endpoint answers; a test sets it to fail uploads. */
-  const uploadStatus = { current: 200 };
+  const uploadReply = options.upload ?? (() => Effect.succeed(200));
   host.setHttpPatternHandler(
     "attachment-uploads",
     (pathname) => pathname.startsWith("/api/attachments/upload/"),
-    ({ url, headers }) =>
-      Effect.sync(() => {
-        uploads.push({
-          attachmentId: url.pathname.slice("/api/attachments/upload/".length),
-          contentType: headers.get("content-type"),
-          size: Number(headers.get("content-length") ?? 0),
-        });
-        return new Response(null, { status: uploadStatus.current });
-      }),
+    ({ url, headers }) => {
+      const attachmentId = url.pathname.slice("/api/attachments/upload/".length);
+      uploads.push({
+        attachmentId,
+        contentType: headers.get("content-type"),
+        size: Number(headers.get("content-length") ?? 0),
+      });
+      return Effect.map(uploadReply(attachmentId), (status) => new Response(null, { status }));
+    },
   );
   answer(host, WS_METHODS.assetsCreateUrl, ({ resource }) => ({
     relativeUrl: `/api/assets/token/${resource._tag === "attachment" ? resource.attachmentId : "asset"}`,
@@ -392,7 +397,6 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     searches,
     reads,
     uploads,
-    uploadStatus,
     deletedAttachments,
     storedSecrets,
     voice,

@@ -22,7 +22,9 @@ import {
   makeFakeRelay,
   TEST_RELAY_URL,
 } from "@t3tools/client-runtime/testkit/FakeRelay";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
@@ -117,6 +119,8 @@ export interface PlayAppOptions {
   readonly primary?: Omit<PlayHost, "environmentId">;
   /** Machines this browser saved a connection to before, connected over bearer tokens. */
   readonly saved?: ReadonlyArray<PlayHost>;
+  /** Local storage as an earlier visit left it, such as `storedLocally` read before a reload. */
+  readonly storage?: Readonly<Record<string, string>>;
 }
 
 const originOf = (url: string) => {
@@ -139,10 +143,12 @@ const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost) {
       ...host.serverConfig,
     },
   });
-  const server = makeFakeServer(fake, host);
+  // A real server never mints an id twice, even across the visits a story reopens the page for.
+  const idPrefix = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).slice(0, 8);
+  const server = makeFakeServer(fake, { idPrefix, ...host });
   host.setup?.(server);
   return server;
-});
+}, Effect.provide(SecureRandom.layerWebCrypto));
 
 const servers = (options: PlayAppOptions) =>
   Effect.gen(function* () {
@@ -227,7 +233,12 @@ const servers = (options: PlayAppOptions) =>
 
 /** 2026-01-01T00:00:00Z: a Play's clock starts where a browser's would, before anything is scheduled. */
 const PLAY_START = 1_767_225_600_000;
-const layerStartTime = Layer.effectDiscard(TestClock.setTime(PLAY_START));
+const layerStartTime = Layer.effectDiscard(
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    // A page reopened later in the same story keeps the time the first one reached.
+    now < PLAY_START ? TestClock.setTime(PLAY_START) : Effect.void,
+  ),
+);
 
 /**
  * The app's window-wide references default to one instance per process. Each Play is its own
@@ -252,5 +263,7 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
-    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, layerStartTime, layerWindow)),
+    Layer.provideMerge(
+      Layer.mergeAll(testHost, layerStorage(options.storage), layerStartTime, layerWindow),
+    ),
   );
