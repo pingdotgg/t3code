@@ -1,7 +1,12 @@
-import { ThreadId, type BotTokenUsage, type BotTokenUsageItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type BotTokenUsage,
+  type BotTokenUsageItem,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { botTokenUsageBars, summarizeBotTokenUsage } from "./botTokenUsage.ts";
+import { botTokenUsageBars, mergeBotTokenUsages } from "./botTokenUsage.ts";
 
 const totals = (input: number, cacheRead: number, cacheWrite: number, output: number) => ({
   uncachedInputTokens: input,
@@ -40,37 +45,47 @@ const usage = (overrides: Partial<BotTokenUsage>): BotTokenUsage => ({
   ...overrides,
 });
 
-describe("summarizeBotTokenUsage", () => {
+describe("mergeBotTokenUsages (single machine)", () => {
   it("splits what the user asked for from the bot's own work, running counts and other requests included", () => {
-    const summary = summarizeBotTokenUsage(
-      usage({
-        items: [
-          item({
-            key: "main",
-            source: "main",
-            totals: totals(10, 100, 5, 20),
-            costUsd: 1.5,
-            otherTokens: { inputTokens: 7, outputTokens: 3 },
-          }),
-          item({ key: "routine:a", source: "routine", totals: totals(1, 10, 0, 2), costUsd: null }),
-          item({
-            key: "delegation:b",
-            source: "delegation",
-            totals: totals(5, 50, 5, 10),
-            costUsd: 0.5,
-            running: [
-              {
-                threadId: ThreadId.make("thread:b"),
-                startedAt: "2026-12-19T21:00:00.000Z",
-                totals: totals(1, 2, 3, 4),
-                costUsd: 0.25,
-                contextTokens: 9,
-              },
-            ],
-          }),
-        ],
-      }),
-    );
+    const summary = mergeBotTokenUsages([
+      {
+        environmentId: EnvironmentId.make("environment-local"),
+        label: "Local",
+        usage: usage({
+          items: [
+            item({
+              key: "main",
+              source: "main",
+              totals: totals(10, 100, 5, 20),
+              costUsd: 1.5,
+              otherTokens: { inputTokens: 7, outputTokens: 3 },
+            }),
+            item({
+              key: "routine:a",
+              source: "routine",
+              totals: totals(1, 10, 0, 2),
+              costUsd: null,
+            }),
+            item({
+              key: "delegation:b",
+              source: "delegation",
+              totals: totals(5, 50, 5, 10),
+              costUsd: 0.5,
+              running: [
+                {
+                  threadId: ThreadId.make("thread:b"),
+                  startedAt: "2026-12-19T21:00:00.000Z",
+                  totals: totals(1, 2, 3, 4),
+                  costUsd: 0.25,
+                  contextTokens: 9,
+                },
+              ],
+            }),
+          ],
+        }),
+      },
+    ])!;
+    expect(summary.multiMachine).toBe(false);
     expect(summary.live).toEqual({ asked: 135 + 10, own: 13 + 70 + 10, costUsd: 2.25 });
     expect(summary.tokens).toBe(135 + 10 + 13 + 70);
     expect(summary.otherTokens).toBe(10);
@@ -123,5 +138,141 @@ describe("botTokenUsageBars", () => {
     expect(bars).toHaveLength(25);
     expect(bars[0]).toMatchObject({ key: "2026-12-18T21:00:00.000Z", main: 4 });
     expect(bars.at(-1)?.key).toBe("2026-12-19T21:00:00.000Z");
+  });
+});
+
+describe("mergeBotTokenUsages", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const remoteThread = ThreadId.make("thread:remote-on-mbp3");
+
+  const mbp4Usage = usage({
+    since: "2026-12-18T21:30:00.000Z",
+    readAt: "2026-12-19T21:30:00.000Z",
+    items: [
+      item({
+        key: "main",
+        source: "main",
+        runs: 2,
+        totals: totals(100, 500, 20, 80),
+        costUsd: 2.0,
+      }),
+      item({
+        key: "delegation:thread-a",
+        source: "delegation",
+        title: "Build feature",
+        threadId: ThreadId.make("thread-a"),
+        runs: 1,
+        totals: totals(50, 200, 0, 50),
+        costUsd: 0.75,
+        running: [
+          {
+            threadId: ThreadId.make("thread-a"),
+            startedAt: "2026-12-19T21:20:00.000Z",
+            totals: totals(10, 0, 0, 5),
+            costUsd: 0.1,
+            contextTokens: 12_000,
+          },
+        ],
+      }),
+    ],
+    hours: [{ hourStart: "2026-12-19T20:00:00.000Z", main: 700, routine: 0, delegation: 300 }],
+    remoteDelegations: [
+      { environmentId: mbp3, threadId: remoteThread, title: "Remote task", status: "completed" },
+    ],
+  });
+
+  const mbp3Usage = usage({
+    since: "2026-12-18T21:31:00.000Z",
+    readAt: "2026-12-19T21:31:00.000Z",
+    items: [
+      item({
+        key: "main",
+        source: "main",
+        runs: 0,
+        totals: totals(0, 0, 0, 0),
+        costUsd: null,
+      }),
+      item({
+        key: `delegation:${remoteThread}`,
+        source: "delegation",
+        title: "Remote task",
+        threadId: remoteThread,
+        runs: 1,
+        totals: totals(40, 100, 10, 50),
+        costUsd: 0.5,
+      }),
+    ],
+    hours: [
+      { hourStart: "2026-12-19T20:00:00.000Z", main: 0, routine: 0, delegation: 200 },
+      { hourStart: "2026-12-19T21:00:00.000Z", main: 0, routine: 50, delegation: 0 },
+    ],
+  });
+
+  it("aggregates tokens, hours, machines, and running turns while filtering by machine", () => {
+    const sources = [
+      { environmentId: mbp4, label: "MBP4", usage: mbp4Usage },
+      { environmentId: mbp3, label: "MBP3", usage: mbp3Usage },
+    ];
+    const combined = mergeBotTokenUsages(sources, "all")!;
+    expect(combined.multiMachine).toBe(true);
+    expect(combined.tokens).toBe(700 + 300 + 200);
+    expect(combined.costUsd).toBe(3.25);
+    expect(combined.live).toEqual({ asked: 700, own: 300 + 200 + 15, costUsd: 3.35 });
+    expect(combined.machines.map((machine) => [machine.label, machine.tokens])).toEqual([
+      ["MBP4", 1000],
+      ["MBP3", 200],
+    ]);
+    // Idle standby `main` placeholder is suppressed when another machine has active main usage.
+    expect(combined.groups.find((group) => group.source === "main")?.items).toHaveLength(1);
+    expect(combined.hours).toEqual([
+      { hourStart: "2026-12-19T20:00:00.000Z", main: 700, routine: 0, delegation: 500 },
+      { hourStart: "2026-12-19T21:00:00.000Z", main: 0, routine: 50, delegation: 0 },
+    ]);
+    // Remote delegation already accounted for by MBP3 is dropped from the uncounted footnote.
+    expect(combined.remoteDelegations).toEqual([]);
+    expect(combined.running[0]).toMatchObject({ environmentId: mbp4, machineLabel: "MBP4" });
+
+    // Filtering to one machine preserves multiMachine=true so the filter stays visible.
+    const onlyMbp3 = mergeBotTokenUsages(sources, mbp3)!;
+    expect(onlyMbp3.multiMachine).toBe(true);
+    expect(onlyMbp3.tokens).toBe(200);
+    expect(onlyMbp3.costUsd).toBe(0.5);
+    expect(onlyMbp3.machines.map((machine) => machine.environmentId)).toEqual([mbp3]);
+    expect(onlyMbp3.running).toEqual([]);
+  });
+
+  it("anchors the rolling window to the latest live read when merging an older offline snapshot", () => {
+    const merged = mergeBotTokenUsages([
+      {
+        environmentId: mbp3,
+        label: "MBP3",
+        usage: usage({
+          window: "24h",
+          since: "2026-12-20T00:00:00.000Z",
+          readAt: "2026-12-21T00:00:00.000Z",
+        }),
+      },
+      {
+        environmentId: mbp4,
+        label: "MBP4",
+        offline: true,
+        snapshotAt: "2026-12-20T18:00:00.000Z",
+        usage: usage({
+          window: "24h",
+          since: "2026-12-19T18:00:00.000Z",
+          readAt: "2026-12-20T18:00:00.000Z",
+          hours: [
+            { hourStart: "2026-12-19T20:00:00.000Z", main: 999, routine: 0, delegation: 0 },
+            { hourStart: "2026-12-20T12:00:00.000Z", main: 123, routine: 0, delegation: 0 },
+          ],
+        }),
+      },
+    ])!;
+    expect(merged.since).toBe("2026-12-20T00:00:00.000Z");
+    expect(merged.readAt).toBe("2026-12-21T00:00:00.000Z");
+    const bars = botTokenUsageBars(merged, "UTC");
+    expect(bars.find((bar) => bar.key === "2026-12-19T20:00:00.000Z")).toBeUndefined();
+    expect(bars.find((bar) => bar.key === "2026-12-20T12:00:00.000Z")?.main).toBe(123);
   });
 });

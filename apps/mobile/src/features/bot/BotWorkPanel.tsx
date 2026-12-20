@@ -10,6 +10,7 @@ import {
   BOT_ACTIVITY_TURN_ITEM_TAIL,
   findLatestActiveBotAssistantItemId,
   resolveBotAgentText,
+  type PairedBotPeer,
 } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_TODO_FILE,
@@ -25,6 +26,7 @@ import {
   countBotTodos,
   findBotQuestionMessage,
   isBotLaunchedThread,
+  isBotRemoteDelegatedThread,
   isBotTodoClosed,
   openBotTodoCount,
   parseBotTodoTree,
@@ -124,7 +126,11 @@ import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { botCleanViewAtom } from "../../state/bot";
+import {
+  botCleanViewAtom,
+  pairedBotTokensSupportedAtom,
+  pairedBotWorkSourcesAtom,
+} from "../../state/bot";
 import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -420,6 +426,7 @@ type Agent =
       readonly settledAt: number | null;
       readonly settledAtIso: string | null;
       readonly remoteTitle: string | null;
+      readonly sourceBotRef: ScopedThreadRef;
       readonly row: ThreadSubagentOverviewRow;
     };
 
@@ -458,12 +465,14 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-bot-reopened-remote-tasks:${key}`));
 });
 
-/** What the bot started, newest first, in the groups the web sidebar uses. */
-function useBotAgents(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  botShell: EnvironmentThreadShell | null,
-) {
+/** Mounts a paired peer bot's lightweight thread-family shells so its settled local delegations load. */
+function PeerBotFamilyMount({ peer }: { readonly peer: PairedBotPeer }) {
+  useAtomMount(threadFamilies.mountAtom(peer.environmentId, peer.threadId, "sheet"));
+  return null;
+}
+
+/** What any paired bot started, newest first, in the groups the web sidebar uses. */
+function useBotAgents(environmentId: EnvironmentId, threadId: ThreadId) {
   const messages = useMessages();
   const botRef = scopeThreadRef(environmentId, threadId);
   const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
@@ -474,13 +483,96 @@ function useBotAgents(
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
   const reopenedRemoteTasks = useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(botRef)));
-  const botGroupId = botShell?.group?.id ?? null;
+  const pairedWork = useAtomValue(pairedBotWorkSourcesAtom({ environmentId, threadId }));
+  const { peers, botGroupIds, peerDelegations } = pairedWork;
+  const pairedBotKeys = new Set(peers.map((peer) => threadKey(peer)));
 
-  const agents: Agent[] = [];
   const shellsByScopedKey = new Map<string, EnvironmentThreadShell>();
   for (const shell of shells) {
-    shellsByScopedKey.set(`${shell.environmentId}:${shell.id}`, shell);
-    if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
+    shellsByScopedKey.set(
+      threadKey({ environmentId: shell.environmentId, threadId: shell.id }),
+      shell,
+    );
+  }
+
+  const agents: Agent[] = [];
+  const coveredThreadKeys = new Set<string>();
+
+  const addTaskRows = (
+    sourceBotRef: ScopedThreadRef,
+    rows: ReadonlyArray<ThreadSubagentOverviewRow>,
+  ) => {
+    for (const row of rows) {
+      if (row.depth !== 0) continue;
+      if (row.childThreadId !== null) {
+        coveredThreadKeys.add(
+          threadKey({ environmentId: sourceBotRef.environmentId, threadId: row.childThreadId }),
+        );
+      }
+      const remote = row.subagent?.remoteChild;
+      if (remote !== undefined) {
+        coveredThreadKeys.add(threadKey(remote));
+      }
+      const remoteShell =
+        remote === undefined ? undefined : shellsByScopedKey.get(threadKey(remote));
+      const taskShell = row.childShell ?? remoteShell?.source ?? null;
+      const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
+      const taskAgent = botTaskAgent({
+        active: row.active,
+        asksUser: asks,
+        settledOverride: taskShell?.settledOverride,
+        settledAt: isoOf(taskShell?.settledAt ?? null),
+      });
+      agents.push({
+        kind: "task",
+        key: `task:${sourceBotRef.environmentId}:${row.key}`,
+        group: taskAgent.group,
+        at: timeOf(
+          taskAgent.group === "settled"
+            ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
+            : row.active
+              ? (isoOf(row.startedAt) ??
+                (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+                isoOf(row.updatedAt))
+              : isoOf(row.completedAt ?? row.updatedAt),
+        ),
+        settledAt: parsedTimeOf(taskAgent.settledAt),
+        settledAtIso: taskAgent.settledAt,
+        remoteTitle: remoteShell?.title ?? null,
+        sourceBotRef,
+        row,
+      });
+    }
+  };
+
+  const { rows } = deriveThreadSubagentsOverview({
+    currentThreadId: threadId,
+    projection,
+    shells: subagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+    childShellsComplete: familyRead === "settled",
+    resolve: messages,
+  });
+  addTaskRows(botRef, rows);
+
+  for (const { peer, shells: peerShells } of peerDelegations) {
+    if (peerShells.length === 0) continue;
+    const peerOverview = deriveThreadSubagentsOverview({
+      currentThreadId: peer.threadId,
+      projection: null,
+      shells: peerShells,
+      resolve: messages,
+    });
+    addTaskRows(scopeThreadRef(peer.environmentId, peer.threadId), peerOverview.rows);
+  }
+
+  for (const shell of shells) {
+    const scopedKey = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
+    if (coveredThreadKeys.has(scopedKey)) continue;
+    const isLaunched = isBotLaunchedThread(shell.source, botGroupIds);
+    const isRemoteDelegated =
+      !isLaunched && isBotRemoteDelegatedThread(shell.source, pairedBotKeys);
+    if (!isLaunched && !isRemoteDelegated) continue;
     const { group } = botThreadAgent(shell);
     const settledAtIso = group === "settled" ? shell.settledAt : null;
     agents.push({
@@ -499,50 +591,9 @@ function useBotAgents(
       shell,
     });
   }
-  const { rows } = deriveThreadSubagentsOverview({
-    currentThreadId: threadId,
-    projection,
-    shells: subagentShells,
-    reopenedRemoteTaskIds: reopenedRemoteTasks,
-    childShellsComplete: familyRead === "settled",
-    resolve: messages,
-  });
-  for (const row of rows) {
-    if (row.depth !== 0) continue;
-    const remote = row.subagent?.remoteChild;
-    const remoteShell =
-      remote === undefined
-        ? undefined
-        : shellsByScopedKey.get(`${remote.environmentId}:${remote.threadId}`);
-    const taskShell = row.childShell ?? remoteShell?.source ?? null;
-    const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
-    const taskAgent = botTaskAgent({
-      active: row.active,
-      asksUser: asks,
-      settledOverride: taskShell?.settledOverride,
-      settledAt: isoOf(taskShell?.settledAt ?? null),
-    });
-    agents.push({
-      kind: "task",
-      key: `task:${row.key}`,
-      group: taskAgent.group,
-      at: timeOf(
-        taskAgent.group === "settled"
-          ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
-          : row.active
-            ? (isoOf(row.startedAt) ??
-              (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
-              isoOf(row.updatedAt))
-            : isoOf(row.completedAt ?? row.updatedAt),
-      ),
-      settledAt: parsedTimeOf(taskAgent.settledAt),
-      settledAtIso: taskAgent.settledAt,
-      remoteTitle: remoteShell?.title ?? null,
-      row,
-    });
-  }
+
   agents.sort((left, right) => right.at - left.at);
-  return { agents, botGroupId };
+  return { agents, botGroupIds, peers };
 }
 
 export function BotWorkContent(props: {
@@ -560,10 +611,14 @@ export function BotWorkContent(props: {
   const gt = useGT();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
-  const { agents, botGroupId } = useBotAgents(props.environmentId, props.threadId, botShell);
+  const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
   const todoFile = useBotFolderFile(props.environmentId, botShell, BOT_TODO_FILE);
   const questions = useBotQuestions(props.environmentId, botShell);
   const { environments } = useEnvironments();
+  const showSettledMachine = peers.length > 1;
+  const remotePeers = peers.filter(
+    (peer) => peer.environmentId !== props.environmentId || peer.threadId !== props.threadId,
+  );
   const reach = useLinkedThreadReach(
     props.environmentId,
     agents.flatMap((agent) =>
@@ -572,9 +627,9 @@ export function BotWorkContent(props: {
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const servesTokens =
-    useEnvironmentServerConfig(props.environmentId)?.environment.capabilities.botTokenUsage ===
-    true;
+  const servesTokens = useAtomValue(
+    pairedBotTokensSupportedAtom({ environmentId: props.environmentId, threadId: props.threadId }),
+  );
   const tabs: ReadonlyArray<BotWorkTab> = servesTokens ? [...TAB_ORDER, "tokens"] : TAB_ORDER;
   const savedTab = AsyncResult.isSuccess(preferences)
     ? preferences.value.botWorkLastTab
@@ -602,7 +657,9 @@ export function BotWorkContent(props: {
   };
   const nowMs = useNowMinuteMs(tab === "coding");
   const machineOf = (environmentId: EnvironmentId) =>
-    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+    environments.find((environment) => environment.environmentId === environmentId)?.label ??
+    peers.find((peer) => peer.environmentId === environmentId)?.peerLabel ??
+    null;
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
   const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(props.environmentId));
@@ -651,9 +708,9 @@ export function BotWorkContent(props: {
         <TaskAgentRow
           row={agent.row}
           group={agent.group}
-          machine={machineOf(props.environmentId)}
-          environmentId={props.environmentId}
-          threadId={props.threadId}
+          machine={machineOf(agent.sourceBotRef.environmentId)}
+          environmentId={agent.sourceBotRef.environmentId}
+          threadId={agent.sourceBotRef.threadId}
           reach={reach}
         />
       ),
@@ -663,14 +720,24 @@ export function BotWorkContent(props: {
       agentRows,
       agent.key,
       agent.kind === "thread" ? (
-        <SettledThreadAgentRow shell={agent.shell} settledAt={agent.settledAtIso} />
+        <SettledThreadAgentRow
+          shell={agent.shell}
+          machine={showSettledMachine ? machineOf(agent.shell.environmentId) : null}
+          settledAt={agent.settledAtIso}
+        />
       ) : (
         <SettledTaskAgentRow
           row={agent.row}
           remoteTitle={agent.remoteTitle}
+          machine={
+            showSettledMachine
+              ? (agent.row.subagent?.remoteChild?.label ??
+                machineOf(agent.sourceBotRef.environmentId))
+              : null
+          }
           settledAt={agent.settledAtIso}
-          environmentId={props.environmentId}
-          threadId={props.threadId}
+          environmentId={agent.sourceBotRef.environmentId}
+          threadId={agent.sourceBotRef.threadId}
           reach={reach}
         />
       ),
@@ -848,7 +915,7 @@ export function BotWorkContent(props: {
       }
     }
   }
-  if (botShell !== null && botGroupId === null) {
+  if (botShell !== null && botGroupIds.size === 0) {
     add(
       agentRows,
       "note:agents",
@@ -862,6 +929,9 @@ export function BotWorkContent(props: {
 
   return (
     <View className="flex-1" style={props.topInset ? { paddingTop: props.topInset } : undefined}>
+      {remotePeers.map((peer) => (
+        <PeerBotFamilyMount key={`${peer.environmentId}:${peer.threadId}`} peer={peer} />
+      ))}
       <BotControlsHeader
         environmentId={props.environmentId}
         threadId={props.threadId}
@@ -1358,6 +1428,7 @@ const AGENT_DOT_CLASS = {
 
 function SettledAgentRow(props: {
   readonly title: string;
+  readonly machine: string | null;
   readonly settledAt: string | null;
   readonly hint: string;
   readonly onOpen: (() => void) | null;
@@ -1373,6 +1444,11 @@ function SettledAgentRow(props: {
       <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
         {props.title}
       </Text>
+      {props.machine === null ? null : (
+        <Text numberOfLines={1} className="max-w-24 shrink-0 text-xs text-foreground-muted">
+          {props.machine}
+        </Text>
+      )}
       {props.settledAt === null ? null : (
         <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
           <RelativeTime timestamp={props.settledAt} />
@@ -1384,6 +1460,7 @@ function SettledAgentRow(props: {
 
 function SettledThreadAgentRow(props: {
   readonly shell: EnvironmentThreadShell;
+  readonly machine: string | null;
   readonly settledAt: string | null;
 }) {
   const { shell } = props;
@@ -1392,6 +1469,7 @@ function SettledThreadAgentRow(props: {
   return (
     <SettledAgentRow
       title={shell.title}
+      machine={props.machine}
       settledAt={props.settledAt}
       hint={gt`Opens this agent's thread`}
       onOpen={() =>
@@ -1409,6 +1487,7 @@ function SettledThreadAgentRow(props: {
 function SettledTaskAgentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly remoteTitle: string | null;
+  readonly machine: string | null;
   readonly settledAt: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -1438,6 +1517,7 @@ function SettledTaskAgentRow(props: {
   return (
     <SettledAgentRow
       title={title}
+      machine={props.machine}
       settledAt={props.settledAt}
       hint={
         target === null

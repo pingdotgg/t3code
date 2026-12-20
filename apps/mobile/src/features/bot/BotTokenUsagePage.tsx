@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_TOKEN_USAGE_IDLE_POLL_MS,
   BOT_TOKEN_USAGE_POLL_MS,
@@ -7,15 +7,17 @@ import {
   BOT_TOKEN_USAGE_WINDOWS,
   botTokenUsageActivity,
   botTokenUsageBars,
-  botTokenUsageItemsByTokens,
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   itemTokenTotal,
+  mergeBotTokenUsages,
   otherRequestTokens,
-  summarizeBotTokenUsage,
   tokenTotal,
-  type BotTokenUsageGroup,
-  type BotTokenUsageRunningEntry,
-  type BotTokenUsageSummary,
+  type BotMachineTokenUsageGroup,
+  type BotMachineTokenUsageInput,
+  type BotMachineTokenUsageItem,
+  type BotMachineTokenUsageRunningEntry,
+  type BotMachineTokenUsageSourceGroup,
+  type MergedBotTokenUsage,
 } from "@t3tools/client-runtime/state/bot-token-usage";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -37,7 +39,7 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatRelativeHourShort, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -45,13 +47,17 @@ import { Pressable, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { environmentCatalog } from "../../connection/catalog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
-import { useQuietThreadShell } from "../../state/entities";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { pairedBotPeersAtom } from "../../state/bot";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { useVisibleElapsedClock, useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { usageAxisDayLabel, usageAxisHourLabel } from "../usage/usageAxisLabels";
@@ -101,48 +107,156 @@ function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
   );
 }
 
-/** Re-reads when a run of the bot or of a task it delegated starts or ends, and polls while shown. */
+interface PeerTokenUsageSnapshot {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly supported: boolean;
+  readonly active: boolean;
+  readonly queryAtom: Atom.Atom<AsyncResult.AsyncResult<BotTokenUsage, unknown>> | null;
+  readonly result: AsyncResult.AsyncResult<BotTokenUsage, unknown> | null;
+}
+
+const pairedBotTokenUsageSnapshotsFamily = Atom.family((key: string) => {
+  const [environmentId, threadId, usageWindow, pollSuffix] = key.split("\u0000") as [
+    EnvironmentId,
+    ThreadId,
+    BotTokenUsageWindow,
+    string,
+  ];
+  const target: BotTarget = { environmentId, threadId };
+  return Atom.make((get): ReadonlyArray<PeerTokenUsageSnapshot> => {
+    const peers = get(pairedBotPeersAtom(target));
+    const catalog = get(environmentCatalog.catalogValueAtom);
+    return peers.map((peer) => {
+      const entry = catalog.entries.get(peer.environmentId);
+      const label = entry?.target.label ?? peer.peerLabel ?? peer.environmentId;
+      const supported =
+        get(serverEnvironment.configValueAtom(peer.environmentId))?.environment.capabilities
+          .botTokenUsage === true;
+      if (!supported) {
+        return {
+          environmentId: peer.environmentId,
+          label,
+          supported: false,
+          active: false,
+          queryAtom: null,
+          result: null,
+        };
+      }
+      const ref = { environmentId: peer.environmentId, threadId: peer.threadId };
+      const botShell = get(environmentThreadShells.quietThreadShellAtom(ref));
+      const delegated = get(environmentThreadShells.descendantSubagentsAtom(ref));
+      const botEndedAtMs = Date.parse(botShell?.latestRun?.completedAt ?? "");
+      const activity = botTokenUsageActivity([
+        ...(botShell === null
+          ? []
+          : [
+              {
+                active: resolveThreadWorkingStartedAt(botShell) !== null,
+                endedAtMs: Number.isNaN(botEndedAtMs) ? null : botEndedAtMs,
+              },
+            ]),
+        ...delegated.map((shell) => ({
+          active: isSubagentShellActive(shell),
+          endedAtMs:
+            shell.latestRunCompletedAt == null
+              ? null
+              : DateTime.toEpochMillis(shell.latestRunCompletedAt),
+        })),
+      ]);
+      const revision =
+        pollSuffix.length > 0 ? `${activity.revision}:${pollSuffix}` : activity.revision;
+      const queryAtom = revisionedQuery(
+        orchestrationEnvironment.botTokenUsage({
+          environmentId: peer.environmentId,
+          input: { threadId: peer.threadId, window: usageWindow },
+        }),
+        revision,
+      );
+      return {
+        environmentId: peer.environmentId,
+        label,
+        supported: true,
+        active: activity.active,
+        queryAtom,
+        result: get(queryAtom),
+      };
+    });
+  }).pipe(Atom.withLabel(`mobile-paired-bot-token-usage:${environmentId}:${usageWindow}`));
+});
+
+const pairedBotTokenUsageActiveFamily = Atom.family((key: string) => {
+  const [environmentId, threadId] = key.split("\u0000") as [EnvironmentId, ThreadId];
+  const target: BotTarget = { environmentId, threadId };
+  return Atom.make((get) => {
+    const peers = get(pairedBotPeersAtom(target));
+    for (const peer of peers) {
+      const ref = { environmentId: peer.environmentId, threadId: peer.threadId };
+      const botShell = get(environmentThreadShells.quietThreadShellAtom(ref));
+      if (botShell !== null && resolveThreadWorkingStartedAt(botShell) !== null) return true;
+      const delegated = get(environmentThreadShells.descendantSubagentsAtom(ref));
+      if (delegated.some(isSubagentShellActive)) return true;
+    }
+    return false;
+  }).pipe(Atom.withLabel(`mobile-paired-bot-token-usage-active:${environmentId}`));
+});
+
+interface MachineFailure {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly error: string;
+}
+
+/** Re-reads per machine when runs start or end, and polls across paired bots while shown. */
 function useBotTokenUsage(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   usageWindow: BotTokenUsageWindow,
   shown: boolean,
 ) {
-  const botRef = scopeThreadRef(environmentId, threadId);
-  const botShell = useQuietThreadShell(botRef);
-  const delegated = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
-  const botEndedAtMs = Date.parse(botShell?.latestRun?.completedAt ?? "");
-  const activity = botTokenUsageActivity([
-    ...(botShell === null
-      ? []
-      : [
-          {
-            active: resolveThreadWorkingStartedAt(botShell) !== null,
-            endedAtMs: Number.isNaN(botEndedAtMs) ? null : botEndedAtMs,
-          },
-        ]),
-    ...delegated.map((shell) => ({
-      active: isSubagentShellActive(shell),
-      endedAtMs:
-        shell.latestRunCompletedAt == null
-          ? null
-          : DateTime.toEpochMillis(shell.latestRunCompletedAt),
-    })),
-  ]);
-  const pollMs = activity.active ? BOT_TOKEN_USAGE_POLL_MS : BOT_TOKEN_USAGE_IDLE_POLL_MS;
+  const resolve = useMessages();
+  const active = useAtomValue(pairedBotTokenUsageActiveFamily(`${environmentId}\u0000${threadId}`));
+  const pollMs = active ? BOT_TOKEN_USAGE_POLL_MS : BOT_TOKEN_USAGE_IDLE_POLL_MS;
   const pollTick = useVisibleSecondClock(shown, (nowMs) => Math.floor(nowMs / pollMs));
-  return useEnvironmentQuery(
-    revisionedQuery(
-      orchestrationEnvironment.botTokenUsage({
-        environmentId,
-        input: { threadId, window: usageWindow },
-      }),
-      shown ? `${activity.revision}:${pollTick}` : activity.revision,
-    ),
+  const pollSuffix = shown ? String(pollTick) : "";
+  const snapshotsAtom = pairedBotTokenUsageSnapshotsFamily(
+    `${environmentId}\u0000${threadId}\u0000${usageWindow}\u0000${pollSuffix}`,
   );
+  const snapshots = useAtomValue(snapshotsAtom);
+
+  const sources: BotMachineTokenUsageInput[] = [];
+  const machines: Array<{ readonly environmentId: EnvironmentId; readonly label: string }> = [];
+  const failures: MachineFailure[] = [];
+
+  for (const entry of snapshots) {
+    if (!entry.supported) continue;
+    machines.push({ environmentId: entry.environmentId, label: entry.label });
+    const data = entry.result === null ? null : AsyncResult.getOrElse(entry.result, () => null);
+    if (data !== null) {
+      sources.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        usage: data,
+      });
+    } else if (entry.result?._tag === "Failure") {
+      failures.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        error: formatEnvironmentQueryError(entry.result.cause, resolve),
+      });
+    }
+  }
+
+  const refresh = () => {
+    for (const entry of appAtomRegistry.get(snapshotsAtom)) {
+      if (entry.queryAtom !== null) appAtomRegistry.refresh(entry.queryAtom);
+    }
+  };
+
+  return { sources, machines, failures, refresh };
 }
 
-/** The bot room's token usage: what it cost, when, of which kind, and from which source. */
+/** The bot room's token usage across connected paired machines, filterable and split by machine. */
 export function BotTokenUsagePage(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -153,12 +267,31 @@ export function BotTokenUsagePage(props: {
   const gt = useGT();
   const m = useMessages();
   const [usageWindow, setUsageWindow] = useAtom(usageWindowAtom);
-  const usage = useBotTokenUsage(props.environmentId, props.threadId, usageWindow, props.shown);
-  const data = usage.data;
+  const [selectedMachine, setSelectedMachine] = useState<EnvironmentId | "all">("all");
+  const { sources, machines, failures, refresh } = useBotTokenUsage(
+    props.environmentId,
+    props.threadId,
+    usageWindow,
+    props.shown,
+  );
+  const activeMachineFilter =
+    selectedMachine !== "all" && machines.some((entry) => entry.environmentId === selectedMachine)
+      ? selectedMachine
+      : "all";
+  const merged = mergeBotTokenUsages(sources, activeMachineFilter);
+  const visibleFailures =
+    activeMachineFilter === "all"
+      ? failures
+      : failures.filter((failure) => failure.environmentId === activeMachineFilter);
+  const selectedMachineLabel =
+    activeMachineFilter === "all"
+      ? gt`All machines`
+      : (machines.find((entry) => entry.environmentId === activeMachineFilter)?.label ??
+        activeMachineFilter);
 
   return (
     <View>
-      <View className="pt-2">
+      <View className="gap-2 pt-2">
         <SegmentedControl
           size="compact"
           selected={usageWindow}
@@ -169,20 +302,83 @@ export function BotTokenUsagePage(props: {
             accessibilityLabel: m(WINDOW_LABELS[value].accessibilityLabel),
           }))}
         />
+        {machines.length > 1 && machines.length <= 3 ? (
+          <SegmentedControl
+            size="compact"
+            selected={activeMachineFilter}
+            onSelect={setSelectedMachine}
+            options={[
+              {
+                value: "all" as const,
+                label: gt({ context: "short label for all paired machines" })`All`,
+                accessibilityLabel: gt`All machines`,
+              },
+              ...machines.map((entry) => ({
+                value: entry.environmentId,
+                label: entry.label,
+              })),
+            ]}
+          />
+        ) : machines.length > 3 ? (
+          <Menu
+            accessibilityLabel={gt`Filter token usage by machine`}
+            actions={[
+              {
+                id: "all",
+                title: gt`All machines`,
+                state: activeMachineFilter === "all" ? ("on" as const) : ("off" as const),
+              },
+              ...machines.map((entry) => ({
+                id: JSON.stringify(entry.environmentId),
+                title: entry.label,
+                state:
+                  entry.environmentId === activeMachineFilter ? ("on" as const) : ("off" as const),
+              })),
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              if (nativeEvent.event === "all") {
+                setSelectedMachine("all");
+                return;
+              }
+              const found = machines.find(
+                (entry) => JSON.stringify(entry.environmentId) === nativeEvent.event,
+              );
+              if (found) setSelectedMachine(found.environmentId);
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Filter token usage by machine`}
+              accessibilityValue={{ text: selectedMachineLabel }}
+              className="h-9 flex-row items-center gap-1.5 self-start rounded-full bg-grouped-card px-3 active:opacity-70"
+            >
+              <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground">
+                {selectedMachineLabel}
+              </Text>
+              <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-subtle" />
+            </Pressable>
+          </Menu>
+        ) : null}
       </View>
-      {usage.error === null ? null : (
+      {visibleFailures.length === 0 ? null : (
         <View className="flex-row items-center gap-3">
           <View className="min-w-0 flex-1 gap-0.5 py-3">
             <Text textRole="footnote" className="text-danger-foreground">
-              {gt`Could not read token usage.`}
+              {merged === null
+                ? gt`Could not read token usage.`
+                : gt`Could not read token usage from ${{
+                    machines: visibleFailures.map((failure) => failure.label).join(", "),
+                  }}.`}
             </Text>
-            <Text textRole="label" numberOfLines={2} className="text-foreground-muted">
-              {usage.error}
-            </Text>
+            {visibleFailures.length === 1 ? (
+              <Text textRole="label" numberOfLines={2} className="text-foreground-muted">
+                {visibleFailures[0]!.error}
+              </Text>
+            ) : null}
           </View>
           <Pressable
             accessibilityRole="button"
-            onPress={usage.refresh}
+            onPress={refresh}
             className="min-h-14 justify-center active:opacity-70"
           >
             <Text textRole="footnote" className="font-t3-medium text-foreground">
@@ -191,57 +387,68 @@ export function BotTokenUsagePage(props: {
           </Pressable>
         </View>
       )}
-      {data === null ? (
-        usage.error === null ? (
+      {merged === null ? (
+        visibleFailures.length === 0 ? (
           <View className="items-start py-3">
             <AppActivityIndicator />
           </View>
         ) : null
       ) : (
-        <UsageContent usage={data} launchedThreads={props.launchedThreads} />
+        <UsageContent
+          usage={merged}
+          showMachine={merged.multiMachine && activeMachineFilter === "all"}
+          launchedThreads={props.launchedThreads}
+        />
       )}
     </View>
   );
 }
 
-function UsageContent(props: { readonly usage: BotTokenUsage; readonly launchedThreads: boolean }) {
-  const { usage } = props;
+function UsageContent(props: {
+  readonly usage: MergedBotTokenUsage;
+  readonly showMachine: boolean;
+  readonly launchedThreads: boolean;
+}) {
+  const { usage, showMachine } = props;
   const gt = useGT();
-  const summary = summarizeBotTokenUsage(usage);
   // The server always lists main, so an empty window is one with no tokens and nothing running.
-  if (summary.tokens === 0 && summary.running.length === 0) {
+  if (usage.tokens === 0 && usage.running.length === 0) {
     return (
       <>
         <Text textRole="footnote" className="py-3 text-foreground-muted">
           {gt`No token usage in this window.`}
         </Text>
-        <Footnotes summary={summary} usage={usage} launchedThreads={props.launchedThreads} />
+        <Footnotes usage={usage} launchedThreads={props.launchedThreads} />
       </>
     );
   }
   return (
     <>
-      {summary.running.length === 0 ? null : (
+      {usage.running.length === 0 ? null : (
         <>
           <SectionTitle
             title={gt({ context: "agents that are working now" })`Running`}
-            count={summary.running.length}
+            count={usage.running.length}
           />
-          {summary.running.map((entry) => (
-            <RunningRow key={`${entry.item.key}:${entry.threadId}`} entry={entry} />
+          {usage.running.map((entry) => (
+            <RunningRow
+              key={`${entry.item.machineKey}:${entry.threadId}`}
+              entry={entry}
+              showMachine={showMachine}
+            />
           ))}
         </>
       )}
-      <CostSummary summary={summary} />
-      <UsageOverTime usage={usage} summary={summary} />
+      <CostSummary usage={usage} />
+      <UsageOverTime usage={usage} />
       <SectionTitle title={gt`Token types`} />
       <TokenTypes
-        totals={summary.totals}
-        otherTokens={summary.otherTokens}
-        cacheWriteReported={summary.cacheWriteReported}
+        totals={usage.totals}
+        otherTokens={usage.otherTokens}
+        cacheWriteReported={usage.cacheWriteReported}
       />
-      <Breakdown usage={usage} summary={summary} />
-      <Footnotes summary={summary} usage={usage} launchedThreads={props.launchedThreads} />
+      <Breakdown usage={usage} showMachine={showMachine} />
+      <Footnotes usage={usage} launchedThreads={props.launchedThreads} />
     </>
   );
 }
@@ -273,11 +480,11 @@ function SectionTitle(props: {
   );
 }
 
-function CostSummary({ summary }: { readonly summary: BotTokenUsageSummary }) {
+function CostSummary({ usage }: { readonly usage: MergedBotTokenUsage }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const total = summary.tokens;
+  const total = usage.tokens;
   return (
     <View className="gap-1 pt-4">
       <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -289,9 +496,9 @@ function CostSummary({ summary }: { readonly summary: BotTokenUsageSummary }) {
           adjustsFontSizeToFit
           className="shrink text-3xl font-t3-bold tabular-nums text-foreground"
         >
-          {summary.costUsd === null
+          {usage.costUsd === null
             ? gt({ context: "a cost that cannot be estimated" })`Unknown`
-            : formatUsd(summary.costUsd, locale)}
+            : formatUsd(usage.costUsd, locale)}
         </Text>
         <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-muted">
           {tokenLabel(total, formatTokens(total, locale), m)}
@@ -335,11 +542,7 @@ function SourceDot({ source }: { readonly source: BotTokenUsageSource }) {
   return <SourceFill source={source} className="size-2 rounded-full" />;
 }
 
-function UsageOverTime(props: {
-  readonly usage: BotTokenUsage;
-  readonly summary: BotTokenUsageSummary;
-}) {
-  const { usage } = props;
+function UsageOverTime({ usage }: { readonly usage: MergedBotTokenUsage }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const sourceLabel = useSourceLabel();
@@ -398,7 +601,7 @@ function UsageOverTime(props: {
           <Text className="text-xs text-foreground-tertiary">{axisLabel(bars.at(-1)?.key)}</Text>
         </View>
         <View className="flex-row flex-wrap gap-x-4 gap-y-1">
-          {props.summary.groups.map((group) => (
+          {usage.groups.map((group) => (
             <View key={group.source} className="flex-row items-center gap-1.5">
               <SourceDot source={group.source} />
               <Text className="text-xs text-foreground-muted">{sourceLabel(group.source)}</Text>
@@ -502,14 +705,13 @@ function TokenTypes(props: {
   );
 }
 
-type BreakdownMode = "source" | "item";
+type BreakdownMode = "source" | "machine" | "item";
 
-function Breakdown(props: {
-  readonly usage: BotTokenUsage;
-  readonly summary: BotTokenUsageSummary;
-}) {
+function Breakdown(props: { readonly usage: MergedBotTokenUsage; readonly showMachine: boolean }) {
   const gt = useGT();
-  const [mode, setMode] = useState<BreakdownMode>("source");
+  const [storedMode, setMode] = useState<BreakdownMode>("source");
+  const mode: BreakdownMode =
+    storedMode === "machine" && !props.showMachine ? "source" : storedMode;
   return (
     <>
       <SectionTitle title={gt`Breakdown`} />
@@ -519,27 +721,77 @@ function Breakdown(props: {
         onSelect={setMode}
         options={[
           { value: "source", label: gt({ context: "group token usage by source" })`By source` },
+          ...(props.showMachine
+            ? [
+                {
+                  value: "machine" as const,
+                  label: gt({ context: "group token usage by machine" })`By machine`,
+                },
+              ]
+            : []),
           { value: "item", label: gt({ context: "list token usage item by item" })`By item` },
         ]}
       />
       <View className="pt-2">
         {mode === "source"
-          ? props.summary.groups.map((group) => <SourceGroup key={group.source} group={group} />)
-          : botTokenUsageItemsByTokens(props.usage).map((item) => (
-              <UsageItemRow key={item.key} item={item} />
-            ))}
+          ? props.usage.groups.map((group) => (
+              <SourceGroup key={group.source} group={group} showMachine={props.showMachine} />
+            ))
+          : mode === "machine"
+            ? props.usage.machines.map((machine) => (
+                <MachineGroup key={machine.environmentId} machine={machine} />
+              ))
+            : props.usage.items.map((item) => (
+                <UsageItemRow key={item.machineKey} item={item} showMachine={props.showMachine} />
+              ))}
       </View>
     </>
   );
 }
 
-/** Main is one item, so its row stands for its section; the other sources list theirs. */
-function SourceGroup({ group }: { readonly group: BotTokenUsageGroup }) {
+function MachineGroup({ machine }: { readonly machine: BotMachineTokenUsageGroup }) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const activeItems = machine.items.filter(
+    (item) => itemTokenTotal(item) > 0 || item.running.length > 0 || item.unmeasuredTurns > 0,
+  );
+  return (
+    <>
+      <SectionTitle
+        title={machine.label}
+        trailing={[
+          formatTokens(machine.tokens, locale),
+          machine.costUsd === null ? null : formatUsd(machine.costUsd, locale),
+        ]
+          .filter((entry) => entry !== null)
+          .join(" · ")}
+      />
+      {activeItems.length === 0 ? (
+        <Text textRole="label" className="pb-2 text-foreground-muted">
+          {gt`No token usage in this window.`}
+        </Text>
+      ) : (
+        activeItems.map((item) => <UsageItemRow key={item.machineKey} item={item} />)
+      )}
+    </>
+  );
+}
+
+/** Main is one item on a single machine, so its row stands for its section; multiple machines list each. */
+function SourceGroup({
+  group,
+  showMachine,
+}: {
+  readonly group: BotMachineTokenUsageSourceGroup;
+  readonly showMachine: boolean;
+}) {
   const locale = useFormattingLocale();
   const sourceLabel = useSourceLabel();
   if (group.items.length === 0) return null;
-  if (group.source === "main") {
-    return group.items.map((item) => <UsageItemRow key={item.key} item={item} />);
+  if (group.source === "main" && group.items.length === 1) {
+    return group.items.map((item) => (
+      <UsageItemRow key={item.machineKey} item={item} showMachine={showMachine} />
+    ));
   }
   return (
     <>
@@ -549,11 +801,11 @@ function SourceGroup({ group }: { readonly group: BotTokenUsageGroup }) {
           formatTokens(group.tokens, locale),
           group.costUsd === null ? null : formatUsd(group.costUsd, locale),
         ]
-          .filter((part) => part !== null)
+          .filter((entry) => entry !== null)
           .join(" · ")}
       />
       {group.items.map((item) => (
-        <UsageItemRow key={item.key} item={item} />
+        <UsageItemRow key={item.machineKey} item={item} showMachine={showMachine} />
       ))}
     </>
   );
@@ -570,7 +822,13 @@ function useItemTitle() {
   };
 }
 
-function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
+function UsageItemRow({
+  item,
+  showMachine = false,
+}: {
+  readonly item: BotMachineTokenUsageItem;
+  readonly showMachine?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -578,6 +836,7 @@ function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
   const [expanded, setExpanded] = useState(false);
   const count = item.runs;
   const meta = [
+    showMachine ? item.machineLabel : null,
     gt`${plural({ count }, { one: part`${{ count }} run`, other: part`${{ count }} runs` })}`,
     modelName(item.model),
     item.source === "delegation" && item.status !== null
@@ -612,7 +871,7 @@ function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
         </View>
         <View className="flex-row items-center gap-2">
           <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
-            {meta.filter((part) => part !== null).join(" · ")}
+            {meta.filter((entry) => entry !== null).join(" · ")}
           </Text>
           {item.costUsd === null ? null : (
             <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
@@ -635,7 +894,13 @@ function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
 }
 
 /** A turn still running: how long, how large its context is, and what it reported so far. */
-function RunningRow({ entry }: { readonly entry: BotTokenUsageRunningEntry }) {
+function RunningRow({
+  entry,
+  showMachine,
+}: {
+  readonly entry: BotMachineTokenUsageRunningEntry;
+  readonly showMachine: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -644,6 +909,7 @@ function RunningRow({ entry }: { readonly entry: BotTokenUsageRunningEntry }) {
   const nowMs = useVisibleElapsedClock(startedAtMs);
   const sofar = entry.totals === null ? null : tokenTotal(entry.totals);
   const meta = [
+    showMachine ? entry.machineLabel : null,
     entry.contextTokens === null
       ? null
       : gt`${{ tokens: formatTokens(entry.contextTokens, locale) }} context`,
@@ -681,20 +947,19 @@ function RunningRow({ entry }: { readonly entry: BotTokenUsageRunningEntry }) {
 }
 
 function Footnotes(props: {
-  readonly summary: BotTokenUsageSummary;
-  readonly usage: BotTokenUsage;
+  readonly usage: MergedBotTokenUsage;
   readonly launchedThreads: boolean;
 }) {
-  const { summary } = props;
+  const { usage } = props;
   const gt = useGT();
   const locale = useFormattingLocale();
-  const unmeasured = summary.unmeasuredTurns;
-  const unpriced = summary.unpricedTurns;
-  const remote = props.usage.remoteDelegations.length;
+  const unmeasured = usage.unmeasuredTurns;
+  const unpriced = usage.unpricedTurns;
+  const remote = usage.remoteDelegations.length;
   const notes = [
-    summary.otherTokens === 0
+    usage.otherTokens === 0
       ? null
-      : gt`${{ tokens: formatTokens(summary.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
+      : gt`${{ tokens: formatTokens(usage.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
     unmeasured === 0
       ? null
       : gt`${plural(

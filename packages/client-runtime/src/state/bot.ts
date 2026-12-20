@@ -1,4 +1,5 @@
 import {
+  botThreadId,
   isCompactionCommandMessage,
   type BotEmotionLabel,
   type BotSyncStatus,
@@ -9,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { resolveComposerDispatchMode, type ComposerDispatchMode } from "./composerDispatch.ts";
@@ -235,6 +237,135 @@ export function createBotTargetAtom(input: {
     }
     return previous;
   }).pipe(Atom.withLabel("environment-bot-target"));
+}
+
+export interface PairedBotPeer {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  /** Label reported by the peer's BotSync status when the environment is not in the local catalog. */
+  readonly peerLabel: string | null;
+}
+
+/**
+ * The current bot and every peer paired with it through BotSync, checked in both directions so
+ * unilateral or rolling-upgrade pairs still resolve both hosts. Current bot always comes first.
+ */
+export function resolvePairedBotPeers(input: {
+  readonly target: BotTarget;
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  readonly botOf: (environmentId: EnvironmentId) => ServerConfig["bot"];
+  readonly botSyncStatusOf: (environmentId: EnvironmentId) => BotSyncStatus | null;
+}): ReadonlyArray<PairedBotPeer> {
+  const adjacency = new Map<EnvironmentId, Set<EnvironmentId>>();
+  const peerLabels = new Map<EnvironmentId, string | null>();
+  const link = (left: EnvironmentId, right: EnvironmentId) => {
+    let leftNeighbors = adjacency.get(left);
+    if (leftNeighbors === undefined) {
+      leftNeighbors = new Set();
+      adjacency.set(left, leftNeighbors);
+    }
+    leftNeighbors.add(right);
+    let rightNeighbors = adjacency.get(right);
+    if (rightNeighbors === undefined) {
+      rightNeighbors = new Set();
+      adjacency.set(right, rightNeighbors);
+    }
+    rightNeighbors.add(left);
+  };
+
+  const candidates = new Set<EnvironmentId>([input.target.environmentId, ...input.environmentIds]);
+  for (const environmentId of candidates) {
+    const status = input.botSyncStatusOf(environmentId);
+    if (status?.enabled !== true || status.peerEnvironmentId === null) continue;
+    link(environmentId, status.peerEnvironmentId);
+    if (status.peerLabel !== null && !peerLabels.has(status.peerEnvironmentId)) {
+      peerLabels.set(status.peerEnvironmentId, status.peerLabel);
+    }
+  }
+
+  const visited = new Set<EnvironmentId>([input.target.environmentId]);
+  const queue: EnvironmentId[] = [input.target.environmentId];
+  for (const current of queue) {
+    for (const neighbor of adjacency.get(current) ?? []) {
+      if (visited.has(neighbor)) continue;
+      visited.add(neighbor);
+      queue.push(neighbor);
+    }
+  }
+
+  const others = [...visited]
+    .filter((id) => id !== input.target.environmentId)
+    .sort((left, right) => left.localeCompare(right));
+
+  return [
+    {
+      environmentId: input.target.environmentId,
+      threadId: input.target.threadId,
+      peerLabel: null,
+    },
+    ...others.map((environmentId) => ({
+      environmentId,
+      threadId: input.botOf(environmentId)?.threadId ?? botThreadId(environmentId),
+      peerLabel: peerLabels.get(environmentId) ?? null,
+    })),
+  ];
+}
+
+function samePairedBotPeers(
+  left: ReadonlyArray<PairedBotPeer>,
+  right: ReadonlyArray<PairedBotPeer>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (peer, index) =>
+        peer.environmentId === right[index]?.environmentId &&
+        peer.threadId === right[index]?.threadId &&
+        peer.peerLabel === right[index]?.peerLabel,
+    )
+  );
+}
+
+/** Reactive paired-bot peer list for a shown bot target, preserving array identity when unchanged. */
+export function createPairedBotPeersAtom(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly serverConfigValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Pick<ServerConfig, "bot"> | null>;
+  readonly botSyncStatusValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<BotSyncStatus | null>;
+}) {
+  const family = Atom.family((key: string) => {
+    const separator = key.indexOf("\u0000");
+    const target: BotTarget = {
+      environmentId: key.slice(0, separator) as EnvironmentId,
+      threadId: key.slice(separator + 1) as ThreadId,
+    };
+    return Atom.make((get): ReadonlyArray<PairedBotPeer> => {
+      const environmentIds = [...enabledEnvironmentIds(get(input.catalogValueAtom))];
+      const statusMap = new Map<EnvironmentId, BotSyncStatus | null>();
+      const subscribedIds = new Set<EnvironmentId>([target.environmentId]);
+      for (const environmentId of environmentIds) {
+        if (get(input.serverConfigValueAtom(environmentId))?.bot !== undefined) {
+          subscribedIds.add(environmentId);
+        }
+      }
+      for (const environmentId of subscribedIds) {
+        statusMap.set(environmentId, get(input.botSyncStatusValueAtom(environmentId)));
+      }
+      const next = resolvePairedBotPeers({
+        target,
+        environmentIds,
+        botOf: (environmentId) => get(input.serverConfigValueAtom(environmentId))?.bot,
+        botSyncStatusOf: (environmentId) => statusMap.get(environmentId) ?? null,
+      });
+      const previous = Option.getOrNull(get.self<ReadonlyArray<PairedBotPeer>>());
+      return previous !== null && samePairedBotPeers(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-paired-bot-peers:${target.environmentId}`));
+  });
+
+  return (target: BotTarget) => family(`${target.environmentId}\u0000${target.threadId}`);
 }
 
 function isBotResponseBoundary(item: BotTurnItemRow["item"]): boolean {

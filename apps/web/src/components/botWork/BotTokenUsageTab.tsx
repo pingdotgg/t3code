@@ -4,19 +4,20 @@ import {
   BOT_TOKEN_USAGE_WINDOWS,
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   botTokenUsageBars,
-  botTokenUsageItemsByTokens,
   itemTokenTotal,
+  mergeBotTokenUsages,
   otherRequestTokens,
-  summarizeBotTokenUsage,
   tokenTotal,
+  type BotMachineTokenUsageGroup,
+  type BotMachineTokenUsageItem,
+  type BotMachineTokenUsageSourceGroup,
   type BotTokenUsageBar,
-  type BotTokenUsageGroup,
+  type MergedBotTokenUsage,
 } from "@t3tools/client-runtime/state/bot-token-usage";
 import type {
-  BotTokenUsage,
-  BotTokenUsageItem,
   BotTokenUsageSource,
   BotTokenUsageWindow,
+  EnvironmentId,
   UsageTokenTotals,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
@@ -37,10 +38,12 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
+import { useEnvironmentMachines } from "../../state/environments";
 import { resolveHour12 } from "../../timestampFormat";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { RelativeTimeLabel, TopStatusIcon, WorkingDuration } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import {
@@ -65,7 +68,7 @@ import {
   botTokenUsageItemTitle,
   delegationState,
 } from "./botTokenUsagePresentation";
-import { useBotTokenUsage } from "./useBotTokenUsage";
+import { useBotTokenUsage, type BotTokenUsageMachineFailure } from "./useBotTokenUsage";
 
 const SOURCE_ICONS = {
   main: MessageSquareIcon,
@@ -73,53 +76,126 @@ const SOURCE_ICONS = {
   delegation: SplitIcon,
 } as const;
 
-/** The bot room's token usage: one window, by source and by item. */
+type BreakdownGrouping = "source" | "machine" | "item";
+
+/** The bot room's token usage across connected paired machines: one window, filterable and split by machine. */
 export function BotTokenUsageTab({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const m = useMessages();
+  const machineKinds = useEnvironmentMachines();
   const [usageWindow, setUsageWindow] = useState<BotTokenUsageWindow>(
     DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   );
-  const { view } = useBotTokenUsage(target, usageWindow, { poll: false });
-  const usage = view.data;
+  const [selectedMachine, setSelectedMachine] = useState<EnvironmentId | "all">("all");
+  const { isPending, sources, machines, failures, refresh } = useBotTokenUsage(
+    target,
+    usageWindow,
+    { poll: false },
+  );
+  const activeMachineFilter =
+    selectedMachine !== "all" && machines.some((entry) => entry.environmentId === selectedMachine)
+      ? selectedMachine
+      : "all";
+  const merged = mergeBotTokenUsages(sources, activeMachineFilter);
+  const selectedMachineLabel =
+    activeMachineFilter === "all"
+      ? gt`All machines`
+      : (machines.find((entry) => entry.environmentId === activeMachineFilter)?.label ??
+        activeMachineFilter);
+  const visibleFailures =
+    activeMachineFilter === "all"
+      ? failures
+      : failures.filter((failure) => failure.environmentId === activeMachineFilter);
+
   return (
     <>
-      <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
-        <Menu>
-          <MenuTrigger render={<Button size="xs" variant="outline" />}>
-            {m(WINDOW_LABELS[usageWindow])}
-            <ChevronDownIcon className="size-3 text-muted-foreground" />
-          </MenuTrigger>
-          <MenuPopup align="start" side="bottom">
-            <MenuRadioGroup
-              value={usageWindow}
-              onValueChange={(next) => setUsageWindow(next as BotTokenUsageWindow)}
-            >
-              {BOT_TOKEN_USAGE_WINDOWS.map((option) => (
-                <MenuRadioItem key={option} value={option}>
-                  <span className="flex items-center gap-2">
-                    <span className="flex-1">{m(WINDOW_LABELS[option])}</span>
-                    <MenuRadioItemIndicator />
-                  </span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuPopup>
-        </Menu>
-        {view.isPending ? (
+      <div className="flex flex-wrap items-center justify-between gap-1.5 px-1 pt-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Menu>
+            <MenuTrigger render={<Button size="xs" variant="outline" />}>
+              {m(WINDOW_LABELS[usageWindow])}
+              <ChevronDownIcon className="size-3 text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup align="start" side="bottom">
+              <MenuRadioGroup
+                value={usageWindow}
+                onValueChange={(next) => setUsageWindow(next as BotTokenUsageWindow)}
+              >
+                {BOT_TOKEN_USAGE_WINDOWS.map((option) => (
+                  <MenuRadioItem key={option} value={option}>
+                    <span className="flex items-center gap-2">
+                      <span className="flex-1">{m(WINDOW_LABELS[option])}</span>
+                      <MenuRadioItemIndicator />
+                    </span>
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+          {machines.length > 1 ? (
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" className="max-w-36" />}>
+                {activeMachineFilter === "all" ? null : (
+                  <EnvironmentMachineIcon
+                    aria-hidden
+                    kind={machineKinds.get(activeMachineFilter) ?? "server"}
+                    className="size-3 shrink-0"
+                  />
+                )}
+                <span className="min-w-0 truncate">{selectedMachineLabel}</span>
+                <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+              </MenuTrigger>
+              <MenuPopup align="start" side="bottom">
+                <MenuRadioGroup
+                  value={activeMachineFilter}
+                  onValueChange={(next) => setSelectedMachine(next as EnvironmentId | "all")}
+                >
+                  <MenuRadioItem value="all">
+                    <span className="flex items-center gap-2">
+                      <span className="flex-1">{gt`All machines`}</span>
+                      <MenuRadioItemIndicator />
+                    </span>
+                  </MenuRadioItem>
+                  {machines.map((entry) => (
+                    <MenuRadioItem key={entry.environmentId} value={entry.environmentId}>
+                      <span className="flex items-center gap-2">
+                        <EnvironmentMachineIcon
+                          aria-hidden
+                          kind={machineKinds.get(entry.environmentId) ?? "server"}
+                          className="size-3 shrink-0"
+                        />
+                        <span className="flex-1 truncate">{entry.label}</span>
+                        <MenuRadioItemIndicator />
+                      </span>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+        </div>
+        {isPending ? (
           <Spinner size="xs" tone="muted" />
-        ) : usage === null ? null : (
+        ) : merged === null ? null : (
           <span className="text-2xs text-muted-foreground">
-            <RelativeTimeLabel timestamp={usage.readAt} />
+            <RelativeTimeLabel timestamp={merged.readAt} />
           </span>
         )}
       </div>
-      {usage !== null ? (
-        <UsageReport usage={usage} environmentId={target.environmentId} />
-      ) : view.error !== null ? (
+      {merged !== null ? (
+        <>
+          {visibleFailures.length > 0 ? (
+            <PartialFailuresNotice failures={visibleFailures} onRetry={refresh} />
+          ) : null}
+          <UsageReport
+            usage={merged}
+            showMachine={merged.multiMachine && activeMachineFilter === "all"}
+          />
+        </>
+      ) : visibleFailures.length > 0 ? (
         <p className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
           <T>Could not read token usage.</T>
-          <Button size="xs" variant="ghost" onClick={view.refresh}>
+          <Button size="xs" variant="ghost" onClick={refresh}>
             {gt`Try again`}
           </Button>
         </p>
@@ -132,25 +208,48 @@ export function BotTokenUsageTab({ target }: { readonly target: BotTarget }) {
   );
 }
 
+function PartialFailuresNotice({
+  failures,
+  onRetry,
+}: {
+  readonly failures: ReadonlyArray<BotTokenUsageMachineFailure>;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  const names = failures.map((failure) => failure.label).join(", ");
+  return (
+    <div className="flex items-center justify-between gap-2 px-2 pt-1 text-2xs text-muted-foreground">
+      <span className="min-w-0 truncate">
+        {gt`Could not read token usage from ${{ machines: names }}.`}
+      </span>
+      <Button size="xs" variant="ghost" className="shrink-0" onClick={onRetry}>
+        {gt`Try again`}
+      </Button>
+    </div>
+  );
+}
+
 function UsageReport({
   usage,
-  environmentId,
+  showMachine,
 }: {
-  readonly usage: BotTokenUsage;
-  readonly environmentId: BotTarget["environmentId"];
+  readonly usage: MergedBotTokenUsage;
+  readonly showMachine: boolean;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const summary = summarizeBotTokenUsage(usage);
-  const total = summary.tokens;
-  const [grouping, setGrouping] = useState<"source" | "item">("source");
-  if (total === 0 && summary.running.length === 0) {
+  const total = usage.tokens;
+  const [storedGrouping, setGrouping] = useState<BreakdownGrouping>("source");
+  const grouping: BreakdownGrouping =
+    storedGrouping === "machine" && !showMachine ? "source" : storedGrouping;
+
+  if (total === 0 && usage.running.length === 0) {
     return (
       <div className="flex flex-col gap-1 px-1 pt-1 pb-2">
         <p className="m-0 px-1 py-2 text-xs text-muted-foreground">
           <T>No token usage in this window.</T>
         </p>
-        <Footnotes usage={usage} summary={summary} />
+        <Footnotes usage={usage} />
       </div>
     );
   }
@@ -168,9 +267,9 @@ function UsageReport({
             <InfoIcon aria-hidden className="size-3" />
           </SharedTooltipTrigger>
           <span className="text-base font-medium text-foreground tabular-nums">
-            {summary.costUsd === null
+            {usage.costUsd === null
               ? gt({ context: "a cost that cannot be estimated" })`Unknown`
-              : formatUsd(summary.costUsd, locale)}
+              : formatUsd(usage.costUsd, locale)}
           </span>
         </div>
         <div className="flex flex-col items-end">
@@ -188,10 +287,10 @@ function UsageReport({
         <UsageShareBar
           label={gt`Token types`}
           segments={[
-            ...tokenTypeSegments(summary.totals),
+            ...tokenTypeSegments(usage.totals),
             {
               label: OTHER_REQUESTS_LABEL,
-              value: summary.otherTokens,
+              value: usage.otherTokens,
               color: OTHER_REQUESTS_COLOR,
             },
           ]}
@@ -199,36 +298,45 @@ function UsageReport({
         />
       </div>
       <section className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <h3 className="text-sm font-medium text-foreground">{gt`Breakdown`}</h3>
           <ToggleGroup
             aria-label={gt`Group token usage`}
             value={[grouping]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "source" || value === "item") setGrouping(value);
+              if (value === "source" || value === "machine" || value === "item") {
+                setGrouping(value);
+              }
             }}
           >
             <ToggleGroupItem value="source">{gt`By source`}</ToggleGroupItem>
+            {showMachine ? (
+              <ToggleGroupItem value="machine">{gt`By machine`}</ToggleGroupItem>
+            ) : null}
             <ToggleGroupItem value="item">{gt`By item`}</ToggleGroupItem>
           </ToggleGroup>
         </div>
         <ul className="m-0 flex list-none flex-col p-0">
           {grouping === "source"
-            ? summary.groups.map((group) => (
-                <GroupRow key={group.source} group={group} environmentId={environmentId} />
+            ? usage.groups.map((group) => (
+                <GroupRow key={group.source} group={group} showMachine={showMachine} />
               ))
-            : botTokenUsageItemsByTokens(usage).map((item) => (
-                <ItemRow key={item.key} item={item} environmentId={environmentId} showSource />
-              ))}
+            : grouping === "machine"
+              ? usage.machines.map((machine) => (
+                  <MachineGroupRow key={machine.environmentId} machine={machine} />
+                ))
+              : usage.items.map((item) => (
+                  <ItemRow key={item.machineKey} item={item} showSource showMachine={showMachine} />
+                ))}
         </ul>
       </section>
-      <Footnotes usage={usage} summary={summary} />
+      <Footnotes usage={usage} />
     </div>
   );
 }
 
-function UsageBars({ usage }: { readonly usage: BotTokenUsage }) {
+function UsageBars({ usage }: { readonly usage: MergedBotTokenUsage }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -395,26 +503,74 @@ function UsageRow(props: {
   );
 }
 
+function MachineGroupRow({ machine }: { readonly machine: BotMachineTokenUsageGroup }) {
+  const gt = useGT();
+  const machineKinds = useEnvironmentMachines();
+  const activeItems = machine.items.filter(
+    (item) => itemTokenTotal(item) > 0 || item.running.length > 0 || item.unmeasuredTurns > 0,
+  );
+  return (
+    <UsageRow
+      icon={
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={machineKinds.get(machine.environmentId) ?? "server"}
+          className="size-3.5 text-muted-foreground"
+        />
+      }
+      title={machine.label}
+      meta={[
+        activeItems.length > 0 ? itemCount(gt, activeItems.length) : gt`No usage`,
+        machine.runs > 0 ? runCount(gt, machine.runs) : null,
+        machine.runningCount > 0 ? gt`${{ count: machine.runningCount }} running` : null,
+      ]}
+      tokens={machine.tokens}
+      costUsd={machine.costUsd}
+      defaultOpen
+    >
+      {activeItems.length === 0 ? undefined : (
+        <>
+          <TokenTypes
+            totals={machine.totals}
+            otherTokens={machine.otherTokens}
+            cacheWriteReported={machine.cacheWriteReported}
+          />
+          <ul className="-ml-6 m-0 flex list-none flex-col p-0">
+            {activeItems.map((item) => (
+              <ItemRow key={item.machineKey} item={item} showSource />
+            ))}
+          </ul>
+        </>
+      )}
+    </UsageRow>
+  );
+}
+
 function GroupRow({
   group,
-  environmentId,
+  showMachine,
 }: {
-  readonly group: BotTokenUsageGroup;
-  readonly environmentId: BotTarget["environmentId"];
+  readonly group: BotMachineTokenUsageSourceGroup;
+  readonly showMachine: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const Icon = SOURCE_ICONS[group.source];
-  const main = group.source === "main" ? group.items[0] : undefined;
+  const singleMain =
+    group.source === "main" && group.items.length === 1 ? group.items[0] : undefined;
   const runningCount = group.items.reduce((sum, item) => sum + item.running.length, 0);
   return (
     <UsageRow
       icon={<Icon aria-hidden className="size-3.5 text-muted-foreground" />}
       title={m(SOURCE_LABELS[group.source])}
       meta={[
-        group.source === "main" ? null : itemCount(gt, group.items.length),
+        group.source === "main" && group.items.length <= 1
+          ? showMachine && singleMain !== undefined
+            ? singleMain.machineLabel
+            : null
+          : itemCount(gt, group.items.length),
         group.runs > 0 ? runCount(gt, group.runs) : null,
-        main?.model ? modelName(main.model) : null,
+        singleMain?.model ? modelName(singleMain.model) : null,
         runningCount > 0 ? gt`${{ count: runningCount }} running` : null,
       ]}
       tokens={group.tokens}
@@ -428,12 +584,12 @@ function GroupRow({
             otherTokens={group.otherTokens}
             cacheWriteReported={group.cacheWriteReported}
           />
-          {main !== undefined ? (
-            <ItemDetails item={main} environmentId={environmentId} />
+          {singleMain !== undefined ? (
+            <ItemDetails item={singleMain} />
           ) : (
             <ul className="-ml-6 m-0 flex list-none flex-col p-0">
               {group.items.map((item) => (
-                <ItemRow key={item.key} item={item} environmentId={environmentId} />
+                <ItemRow key={item.machineKey} item={item} showMachine={showMachine} />
               ))}
             </ul>
           )}
@@ -445,12 +601,12 @@ function GroupRow({
 
 function ItemRow({
   item,
-  environmentId,
   showSource = false,
+  showMachine = false,
 }: {
-  readonly item: BotTokenUsageItem;
-  readonly environmentId: BotTarget["environmentId"];
+  readonly item: BotMachineTokenUsageItem;
   readonly showSource?: boolean;
+  readonly showMachine?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -461,6 +617,7 @@ function ItemRow({
       title={botTokenUsageItemTitle(item, m)}
       meta={[
         showSource ? m(SOURCE_LABELS[item.source]) : null,
+        showMachine ? item.machineLabel : null,
         item.source === "delegation" ? null : runCount(gt, item.runs),
         item.model ? modelName(item.model) : null,
         state === "running"
@@ -481,12 +638,12 @@ function ItemRow({
         otherTokens={otherRequestTokens(item)}
         cacheWriteReported={item.cacheWriteReported}
       />
-      <ItemDetails item={item} environmentId={environmentId} />
+      <ItemDetails item={item} />
     </UsageRow>
   );
 }
 
-function ItemIcon({ item }: { readonly item: BotTokenUsageItem }) {
+function ItemIcon({ item }: { readonly item: BotMachineTokenUsageItem }) {
   if (item.source !== "delegation") {
     const Icon = SOURCE_ICONS[item.source];
     return <Icon aria-hidden className="size-3.5 text-muted-foreground" />;
@@ -504,13 +661,7 @@ function ItemIcon({ item }: { readonly item: BotTokenUsageItem }) {
 }
 
 /** The turns of a row still running, below its token types. */
-function ItemDetails({
-  item,
-  environmentId,
-}: {
-  readonly item: BotTokenUsageItem;
-  readonly environmentId: BotTarget["environmentId"];
-}) {
+function ItemDetails({ item }: { readonly item: BotMachineTokenUsageItem }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   return (
@@ -521,7 +672,7 @@ function ItemDetails({
           className="m-0 flex flex-wrap items-center gap-x-1.5 text-2xs text-muted-foreground tabular-nums"
         >
           <span className="text-info-foreground">{gt`Running`}</span>
-          <WorkingDuration environmentId={environmentId} startedAt={turn.startedAt} />
+          <WorkingDuration environmentId={item.environmentId} startedAt={turn.startedAt} />
           {turn.contextTokens === null ? null : (
             <span>{gt`context ${{ tokens: formatTokens(turn.contextTokens, locale) }}`}</span>
           )}
@@ -615,31 +766,25 @@ function TokenTypes({
   );
 }
 
-function Footnotes({
-  usage,
-  summary,
-}: {
-  readonly usage: BotTokenUsage;
-  readonly summary: ReturnType<typeof summarizeBotTokenUsage>;
-}) {
+function Footnotes({ usage }: { readonly usage: MergedBotTokenUsage }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const notes = [
-    summary.unmeasuredTurns > 0
+    usage.unmeasuredTurns > 0
       ? gt`${plural(
-          { count: summary.unmeasuredTurns },
+          { count: usage.unmeasuredTurns },
           {
-            one: gtPart`${{ count: summary.unmeasuredTurns }} turn reported no token counts.`,
-            other: gtPart`${{ count: summary.unmeasuredTurns }} turns reported no token counts.`,
+            one: gtPart`${{ count: usage.unmeasuredTurns }} turn reported no token counts.`,
+            other: gtPart`${{ count: usage.unmeasuredTurns }} turns reported no token counts.`,
           },
         )}`
       : null,
-    summary.unpricedTurns > 0
+    usage.unpricedTurns > 0
       ? gt`${plural(
-          { count: summary.unpricedTurns },
+          { count: usage.unpricedTurns },
           {
-            one: gtPart`${{ count: summary.unpricedTurns }} turn has no price for its model and is left out of the cost.`,
-            other: gtPart`${{ count: summary.unpricedTurns }} turns have no price for their model and are left out of the cost.`,
+            one: gtPart`${{ count: usage.unpricedTurns }} turn has no price for its model and is left out of the cost.`,
+            other: gtPart`${{ count: usage.unpricedTurns }} turns have no price for their model and are left out of the cost.`,
           },
         )}`
       : null,
@@ -652,9 +797,9 @@ function Footnotes({
           },
         )}`
       : null,
-    summary.otherTokens === 0
+    usage.otherTokens === 0
       ? null
-      : gt`${{ tokens: formatTokens(summary.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
+      : gt`${{ tokens: formatTokens(usage.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
     gt`Threads the bot launched are not counted.`,
   ];
   return (

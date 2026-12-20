@@ -1161,23 +1161,36 @@ export function partitionBotSettledAgents<
 }
 
 /**
- * A thread the bot started with `t3_thread_launch`. The launch records no caller on the thread,
- * but it puts the thread in the bot's group, on this machine and on a linked one. Delegated tasks
- * are left out: the bot's own subagent records list them.
+ * A thread any paired bot started with `t3_thread_launch`. The launch records no caller on the
+ * thread, but it puts the thread in the launching bot's group, on that machine or a linked one.
+ * Delegated tasks are left out: subagent records and `isBotRemoteDelegatedThread` list them.
  */
 export function isBotLaunchedThread(
   thread: Pick<
     OrchestrationV2ThreadShell,
     "createdBy" | "creationSource" | "group" | "lineage" | "delegatedFrom"
   >,
-  botGroupId: string | null,
+  botGroupIds: ReadonlySet<string>,
 ): boolean {
   return (
-    botGroupId !== null &&
-    thread.group?.id === botGroupId &&
+    thread.group != null &&
+    botGroupIds.has(thread.group.id) &&
     thread.createdBy === "agent" &&
     thread.creationSource === "mcp" &&
     thread.lineage.relationshipToParent !== "subagent" &&
     thread.delegatedFrom == null
   );
+}
+
+/**
+ * A thread on any connected machine that one of the paired bots started with `delegate_task`.
+ * Lets the Coding tab surface a peer bot's remote delegations without subscribing to the peer
+ * bot's full transcript stream.
+ */
+export function isBotRemoteDelegatedThread(
+  thread: Pick<OrchestrationV2ThreadShell, "delegatedFrom">,
+  pairedBotKeys: ReadonlySet<string>,
+): boolean {
+  const from = thread.delegatedFrom;
+  return from != null && pairedBotKeys.has(threadKey(from));
 }

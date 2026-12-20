@@ -59,9 +59,9 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { WindowHingeContext } from "../../native/window-hinge-context";
-import { botTargetAtom } from "../../state/bot";
+import { botTargetAtom, pairedBotTokensSupportedAtom } from "../../state/bot";
 import { botSync } from "../../state/botSync";
-import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
+import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
@@ -134,8 +134,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const servesTokens =
-    useEnvironmentServerConfig(environmentId)?.environment.capabilities.botTokenUsage === true;
+  const servesTokens = useAtomValue(pairedBotTokensSupportedAtom({ environmentId, threadId }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows automatic failover primary promotion into this open route's navigation params
   useEffect(() => {

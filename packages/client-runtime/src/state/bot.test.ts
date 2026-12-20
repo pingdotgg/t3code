@@ -21,6 +21,7 @@ import {
   resolveBotAgentText,
   resolveBotComposerSendState,
   resolveBotTarget,
+  resolvePairedBotPeers,
   type BotTurnItemRow,
 } from "./bot.ts";
 import { botSyncAgeSeconds, deriveBotSyncPresentation } from "./botSync.ts";
@@ -311,6 +312,87 @@ describe("deriveBotSyncPresentation", () => {
     expect(
       botSyncAgeSeconds("2026-12-20T00:00:00.000Z", Date.parse("2026-12-20T00:00:45.000Z")),
     ).toBe(45);
+  });
+});
+
+describe("resolvePairedBotPeers", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const unrelated = EnvironmentId.make("environment-work");
+
+  const statusOf = (
+    environmentId: EnvironmentId,
+    peerEnvironmentId: EnvironmentId | null,
+    peerLabel: string | null = null,
+  ): BotSyncStatus => ({
+    enabled: peerEnvironmentId !== null,
+    environmentId,
+    peerEnvironmentId,
+    peerLabel,
+    role: peerEnvironmentId === null ? null : "primary",
+    primaryEnvironmentId: peerEnvironmentId === null ? null : environmentId,
+    preferredPrimaryId: peerEnvironmentId === null ? null : environmentId,
+    epoch: 1,
+    autoFailover: true,
+    autoFailback: false,
+    failoverTimeoutSeconds: 120,
+    heartbeatIntervalSeconds: 15,
+    gitAutoPush: true,
+    peerConnection: "connected",
+    lastHeartbeatAt: null,
+    lastSyncAt: null,
+    lastSyncError: null,
+    lastGitPushAt: null,
+    lastGitPushError: null,
+    gitAheadCount: null,
+    takeoverAt: null,
+    fencing: false,
+    diverged: false,
+    pendingRunCount: 0,
+    scheduledTaskCount: 0,
+    stale: false,
+    serverTime: "2026-12-20T12:00:00.000Z",
+  });
+
+  it("returns the current bot first followed by its paired peers, excluding unpaired bots", () => {
+    const statuses = new Map<EnvironmentId, BotSyncStatus>([
+      [mbp4, statusOf(mbp4, mbp3, "MBP3")],
+      [mbp3, statusOf(mbp3, mbp4, "MBP4")],
+      [unrelated, statusOf(unrelated, null)],
+    ]);
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: mbp3, threadId: botThreadId(mbp3) },
+      environmentIds: [mbp4, mbp3, unrelated],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => statuses.get(id) ?? null,
+    });
+    expect(peers).toEqual([
+      { environmentId: mbp3, threadId: botThreadId(mbp3), peerLabel: null },
+      { environmentId: mbp4, threadId: botThreadId(mbp4), peerLabel: "MBP4" },
+    ]);
+  });
+
+  it("discovers a pair in reverse when the viewed host is an older server without status", () => {
+    const statuses = new Map<EnvironmentId, BotSyncStatus>([[mbp3, statusOf(mbp3, mbp4, "MBP4")]]);
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: mbp4, threadId: botThreadId(mbp4) },
+      environmentIds: [mbp4, mbp3],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => statuses.get(id) ?? null,
+    });
+    expect(peers.map((peer) => peer.environmentId)).toEqual([mbp4, mbp3]);
+  });
+
+  it("keeps an unpaired bot isolated to itself", () => {
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: unrelated, threadId: botThreadId(unrelated) },
+      environmentIds: [mbp4, mbp3, unrelated],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => (id === mbp4 ? statusOf(mbp4, mbp3) : null),
+    });
+    expect(peers).toEqual([
+      { environmentId: unrelated, threadId: botThreadId(unrelated), peerLabel: null },
+    ]);
   });
 });
 
