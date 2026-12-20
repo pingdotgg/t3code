@@ -12,7 +12,6 @@ import type {
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
-import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -65,8 +64,6 @@ export interface ProviderInstance {
    * requested. The stream must end when the instance is torn down.
    */
   readonly workspaceRescans?: Stream.Stream<string>;
-  /** Recheck a ready instance this old when the picker opens even if the manifest is unchanged. */
-  readonly modelCatalogMaxAge?: Duration.Duration;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */

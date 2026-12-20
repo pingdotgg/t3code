@@ -26,6 +26,8 @@ export interface ManagedServerProvider {
   /** True while getSnapshot still returns the placeholder from before the first completed check. */
   readonly isAwaitingFirstCheck?: Effect.Effect<boolean>;
   readonly refresh: Effect.Effect<ServerProvider>;
+  /** On picker open, refresh stale catalogs without waiting for version advisories. */
+  readonly refreshModelCatalog?: Effect.Effect<void, ServerSettingsError> | undefined;
   /** `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads. */
   readonly refreshUsage?: (options?: {
     readonly fresh?: boolean;

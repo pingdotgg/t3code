@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -127,6 +128,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    */
   readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
+  readonly modelCatalogMaxAge?: Duration.Duration;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
@@ -499,6 +501,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
   });
 
+  const { modelCatalogMaxAge } = input;
+  const refreshModelCatalog = modelCatalogMaxAge
+    ? refreshSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { snapshot } = yield* Ref.get(snapshotStateRef);
+          if (!snapshot.enabled || snapshot.status !== "ready") return;
+          const cutoff = DateTime.subtractDuration(yield* DateTime.now, modelCatalogMaxAge);
+          if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
+            yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true });
+          }
+        }),
+      )
+    : undefined;
+
   const canRefreshUsage = (snapshot: ServerProvider) => {
     if (!snapshot.enabled) return false;
     if (input.checkUsageLimits !== undefined) {
@@ -764,6 +780,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     refresh: input
       .resolveMaintenance({ fresh: true })
       .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
+    refreshModelCatalog,
     applyUsageLimits,
     refreshUsage: () => refreshUsage(),
     get streamChanges() {

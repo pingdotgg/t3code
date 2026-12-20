@@ -357,6 +357,7 @@ export const CodexDriver: ProviderDriver<
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       refreshOnInterval: shouldRefreshCodexProviderOnInterval,
+      modelCatalogMaxAge: Duration.minutes(5),
       initialSnapshot: (settings) =>
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),
@@ -563,7 +564,6 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
-      modelCatalogMaxAge: Duration.minutes(5),
       consumeResetCredit,
       auth,
       invalidateCaches: codexHelper.invalidateAll,

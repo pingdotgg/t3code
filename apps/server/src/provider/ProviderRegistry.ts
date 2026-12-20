@@ -1633,18 +1633,9 @@ export const layer = Layer.effect(
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
       if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
-        const now = yield* DateTime.now;
         return yield* Effect.forEach(
           yield* instanceRegistry.listInstances,
-          (instance) =>
-            Effect.gen(function* () {
-              if (!instance.enabled || !instance.modelCatalogMaxAge) return;
-              const snapshot = yield* instance.snapshot.getSnapshot;
-              const cutoff = DateTime.subtractDuration(now, instance.modelCatalogMaxAge);
-              if (snapshot.status === "ready" && snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
-                yield* refreshOneSource(instance);
-              }
-            }),
+          (instance) => instance.snapshot.refreshModelCatalog ?? Effect.void,
           { concurrency: "unbounded", discard: true },
         );
       }
@@ -1779,7 +1770,7 @@ export const layer = Layer.effect(
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
-        catalogSemaphore.withPermits(1),
+        catalogSemaphore.withPermitsIfAvailable(1),
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
       ),

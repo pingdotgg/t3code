@@ -1043,6 +1043,16 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {
+  const { environmentId } = target;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  if (config?.environment.capabilities.modelCatalogRefresh === true) {
+    void runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.refreshProviders,
+      { environmentId, input: { modelCatalogOnly: true } },
+      { reportFailure: false },
+    );
+  }
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
