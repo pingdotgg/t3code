@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import {
+  displayedPlanMarkdown,
+  proposedPlanTitle,
+  stripDisplayedPlanMarkdown,
+} from "./proposedPlanText.ts";
 
 it("takes the plan title from headings outside code", () => {
   for (const [open, inner, close] of [
@@ -33,4 +37,47 @@ it("decodes Markdown escapes and character references in the title", () => {
     "Fix *.ts & `a\\*b` in **R&D**",
   );
   expect(proposedPlanTitle("# &#32;")).toBeNull();
+});
+
+it("strips multiple leading HTML comments on the same line before a plan title", () => {
+  expect(displayedPlanMarkdown("<!-- a --> <!-- b -->\n# Title\nBody")).toEqual({
+    markdown: "Body",
+  });
+  expect(displayedPlanMarkdown("<!-- a --><!-- b -->\t<!-- c -->\n# Title\nBody")).toEqual({
+    markdown: "Body",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- b\nc -->\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> <!-- b\nc -->\n\n[0]: <>\n\nBody",
+    separatorLine: 3,
+  });
+  expect(displayedPlanMarkdown("<!-- a\nb --> <!-- c -->\n# Title\nBody")).toEqual({
+    markdown: "Body",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> note <!-- b -->\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> note <!-- b -->\n\nBody",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> note\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> note\n\nBody",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- b --> note\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> <!-- b --> note\n\nBody",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- unclosed\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> <!-- unclosed\n\nBody",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- unclosed\n# Title\nBody\nA --> B")).toEqual({
+    markdown: "<!-- a --> <!-- unclosed\n\nBody\nA --> B",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- unclosed\n# Title\nBody\nA-->B")).toEqual({
+    markdown: "<!-- a --> <!-- unclosed\n\nBody\nA-->B",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- unclosed\nBody line\nA-->B")).toEqual({
+    markdown: "<!-- a --> <!-- unclosed\nBody line\nA-->B",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-- unclosed\nBody line\nA -->")).toEqual({
+    markdown: "<!-- a --> <!-- unclosed\nBody line\nA -->",
+  });
+  expect(displayedPlanMarkdown("<!-- a --> <!-->\n# Title\nBody")).toEqual({
+    markdown: "<!-- a --> <!-->\n\nBody",
+  });
 });
