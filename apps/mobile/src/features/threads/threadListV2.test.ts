@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
@@ -1880,6 +1881,45 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
       return row.type === "v2-thread" ? row.timeLabel : null;
     };
     expect(label(isoAt(BASE_MS - 40 * MINUTE_MS), isoAt(BASE_MS - 2 * MINUTE_MS))).toBe("2m");
+  });
+
+  it("translates each elapsed time once per build and parses unchanged rows once", () => {
+    using _timers = {
+      [Symbol.dispose]: () => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+      },
+    };
+    vi.useFakeTimers({ now: BASE_MS });
+    const items = Array.from({ length: 30 }, (_, index) => ({
+      thread: makeThread({
+        id: ThreadId.make(`stamp-settled-${index}`),
+        title: `settled ${index}`,
+        settledOverride: "settled",
+        settledAt: isoAt(BASE_MS - 3 * 60 * MINUTE_MS),
+      }),
+      variant: "slim" as const,
+      snoozed: false,
+      pinned: false,
+      wokeAt: null,
+      isLast: false,
+    }));
+    let resolutions = 0;
+    const resolve: MessageResolver = (message, options) => {
+      resolutions += 1;
+      return m(message, options);
+    };
+    const build = () =>
+      buildThreadListV2ListItems({ items, pendingTasks: [], resolve }).flatMap((row) =>
+        row.type === "v2-thread" ? [row.timeLabel] : [],
+      );
+
+    expect(build()).toEqual(Array(30).fill("3h"));
+    const parse = vi.spyOn(Date, "parse");
+    vi.setSystemTime(BASE_MS + 60 * MINUTE_MS);
+    expect(build()).toEqual(Array(30).fill("4h"));
+    expect(resolutions, "one translation per distinct label per build").toBe(2);
+    expect(parse, "unchanged rows reparsed their timestamps").not.toHaveBeenCalled();
   });
 
   it("stamps queued outbox messages onto the matching row and notices removal", () => {

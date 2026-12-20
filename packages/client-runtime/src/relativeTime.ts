@@ -109,12 +109,12 @@ export function formatRelativeTimeLabel(
 
 /** A row's compact label: "now", "5m", "3h", "2d"; "" for an unparseable date. */
 export function formatCompactRelativeTime(
-  isoDate: string,
+  date: string | number,
   resolve: MFunctionType,
   // @effect-diagnostics-next-line globalDate:off -- relative labels default to the wall clock.
   nowMs: number = Date.now(),
 ): string {
-  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
+  const elapsedMs = relativeTimeElapsedMs(date, nowMs);
   return elapsedMs === null ? "" : compactValue(elapsedUnit(elapsedMs), resolve);
 }
 
