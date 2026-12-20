@@ -2656,21 +2656,40 @@ function renderFeedEntry(
         />
       );
     }
+    const sentText = (
+      <MarkdownImageAvailableWidthContext
+        value={
+          props.bubbleMaxWidth === undefined
+            ? props.markdownContentWidth
+            : botBubbleContentWidth(props.bubbleMaxWidth, false)
+        }
+      >
+        <AssistantMarkdownContent
+          markdown={entry.text}
+          environmentId={props.environmentId}
+          citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
+          onCiteAssistantText={props.onCiteAssistantText}
+          markdownStyles={markdownStyles.assistant}
+          linkHandlers={props.markdownLinkHandlers}
+          onUseArtifactTemplate={props.onUseArtifactTemplate}
+          renderImage={props.renderMarkdownImage}
+          skills={props.skills}
+        />
+      </MarkdownImageAvailableWidthContext>
+    );
     return (
-      <View className="mb-1 px-1">
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={entry.text}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={markdownStyles.assistant}
-            linkHandlers={props.markdownLinkHandlers}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-          />
-        </MarkdownImageAvailableWidthContext>
+      <View className={props.bubbleMaxWidth === undefined ? "mb-1 px-1" : "mb-2.5"}>
+        {props.bubbleMaxWidth === undefined ? (
+          sentText
+        ) : (
+          <BotBubble
+            tone="reply"
+            maxWidth={props.bubbleMaxWidth}
+            wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+          >
+            {sentText}
+          </BotBubble>
+        )}
         {entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -3350,10 +3369,16 @@ function renderFeedEntry(
       onPressPreview={props.onPressPreview}
     />
   );
-  return props.bubbleMaxWidth !== undefined &&
-    entry.activities.every(({ projectedItem: { item } }) => item.type === "error") ? (
+  const failures = entry.activities.flatMap(({ projectedItem: { item } }) =>
+    item.type === "error" && item.status === "failed" ? [item.failure] : [],
+  );
+  return props.bubbleMaxWidth !== undefined && failures.length === entry.activities.length ? (
     <View className="mb-2.5">
-      <BotBubble tone="failure" maxWidth={props.bubbleMaxWidth} wide>
+      <BotBubble
+        tone={failures[0]?.class === "usage_limit" ? "limit" : "failure"}
+        maxWidth={props.bubbleMaxWidth}
+        wide
+      >
         {workLog}
       </BotBubble>
     </View>

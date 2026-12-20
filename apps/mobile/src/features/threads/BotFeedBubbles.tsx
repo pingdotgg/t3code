@@ -40,13 +40,15 @@ export function botBubbleContentWidth(maxWidth: number, hasDot: boolean): number
   );
 }
 
-type BotBubbleTone = "reply" | "update" | "failure";
+type BotBubbleTone = "reply" | "update" | "failure" | "limit";
 
 const TONE_CLASS: Readonly<Record<BotBubbleTone, string>> = {
   reply: "rounded-[20px] border border-border bg-card px-3.5 py-2",
   // A mid-turn update is a dashed outline without a fill, so the final reply below it stands out.
   update: "rounded-[20px] border border-dashed border-border px-3.5 py-1.5",
   failure: "rounded-[16px] border border-danger-border bg-danger px-2 py-0.5",
+  // A usage limit is a warning in the work log too, not a failure.
+  limit: "rounded-[16px] border border-warning-border bg-warning px-2 py-0.5",
 };
 
 // Android draws no box shadow here, as elsewhere in the app; the card's border holds its edge.
@@ -177,7 +179,8 @@ function WorkingDots() {
   const stepping = !reducedMotion && appIsActive && screenIsFocused;
   const [step, setStep] = useState(0);
   // A state change every step, not an animation: a looping Reanimated animation commits every
-  // frame and starves React (docs/internals/16_performance-regressions.md).
+  // frame and starves React (docs/internals/16_performance-regressions.md), and on the Android
+  // emulator a native-driven value's `setValue`, as the work shimmer steps it, never moved the dot.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the highlight on a timer while shown and active, and stops it on cleanup
   useEffect(() => {
     if (!stepping) return;

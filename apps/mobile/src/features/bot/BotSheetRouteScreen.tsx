@@ -67,8 +67,9 @@ import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options"
 import { BotWorkPanel, useBotQuestions, useBotWorkDrawer } from "./BotWorkPanel";
 
 // Critically damped like the desktop's floating bot window, so it settles without a bounce and a
-// released drag carries its speed into the return.
-const OPEN_SPRING = { duration: 420, dampingRatio: 1 };
+// released drag carries its speed into the return. A fast flick could still carry the sheet past
+// its top, which would open a gap under it, so the spring stops there.
+const OPEN_SPRING = { duration: 420, dampingRatio: 1, overshootClamping: true };
 const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
 // Below this width the header drops its labels, which otherwise squeeze the machine's name out.
 const COMPACT_HEADER_WIDTH = 420;
