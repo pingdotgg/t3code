@@ -150,11 +150,14 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           environmentId,
           input: { threadId, terminalId, data: chunk, ...framing },
         });
-        results.push(result);
+        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
+        if (phase === undefined || phase === "end" || result._tag === "Failure") {
+          results.push(result);
+        }
         return result._tag === "Success";
       },
     );
-    return results.find((result) => result._tag === "Failure") ?? results.at(-1) ?? null;
+    return results[0] ?? null;
   };
 
   return {
