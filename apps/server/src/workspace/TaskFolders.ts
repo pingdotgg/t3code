@@ -235,6 +235,7 @@ export class TaskFolders extends Context.Service<
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
       readonly deleteBranchIn?: ReadonlySet<string> | undefined;
+      readonly checkUnused?: Effect.Effect<string | null, TaskFolderError>;
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
@@ -1045,9 +1046,7 @@ const make = Effect.gen(function* () {
 
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
-    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
-      readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
-    },
+    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root">,
   ) {
     const failed = failedCreations.get(taskFolder.root);
     const laidOut = failed?.layoutStarted ?? true;
@@ -1058,6 +1057,7 @@ const make = Effect.gen(function* () {
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
       Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+    let blocked: string | null = null;
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1076,7 +1076,8 @@ const make = Effect.gen(function* () {
           : []),
       ];
       const allGo = Effect.gen(function* () {
-        if (input.checkUnused) yield* input.checkUnused;
+        if (input.checkUnused) blocked = yield* input.checkUnused;
+        if (blocked !== null) return false;
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
@@ -1098,7 +1099,9 @@ const make = Effect.gen(function* () {
       }
     }
     // Teardown can take minutes. A thread may have joined before Git gets its turn.
-    if (input.checkUnused) yield* input.checkUnused;
+    if (input.checkUnused) blocked ??= yield* input.checkUnused;
+    if (blocked !== null)
+      return { removed, kept: [{ path: taskFolder.projectPath, reason: blocked }] };
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
@@ -1906,6 +1909,7 @@ const make = Effect.gen(function* () {
           detail: "The worktree is still used by a thread.",
         });
       }
+      return null;
     });
     if (taskFolder === null) {
       yield* checkUnused;

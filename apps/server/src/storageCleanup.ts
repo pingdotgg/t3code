@@ -6,6 +6,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  TaskFolderError,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -2082,8 +2083,6 @@ const make = Effect.gen(function* () {
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
-              const blockedSinceLease = yield* blockedSinceCheck(true);
-              if (blockedSinceLease !== null) return keep(blockedSinceLease);
               if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
               const checkoutBytes = new Map<string, number | null>();
               const adminDirs = new Map<string, string>();
@@ -2093,6 +2092,16 @@ const make = Effect.gen(function* () {
                 force: false,
                 forget: deleted,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
+                checkUnused: blockedSinceCheck(true).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new TaskFolderError({
+                        operation: "remove",
+                        detail: cleanupFailureReason(cause),
+                        cause,
+                      }),
+                  ),
+                ),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
                     Effect.map((adminDir) => adminDirs.set(checkout.worktreePath, adminDir)),
