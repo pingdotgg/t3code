@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { SidebarUsageIndicators } from "./SidebarUsageIndicators";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -351,6 +352,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
+      <SidebarUsageIndicators />
       <div className={cn(isElectron && "drag-region")}>
         <SidebarUtilityMenu />
       </div>
