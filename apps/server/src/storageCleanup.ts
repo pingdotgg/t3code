@@ -1641,7 +1641,15 @@ const make = Effect.gen(function* () {
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      const realPath = yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+      // Once Git removes a checkout, its parent still resolves the owner's layout link.
+      const realPath = yield* fs.realPath(resolved).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          fs
+            .realPath(path.dirname(resolved))
+            .pipe(Effect.map((parent) => path.join(parent, path.basename(resolved)))),
+        ),
+        Effect.orElseSucceed(() => resolved),
+      );
       const key = pathKey(realPath);
       canonicalPaths.set(resolved, key);
       return key;
@@ -2109,6 +2117,15 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
+                projectOwner:
+                  !deleted &&
+                  thread.branch !== null &&
+                  worktreePath === taskFolder.projectPath &&
+                  !guardedPaths.some(
+                    (root) => pathKey(root) === worktreeKey || inside(root, worktreeKey),
+                  )
+                    ? { id: thread.id, branch: thread.branch, path: worktreeKey }
+                    : undefined,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 checkUnused: blockedSinceCheck(true).pipe(
                   Effect.mapError(

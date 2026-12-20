@@ -240,6 +240,9 @@ export class TaskFolders extends Context.Service<
       readonly deleteBranch?: string | undefined;
       readonly deleteBranchIn?: ReadonlySet<string> | undefined;
       readonly checkUnused?: Effect.Effect<string | null, TaskFolderError>;
+      readonly projectOwner?:
+        | { readonly id: ThreadId; readonly branch: string; readonly path: string }
+        | undefined;
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
@@ -1092,6 +1095,17 @@ const make = Effect.gen(function* () {
         blocked ??= yield* input.checkUnused.pipe(Effect.catch((error) => Effect.succeed(error)));
       return blocked;
     });
+    const checkResolved = Effect.fnUntraced(function* (resolved: string) {
+      const owner = input.projectOwner;
+      if (!owner || path.relative(owner.path, resolved) !== "")
+        return yield* checkDestination(taskFolder.root, resolved);
+      // A layout link may already point at another checkout when the sweep starts.
+      const refusal = yield* unadoptable(
+        { repositoryPath: taskFolder.projectRoot, worktreePath: resolved },
+        owner.branch,
+      );
+      return refusal ?? (yield* checkBindings(resolved, owner.id));
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1116,7 +1130,7 @@ const make = Effect.gen(function* () {
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
         }
         for (const checkout of checkouts) {
-          blocked = yield* checkDestination(taskFolder.root, yield* real(checkout.worktreePath));
+          blocked = yield* checkResolved(yield* real(checkout.worktreePath));
           if (blocked !== null) return false;
         }
         return (yield* checkUnused) === null;
@@ -1142,8 +1156,7 @@ const make = Effect.gen(function* () {
     if (reason !== null) return yield* reason;
     const removalBlock = Effect.fnUntraced(function* (path: string, resolved?: string) {
       const block =
-        (yield* checkUnused) ??
-        (resolved === undefined ? null : yield* checkDestination(taskFolder.root, resolved));
+        (yield* checkUnused) ?? (resolved === undefined ? null : yield* checkResolved(resolved));
       if (block === null) return null;
       blocked = block;
       const entry = isTaskFolderError(block)
