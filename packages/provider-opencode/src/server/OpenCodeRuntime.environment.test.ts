@@ -20,6 +20,17 @@ describe("resolveOpenCodeServerPassword", () => {
   });
 });
 
+const runtimeLayer = OpenCodeRuntime.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      OpenCodeServerLedger.OpenCodeServerLedger,
+      OpenCodeServerLedger.OpenCodeServerLedger.of({
+        track: () => Effect.succeed(Effect.void),
+      }),
+    ),
+  ),
+);
+
 describe("startOpenCodeServerProcess", () => {
   it.effect("gives a server started without a configured password a generated one", () =>
     Effect.gen(function* () {
@@ -49,22 +60,46 @@ describe("startOpenCodeServerProcess", () => {
             verify: () => Effect.succeed("1.0.0"),
           }),
         ),
-        Effect.provide(
-          OpenCodeRuntime.layer.pipe(
-            Layer.provide(
-              Layer.succeed(
-                OpenCodeServerLedger.OpenCodeServerLedger,
-                OpenCodeServerLedger.OpenCodeServerLedger.of({
-                  track: () => Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
-          ),
-        ),
+        Effect.provide(runtimeLayer),
       );
 
       expect(server.serverPassword).toMatch(/^[\w-]{43}$/);
       expect(yield* fs.readFileString(receivedPath)).toBe(server.serverPassword);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("reports the last progress redraw when the server exits during startup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-startup-" });
+      const binaryPath = path.join(tempDir, "opencode");
+      yield* fs.writeFileString(
+        binaryPath,
+        [
+          "#!/bin/sh",
+          "printf 'Working...\\rWorking...\\rmodel unavailable\\n' >&2",
+          "exit 1",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.chmod(binaryPath, 0o755);
+
+      const error = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
+        Effect.flatMap((runtime) =>
+          runtime.startOpenCodeServerProcess({
+            binaryPath,
+            directory: tempDir,
+            port: 4096,
+            environment: { PATH: process.env.PATH },
+            verify: () => Effect.succeed("1.0.0"),
+          }),
+        ),
+        Effect.provide(runtimeLayer),
+        Effect.flip,
+      );
+
+      expect(error.detail).toMatch(/\nstderr:\nmodel unavailable$/);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

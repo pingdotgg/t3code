@@ -30,10 +30,11 @@ export function limitSection(value: string, maxChars: number): string {
 // CLIs redraw progress in place with bare carriage returns; keep what a terminal would show.
 export function resolveTerminalRedraws(output: string): string {
   return output
-    .split(/\r*\n/)
+    .split("\n")
     .map((line) => {
-      const visible = line.replace(/\r+$/, "");
-      return visible.slice(visible.lastIndexOf("\r") + 1);
+      let end = line.length;
+      while (end > 0 && line.charCodeAt(end - 1) === 13) end--;
+      return line.slice(line.lastIndexOf("\r", end - 1) + 1, end);
     })
     .join("\n");
 }

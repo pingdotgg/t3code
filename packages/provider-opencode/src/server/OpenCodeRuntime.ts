@@ -36,6 +36,7 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
+import { resolveTerminalRedraws } from "@t3tools/provider-core/server/textGenerationUtils";
 import * as NetService from "@t3tools/shared/Net";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
@@ -763,6 +764,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           const stderr = (yield* Ref.get(stderrRef)) ?? "";
           const exitCode = Number(code);
           const reason = classifyStartupExit(stderr);
+          const stdoutDetail = resolveTerminalRedraws(stdout).trim();
+          const stderrDetail = resolveTerminalRedraws(stderr).trim();
           yield* Deferred.fail(
             readyDeferred,
             new OpenCodeRuntimeError({
@@ -770,8 +773,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
               ...(reason ? { reason } : {}),
               detail: [
                 `OpenCode server exited before startup completed (code: ${String(exitCode)}).`,
-                stdout.trim() ? `stdout:\n${stdout.trim()}` : null,
-                stderr.trim() ? `stderr:\n${stderr.trim()}` : null,
+                stdoutDetail ? `stdout:\n${stdoutDetail}` : null,
+                stderrDetail ? `stderr:\n${stderrDetail}` : null,
               ]
                 .filter(Boolean)
                 .join("\n\n"),
