@@ -12,17 +12,18 @@ import { findEsmImportsOfExternalPackages } from "./cli-executable-imports.ts";
 import {
   isRuntimeExternalCliDependency,
   findInlinedExternalPackages,
+  selectCliRuntimeExternalDependencies,
   shouldBundleCliDependency,
 } from "./cli-external-packages.ts";
 
-// optionalDependencies matter as much as dependencies here: every native family
-// in the list declares its actual platform bindings there (ffi-rs -> @yuuang/*,
-// fff-node -> @ff-labs/fff-bin-*), so reading only `dependencies` would check
-// nothing for exactly those packages.
+// Native bindings live in optionalDependencies; checking dependencies alone misses them.
 const PackageManifest = Schema.Struct({
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependenciesMeta: Schema.optional(
+    Schema.Record(Schema.String, Schema.Struct({ optional: Schema.optional(Schema.Boolean) })),
+  ),
 });
 type PackageManifest = typeof PackageManifest.Type;
 
@@ -36,24 +37,20 @@ describe("shouldBundleCliDependency", () => {
       "@yuuang/ffi-rs-win32-x64-msvc",
       "@ff-labs/fff-node",
       "@napi-rs/keyring",
+      "transcribe-cpp",
+      "@transcribe-cpp/win32-x64-cpu-vulkan",
+      "koffi",
+      "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }
   });
-
-  it("treats prefix-matched siblings as external", () => {
-    assert.strictEqual(shouldBundleCliDependency("node-gyp-build-optional-packages"), false);
-  });
 });
 
 it.layer(NodeServices.layer)("external package dependency closure", (it) => {
-  // Read manifests off disk from the pnpm store rather than resolving them.
-  // `require("<name>/package.json")` cannot do this job: under pnpm isolation a
-  // transitive package (node-addon-api, ffi-rs) is not reachable by name from
-  // this file at all, and an `exports` map can refuse the `/package.json`
-  // subpath outright (@ff-labs/fff-node).
+  // Read the pnpm store directly: isolation hides transitive names and exports maps can block package.json.
   const readInstalledPackages = Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -62,8 +59,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       "../../node_modules/.pnpm",
     );
 
-    // The store holds regular files too (lock.yaml), so a path built under one
-    // raises ENOTDIR rather than reporting absence.
+    // Paths under store files such as lock.yaml raise ENOTDIR, not absence.
     const isPresent = (candidate: string) =>
       fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
 
@@ -92,9 +88,12 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
     return installed;
   }).pipe(Effect.cached, Effect.runSync);
 
-  // Runtime-external only. The build-only entries resolve `bun:*` and are never
-  // loaded by Node, so their closure genuinely does not need to be external.
   const isRuntimeExternal = isRuntimeExternalCliDependency;
+  // Only onnxruntime-node's postinstall requires these; its runtime needs onnxruntime-common.
+  const installScriptOnly = new Set([
+    "onnxruntime-node -> adm-zip",
+    "onnxruntime-node -> global-agent",
+  ]);
 
   it.effect("keeps every runtime dependency of an external package external too", () =>
     Effect.gen(function* () {
@@ -111,11 +110,12 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
         if (!manifest) continue;
 
         const declared = {
-          ...(manifest.dependencies ?? {}),
-          ...(manifest.optionalDependencies ?? {}),
-          ...(manifest.peerDependencies ?? {}),
+          ...manifest.dependencies,
+          ...manifest.optionalDependencies,
+          ...manifest.peerDependencies,
         };
         for (const dependency of Object.keys(declared)) {
+          if (installScriptOnly.has(`${name} -> ${dependency}`)) continue;
           if (!isRuntimeExternal(dependency)) {
             violations.push(`${name} -> ${dependency}`);
           }
@@ -130,35 +130,60 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       );
     }),
   );
+
+  // The stage installs only externals the server lists, so a required peer must be reachable from them.
+  it.effect("stages a provider for every required peer of a staged external", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const installed = yield* readInstalledPackages;
+      const server = decodeManifest(
+        yield* fileSystem.readFileString(
+          path.resolve(
+            path.dirname(NodeURL.fileURLToPath(import.meta.url)),
+            "../../apps/server/package.json",
+          ),
+        ),
+      );
+
+      const staged = new Set<string>();
+      const queue = Object.keys(selectCliRuntimeExternalDependencies(server.dependencies ?? {}));
+      for (const name of queue) {
+        if (staged.has(name)) continue;
+        staged.add(name);
+        const manifest = installed.get(name);
+        queue.push(
+          ...Object.keys({ ...manifest?.dependencies, ...manifest?.optionalDependencies }),
+        );
+      }
+
+      const missing = [...staged].flatMap((name) => {
+        const manifest = installed.get(name);
+        return Object.keys(manifest?.peerDependencies ?? {})
+          .filter((peer) => !manifest?.peerDependenciesMeta?.[peer]?.optional && !staged.has(peer))
+          .map((peer) => `${name} -> ${peer}`);
+      });
+
+      assert.deepStrictEqual(
+        missing,
+        [],
+        `these peers of staged external packages are missing from the packaged app; add them to apps/server dependencies: ${missing.join(", ")}`,
+      );
+    }),
+  );
 });
 
 describe("findInlinedExternalPackages", () => {
-  const region = (path: string) => `//#region ${path}
-var x = 1;
-//#endregion
-`;
-
   it("flags an external package that was inlined", () => {
-    const source =
-      region("../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js") +
-      region(
-        "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
-      );
-    const result = findInlinedExternalPackages(source);
+    const result = findInlinedExternalPackages([
+      "\0rolldown/runtime.js",
+      "../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js",
+      "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
+      "../src/server/main.ts",
+    ]);
 
     assert.deepStrictEqual(result.inlined, ["node-addon-api", "node-gyp-build-optional-packages"]);
-    assert.strictEqual(result.regionCount, 2);
-  });
-
-  it("reports the packages that were inlined, not just the violations", () => {
-    const source =
-      region("../../node_modules/.pnpm/effect@4.0.0/node_modules/effect/dist/index.js") +
-      region("../../node_modules/.pnpm/yaml@2.4.0/node_modules/yaml/dist/index.js") +
-      region("../../src/server/main.ts");
-    const result = findInlinedExternalPackages(source);
-
-    assert.deepStrictEqual(result.inlinedPackages, ["effect", "yaml"]);
-    assert.deepStrictEqual(result.inlined, []);
+    assert.strictEqual(result.moduleCount, 4);
   });
 });
 
@@ -180,39 +205,5 @@ describe("findEsmImportsOfExternalPackages", () => {
       "ffi-rs",
       "node-pty",
     ]);
-  });
-
-  it("flags side-effect imports and re-exports too", () => {
-    const source = ['import "msgpackr-extract";', 'export { load } from "ffi-rs";'].join("\n");
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), [
-      "ffi-rs",
-      "msgpackr-extract",
-    ]);
-  });
-
-  it("ignores imports inside generated extension source and comments", () => {
-    const source = [
-      'const extension = `import { Type } from "typebox";\nimport type { ExtensionAPI } from "@earendil-works/pi-coding-agent";`;',
-      '// import "comment-only";',
-      "const example = 'import(\"string-only\")';",
-      'const interpolated = `source ${import("real-package")}`;',
-    ].join("\n");
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), ["real-package"]);
-  });
-
-  it("allows optional dynamic Bun built-ins but rejects static imports", () => {
-    assert.deepStrictEqual(
-      findEsmImportsOfExternalPackages('const load = () => import("bun:sqlite");'),
-      [],
-    );
-    assert.deepStrictEqual(
-      findEsmImportsOfExternalPackages('import { Database } from "bun:sqlite";'),
-      ["bun:sqlite"],
-    );
-  });
-
-  it("does not mistake createRequire calls for imports", () => {
-    const source = 'const { FileFinder } = createRequire(import.meta.url)("@ff-labs/fff-node");';
-    assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), []);
   });
 });

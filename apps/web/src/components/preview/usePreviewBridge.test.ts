@@ -1,7 +1,7 @@
-import type { DesktopPreviewTabState } from "@t3tools/contracts";
+import { ThreadId, type DesktopPreviewTabState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { projectDesktopState } from "./usePreviewBridge";
+import { buildReportInput } from "./usePreviewBridge";
 
 const favicon = {
   dataUrl: "data:image/png;base64,AAAA",
@@ -22,29 +22,44 @@ function state(navStatus: DesktopPreviewTabState["navStatus"]): DesktopPreviewTa
     audioMuted: false,
     audible: false,
     controller: "none",
+    capturing: false,
+    viewerSize: null,
     favicon,
     updatedAt: "2026-08-09T00:00:00.000Z",
   };
 }
 
-describe("projectDesktopState", () => {
-  it("shows a retained icon only while the current document has the captured origin", () => {
+describe("buildReportInput", () => {
+  it("reports title changes at the same URL without repeating unrelated desktop updates", () => {
+    const threadId = ThreadId.make("thread-1");
+    const tabId = "tab-1";
+    const url = "http://localhost:3000/app";
+    let lastReport = {
+      lastReportedUrl: null as string | null,
+      lastReportedKind: null as DesktopPreviewTabState["navStatus"]["kind"] | null,
+      lastReportedTitle: null as string | null,
+    };
+    const report = (nextState: DesktopPreviewTabState) => {
+      const result = buildReportInput({ threadId, tabId, state: nextState, ...lastReport });
+      if (result) {
+        lastReport = result;
+      }
+      return result?.input.navStatus ?? null;
+    };
+
+    const loaded = state({ kind: "Success", url, title: "Original title" });
+    expect(report(loaded)).toEqual({ _tag: "Success", url, title: "Original title" });
+    expect(report(loaded)).toBeNull();
+
+    const retitled = state({ kind: "Success", url, title: "Updated title" });
+    expect(report(retitled)).toEqual({ _tag: "Success", url, title: "Updated title" });
     expect(
-      projectDesktopState(
-        state({ kind: "Loading", url: "http://localhost:3000/reload", title: "" }),
-      ).favicon,
-    ).toEqual(favicon);
-    expect(
-      projectDesktopState(
-        state({
-          kind: "LoadFailed",
-          url: "https://example.com/",
-          title: "",
-          code: -105,
-          description: "failed",
-        }),
-      ).favicon,
+      report({
+        ...retitled,
+        audible: true,
+        controller: "human",
+        updatedAt: "2026-08-09T00:00:01.000Z",
+      }),
     ).toBeNull();
-    expect(projectDesktopState(state({ kind: "Idle" })).favicon).toBeNull();
   });
 });

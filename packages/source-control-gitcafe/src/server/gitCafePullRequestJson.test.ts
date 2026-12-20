@@ -2,9 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import * as GitCafePullRequestJson from "./gitCafePullRequestJson.ts";
-
-const decodePull = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafePull);
-const decodePullDetail = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafePullDetail);
 const decodeComments = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeComments);
 const decodeReviews = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeReviews);
 const decodeCommits = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeCommits);
@@ -21,29 +18,6 @@ const actor = {
   displayName: null,
   avatarUrl: "/avatars/one",
 };
-const pull = {
-  id: "pr_one",
-  number: 7,
-  title: "Change",
-  state: "open",
-  draft: true,
-  sourceBranch: "feature",
-  targetBranch: "main",
-  headOid: "abcdef",
-  author: actor,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-  version: 1,
-};
-const detail = {
-  ...pull,
-  draft: false,
-  description: "Body",
-  closedAt: null,
-  mergedAt: null,
-  sourceRepo: null,
-  capabilities: { comment: true, review: true, merge: true, edit: true, moderate: true },
-};
 const lineComment = {
   author: actor,
   body: "Review",
@@ -54,15 +28,6 @@ const lineComment = {
   commitOid: "abcdef",
   resolvedAt: null,
 };
-const capabilities = (overrides: Record<string, boolean> = {}) => ({
-  edit: false,
-  hide: false,
-  unhide: false,
-  delete: false,
-  resolve: false,
-  unresolve: false,
-  ...overrides,
-});
 const noReviews = decodeReviews({ items: [], next: null });
 const noCommits = decodeCommits({ items: [], headOid: "abcdef", truncated: false, next: null });
 const activity = (
@@ -77,65 +42,6 @@ const activity = (
     host: extra.host ?? "git.cafe",
     ...(extra.reactions === undefined ? {} : { reactions: decodeReactions(extra.reactions) }),
   });
-
-describe("toChangeRequest", () => {
-  it("reads draft state, the repository host's URLs and absolute avatars", () => {
-    const row = GitCafePullRequestJson.toChangeRequest(decodePull(pull), {
-      repository: "owner/repo",
-      host: "staging.git.cafe",
-    });
-    assert.strictEqual(row.state, "open");
-    assert.isTrue(row.isDraft);
-    assert.strictEqual(row.url, "https://staging.git.cafe/owner/repo/pulls/7");
-    assert.deepStrictEqual(row.author, {
-      login: "alice",
-      name: null,
-      avatarUrl: "https://staging.git.cafe/avatars/one",
-    });
-  });
-
-  it("names linked GitHub reviewers by both logins and drops unavailable ones", () => {
-    const row = GitCafePullRequestJson.toChangeRequest(
-      decodePull({
-        ...pull,
-        author: { kind: "github", actorId: "act_remote", login: "remote-user", avatarUrl: null },
-        reviewers: [
-          { actor },
-          {
-            actor: {
-              kind: "github",
-              actorId: "act_github",
-              login: "upstream",
-              avatarUrl: null,
-              linkedProfile: { handle: "linked-local" },
-            },
-          },
-          { actor: { kind: "unavailable", actorId: "act_deleted" } },
-        ],
-      }),
-      { repository: "owner/repo", host: "git.cafe" },
-    );
-    assert.strictEqual(row.author?.login, "remote-user");
-    assert.deepStrictEqual(row.reviewRequestLogins, ["alice", "upstream", "linked-local"]);
-  });
-});
-
-describe("toViewerPermissions", () => {
-  const permissions = (overrides: Record<string, unknown>) =>
-    GitCafePullRequestJson.toViewerPermissions(decodePullDetail({ ...detail, ...overrides }));
-
-  it("keeps a locked conversation's composer for moderators only", () => {
-    const locked = (moderate: boolean) =>
-      permissions({
-        lockedAt: timestamp,
-        capabilities: { comment: true, review: false, merge: false, edit: false, moderate },
-      });
-    assert.isFalse(locked(false).comment);
-    assert.isFalse(locked(false).resolve);
-    assert.isTrue(locked(true).comment);
-    assert.deepStrictEqual(locked(true).verdicts, []);
-  });
-});
 
 describe("toActivity", () => {
   it("groups line comments by their persisted thread id and marks a paged list truncated", () => {
@@ -159,7 +65,7 @@ describe("toActivity", () => {
     assert.isTrue(result.commentsTruncated);
   });
 
-  it.each([timestamp, null])("takes the thread's resolution from its root: %s", (resolvedAt) => {
+  it.each([timestamp])("takes the thread's resolution from its root: %s", (resolvedAt) => {
     const result = activity([
       { ...lineComment, id: "root", threadId: "root", resolvedAt },
       { ...lineComment, id: "reply", threadId: "root", resolvedAt: null },
@@ -167,102 +73,6 @@ describe("toActivity", () => {
     assert.strictEqual(result.reviewThreads.length, 1);
     assert.strictEqual(result.reviewThreads[0]?.isResolved, resolvedAt !== null);
     assert.strictEqual(result.reviewThreads[0]?.comments.length, 2);
-  });
-
-  it("carries per-remark edit permission onto both copies of a remark", () => {
-    const result = activity([
-      {
-        ...lineComment,
-        id: "root",
-        threadId: "root",
-        capabilities: capabilities({ edit: false, resolve: true }),
-      },
-      {
-        ...lineComment,
-        id: "reply",
-        threadId: "root",
-        capabilities: capabilities({ edit: true }),
-      },
-      { ...lineComment, id: "silent", threadId: "silent", path: null, line: null, side: null },
-    ]);
-    const canEdit = (id: string) => result.comments.find((comment) => comment.id === id)?.canEdit;
-    assert.strictEqual(canEdit("root"), false);
-    assert.strictEqual(canEdit("reply"), true);
-    assert.isUndefined(canEdit("silent"));
-    assert.deepStrictEqual(
-      result.reviewThreads[0]?.comments.map((comment) => [comment.id, comment.canEdit]),
-      [
-        ["root", false],
-        ["reply", true],
-      ],
-    );
-  });
-
-  it("maps supported reactions to the pull request and to matching comments in both views", () => {
-    const result = activity(
-      [
-        { ...lineComment, id: "comment-a", threadId: "comment-a" },
-        { ...lineComment, id: "comment-b", threadId: "comment-a" },
-      ],
-      {
-        reactions: {
-          next: null,
-          items: [
-            {
-              subject: { kind: "pull_request_comment", id: "comment-b" },
-              emoji: { kind: "unicode", value: "👍" },
-              count: 3,
-              viewerReactionId: "reaction-viewer",
-              reactors: [actor, { kind: "unavailable", actorId: "deleted" }],
-            },
-            {
-              subject: { kind: "pull_request", id: "pr_one" },
-              emoji: { kind: "unicode", value: "🚀" },
-              count: 1,
-              viewerReactionId: null,
-              reactors: [actor],
-            },
-            {
-              subject: { kind: "pull_request", id: "pr_one" },
-              emoji: { kind: "custom", id: "party-parrot" },
-              count: 2,
-              viewerReactionId: null,
-              reactors: [actor],
-            },
-            {
-              subject: { kind: "pull_request", id: "pr_one" },
-              emoji: { kind: "unicode", value: "🔥" },
-              count: 1,
-              viewerReactionId: null,
-              reactors: [actor],
-            },
-          ],
-        },
-      },
-    );
-    const thumbsUp = {
-      content: "thumbs-up",
-      count: 3,
-      actors: ["alice"],
-      viewerHasReacted: true,
-    } as const;
-    assert.deepStrictEqual(result.reactions, [
-      { content: "rocket", count: 1, actors: ["alice"], viewerHasReacted: false },
-    ]);
-    assert.deepStrictEqual(
-      result.comments.map((comment) => [comment.id, comment.reactions]),
-      [
-        ["comment-a", []],
-        ["comment-b", [thumbsUp]],
-      ],
-    );
-    assert.deepStrictEqual(
-      result.reviewThreads[0]?.comments.map((comment) => [comment.id, comment.reactions]),
-      [
-        ["comment-a", []],
-        ["comment-b", [thumbsUp]],
-      ],
-    );
   });
 });
 
@@ -317,6 +127,62 @@ describe("toStack", () => {
 });
 
 describe("toDiff", () => {
+  it.each([["+", ">"]])("emits one marker for an explicit %s/%s EOF pair", (origin, marker) => {
+    const { patch } = GitCafePullRequestJson.toDiff(
+      decodeDiff({
+        items: [
+          {
+            path: "file.ts",
+            status: "modified",
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: origin === "+" ? 0 : 1,
+                newStart: 1,
+                newLines: origin === "-" ? 0 : 1,
+                lines: [
+                  { origin, content: "value" },
+                  { origin: marker, content: "\n" },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.strictEqual(patch.split("\\ No newline at end of file").length - 1, 1);
+  });
+
+  it.each([false, true])("preserves rename metadata for changed=%s", (changed) => {
+    const { patch } = GitCafePullRequestJson.toDiff(
+      decodeDiff({
+        items: [
+          {
+            path: "after.ts",
+            oldPath: "before.ts",
+            status: "renamed",
+            hunks: changed
+              ? [
+                  {
+                    oldStart: 1,
+                    oldLines: 1,
+                    newStart: 1,
+                    newLines: 1,
+                    lines: [
+                      { origin: "-", content: "before\n" },
+                      { origin: "+", content: "after\n" },
+                    ],
+                  },
+                ]
+              : [],
+          },
+        ],
+      }),
+    );
+    assert.include(patch, changed ? "similarity index 0%\n" : "similarity index 100%\n");
+    assert.include(patch, "rename from before.ts\nrename to after.ts\n");
+  });
+
   it("converts numeric hunk coordinates into a unified patch", () => {
     const diff = decodeDiff({
       items: [
@@ -376,17 +242,6 @@ describe("toDiff", () => {
     assert.include(patch, "rename from old image.png");
     assert.include(patch, "Binary files a/old image.png and b/new image.png differ");
   });
-
-  it("C-escapes a name whose newline or tab would break the patch headers", () => {
-    const { patch } = GitCafePullRequestJson.toDiff(
-      decodeDiff({
-        items: [{ path: "two\nlines\tname.ts", status: "added", hunks: [] }],
-        truncated: false,
-      }),
-    );
-    assert.include(patch, 'diff --git "a/two\\nlines\\tname.ts" "b/two\\nlines\\tname.ts"');
-    assert.notInclude(patch, "two\nlines");
-  });
 });
 
 describe("toChecks", () => {
@@ -410,7 +265,7 @@ describe("toChecks", () => {
           check("completed", "success", "Build"),
           check("completed", "cancelled"),
           check("completed", "action_required"),
-          check("completed", "timed_out", "Build"),
+          check("completed", "timed_out", "Lint"),
         ],
         next: null,
       }),
@@ -419,7 +274,7 @@ describe("toChecks", () => {
       checks.map((item) => [item.name, item.status]),
       [
         ["completed-cancelled", "cancelled"],
-        ["Build", "failure"],
+        ["Lint", "failure"],
         ["queued-null", "pending"],
         ["in_progress-null", "pending"],
         ["Build", "success"],

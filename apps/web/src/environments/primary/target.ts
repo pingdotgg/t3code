@@ -2,6 +2,8 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopEnvironmentBootstrap } from "
 import * as Schema from "effect/Schema";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { msg } from "gt-react";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 
 const PrimaryEnvironmentTargetSource = Schema.Literals([
   "configured",
@@ -64,7 +66,11 @@ export class PrimaryEnvironmentDisabledError extends Schema.TaggedError<PrimaryE
   {},
 ) {
   override get message(): string {
-    return "The local environment is disabled.";
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("The local environment is disabled.")];
   }
 }
 
@@ -189,10 +195,7 @@ function resolveConfiguredPrimaryTarget(): PrimaryEnvironmentTarget | null {
     return null;
   }
 
-  // Scheme checks run on the raw configured string, while the URL parser
-  // folds schemes to lowercase ("WSS://host" parses fine). Without the
-  // case folding an uppercase scheme would be classified as plaintext and
-  // swapped to http/ws, silently downgrading TLS.
+  // Match URL scheme case-folding so uppercase WSS cannot downgrade to plaintext.
   const resolvedHttpBaseUrl =
     configuredHttpBaseUrl ??
     (configuredWsBaseUrl?.toLowerCase().startsWith("wss:")
@@ -239,8 +242,9 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
   };
 }
 
-function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
-  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap();
+function resolveDesktopPrimaryTarget(
+  desktopBootstrap: DesktopEnvironmentBootstrap | null = getDesktopLocalEnvironmentBootstrap(),
+): PrimaryEnvironmentTarget | null {
   if (!desktopBootstrap) {
     return null;
   }
@@ -292,14 +296,15 @@ export function resolvePrimaryEnvironmentHttpUrl(
   return url.toString();
 }
 
-// Null only when the desktop app runs with its local environment disabled;
-// every other host has a primary (falling back to the page origin).
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+/** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
+export function readPrimaryEnvironmentTarget(
+  desktopBootstrap?: DesktopEnvironmentBootstrap | null,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
   return (
-    resolveDesktopPrimaryTarget() ??
+    resolveDesktopPrimaryTarget(desktopBootstrap) ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
   );

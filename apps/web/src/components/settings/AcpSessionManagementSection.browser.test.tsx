@@ -1,4 +1,5 @@
 import {
+  AcpRegistryOperationError,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -6,7 +7,10 @@ import {
   ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
@@ -77,16 +81,28 @@ const provider = {
   skills: [],
 } satisfies ServerProvider;
 
-async function renderSection(readOnly = false) {
-  const screen = await render(
+const project = { id: projectId, title: "Antigravity", workspaceRoot: session.cwd };
+const replacement = {
+  id: ProjectId.make("replacement"),
+  title: "Replacement",
+  workspaceRoot: "/replacement",
+};
+type Projects = ComponentProps<typeof AcpSessionManagementSection>["projects"];
+
+async function renderSection(options: { canList?: boolean; projects?: Projects } = {}) {
+  const section = (projects = options.projects ?? [project]) => (
     <AcpSessionManagementSection
       environmentId={environmentId}
       instanceId={instanceId}
-      provider={provider}
-      projects={[{ id: projectId, title: "Antigravity", workspaceRoot: session.cwd }]}
-      readOnly={readOnly}
-    />,
+      provider={{
+        ...provider,
+        nativeSessions: { ...provider.nativeSessions, canList: options.canList ?? true },
+      }}
+      projects={projects}
+      readOnly={false}
+    />
   );
+  const screen = await render(section());
   const button = (label: string) => {
     const found = [...screen.container.querySelectorAll("button")].find(
       (element) => element.textContent === label,
@@ -97,6 +113,7 @@ async function renderSection(readOnly = false) {
   return Object.assign(screen, {
     button,
     click: (label: string) => act(async () => button(label).click()),
+    setProjects: (projects: Projects) => screen.rerender(section(projects)),
   });
 }
 
@@ -148,24 +165,146 @@ function setup() {
   dialogs.confirm.mockReset().mockResolvedValue(true);
 }
 
-it("does not import with provider management alone", async () => {
+it("keeps Delete off and Import retryable after a failed history copy", async () => {
   setup();
-  grants.scopes.delete("orchestration:operate");
+  commands.import.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "Could not import the ACP session history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+  );
   await using screen = await renderSection();
   await screen.click("List sessions");
-  expect(screen.button("Import").disabled).toBe(true);
   await screen.click("Import");
-  expect(commands.import).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
 });
 
-it("rechecks task access after confirming deletion", async () => {
-  setup();
-  await using screen = await renderSection();
-  await screen.click("List sessions");
-  dialogs.confirm.mockImplementationOnce(async () => {
-    grants.scopes.delete("orchestration:operate");
-    return true;
-  });
-  await screen.click("Delete");
-  expect(commands.delete).not.toHaveBeenCalled();
-});
+it.each([true, false])(
+  "enables project actions after projects arrive (sessions: %s)",
+  async (canList) => {
+    setup();
+    await using screen = await renderSection({ canList, projects: [] });
+    await screen.setProjects([project]);
+    const action = screen.getByRole("button", {
+      name: canList ? "List sessions" : "List providers",
+    });
+    await expect.element(action).toBeEnabled();
+    if (!canList) {
+      await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+    }
+    await action.click();
+    if (canList) {
+      await expect.element(screen.getByText(session.title)).toBeVisible();
+      expect(commands.list).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId, projectId },
+      });
+    } else {
+      await expect
+        .element(screen.getByRole("textbox", { name: "google base URL" }))
+        .toHaveValue("https://api.example.test/v1");
+      expect(commands.listProviders).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId, projectId },
+      });
+    }
+  },
+);
+
+it.each([true])(
+  "preserves a valid selection and clears a removed project's data (sessions: %s)",
+  async (canList) => {
+    setup();
+    const second = { id: ProjectId.make("second"), title: "Second", workspaceRoot: "/second" };
+    commands.list.mockResolvedValue({
+      _tag: "Success",
+      value: { sessions: [session], nextCursor: "page-2" },
+    });
+    await using screen = await renderSection({ canList, projects: [project, second] });
+    await screen.getByRole("combobox").click();
+    if (canList) {
+      // Keys sent before the popup takes focus only move focus onto the selected option.
+      await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+    } else await screen.getByRole("option", { name: "Second", exact: true }).click();
+    await expect
+      .element(
+        screen.getByRole("combobox", {
+          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
+        }),
+      )
+      .toHaveFocus();
+    if (canList) await screen.getByRole("button", { name: "List sessions" }).click();
+    await screen.getByRole("button", { name: "List providers" }).click();
+    await userEvent.fill(
+      screen.getByRole("textbox", { name: "google base URL" }),
+      "https://draft.test",
+    );
+    await userEvent.fill(
+      screen.getByLabelText("google write-only headers JSON"),
+      '{"Secret":"draft"}',
+    );
+
+    await screen.setProjects([project, replacement, second]);
+    await expect
+      .element(
+        screen.getByRole("combobox", {
+          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
+        }),
+      )
+      .toHaveTextContent("Second");
+    await expect
+      .element(screen.getByRole("textbox", { name: "google base URL" }))
+      .toHaveValue("https://draft.test");
+    await screen.getByRole("button", { name: "Save", exact: true }).click();
+    expect(commands.setProvider).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        instanceId,
+        projectId: second.id,
+        providerId: "google",
+        apiType: "openai",
+        baseUrl: "https://draft.test",
+        headers: { Secret: "draft" },
+      },
+    });
+
+    await screen.setProjects([project]);
+    await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("textbox", { name: "google base URL" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "List providers" }).click();
+    expect(commands.listProviders).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { instanceId, projectId },
+    });
+    await expect.element(screen.getByLabelText("google write-only headers JSON")).toHaveValue("");
+    await expect
+      .element(screen.getByRole("textbox", { name: "google base URL" }))
+      .toHaveValue("https://api.example.test/v1");
+
+    await screen.setProjects([second, project]);
+    await expect
+      .element(
+        screen.getByRole("combobox", {
+          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
+        }),
+      )
+      .toHaveTextContent("Antigravity");
+    await expect
+      .element(screen.getByRole("textbox", { name: "google base URL" }))
+      .toHaveValue("https://api.example.test/v1");
+
+    await screen.setProjects([]);
+    await expect.element(screen.getByRole("button", { name: "List providers" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("textbox", { name: "google base URL" }))
+      .not.toBeInTheDocument();
+  },
+);

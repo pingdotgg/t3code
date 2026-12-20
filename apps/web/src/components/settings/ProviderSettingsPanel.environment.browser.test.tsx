@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderAuthState,
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
@@ -17,6 +18,8 @@ import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  providerAuthQuery: null as unknown,
+  providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
   canWriteSettings: true,
@@ -32,6 +35,7 @@ const state = vi.hoisted(() => ({
   updateModelPreferences: vi.fn(),
   toggleFavorite: vi.fn(),
   mutateProviderInstance: vi.fn(),
+  confirm: vi.fn<() => Promise<boolean>>(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -40,6 +44,8 @@ vi.mock(import("../../state/server"), async (original) => {
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
+  const providerAuth = Atom.make(null);
+  state.providerAuthQuery = providerAuth;
   const commandLabels = {
     refreshProviders: "refresh",
     updateProvider: "update",
@@ -59,6 +65,7 @@ vi.mock(import("../../state/server"), async (original) => {
       ...actual.serverEnvironment,
       ...labelled,
       configValueAtom: (() => config) as never,
+      providerAuthState: (() => providerAuth) as never,
       providersValueAtom: (() => providers) as never,
     } as never,
   };
@@ -73,10 +80,18 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       "accept-url-auth": state.acceptUrlAuth,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
+vi.mock(import("~/localApi"), async (original) => {
+  const api = { dialogs: { confirm: state.confirm } };
+  return {
+    ...(await original()),
+    readLocalApi: (() => api) as never,
+    ensureLocalApi: (() => api) as never,
+  };
+});
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: null,
+  useEnvironmentQuery: ((query: unknown) => ({
+    data: query === state.providerAuthQuery ? state.providerAuth : null,
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -120,7 +135,6 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   useSettingsSearchTargetId: () => state.searchTargetId,
-  // The real row reads write permission and overrides from live environment state.
   SettingsRow: (({
     id,
     title,
@@ -145,7 +159,6 @@ vi.mock(import("./settingsLayout"), async (original) => ({
     </div>
   )) as never,
 }));
-// Its own data flows are covered by its suite; this one is about the panel.
 vi.mock(import("./UsageProviderSettings"), async (original) => ({
   ...(await original()),
   UsageProviderSettings: (() => null) as never,
@@ -156,6 +169,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -218,6 +232,7 @@ async function setup() {
   state.canManageProviders = true;
   state.canWriteSettings = true;
   state.searchTargetId = null;
+  state.providerAuth = null;
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
@@ -225,6 +240,7 @@ async function setup() {
   state.updateModelPreferences.mockReset();
   state.toggleFavorite.mockReset();
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success({}));
+  state.confirm.mockReset().mockResolvedValue(false);
   state.refresh.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
@@ -303,5 +319,169 @@ describe("EnvironmentProviderSettings routing", () => {
       environmentId,
       input: { instanceId, elicitationId: action.elicitationId },
     });
+  });
+
+  it("lists an ACP instance once when its id is a built-in driver's default id", async () => {
+    await setup();
+    const instanceId = ProviderInstanceId.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "Antigravity",
+          config: { source: "local", commandPath: "/path/to/acp-agent", commandArgs: ["acp"] },
+        },
+      },
+    };
+    await setProviders([
+      {
+        ...provider(),
+        instanceId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "Antigravity",
+      },
+    ]);
+    await using _screen = await render(panel());
+    await expect
+      .element(page.getByRole("switch", { name: "Enable Antigravity" }).first())
+      .toBeVisible();
+
+    expect(page.getByRole("switch", { name: "Enable Antigravity" }).elements()).toHaveLength(1);
+  });
+
+  it("lets a signed-out managed Codex account switch to the existing CLI", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: codex,
+          enabled: true,
+          config: { enabled: true, setupMode: "managed" },
+        },
+      },
+    };
+    state.providerAuth = {
+      instanceId: codexId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+      methods: [{ id: "chatgpt-profile:work", name: "Work", description: null, type: "agent" }],
+    };
+    await setProviders([
+      {
+        ...provider(),
+        auth: { status: "unauthenticated" },
+        setup: { canAuthenticate: true, canInstall: true },
+      },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
+
+    expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+      {
+        operation: "upsert",
+        instanceId: codexId,
+        instance: {
+          driver: codex,
+          enabled: true,
+          config: { enabled: true, setupMode: "existing" },
+        },
+      },
+      {},
+    );
+  });
+});
+
+describe("EnvironmentProviderSettings instance removal", () => {
+  it("offers delete for an ACP instance whose id is a built-in driver's default id", async () => {
+    await setup();
+    const instanceId = ProviderInstanceId.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "Antigravity",
+          config: { source: "local", commandPath: "/path/to/acp-agent", commandArgs: ["acp"] },
+        },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: instanceId }));
+
+    await expect
+      .element(page.getByRole("button", { name: `Delete instance ${instanceId}` }))
+      .toBeVisible();
+  });
+
+  it("deletes a custom instance only once the user confirms", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: customId }));
+    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
+    await userEvent.click(remove);
+
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    expect(state.confirm).toHaveBeenCalledOnce();
+
+    state.confirm.mockResolvedValue(true);
+    await userEvent.click(remove);
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: customId,
+      }),
+    );
+  });
+  it("lets a provider manager without settings access turn on automatic CLI updates", async () => {
+    await setup();
+    state.canWriteSettings = false;
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
+
+    expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
+  });
+
+  it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {
+    await setup();
+    const initial = provider();
+    await setProviders([initial]);
+    let resolveRefresh!: (value: AsyncResult.AsyncResult<undefined>) => void;
+    state.refresh.mockImplementationOnce(
+      () =>
+        new Promise<AsyncResult.AsyncResult<undefined>>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: /Refresh provider status/ }));
+    expect(state.refresh).toHaveBeenCalledTimes(1);
+
+    // A concurrent provider push advances checkedAt before the refresh RPC resolves.
+    const concurrentCheckedAt = "2026-07-24T12:01:00.000Z";
+    await setProviders([{ ...initial, checkedAt: concurrentCheckedAt }]);
+
+    await act(async () => {
+      resolveRefresh(AsyncResult.success(undefined));
+    });
+
+    await expect
+      .poll(
+        () => appAtomRegistry.get(providerManualRefreshStampAtom(environmentId))?.serverCheckedAt,
+      )
+      .toBe(concurrentCheckedAt);
   });
 });

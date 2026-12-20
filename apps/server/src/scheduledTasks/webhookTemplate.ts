@@ -1,14 +1,5 @@
-/**
- * Anyone who can call the URL chooses these values, so each one is wrapped in
- * `<webhook-data-ID>` tags and a closing note marks the tagged text as
- * untrusted request data. The caller picks a fresh random ID per request, so a
- * request can't close its own frame. Mentions inside a value are broken so
- * they never act; the template's own mentions still do.
- *
- * Credential-looking headers and query parameters are redacted wherever the
- * whole set renders (`{{request}}`, `{{headers}}`, `{{query}}`), as in the
- * delivery log. Naming one (`{{headers.authorization}}`) gives its raw value.
- */
+// Frame untrusted values with unpredictable per-request tags and break their mentions, preserving template mentions.
+// Whole-set placeholders redact credentials; named placeholders return raw values.
 
 export interface WebhookRequest {
   readonly method: string;
@@ -56,28 +47,47 @@ export function redactQuery(query: string): string {
 // Trim after matching so unclosed placeholders cannot backtrack over whitespace partitions.
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
-/**
- * Syntax an adapter or provider CLI may act on before the model reads the
- * prompt: `$name` skill mentions (any currency sign, after any character in
- * Codex and Pi), `@` file, agent and plugin mentions (after punctuation or
- * letters in some CLIs), a `/name` command word mid-text, and `t3-context:`
- * links. A word joiner goes after every currency sign and `@`, after a `/`
- * that starts a single-segment word, and inside the `t3-context` scheme and
- * any `webhook-data` name, so a value can't forge a frame tag.
- * Checked against Claude Code 2.1.296, Codex 0.162.1, Pi 1.2.0 and dsh
- * 0.2.0-rc.2; other agents may parse more.
- */
+// Break mentions before provider CLI parsing, including currency signs, embedded @, commands, context links and frame tags.
+// Checked with Claude Code 2.1.296, Codex 0.162.1, Pi 1.2.0 and dsh 0.2.0-rc.2; others may parse more.
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
 
+// The string constructor drops one leading "?", which in bare query or form text is data.
+const parseParams = (text: string) => new URLSearchParams(`?${text}`);
+
+// Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
+function paramsObject(params: URLSearchParams): Record<string, string> {
+  const first = new Map<string, string>();
+  for (const [name, value] of params) if (!first.has(name)) first.set(name, value);
+  return Object.fromEntries(first);
+}
+
+const isFormBody = (request: WebhookRequest) =>
+  (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase() ===
+  "application/x-www-form-urlencoded";
+
+// TypeScript's lib does not yet type JSON.rawJSON or the reviver's source-text context (Node 22+).
+const RawJson = JSON as unknown as {
+  rawJSON(text: string): { readonly rawJSON: string };
+  isRawJSON(value: unknown): value is { readonly rawJSON: string };
+};
+export const isWebhookRawNumber = (value: unknown): value is { readonly rawJSON: string } =>
+  RawJson.isRawJSON(value);
+
+// Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact
+// digits as raw JSON, so they still print as numbers inside an object or list placeholder.
+const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+  typeof value === "number" &&
+  !Number.isSafeInteger(value) &&
+  context?.source !== undefined &&
+  /^-?\d+$/.test(context.source)
+    ? RawJson.rawJSON(context.source)
+    : value;
+
 function parseBody(request: WebhookRequest): unknown {
-  const contentType = (request.headers["content-type"] ?? "").toLowerCase();
-  if (contentType.includes("application/x-www-form-urlencoded")) {
-    return Object.fromEntries(new URLSearchParams(request.bodyText));
-  }
-  // Senders are inconsistent about content types, so any body that parses
-  // as JSON is addressable.
+  if (isFormBody(request)) return paramsObject(parseParams(request.bodyText));
+  // Senders mislabel content types; accept any parseable JSON body.
   try {
-    return JSON.parse(request.bodyText) as unknown;
+    return JSON.parse(request.bodyText, keepUnsafeInteger) as unknown;
   } catch {
     return undefined;
   }
@@ -85,21 +95,29 @@ function parseBody(request: WebhookRequest): unknown {
 
 const WILDCARD = /^(.*)\[\]$/;
 
+/** Whether the resolver fans `expression` out over an array, so it may return a list. */
+export function hasWebhookWildcard(expression: string): boolean {
+  return expression.split(".").some((segment) => WILDCARD.test(segment));
+}
+
 /**
- * Walks `segments` from `root`. A segment ending in `[]` names an array and
- * the rest of the path applies to each element, so `labels[].name` resolves
- * to the list of every label's name. Elements without the rest of the path
- * are dropped; a wildcard on a non-array resolves to undefined.
+ * Walks `segments`; a `[]` segment maps the rest of the path over an array,
+ * dropping elements that lack it. Bare `[]` on an array fans out that array, on
+ * an object it names the `""` key. Null fans out to [], as Forgejo sends it.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
   for (const [index, segment] of segments.entries()) {
-    if (current === null || typeof current !== "object") return undefined;
+    if (current === null || typeof current !== "object" || RawJson.isRawJSON(current))
+      return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
-    if (!Object.hasOwn(current, key)) return undefined;
-    current = (current as Record<string, unknown>)[key];
+    if (!(wildcard && key === "" && Array.isArray(current))) {
+      if (!Object.hasOwn(current, key)) return undefined;
+      current = (current as Record<string, unknown>)[key];
+    }
     if (!wildcard) continue;
+    if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
     const rest = segments.slice(index + 1);
     return current.flatMap((element) => {
@@ -146,7 +164,11 @@ export function webhookExpressionResolver(
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
       case "body":
-        return segments.length === 0 ? request.bodyText : lookup(parsedBody(), segments);
+        if (segments.length === 0) return request.bodyText;
+        // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
+        if (isFormBody(request))
+          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+        return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
         const name = segments.join(".").toLowerCase();
@@ -154,9 +176,9 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(new URLSearchParams(redactQuery(request.query)));
+          return paramsObject(parseParams(redactQuery(request.query)));
         }
-        return new URLSearchParams(request.query).get(segments.join(".")) ?? undefined;
+        return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }
       default:
         return undefined;
@@ -183,7 +205,6 @@ export function renderWebhookPrompt(
       if (!missing.includes(expression)) missing.push(expression);
       return "";
     }
-    // An empty value carries no request data, so it needs no frame or note.
     if (text === "") return "";
     if (raw) return text;
     framed = true;

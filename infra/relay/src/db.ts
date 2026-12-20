@@ -1,7 +1,7 @@
 import type { PgClient } from "@effect/sql-pg/PgClient";
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Drizzle from "alchemy/Drizzle";
-import * as Planetscale from "alchemy/Planetscale";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Drizzle from "@alchemy.run/drizzle";
+import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
@@ -49,10 +49,10 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "t3coderelay",
           region: { slug: "us-west" },
-          clusterSize: "PS_80",
+          clusterSize: "PS_640",
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: 2,
-        }).pipe(RemovalPolicy.retain())
+        }).pipe(RemovalPolicy.protect())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });
@@ -74,12 +74,17 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
+    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
+    // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
+    // as backends grow: 150 cost ~10 points of CPU on PS-320. Hyperdrive splits the limit across
+    // its regional pools, and at 80 the busiest pool (16) queued clients at peak on PS-640.
     origin: runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 40,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 120 : 40,
   });
 });

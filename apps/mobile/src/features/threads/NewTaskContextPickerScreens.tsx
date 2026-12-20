@@ -1,9 +1,9 @@
-import { SearchField } from "../../components/ui/SearchField";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
-import { Toolbar } from "../../components/ui/Toolbar";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { NavigationRow } from "../../components/ui/NavigationRow";
+import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
@@ -19,28 +19,31 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { T, useGT, useMessages, Var } from "gt-react-native";
+
+import { useRef, useState, type ReactNode } from "react";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AndroidScreenHeader } from "../../components/ui/AndroidScreenHeader";
+import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
-import {
-  createNativeMailSearchToolbarItem,
-  NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET,
-} from "../layout/native-mail-search-toolbar";
-import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
+import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
+import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
+import { filterNewTaskBranches } from "./new-task-context-presentation";
+import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
+import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -51,14 +54,20 @@ import {
 } from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
 
+const BRANCH_SEARCH_DEBOUNCE_MS = 150;
+
 function EnvironmentPickerRow(props: {
   environmentId: EnvironmentId;
   title: string;
+  pinned: boolean;
   selected: boolean;
   disabled: boolean;
   isLast: boolean;
   onPress: () => void;
+  onTogglePinned: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
@@ -66,7 +75,7 @@ function EnvironmentPickerRow(props: {
   const connection = presentation?.connection;
   const status =
     diagnosis?.headline ??
-    (connection ? environmentStatusText({ ...connection, error: null }) : "Offline");
+    (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -100,7 +109,26 @@ function EnvironmentPickerRow(props: {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${expanded ? "Hide" : "Show"} connection details for ${props.title}`}
+          accessibilityLabel={
+            props.pinned ? gt`Unpin ${{ title: props.title }}` : gt`Pin ${{ title: props.title }}`
+          }
+          accessibilityState={{ selected: props.pinned }}
+          onPress={props.onTogglePinned}
+          className="min-h-11 min-w-10 items-center justify-center active:opacity-65"
+        >
+          <SymbolView
+            name="pin"
+            size={14}
+            tintColorClassName={props.pinned ? "accent-foreground" : "accent-icon-muted"}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            expanded
+              ? gt`Hide connection details for ${{ title: props.title }}`
+              : gt`Show connection details for ${{ title: props.title }}`
+          }
           accessibilityState={{ expanded }}
           onPress={() => setExpanded(!expanded)}
           className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
@@ -121,102 +149,20 @@ function EnvironmentPickerRow(props: {
           )}
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
-              Next reconnect at {new Date(state.retryAt).toLocaleTimeString()}
+              <T>
+                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+              </T>
             </Text>
           ) : null}
           {connection?.phase !== "connected" ? (
             <Button
-              label="Reconnect now"
+              label={gt`Reconnect now`}
               onPress={() => onReconnectEnvironment(props.environmentId)}
             />
           ) : null}
         </View>
       ) : null}
     </View>
-  );
-}
-
-function SelectionRow(props: {
-  readonly icon?: "arrow.triangle.branch" | ReactNode;
-  readonly onPress: () => void;
-  readonly disabled?: boolean;
-  readonly selected: boolean;
-  readonly isLast?: boolean;
-  readonly subtitle?: string;
-  readonly title: string;
-}) {
-  if (Platform.OS === "android") {
-    return (
-      <NavigationRow
-        className="bg-grouped-card"
-        title={props.title}
-        subtitle={props.subtitle}
-        leading={
-          props.icon === "arrow.triangle.branch" ? (
-            <SymbolView
-              name="arrow.triangle.branch"
-              size={24}
-              tintColorClassName="accent-icon-muted"
-            />
-          ) : (
-            props.icon
-          )
-        }
-        trailing={
-          props.selected ? (
-            <SymbolView name="checkmark" size={20} tintColorClassName="accent-focus" />
-          ) : null
-        }
-        accessibilityRole="radio"
-        accessibilityState={{ checked: props.selected }}
-        disabled={props.disabled}
-        onPress={props.onPress}
-      />
-    );
-  }
-  return (
-    <Pressable
-      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: props.selected }}
-      className={cn(
-        "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 active:bg-subtle",
-        !props.isLast && "border-b border-border-subtle",
-      )}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      style={{ opacity: props.disabled ? 0.45 : 1 }}
-    >
-      {props.icon === "arrow.triangle.branch" ? (
-        <SymbolView
-          name="arrow.triangle.branch"
-          size={17}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      ) : (
-        (props.icon ?? null)
-      )}
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
-          {props.title}
-        </Text>
-        {props.subtitle ? (
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {props.subtitle}
-          </Text>
-        ) : null}
-      </View>
-      {props.selected ? (
-        <SymbolView
-          name="checkmark"
-          size={16}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-          weight="semibold"
-        />
-      ) : null}
-    </Pressable>
   );
 }
 
@@ -245,43 +191,6 @@ function ToggleRow(props: {
   );
 }
 
-function BranchSelectionRow(props: {
-  readonly badge: string | null;
-  readonly branch: VcsRef;
-  readonly disabled: boolean;
-  readonly isFirst: boolean;
-  readonly isLast: boolean;
-  readonly onSelect: (branch: VcsRef) => void;
-  readonly selected: boolean;
-}) {
-  const onPress = () => props.onSelect(props.branch);
-
-  return (
-    <View
-      className={cn(
-        props.isFirst &&
-          (Platform.OS === "android"
-            ? "overflow-hidden rounded-t-[28px]"
-            : "overflow-hidden rounded-t-2xl"),
-        props.isLast &&
-          (Platform.OS === "android"
-            ? "overflow-hidden rounded-b-[28px]"
-            : "overflow-hidden rounded-b-2xl"),
-      )}
-    >
-      <SelectionRow
-        icon="arrow.triangle.branch"
-        disabled={props.disabled}
-        isLast={props.isLast}
-        onPress={onPress}
-        selected={props.selected}
-        subtitle={props.badge ? props.badge.toUpperCase() : undefined}
-        title={props.branch.name}
-      />
-    </View>
-  );
-}
-
 function PickerSurface(props: { readonly children: ReactNode }) {
   return (
     <View
@@ -297,24 +206,41 @@ function PickerSurface(props: { readonly children: ReactNode }) {
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
+  const gt = useGT();
   const flow = useNewTaskFlow();
+  const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
+  const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
+  const renderRows = (environments: typeof flow.environments) => (
+    <PickerSurface>
+      {environments.map((environment, index) => (
+        <EnvironmentPickerRow
+          key={String(environment.environmentId)}
+          environmentId={environment.environmentId}
+          pinned={environment.isPinned}
+          isLast={index === environments.length - 1}
+          disabled={flow.switchingToEnvironmentId !== null}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            void flow.switchEnvironment(environment.environmentId).then((switched) => {
+              if (switched) navigation.goBack();
+            });
+          }}
+          onTogglePinned={() => {
+            void Haptics.selectionAsync();
+            void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
+          }}
+          selected={flow.selectedEnvironmentId === environment.environmentId}
+          title={environment.environmentLabel}
+        />
+      ))}
+    </PickerSurface>
+  );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <NativeStackScreenOptions
-        options={{
-          headerShown: Platform.OS !== "android",
-          title: "Environment",
-        }}
-      />
-      {Platform.OS === "android" ? (
-        <AndroidScreenHeader
-          title="Environment"
-          hideBottomBorder
-          onBack={() => navigation.goBack()}
-        />
-      ) : null}
+      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
@@ -322,27 +248,30 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             paddingBottom: Math.max(insets.bottom, 16) + 16,
             paddingHorizontal: 16,
             paddingTop: 16,
+            gap: 20,
           }}
           showsVerticalScrollIndicator={false}
         >
-          <PickerSurface>
-            {flow.environments.map((environment, index) => (
-              <EnvironmentPickerRow
-                key={String(environment.environmentId)}
-                environmentId={environment.environmentId}
-                isLast={index === flow.environments.length - 1}
-                disabled={flow.switchingToEnvironmentId !== null}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  void flow.switchEnvironment(environment.environmentId).then((switched) => {
-                    if (switched) navigation.goBack();
-                  });
-                }}
-                selected={flow.selectedEnvironmentId === environment.environmentId}
-                title={environment.environmentLabel}
-              />
-            ))}
-          </PickerSurface>
+          {pinnedEnvironments.length > 0 ? (
+            <>
+              <View className="gap-2">
+                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                  <T context="section heading for pinned environments">Pinned</T>
+                </Text>
+                {renderRows(pinnedEnvironments)}
+              </View>
+              {otherEnvironments.length > 0 ? (
+                <View className="gap-2">
+                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
+                    <T context="section heading for unpinned environments">Other environments</T>
+                  </Text>
+                  {renderRows(otherEnvironments)}
+                </View>
+              ) : null}
+            </>
+          ) : (
+            renderRows(flow.environments)
+          )}
         </ScrollView>
       </ScreenContent>
     </View>
@@ -350,6 +279,8 @@ export function NewTaskEnvironmentPickerRouteScreen() {
 }
 
 export function NewTaskBranchPickerRouteScreen() {
+  const m = useMessages();
+  const gt = useGT();
   const flow = useNewTaskFlow();
   const canWriteSourceControl = useEnvironmentScope(
     flow.selectedProject?.environmentId ?? null,
@@ -360,26 +291,22 @@ export function NewTaskBranchPickerRouteScreen() {
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
   const [switchingBranchName, setSwitchingBranchName] = useState<string | null>(null);
   const selectingBranchNameRef = useRef<string | null>(null);
-  const allowSelectionNavigationRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      flow.setBranchQuery("");
-    };
-  }, [flow.setBranchQuery]);
-
-  useEffect(
-    () =>
-      navigation.addListener("beforeRemove", (event) => {
-        if (selectingBranchNameRef.current !== null && !allowSelectionNavigationRef.current) {
-          event.preventDefault();
-        }
-      }),
-    [navigation],
-  );
+  const [branchQuery, setBranchQuery] = useState("");
+  const branchSearchQuery = sanitizeNewRefName(branchQuery);
+  const debouncedBranchQuery = useDebouncedValue(branchSearchQuery, BRANCH_SEARCH_DEBOUNCE_MS);
+  const branchState = usePaginatedBranches({
+    environmentId: flow.selectedProject?.environmentId ?? null,
+    cwd: flow.selectedProject?.workspaceRoot || null,
+    query: debouncedBranchQuery,
+  });
+  const branchesLoading =
+    branchSearchQuery !== debouncedBranchQuery ||
+    (branchState.isPending && branchState.data === null);
+  const refreshBranches = () => {
+    if (!flow.selectedProject) return;
+    setPendingConnectionError(null);
+    branchState.refresh();
+  };
 
   const selectBranch = async (branch: VcsRef) => {
     const needsCheckout = shouldCheckoutNewTaskBranch({
@@ -399,61 +326,60 @@ export function NewTaskBranchPickerRouteScreen() {
       return;
     }
     setSwitchingBranchName(branch.name);
+    // The guard belongs to this checkout: back actions are refused while it is
+    // in flight, and our own goBack runs after it is lifted.
+    const releaseRemovalGuard = navigation.addListener("beforeRemove", (event) => {
+      event.preventDefault();
+    });
     const result = await checkoutNewTaskBranch({
       branch,
       project,
       workspaceMode: flow.workspaceMode,
       readRefs,
       switchRef,
-    });
-    if (mountedRef.current) setSwitchingBranchName(null);
+    }).finally(releaseRemovalGuard);
+    setSwitchingBranchName(null);
     if (result._tag === "Failure") {
       selectingBranchNameRef.current = null;
-      if (mountedRef.current && navigation.isFocused() && !isAtomCommandInterrupted(result)) {
+      if (navigation.isFocused() && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
-          "Could not switch branch",
-          error instanceof Error ? error.message : "The branch could not be checked out.",
+          gt`Could not switch branch`,
+          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
         );
       }
       return;
     }
 
-    // The checkout has already changed the repository. Persist the matching
-    // draft selection even if the native sheet was dismissed while the
-    // command was in flight; only visible-screen work is focus-gated below.
+    // Checkout already changed Git; persist the draft selection even if the sheet dismissed mid-command.
     flow.selectBranch(result.value);
-    if (!mountedRef.current || !navigation.isFocused()) {
+    if (!navigation.isFocused()) {
       selectingBranchNameRef.current = null;
       return;
     }
-    flow.setBranchQuery("");
-    // beforeRemove blocks dismissal while a switch is in flight; this one is ours.
-    allowSelectionNavigationRef.current = true;
     navigation.goBack();
-    allowSelectionNavigationRef.current = false;
     selectingBranchNameRef.current = null;
   };
 
   return (
     <BranchPickerScreen
-      title={flow.workspaceMode === "worktree" ? "Base branch" : "Branch"}
+      title={flow.workspaceMode === "worktree" ? gt`Base branch` : gt`Branch`}
       project={flow.selectedProject}
-      branches={flow.filteredBranches}
+      branches={filterNewTaskBranches(branchState.refs, branchQuery)}
       selectedBranchName={
         flow.selectedBranchName ??
         flow.availableBranches.find((branch) => branch.current)?.name ??
         flow.availableBranches.find((branch) => branch.isDefault)?.name ??
         null
       }
-      query={flow.branchQuery}
-      onQueryChange={flow.setBranchQuery}
-      loading={flow.branchesLoading}
-      error={flow.branchesError}
-      refreshing={flow.branchesFetchingNextPage}
-      hasMore={flow.hasMoreBranches}
-      onRefresh={flow.loadBranches}
-      onLoadMore={flow.loadMoreBranches}
+      query={branchQuery}
+      onQueryChange={setBranchQuery}
+      loading={branchesLoading}
+      error={branchState.error}
+      refreshing={branchState.isFetchingNextPage}
+      hasMore={branchState.data?.nextCursor !== null && branchState.data?.nextCursor !== undefined}
+      onRefresh={refreshBranches}
+      onLoadMore={branchState.loadNext}
       selectionDisabled={switchingBranchName !== null}
       onSelect={selectBranch}
       worktree={
@@ -465,6 +391,104 @@ export function NewTaskBranchPickerRouteScreen() {
           : undefined
       }
     />
+  );
+}
+
+export function NewTaskRepositoriesPickerRouteScreen() {
+  const gt = useGT();
+  const flow = useNewTaskFlow();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const choices = flow.worktreeRepositoryChoices;
+  const selection = flow.worktreeRepositorySelection;
+  const selected = new Set(selection.selected);
+  const toggle = (repositoryPath: string) => {
+    if (choices === null) return;
+    void Haptics.selectionAsync();
+    flow.setWorktreeRepositories(
+      choices.flatMap((choice) =>
+        (choice.repositoryPath === repositoryPath) !== selected.has(choice.repositoryPath)
+          ? [choice.repositoryPath]
+          : [],
+      ),
+    );
+  };
+  const header =
+    choices === null || choices.length === 0 ? null : (
+      <View className="gap-3 pb-3">
+        <Text textRole="footnote" className="px-1 text-foreground-muted">
+          {selection.needsChoice
+            ? gt`Choose the repositories this thread works on.`
+            : gt`Each gets its own worktree on the thread's branch.`}
+        </Text>
+        <View className="flex-row gap-2">
+          <Button
+            label={gt`Select all`}
+            size="compact"
+            disabled={selected.size === choices.length}
+            onPress={() =>
+              flow.setWorktreeRepositories(choices.map((choice) => choice.repositoryPath))
+            }
+          />
+          <Button
+            label={gt`Select none`}
+            size="compact"
+            disabled={!selection.needsChoice && selected.size === 0}
+            onPress={() => flow.setWorktreeRepositories([])}
+          />
+        </View>
+      </View>
+    );
+  return (
+    <View className="flex-1 bg-sheet" collapsable={false}>
+      <AppBar title={gt`Repositories`} hideBottomBorder onBack={() => navigation.goBack()} />
+      <ScreenContent>
+        {choices === null || choices.length === 0 ? (
+          <View className="flex-1 items-center justify-center gap-3 px-4">
+            {choices === null ? <AppActivityIndicator /> : null}
+            <Text className="text-center text-sm text-foreground-muted">
+              {choices === null
+                ? gt`Loading repositories…`
+                : gt`This project tracks no repositories`}
+            </Text>
+          </View>
+        ) : (
+          <LegendList
+            renderScrollComponent={NativeScrollView}
+            alwaysBounceVertical={false}
+            automaticallyAdjustsScrollIndicatorInsets
+            className="flex-1 bg-sheet android:bg-sheet-solid"
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={{
+              paddingBottom: Math.max(insets.bottom, 16) + 16,
+              paddingHorizontal: 16,
+              paddingTop: 16,
+            }}
+            data={choices}
+            extraData={selection.selected}
+            keyExtractor={(choice) => choice.repositoryPath}
+            ListHeaderComponent={header}
+            renderItem={({ item, index }) => (
+              <SelectionRow
+                icon="folder"
+                role="checkbox"
+                isFirst={index === 0}
+                isLast={index === choices.length - 1}
+                onPress={() => toggle(item.repositoryPath)}
+                selected={selected.has(item.repositoryPath)}
+                subtitle={
+                  item.relativePath !== undefined && item.relativePath !== item.name
+                    ? item.relativePath
+                    : undefined
+                }
+                title={item.name}
+              />
+            )}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+      </ScreenContent>
+    </View>
   );
 }
 
@@ -488,18 +512,28 @@ export function BranchPickerScreen(props: {
     readonly onChangeStartFromOrigin: (value: boolean) => void;
   };
 }) {
-  const searchRef = useRef<import("react-native").TextInputInstance>(null);
+  const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
+  useRefreshBranchesOnFocus(props.project?.environmentId, props.project?.workspaceRoot);
+  const search: AppBarSearch = {
+    value: props.query,
+    onChangeText: props.onQueryChange,
+    placeholder: gt`Find a branch`,
+    clearAccessibilityLabel: gt`Clear branch search`,
+    mode: "inline",
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
   const selectedBranchName =
     props.selectedBranchName ??
     props.branches.find((branch) => branch.current)?.name ??
     props.branches.find((branch) => branch.isDefault)?.name ??
     null;
   const branchListContentStyle = {
-    paddingBottom: usesNativeMailSearchToolbar
-      ? NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET + 16
+    paddingBottom: searchToolbarInset
+      ? searchToolbarInset + 16
       : Platform.OS === "ios"
         ? 16
         : Math.max(insets.bottom, 16) + 16,
@@ -508,14 +542,15 @@ export function BranchPickerScreen(props: {
   };
 
   const renderBranch = ({ item, index }: { readonly item: VcsRef; readonly index: number }) => (
-    <BranchSelectionRow
-      badge={branchBadgeLabel({ branch: item, project: props.project })}
-      branch={item}
+    <SelectionRow
+      icon="arrow.triangle.branch"
       disabled={props.selectionDisabled ?? false}
       isFirst={index === 0}
       isLast={index === props.branches.length - 1}
-      onSelect={props.onSelect}
+      onPress={() => props.onSelect(item)}
       selected={selectedBranchName === item.name}
+      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m)?.toUpperCase()}
+      title={item.name}
     />
   );
 
@@ -528,7 +563,7 @@ export function BranchPickerScreen(props: {
     >
       <ToggleRow
         onValueChange={props.worktree.onChangeStartFromOrigin}
-        title="Start from remote"
+        title={gt`Start from remote`}
         value={props.worktree.startFromOrigin}
       />
     </View>
@@ -547,30 +582,29 @@ export function BranchPickerScreen(props: {
         <View
           className="flex-1 items-center justify-center gap-3 px-4"
           style={{
-            marginBottom: usesNativeMailSearchToolbar
-              ? NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET
-              : 0,
+            marginBottom: searchToolbarInset,
           }}
         >
           {props.loading ? <AppActivityIndicator /> : null}
           <Text className="text-center text-sm text-foreground-muted">
             {props.loading
-              ? "Loading branches…"
+              ? gt`Loading branches…`
               : props.error
                 ? props.error
                 : props.query
-                  ? "No matching branches"
-                  : "No branches available"}
+                  ? gt`No matching branches`
+                  : gt`No branches available`}
           </Text>
           {!props.loading && props.error ? (
             <View className="self-center">
-              <Button label="Try again" tone="secondary" onPress={props.onRefresh} />
+              <Button label={gt`Try again`} tone="secondary" onPress={props.onRefresh} />
             </View>
           ) : null}
         </View>
       </ScrollView>
     ) : (
       <LegendList
+        renderScrollComponent={NativeScrollView}
         alwaysBounceVertical={false}
         automaticallyAdjustsScrollIndicatorInsets
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
@@ -598,70 +632,15 @@ export function BranchPickerScreen(props: {
       />
     );
 
-  if (Platform.OS === "android") {
-    return (
-      <View className="flex-1 bg-sheet" collapsable={false}>
-        <NativeStackScreenOptions options={{ headerShown: false }} />
-        <AndroidScreenHeader
-          title={props.title}
-          hideBottomBorder
-          onBack={() => navigation.goBack()}
-        />
-        <View className="bg-header px-4 pb-3 pt-1">
-          <SearchField
-            inputRef={searchRef}
-            autoFocus={false}
-            accessibilityLabel="Find a branch"
-            clearAccessibilityLabel="Clear branch search"
-            onChangeText={props.onQueryChange}
-            placeholder="Find a branch"
-            value={props.query}
-          />
-        </View>
-        <ScreenContent>{branchContent}</ScreenContent>
-      </View>
-    );
-  }
-
   return (
-    <>
-      <NativeStackScreenOptions
-        options={{
-          headerShown: true,
-          title: props.title,
-          unstable_headerToolbarItems: usesNativeMailSearchToolbar
-            ? () => [
-                createNativeMailSearchToolbarItem({
-                  onSearchTextChange: props.onQueryChange,
-                  placeholder: "Find a branch",
-                  searchTextChangeId: "new-task-branch-search-text",
-                  showsSearchDismissButton: true,
-                }),
-              ]
-            : undefined,
-          headerSearchBarOptions: usesNativeMailSearchToolbar
-            ? undefined
-            : {
-                allowToolbarIntegration: true,
-                autoCapitalize: "none",
-                hideNavigationBar: false,
-                obscureBackground: false,
-                placeholder: "Find a branch",
-                onChangeText: (event) => {
-                  props.onQueryChange(event.nativeEvent.text);
-                },
-                onCancelButtonPress: () => {
-                  props.onQueryChange("");
-                },
-              },
-        }}
+    <View className="flex-1 bg-sheet" collapsable={false}>
+      <AppBar
+        title={props.title}
+        hideBottomBorder
+        onBack={() => navigation.goBack()}
+        search={search}
       />
-      {usesNativeMailSearchToolbar ? null : (
-        <Toolbar placement="bottom">
-          <Toolbar.SearchBarSlot />
-        </Toolbar>
-      )}
-      {branchContent}
-    </>
+      <ScreenContent avoidsKeyboard>{branchContent}</ScreenContent>
+    </View>
   );
 }

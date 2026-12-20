@@ -1,43 +1,50 @@
-import * as CodexErrors from "effect-codex-app-server/errors";
+import * as DateTime from "effect/DateTime";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  codexRateLimitsFailureMessage,
+  codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
-  codexUsageLimitMessage,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
-  it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
-    const snapshot = {
-      limitId: "codex",
-      planType: "enterprise_cbp_usage_based",
-      primary: null,
-      secondary: null,
-      individualLimit: { remainingPercent: 99, resetsAt: 1_784_500_000 },
-    };
-    const windows = [
-      {
-        id: "individual",
-        kind: "monthly",
-        label: "Monthly credit limit",
-        usedPercent: 1,
-        resetsAt: "2026-07-19T22:26:40.000Z",
+  it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
+    const usageLimits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "team",
+        rateLimitReachedType: null,
+        primary: { usedPercent: 0, resetsAt: 1_784_000_000, windowDurationMins: 300 },
+        secondary: { usedPercent: 14, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
+        individualLimit: { remainingPercent: 0, resetsAt: 1_796_083_200 },
       },
-    ];
-
+    });
     expect(
-      codexRateLimitsToLimits({
-        checkedAt,
-        snapshot: { limitId: "spark" },
-        rateLimitsByLimitId: { codex: snapshot },
-      }),
-    ).toEqual({ checkedAt, windows });
-    expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows });
+      exhaustedUsageWindow(
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits,
+        },
+        Date.parse(checkedAt),
+        "gpt-6.1-sol",
+      ),
+    ).toBeUndefined();
   });
 
   it("maps primary and secondary onto the session and weekly windows", () => {
@@ -73,23 +80,6 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
-  it("treats a lone duration-less primary as monthly on Free and Go", () => {
-    expect(
-      codexRateLimitsToLimits({
-        checkedAt,
-        snapshot: { planType: "free", primary: { usedPercent: 80, resetsAt: null } },
-      }).windows,
-    ).toEqual([
-      {
-        id: "primary",
-        kind: "monthly",
-        label: "Monthly",
-        usedPercent: 80,
-        windowDurationMins: 43_200,
-      },
-    ]);
-  });
-
   it("selects the main Codex allowance and leaves Spark out", () => {
     const spark = {
       limitId: "codex_bengalfox",
@@ -116,16 +106,6 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
-
-  it.each([undefined, null, {}])(
-    "supports legacy reads with no bucket map: %j",
-    (rateLimitsByLimitId) => {
-      const snapshot = { primary: { usedPercent: 12, windowDurationMins: 300 } };
-      expect(codexRateLimitsToLimits({ checkedAt, snapshot, rateLimitsByLimitId })).toEqual(
-        codexRateLimitsToLimits({ checkedAt, snapshot }),
-      );
-    },
-  );
 });
 
 describe("codexRateLimitsToUpdate", () => {
@@ -171,64 +151,6 @@ describe("codexRateLimitsToUpdate", () => {
         windowDurationMins: 10080,
       },
     ]);
-  });
-});
-
-describe("codexRateLimitsFailureMessage", () => {
-  it("keeps the JSON-RPC code and nothing else from a request failure", () => {
-    expect(
-      codexRateLimitsFailureMessage(
-        new CodexErrors.CodexAppServerRequestError({
-          code: -32603,
-          errorMessage:
-            "failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized",
-        }),
-      ),
-    ).toBe("Codex could not read usage (JSON-RPC -32603).");
-  });
-});
-
-describe("codexUsageLimitMessage", () => {
-  const at = "2026-01-01T00:00:00.000Z";
-  const atSeconds = Date.parse(at) / 1000;
-
-  it("names the exhausted window and the workspace's missing credits", () => {
-    expect(
-      codexUsageLimitMessage(
-        {
-          limitId: "codex",
-          rateLimitReachedType: "workspace_owner_credits_depleted",
-          primary: { usedPercent: 40, resetsAt: atSeconds + 3_600, windowDurationMins: 300 },
-          secondary: {
-            usedPercent: 100,
-            resetsAt: atSeconds + 5 * 86_400 + 5 * 3_600,
-            windowDurationMins: 10_080,
-          },
-        },
-        at,
-      ),
-    ).toBe(
-      "Codex usage limit reached. The weekly limit resets in 5d 5h. The workspace has no credits to continue sooner: ask your workspace owner to add credits, or send the message again once the limit resets.",
-    );
-  });
-
-  it("points a reached spend cap at the workspace owner", () => {
-    expect(
-      codexUsageLimitMessage(
-        {
-          limitId: "codex",
-          rateLimitReachedType: "workspace_member_usage_limit_reached",
-          primary: {
-            usedPercent: 100,
-            resetsAt: atSeconds + 3 * 3_600 + 20 * 60,
-            windowDurationMins: 300,
-          },
-        },
-        at,
-      ),
-    ).toBe(
-      "Codex usage limit reached. The session limit resets in 3h 20m. The workspace spend limit is reached: ask your workspace owner to raise it, or send the message again once the limit resets.",
-    );
   });
 });
 
@@ -297,5 +219,34 @@ describe("codexUsageLimitResetAt", () => {
     expect(
       codexUsageLimitResetAt({ primary: { usedPercent: 50, resetsAt: 2000000000 } }),
     ).toBeNull();
+  });
+});
+
+describe("codexMessageResetAt", () => {
+  const dhaka = DateTime.zoneMakeNamedUnsafe("Asia/Dhaka");
+  const at = (iso: string) => DateTime.makeUnsafe(iso);
+  const failedAt = at("2026-11-07T03:00:00Z"); // 09:00 in Dhaka
+
+  // Codex prints local time without seconds, so the parsed reset is the minute after.
+  it("reads Codex's same-day and dated reset text in Codex's zone", () => {
+    expect(
+      codexMessageResetAt("You’ve hit your usage limit. Try again at 3:37 PM.", failedAt, dhaka),
+    ).toBe("2026-11-07T09:38:00.000Z");
+    expect(
+      codexMessageResetAt("Upgrade, or try again at Dec 1st, 2026 12:05 AM.", failedAt, dhaka),
+    ).toBe("2026-11-30T18:06:00.000Z");
+    expect(codexMessageResetAt("Try again at 12:30 PM.", failedAt, dhaka)).toBe(
+      "2026-11-07T06:31:00.000Z",
+    );
+  });
+
+  it("takes the later instant of a repeated DST hour", () => {
+    // 1:30 AM occurs twice in New York on Nov 1st, 2026: 05:30Z (EDT) and 06:30Z (EST).
+    const newYork = DateTime.zoneMakeNamedUnsafe("America/New_York");
+    for (const iso of ["2026-11-01T05:15:00Z", "2026-11-01T06:15:00Z"]) {
+      expect(codexMessageResetAt("Try again at 1:30 AM.", at(iso), newYork)).toBe(
+        "2026-11-01T06:31:00.000Z",
+      );
+    }
   });
 });

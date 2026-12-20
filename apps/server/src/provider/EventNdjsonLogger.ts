@@ -1,27 +1,29 @@
-// @effect-diagnostics nodeBuiltinImport:off
-/**
- * Native and canonical views share batching, rotation, and retention state so
- * they cannot race while appending to the same thread-scoped file.
- */
+// oxlint-disable effecttsgo/node-builtin-import -- log maintenance runs in plain Promises over node:fs handles and Dirents; names hash with sha256
+/** Native and canonical views share write state to avoid races on the same thread file. */
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import type { ThreadId } from "@t3tools/contracts";
 import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
+import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t3tools/shared/logging";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as SynchronizedRef from "effect/SynchronizedRef";
+import * as Semaphore from "effect/Semaphore";
 
-import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
+import {
+  ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
 
 const MEBIBYTE = 1024 * 1024;
@@ -32,8 +34,11 @@ const DEFAULT_BATCH_WINDOW_MS = 1_000;
 const DEFAULT_MAX_TOTAL_BYTES = 512 * MEBIBYTE;
 const DEFAULT_MAX_AGE_MS = 14 * DAY_MS;
 const DEFAULT_RETENTION_CHECK_INTERVAL_MS = 5 * 60 * 1_000;
-const DEFAULT_MAX_BUFFERED_BYTES = MEBIBYTE;
-const DEFAULT_MAX_BUFFERED_RECORDS = 512;
+const FLUSH_THRESHOLD_BYTES = MEBIBYTE;
+const FLUSH_THRESHOLD_RECORDS = 512;
+// Leave room for arrivals while the scheduled flush waits for the writer.
+const MAX_BUFFERED_BYTES = 2 * FLUSH_THRESHOLD_BYTES;
+const MAX_BUFFERED_RECORDS = 2 * FLUSH_THRESHOLD_RECORDS;
 const MAX_RECORD_CHARACTERS = 64 * 1024;
 const MAX_RECORD_FIELDS = 1_024;
 const MAX_RECORD_DEPTH = 16;
@@ -62,6 +67,13 @@ const transientNativeMethods = new Set([
   "turn/diff/updated",
 ]);
 const transientAcpUpdates = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+const transientCursorUpdates = new Set([
+  "text-delta",
+  "thinking-delta",
+  "token-delta",
+  "shell-output-delta",
+  "partial-tool-call",
+]);
 
 export type EventNdjsonStream = "native" | "canonical" | "orchestration";
 
@@ -75,30 +87,7 @@ export interface EventNdjsonLogStoreOptions {
   readonly maxBytes?: number;
   readonly maxFiles?: number;
   readonly batchWindowMs?: number;
-  readonly maxTotalBytes?: number;
-  readonly maxAgeMs?: number;
-  readonly retentionCheckIntervalMs?: number;
-  readonly maxBufferedBytes?: number;
-  readonly maxBufferedRecords?: number;
   readonly attribution?: ResourceAttribution.ResourceAttribution["Service"];
-}
-
-export interface EventNdjsonLoggerOptions extends EventNdjsonLogStoreOptions {
-  readonly stream: EventNdjsonStream;
-}
-
-export class EventNdjsonLogConfigurationError extends Schema.TaggedError<EventNdjsonLogConfigurationError>()(
-  "EventNdjsonLogConfigurationError",
-  {
-    filePath: Schema.String,
-    option: Schema.String,
-    value: Schema.Number,
-    minimum: Schema.Number,
-  },
-) {
-  override get message(): string {
-    return `Provider event log option '${this.option}' must be an integer >= ${this.minimum}; received ${this.value} for '${this.filePath}'`;
-  }
 }
 
 export class EventNdjsonLogDirectoryError extends Schema.TaggedError<EventNdjsonLogDirectoryError>()(
@@ -113,9 +102,7 @@ export class EventNdjsonLogDirectoryError extends Schema.TaggedError<EventNdjson
   }
 }
 
-export type EventNdjsonLogStoreError =
-  | EventNdjsonLogConfigurationError
-  | EventNdjsonLogDirectoryError;
+export type EventNdjsonLogStoreError = EventNdjsonLogDirectoryError;
 
 interface ResolvedOptions {
   readonly maxBytes: number;
@@ -124,8 +111,6 @@ interface ResolvedOptions {
   readonly maxTotalBytes: number;
   readonly maxAgeMs: number;
   readonly retentionCheckIntervalMs: number;
-  readonly maxBufferedBytes: number;
-  readonly maxBufferedRecords: number;
   readonly attribution: ResourceAttribution.ResourceAttribution["Service"] | undefined;
 }
 
@@ -138,13 +123,17 @@ export interface PendingRecord {
 
 type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
 
-interface StoreState {
-  readonly pending: Array<PendingRecord>;
-  readonly pendingBytes: number;
-  readonly sinks: ReadonlyMap<string, AsyncFileSink>;
-  readonly flushScheduled: boolean;
-  readonly closed: boolean;
-  readonly lastRetentionAt: number;
+interface PendingBatch {
+  readonly records: Array<PendingRecord>;
+  readonly flushRequested: Latch.Latch;
+  bytes: number;
+  dropped: number;
+}
+
+interface WriterState {
+  readonly sinks: Map<string, AsyncFileSink>;
+  readonly writtenSinceRetention: Set<string>;
+  lastRetentionAt: number;
 }
 
 interface AttributionSummary {
@@ -172,8 +161,13 @@ function logWarning(message: string, context: Record<string, unknown>): Effect.E
 }
 
 function resolveThreadSegment(raw: string | null | undefined): string {
-  const normalized = typeof raw === "string" ? toSafeThreadAttachmentSegment(raw) : null;
-  return normalized ?? GLOBAL_THREAD_SEGMENT;
+  if (typeof raw !== "string") return GLOBAL_THREAD_SEGMENT;
+  const normalized = toSafeThreadAttachmentSegment(raw);
+  if (normalized === null) return GLOBAL_THREAD_SEGMENT;
+  // Delegated thread ids share a prefix longer than the segment, so ids that may be cut get a hash.
+  if (raw.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return normalized;
+  const hash = NodeCrypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
+  return `${normalized}-${hash}`;
 }
 
 function resolveStreamLabel(stream: EventNdjsonStream): string {
@@ -190,6 +184,14 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
+export function providerThreadLogPath(providerEventLogPath: string, threadId: string): string {
+  return providerLogPath(
+    NodePath.dirname(providerEventLogPath),
+    providerLogPrefix(providerEventLogPath),
+    resolveThreadSegment(threadId),
+  );
+}
+
 export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unknown): boolean {
   if (stream === "orchestration" || typeof event !== "object" || event === null) {
     return true;
@@ -203,8 +205,7 @@ export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unk
 
     const nested = Reflect.get(event, "event");
     const envelope = typeof nested === "object" && nested !== null ? nested : event;
-    // Decoded frames carry the same information as raw frames without another
-    // copy of every token delta.
+    // Decoded frames preserve raw-frame information without duplicating every token delta.
     if (Reflect.get(envelope, "stage") === "raw") return false;
     const decodedPayload = Reflect.get(envelope, "payload");
     const nativeEvent =
@@ -236,6 +237,18 @@ export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unk
       ) {
         return false;
       }
+    }
+
+    if (nativeType === "interaction.update") {
+      let update = Reflect.get(nativeEvent, "update");
+      if (typeof update !== "object" || update === null) return true;
+      // Subagent updates arrive wrapped; keep the wrapper when it carries a lifecycle record.
+      if (Reflect.get(update, "type") === "tool-call-delta") {
+        update = Reflect.get(update, "taskUpdate");
+        if (typeof update !== "object" || update === null) return true;
+      }
+      const updateType = Reflect.get(update, "type");
+      return typeof updateType !== "string" || !transientCursorUpdates.has(updateType);
     }
 
     const payload = Reflect.get(nativeEvent, "payload");
@@ -372,7 +385,7 @@ export function boundProviderEventForLogging(event: unknown): unknown {
   return summarizeProviderEvent(event);
 }
 
-export const writeBatchedMessages = Effect.fnUntraced(function* (
+const writeBatchedMessages = Effect.fnUntraced(function* (
   sink: AsyncFileSink,
   records: ReadonlyArray<PendingRecord>,
   maxBytes: number,
@@ -430,7 +443,14 @@ async function enforceRetention(input: {
   readonly now: number;
 }): Promise<RetentionResult> {
   const failures: Array<FileOperationFailure> = [];
-  const files: Array<{ filePath: string; mtimeMs: number; size: number }> = [];
+  interface RetentionEntry {
+    readonly name: string;
+    readonly members: Array<{ path: string; size: number }>;
+    mtimeMs: number;
+  }
+  const files = new Map<string, RetentionEntry>();
+  let totalBytes = 0;
+  const unreadable = new Set<string>();
 
   let entries: ReadonlyArray<NodeFS.Dirent>;
   try {
@@ -439,38 +459,69 @@ async function enforceRetention(input: {
     return { failures: [{ filePath: input.directory, cause }] };
   }
 
+  const pending = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const base = rotationSidecarBase(entry.name);
+    if (base?.startsWith(input.filePrefix) && base.endsWith(".log")) pending.add(base);
+  }
+
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const filePath = NodePath.join(input.directory, entry.name);
+    const sidecar = rotationSidecarBase(entry.name);
+    const base = sidecar ?? entry.name.replace(/\.\d+$/u, "");
+    const group = pending.has(base) ? base : entry.name;
     try {
-      if (!(await isProviderLogFile(filePath, entry.name, input.filePrefix))) continue;
+      if (
+        !(sidecar && pending.has(sidecar)) &&
+        !(await isProviderLogFile(filePath, entry.name, input.filePrefix))
+      )
+        continue;
       const stat = await NodeFS.promises.stat(filePath);
-      files.push({ filePath, mtimeMs: stat.mtimeMs, size: stat.size });
+      const file = files.get(group) ?? { name: group, members: [], mtimeMs: stat.mtimeMs };
+      file.members.push({ path: filePath, size: stat.size });
+      file.mtimeMs = Math.max(file.mtimeMs, stat.mtimeMs);
+      totalBytes += stat.size;
+      files.set(group, file);
     } catch (cause) {
+      unreadable.add(group);
       failures.push({ filePath, cause });
     }
   }
 
-  let totalBytes = files.reduce((total, file) => total + file.size, 0);
-  const remove = async (file: (typeof files)[number]) => {
-    if (input.activeFilePaths.has(file.filePath)) return false;
-    try {
-      await NodeFS.promises.rm(file.filePath, { force: true });
-      totalBytes -= file.size;
-      return true;
-    } catch (cause) {
-      failures.push({ filePath: file.filePath, cause });
+  const removalOrder = (path: string) =>
+    path.endsWith(".rotating.json") ? 2 : path.endsWith(".rotating") ? 1 : 0;
+  const remove = async (file: RetentionEntry) => {
+    if (
+      unreadable.has(file.name) ||
+      input.activeFilePaths.has(NodePath.join(input.directory, file.name))
+    ) {
       return false;
     }
+    // Keep the staged file and journal until the other payload files have been removed.
+    file.members.sort((left, right) => removalOrder(left.path) - removalOrder(right.path));
+    while (file.members.length > 0) {
+      const { path: filePath, size } = file.members[0]!;
+      try {
+        await NodeFS.promises.rm(filePath, { force: true });
+      } catch (cause) {
+        failures.push({ filePath, cause });
+        return false;
+      }
+      file.members.shift();
+      totalBytes -= size;
+    }
+    return true;
   };
 
-  const retained: typeof files = [];
-  for (const file of files) {
+  const retained: RetentionEntry[] = [];
+  for (const file of files.values()) {
     if (input.now - file.mtimeMs <= input.maxAgeMs || !(await remove(file))) retained.push(file);
   }
 
   for (const file of retained.toSorted(
-    (left, right) => left.mtimeMs - right.mtimeMs || left.filePath.localeCompare(right.filePath),
+    (left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name),
   )) {
     if (totalBytes <= input.maxTotalBytes) break;
     await remove(file);
@@ -479,68 +530,32 @@ async function enforceRetention(input: {
   return { failures };
 }
 
-function validateOption(input: {
-  readonly filePath: string;
-  readonly option: string;
-  readonly value: number;
-  readonly minimum: number;
-}): EventNdjsonLogConfigurationError | undefined {
-  if (Number.isInteger(input.value) && input.value >= input.minimum) return undefined;
-  return new EventNdjsonLogConfigurationError(input);
-}
-
-function resolveOptions(
-  filePath: string,
-  options: EventNdjsonLogStoreOptions,
-): Effect.Effect<ResolvedOptions, EventNdjsonLogConfigurationError> {
+function resolveOptions(options: EventNdjsonLogStoreOptions): Effect.Effect<ResolvedOptions> {
   const resolved = {
     maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES,
     maxFiles: options.maxFiles ?? DEFAULT_MAX_FILES,
     batchWindowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS,
-    maxTotalBytes: options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
-    maxAgeMs: options.maxAgeMs ?? DEFAULT_MAX_AGE_MS,
-    retentionCheckIntervalMs:
-      options.retentionCheckIntervalMs ?? DEFAULT_RETENTION_CHECK_INTERVAL_MS,
-    maxBufferedBytes: options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES,
-    maxBufferedRecords: options.maxBufferedRecords ?? DEFAULT_MAX_BUFFERED_RECORDS,
+    maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES,
+    maxAgeMs: DEFAULT_MAX_AGE_MS,
+    retentionCheckIntervalMs: DEFAULT_RETENTION_CHECK_INTERVAL_MS,
     attribution: options.attribution,
   } satisfies ResolvedOptions;
 
-  const validations = [
-    ["maxBytes", resolved.maxBytes, 1],
-    ["maxFiles", resolved.maxFiles, 1],
-    ["batchWindowMs", resolved.batchWindowMs, 0],
-    ["maxTotalBytes", resolved.maxTotalBytes, 1],
-    ["maxAgeMs", resolved.maxAgeMs, 1],
-    ["retentionCheckIntervalMs", resolved.retentionCheckIntervalMs, 1],
-    ["maxBufferedBytes", resolved.maxBufferedBytes, 1],
-    ["maxBufferedRecords", resolved.maxBufferedRecords, 1],
-  ] as const;
-
-  for (const [option, value, minimum] of validations) {
-    const error = validateOption({ filePath, option, value, minimum });
-    if (error) return Effect.fail(error);
-  }
   return Effect.succeed(resolved);
 }
 
 const drainPending = Effect.fnUntraced(function* (input: {
   readonly directory: string;
   readonly options: ResolvedOptions;
-  readonly state: StoreState;
+  readonly state: WriterState;
+  readonly records: ReadonlyArray<PendingRecord>;
   readonly filePrefix: string;
   readonly now: number;
-  readonly timerFired: boolean;
-  readonly close: boolean;
   readonly makeSink: (
     filePath: string,
   ) => Effect.Effect<AsyncFileSink, Effect.Error<ReturnType<typeof makeAsyncRotatingFileSink>>>;
-}): Effect.fn.Return<readonly [DrainResult, StoreState]> {
-  if (input.state.closed) {
-    return [{ attributions: [], failures: [] }, input.state];
-  }
-
-  const sinks = new Map(input.state.sinks);
+}): Effect.fn.Return<DrainResult> {
+  const { sinks, writtenSinceRetention: writtenSegments } = input.state;
   const failures: Array<FileOperationFailure> = [];
   const attributionByStream = new Map<
     EventNdjsonStream,
@@ -548,7 +563,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   >();
   const recordsBySegment = new Map<string, Array<PendingRecord>>();
 
-  for (const record of input.state.pending) {
+  for (const record of input.records) {
     const records = recordsBySegment.get(record.threadSegment) ?? [];
     records.push(record);
     recordsBySegment.set(record.threadSegment, records);
@@ -556,6 +571,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
 
   for (const [threadSegment, records] of recordsBySegment) {
     const filePath = providerLogPath(input.directory, input.filePrefix, threadSegment);
+    writtenSegments.add(threadSegment);
     let sink = sinks.get(threadSegment);
     if (!sink) {
       const created = yield* input.makeSink(filePath).pipe(Effect.result);
@@ -592,6 +608,13 @@ const drainPending = Effect.fnUntraced(function* (input: {
 
   const retentionDue =
     input.now - input.state.lastRetentionAt >= input.options.retentionCheckIntervalMs;
+  if (retentionDue) {
+    // A sink idle for a whole retention interval reopens from disk on its next
+    // write, so retention may remove its files without leaving a stale size.
+    for (const threadSegment of sinks.keys()) {
+      if (!writtenSegments.has(threadSegment)) sinks.delete(threadSegment);
+    }
+  }
   const retention = retentionDue
     ? yield* Effect.promise(() =>
         enforceRetention({
@@ -599,7 +622,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
           maxTotalBytes: input.options.maxTotalBytes,
           maxAgeMs: input.options.maxAgeMs,
           activeFilePaths: new Set(
-            Array.from(sinks.keys(), (threadSegment) =>
+            Array.from(writtenSegments, (threadSegment) =>
               providerLogPath(input.directory, input.filePrefix, threadSegment),
             ),
           ),
@@ -609,23 +632,14 @@ const drainPending = Effect.fnUntraced(function* (input: {
       )
     : { failures: [] };
 
-  return [
-    {
-      attributions: Array.from(attributionByStream, ([stream, value]) => ({
-        stream,
-        ...value,
-      })),
-      failures: [...failures, ...retention.failures],
-    },
-    {
-      pending: [],
-      pendingBytes: 0,
-      sinks,
-      flushScheduled: input.timerFired ? false : input.state.flushScheduled,
-      closed: input.close,
-      lastRetentionAt: retentionDue ? input.now : input.state.lastRetentionAt,
-    },
-  ];
+  if (retentionDue) {
+    writtenSegments.clear();
+    input.state.lastRetentionAt = input.now;
+  }
+  return {
+    attributions: Array.from(attributionByStream, ([stream, value]) => ({ stream, ...value })),
+    failures: [...failures, ...retention.failures],
+  };
 });
 
 const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
@@ -648,7 +662,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const resolved = yield* resolveOptions(filePath, options);
+  const resolved = yield* resolveOptions(options);
   const directory = NodePath.dirname(filePath);
   const filePrefix = providerLogPrefix(filePath);
 
@@ -683,30 +697,27 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     });
   }
 
-  const stateRef = yield* SynchronizedRef.make<StoreState>({
-    pending: [],
-    pendingBytes: 0,
+  const writer = yield* Semaphore.make(1);
+  const writerState: WriterState = {
     sinks: new Map(),
-    flushScheduled: false,
-    closed: false,
+    writtenSinceRetention: new Set(),
     lastRetentionAt: initializedAt,
-  });
+  };
   const timerScope = yield* Scope.make();
+  let pending: PendingBatch | undefined;
+  let closed = false;
 
-  const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
+  const flush = Effect.fnUntraced(function* (records: ReadonlyArray<PendingRecord>) {
     const startedAt = yield* Clock.currentTimeMillis;
-    const result = yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
-      drainPending({
-        directory,
-        options: resolved,
-        state,
-        filePrefix,
-        now: startedAt,
-        timerFired,
-        close,
-        makeSink,
-      }),
-    );
+    const result = yield* drainPending({
+      directory,
+      options: resolved,
+      state: writerState,
+      records,
+      filePrefix,
+      now: startedAt,
+      makeSink,
+    });
 
     for (const failure of result.failures) {
       yield* logWarning("provider event log write or retention failed", {
@@ -740,18 +751,64 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     }
   }, Effect.uninterruptible);
 
-  const scheduleFlush = Effect.fnUntraced(function* () {
-    yield* Effect.forkIn(
-      Effect.sleep(resolved.batchWindowMs).pipe(Effect.andThen(flush(true, false))),
-      timerScope,
-      { startImmediately: true },
-    );
-  });
+  // Detach only after acquiring the writer so at most one batch waits behind the active append.
+  const flushPending = writer.withPermit(
+    Effect.gen(function* () {
+      const batch = pending;
+      pending = undefined;
+      yield* flush(batch?.records ?? []);
+      if (batch && batch.dropped > 0) {
+        yield* logWarning("provider event log buffer full", { droppedRecords: batch.dropped });
+      }
+    }),
+  );
 
-  const close = Effect.fnUntraced(function* () {
-    yield* flush(false, true);
-    yield* Scope.close(timerScope, Exit.void);
-  });
+  const enqueue = Effect.fnUntraced(function* (record: PendingRecord) {
+    if (resolved.batchWindowMs === 0) {
+      yield* writer.withPermit(Effect.suspend(() => (closed ? Effect.void : flush([record]))));
+      return;
+    }
+    if (closed) return;
+
+    const scheduleFlush = pending === undefined;
+    const batch = (pending ??= {
+      records: [],
+      bytes: 0,
+      dropped: 0,
+      flushRequested: Latch.makeUnsafe(),
+    });
+    if (
+      batch.records.length >= MAX_BUFFERED_RECORDS ||
+      batch.bytes + record.bytes > MAX_BUFFERED_BYTES
+    ) {
+      batch.dropped++;
+      return;
+    }
+    batch.records.push(record);
+    batch.bytes += record.bytes;
+    if (batch.records.length >= FLUSH_THRESHOLD_RECORDS || batch.bytes >= FLUSH_THRESHOLD_BYTES) {
+      yield* batch.flushRequested.open;
+    }
+    if (scheduleFlush) {
+      yield* batch.flushRequested.await.pipe(
+        Effect.timeoutOption(resolved.batchWindowMs),
+        Effect.andThen(flushPending),
+        Effect.forkIn(timerScope, { startImmediately: true }),
+      );
+    }
+  }, Effect.uninterruptible);
+
+  const stopAccepting = (drain: Effect.Effect<void>) =>
+    Effect.suspend(() => {
+      closed = true;
+      return drain;
+    });
+  const shutdown = yield* Effect.cached(
+    (resolved.batchWindowMs === 0
+      ? writer.withPermit(stopAccepting(flush([])))
+      : stopAccepting(flushPending)
+    ).pipe(Effect.ensuring(Scope.close(timerScope, Exit.void)), Effect.uninterruptible),
+  );
 
   const loggerViews = new Map<EventNdjsonStream, ProviderEventLoggers.EventNdjsonLogger>();
   const logger = (stream: EventNdjsonStream): ProviderEventLoggers.EventNdjsonLogger => {
@@ -771,32 +828,8 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const observedAt = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));
       const line = `[${observedAt}] ${resolveStreamLabel(stream)}: ${payload}\n`;
       const bytes = Buffer.byteLength(line);
-      const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
-        if (state.closed) {
-          return Effect.succeed([{ flush: false }, state] as const);
-        }
-        const pending = state.pending;
-        pending.push({ stream, threadSegment: resolveThreadSegment(threadId), line, bytes });
-        const pendingBytes = state.pendingBytes + bytes;
-        const flush =
-          resolved.batchWindowMs === 0 ||
-          pending.length >= resolved.maxBufferedRecords ||
-          pendingBytes >= resolved.maxBufferedBytes;
-        const schedule = !flush && !state.flushScheduled;
-        const nextState = {
-          ...state,
-          pending,
-          pendingBytes,
-          flushScheduled: state.flushScheduled || schedule,
-        };
-        return (schedule ? scheduleFlush() : Effect.void).pipe(
-          Effect.as([{ flush }, nextState] as const),
-        );
-      }).pipe(Effect.uninterruptible);
-
-      if (action.flush) {
-        yield* flush(false, false);
-      }
+      const threadSegment = resolveThreadSegment(threadId);
+      yield* enqueue({ stream, threadSegment, line, bytes });
     });
 
     const view = {
@@ -808,24 +841,5 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     return view;
   };
 
-  return { filePath, logger, close } satisfies EventNdjsonLogStore;
-});
-
-export const makeEventNdjsonLogger = Effect.fnUntraced(function* (
-  filePath: string,
-  options: EventNdjsonLoggerOptions,
-): Effect.fn.Return<
-  ProviderEventLoggers.EventNdjsonLogger | undefined,
-  never,
-  FileSystem.FileSystem | Path.Path
-> {
-  const store = yield* makeEventNdjsonLogStore(filePath, options).pipe(
-    Effect.catch((error) =>
-      logWarning(error.message, { error }).pipe(
-        Effect.as<EventNdjsonLogStore | undefined>(undefined),
-      ),
-    ),
-  );
-  if (!store) return undefined;
-  return { ...store.logger(options.stream), close: store.close };
+  return { filePath, logger, close: () => shutdown } satisfies EventNdjsonLogStore;
 });

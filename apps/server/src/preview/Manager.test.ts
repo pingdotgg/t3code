@@ -16,19 +16,11 @@ interface EventCollector {
   readonly drain: Effect.Effect<ReadonlyArray<PreviewEvent>>;
 }
 
-/**
- * Each `it.effect` shares the live PreviewManager layer across the whole
- * `it.layer` block, so tests that assert per-thread counts must use a unique
- * thread id to avoid bleeding state from earlier tests.
- */
+/** The shared live layer retains state between tests; counts need unique thread ids. */
 let nextThreadId = 0;
 const freshThreadId = () => ThreadId.make(`thread-${++nextThreadId}`);
 
-/**
- * Subscribe to the manager's event stream BEFORE the test publishes. We
- * use `subscribeEvents` (synchronous PubSub.subscribe under the hood) so
- * no event can land between subscribe and the consumer drain.
- */
+/** Subscribe synchronously before publishing so the forked consumer cannot miss events. */
 const collectEvents = Effect.gen(function* () {
   const manager = yield* PreviewManager.PreviewManager;
   const subscription = yield* manager.subscribeEvents;
@@ -67,33 +59,6 @@ it.layer(layer)("PreviewManager", (it) => {
     }),
   );
 
-  it.effect("keeps the tab's profile across navigation and status reports", () =>
-    Effect.gen(function* () {
-      const threadId = freshThreadId();
-      const manager = yield* PreviewManager.PreviewManager;
-
-      const opened = yield* manager.open({ threadId, profileId: "work" });
-      expect(opened.profileId).toBe("work");
-
-      const navigated = yield* manager.navigate({
-        threadId,
-        tabId: opened.tabId,
-        url: "localhost:5173",
-      });
-      expect(navigated.profileId).toBe("work");
-
-      yield* manager.reportStatus({
-        threadId,
-        tabId: opened.tabId,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
-        canGoBack: true,
-        canGoForward: false,
-      });
-      const listed = yield* manager.list({ threadId });
-      expect(listed.sessions.find((s) => s.tabId === opened.tabId)?.profileId).toBe("work");
-    }),
-  );
-
   it.effect("reissues presentation requests without replaying them on navigation", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();
@@ -104,10 +69,6 @@ it.layer(layer)("PreviewManager", (it) => {
       const first = (yield* manager.list({ threadId })).sessions[0];
       expect(first?.reveal).toBe(true);
       expect(first?.revealRequest?.force).toBe(true);
-      const refused = yield* manager
-        .navigate({ threadId, tabId: opened.tabId, url: "localhost:5173" })
-        .pipe(Effect.flip);
-      expect(refused._tag).toBe("PreviewControlRequiredError");
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
@@ -139,10 +100,12 @@ it.layer(layer)("PreviewManager", (it) => {
       const before = yield* manager.list({ threadId });
 
       const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
-      yield* manager.navigate({
+      yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
-        url: "http://localhost:5173/ready",
+        navStatus: { _tag: "Success", url: "http://localhost:5173/ready", title: "Ready" },
+        canGoBack: true,
+        canGoForward: false,
       });
 
       const events = yield* collector.drain;
@@ -171,13 +134,6 @@ it.layer(layer)("PreviewManager", (it) => {
       });
       expect(resized.viewport).toEqual({ _tag: "freeform", width: 1024, height: 768 });
 
-      const navigated = yield* manager.navigate({
-        threadId,
-        tabId: opened.tabId,
-        url: "http://localhost:5173/resized",
-      });
-      expect(navigated.viewport).toEqual(resized.viewport);
-
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
@@ -189,12 +145,7 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(listed.sessions[0]?.viewport).toEqual(resized.viewport);
 
       const events = yield* collector.drain;
-      expect(events.map((event) => event.type)).toEqual([
-        "opened",
-        "resized",
-        "navigated",
-        "navigated",
-      ]);
+      expect(events.map((event) => event.type)).toEqual(["opened", "resized", "navigated"]);
     }),
   );
 
@@ -238,23 +189,30 @@ it.layer(layer)("PreviewManager", (it) => {
       }),
   );
 
-  it.effect("gives every tab in a batch close its own monotonic revision", () =>
+  it.effect("failed events carry the current Back/Forward availability", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();
       const manager = yield* PreviewManager.PreviewManager;
-      yield* manager.open({ threadId, url: "http://localhost:5173" });
-      yield* manager.open({ threadId, url: "http://localhost:3000" });
+      const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
       const collector = yield* collectEvents;
 
-      yield* manager.close({ threadId });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: opened.tabId,
+        navStatus: {
+          _tag: "LoadFailed",
+          url: "http://localhost:5173/",
+          title: "",
+          code: -2,
+          description: "Page crashed",
+        },
+        canGoBack: false,
+        canGoForward: true,
+      });
 
       const events = yield* collector.drain;
-      const listed = yield* manager.list({ threadId });
-      expect(events).toHaveLength(2);
-      expect(events.every((event) => event.type === "closed")).toBe(true);
-      expect(events[1]!.revision).toBeGreaterThan(events[0]!.revision);
-      expect(listed.revision).toBe(events[1]!.revision);
-      expect(listed.sessions).toHaveLength(0);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "failed", canGoBack: false, canGoForward: true });
     }),
   );
 

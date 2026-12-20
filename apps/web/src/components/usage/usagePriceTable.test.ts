@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { usagePriceCell, usagePriceTableChanges, type UsagePriceDraft } from "./usagePriceTable";
+import { usagePriceTableChanges, type UsagePriceDraft } from "./usagePriceTable";
 import type { UsagePriceTarget } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
@@ -23,28 +23,6 @@ const draft = (values: UsagePriceDraft["values"]): UsagePriceDraft => ({
 });
 
 describe("price table edits", () => {
-  it.each(["constructor", "toString", "__proto__"])(
-    "handles an exact model ID named %s",
-    (model) => {
-      const environment = target("a", {});
-      expect(usagePriceCell([environment], model, "inputCostPerMillionTokens")).toEqual({
-        value: "",
-        placeholder: "Automatic",
-      });
-      const result = usagePriceTableChanges(environment, [
-        {
-          ...draft({ inputCostPerMillionTokens: "2", outputCostPerMillionTokens: "8" }),
-          model,
-          isNew: true,
-        },
-      ]);
-      expect(result.changes).toEqual([{ model, price }]);
-      expect(
-        usagePriceCell([target("a", { [model]: price })], model, "inputCostPerMillionTokens").value,
-      ).toBe("2");
-    },
-  );
-
   it("changes only edited columns while preserving each environment's other prices and models", () => {
     const edits = [draft({ inputCostPerMillionTokens: "3" })];
     const a = usagePriceTableChanges(
@@ -88,31 +66,14 @@ describe("price table edits", () => {
     ]);
   });
 
-  it("requires complete prices before turning automatic pricing into an override", () => {
-    const edits = [draft({ inputCostPerMillionTokens: "3" })];
-    expect(usagePriceTableChanges(target("a", { example: price }), edits).errors.size).toBe(0);
-    const missing = usagePriceTableChanges(target("b", {}), edits);
-    expect(missing.changes).toEqual([]);
-    expect(missing.errors.has("model:example")).toBe(true);
-  });
-
-  it("mapping a model drops its own price and resetting removes the mapping", () => {
-    const priced = target("a", { example: price });
-    expect(usagePriceTableChanges(priced, [{ ...draft({}), alias: " example-model " }])).toEqual({
-      changes: [
-        { model: "example", alias: "example-model" },
-        { model: "example", price: null },
-      ],
-      errors: new Map(),
-    });
-    const mapped = target("b", {}, { example: "example-model" });
-    expect(usagePriceTableChanges(mapped, [{ ...draft({}), removed: true }]).changes).toEqual([
-      { model: "example", alias: null },
-    ]);
-    expect(
-      usagePriceTableChanges(mapped, [{ ...draft({}), alias: "example" }]).errors.get(
-        "model:example",
-      ),
-    ).toBe("Map to a different model.");
+  it("leaves automatic pricing alone when an edit on a shared row is cleared", () => {
+    const edits = [draft({ cacheReadCostPerMillionTokens: "" })];
+    const custom = usagePriceTableChanges(
+      target("a", { example: { ...price, cacheReadCostPerMillionTokens: 1 } }),
+      edits,
+    );
+    const automatic = usagePriceTableChanges(target("b", {}), edits);
+    expect(custom).toEqual({ changes: [{ model: "example", price }], errors: new Map() });
+    expect(automatic).toEqual({ changes: [], errors: new Map() });
   });
 });

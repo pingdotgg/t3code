@@ -2,11 +2,16 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+// Every click handler a button was rendered with, so a test can deliver a
+// native event that was dispatched against an older render.
+const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
+
 vi.mock("@expo/ui/jetpack-compose", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
-  const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => (
-    <button onClick={props.onClick}>{props.children}</button>
-  );
+  const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => {
+    if (props.onClick) renderedClicks.push(props.onClick);
+    return <button onClick={props.onClick}>{props.children}</button>;
+  };
   return {
     AlertDialog: Object.assign(Slot, {
       Title: Slot,
@@ -51,6 +56,7 @@ function mountHost() {
 
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
+  renderedClicks.length = 0;
   document.body.innerHTML = "";
 });
 

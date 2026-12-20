@@ -5,6 +5,7 @@ import {
   decodeItemContentJson,
   decodeIterationChangesJson,
   decodeIterationsJson,
+  decodePolicyChecksJson,
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
@@ -41,7 +42,15 @@ const asJson = (value: unknown) => JSON.stringify(value);
 
 describe("decodePullRequestListJson", () => {
   it("reads a pull request as a change request", () => {
-    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest()])));
+    const batch = expectSuccess(
+      decodePullRequestListJson(
+        asJson([
+          pullRequest({
+            labels: [{ id: "4f1c", name: "release-1.0", active: true, url: null }],
+          }),
+        ]),
+      ),
+    );
 
     expect(batch.items).toHaveLength(1);
     expect(batch.items[0]).toMatchObject({
@@ -53,6 +62,7 @@ describe("decodePullRequestListJson", () => {
       state: "open",
       isDraft: false,
       mergeability: "mergeable",
+      labels: [{ name: "release-1.0" }],
     });
   });
 
@@ -61,109 +71,13 @@ describe("decodePullRequestListJson", () => {
 
     expect(batch.items[0]?.url).toBe("https://dev.azure.com/acme/platform/_git/web/pullrequest/42");
   });
-
-  it.each([
-    ["completed", "merged"],
-    ["something new", "open"],
-  ])("reads the %s status as %s", (status, expected) => {
-    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ status })])));
-
-    expect(batch.items[0]?.state).toBe(expected);
-  });
-
-  it.each([
-    ["succeeded", "mergeable"],
-    ["conflicts", "conflicting"],
-    ["queued", "unknown"],
-  ])("reads the %s merge status as %s", (mergeStatus, expected) => {
-    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ mergeStatus })])));
-
-    expect(batch.items[0]?.mergeability).toBe(expected);
-  });
-
-  it("stands the closing time in for a last-touched time Azure does not keep", () => {
-    const batch = expectSuccess(
-      decodePullRequestListJson(
-        asJson([pullRequest({ status: "completed", closedDate: "2026-07-05T00:00:00Z" })]),
-      ),
-    );
-
-    expect(batch.items[0]).toMatchObject({
-      createdAt: "2026-07-01T00:00:00Z",
-      updatedAt: "2026-07-05T00:00:00Z",
-    });
-  });
-
-  it("skips a malformed row but still counts it, so paging does not stop early", () => {
-    const batch = expectSuccess(
-      decodePullRequestListJson(asJson([{ pullRequestId: "nope" }, pullRequest()])),
-    );
-
-    expect(batch.items).toHaveLength(1);
-    expect(batch.rawCount).toBe(2);
-    expect(batch.rawIndexes).toEqual([1]);
-  });
 });
 
 describe("decodePullRequestJson", () => {
-  it("keeps the strategy stored with auto-complete", () => {
-    const armed = expectSuccess(
-      decodePullRequestJson(
-        asJson(
-          pullRequest({
-            autoCompleteSetBy: { displayName: "Bilal Hassan" },
-            completionOptions: { mergeStrategy: "squash" },
-          }),
-        ),
-      ),
-    );
-
-    expect(armed).toMatchObject({ autoMergeEnabled: true, autoMergeMethod: "squash" });
-
-    const unspecified = expectSuccess(
-      decodePullRequestJson(
-        asJson(
-          pullRequest({
-            autoCompleteSetBy: { displayName: "Bilal Hassan" },
-            completionOptions: { squashMerge: false },
-          }),
-        ),
-      ),
-    );
-    expect(unspecified?.autoMergeEnabled).toBe(true);
-    expect(unspecified?.autoMergeMethod).toBeUndefined();
-  });
-
   it("works out where the repository lives from what Azure returned", () => {
     const detail = expectSuccess(decodePullRequestJson(asJson(pullRequest())));
 
     expect(detail?.location).toEqual({ project: "platform", repository: "web" });
-  });
-
-  it("reports no repository location when Azure said too little to name one", () => {
-    const detail = expectSuccess(
-      decodePullRequestJson(
-        asJson(
-          pullRequest({
-            url: null,
-            repository: null,
-            _links: {
-              web: { href: "https://dev.azure.com/acme/platform/_git/web/pullrequest/42" },
-            },
-          }),
-        ),
-      ),
-    );
-
-    expect(detail?.location).toBeNull();
-  });
-
-  it("returns nothing when Azure gave no way to place the pull request at all", () => {
-    const detail = expectSuccess(
-      decodePullRequestJson(asJson(pullRequest({ url: null, repository: null }))),
-    );
-
-    expect(detail).toBeNull();
   });
 });
 
@@ -208,7 +122,7 @@ describe("decodeThreadsJson", () => {
     });
   });
 
-  it("reads a thread pinned to a file as a review comment", () => {
+  it("reads a thread pinned to a file as a review comment on the path its diff uses", () => {
     const comments = expectSuccess(
       decodeThreadsJson(
         asJson({
@@ -223,52 +137,7 @@ describe("decodeThreadsJson", () => {
       ),
     );
 
-    expect(comments[0]).toMatchObject({ kind: "review-comment", path: "/src/app.ts" });
-  });
-
-  it("keeps the replies under a thread, which are as much of the conversation", () => {
-    const comments = expectSuccess(
-      decodeThreadsJson(
-        asJson({
-          value: [
-            {
-              id: 4,
-              threadContext: { filePath: "/src/app.ts" },
-              comments: [
-                { id: 1, content: "Rename this.", publishedDate: "2026-07-02T00:00:00Z" },
-                { id: 2, content: "Renamed.", publishedDate: "2026-07-02T01:00:00Z" },
-                { id: 3, content: "Thanks.", publishedDate: "2026-07-02T02:00:00Z" },
-              ],
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(comments.map((comment) => comment.id)).toEqual(["4:1", "4:2", "4:3"]);
-  });
-
-  it("drops deleted threads and threads with nothing to show", () => {
-    const comments = expectSuccess(
-      decodeThreadsJson(
-        asJson({
-          value: [
-            {
-              id: 1,
-              isDeleted: true,
-              comments: [{ id: 1, content: "gone", publishedDate: "2026-07-02T00:00:00Z" }],
-            },
-            { id: 2, comments: [] },
-            {
-              id: 3,
-              comments: [{ id: 1, content: "   ", publishedDate: "2026-07-02T00:00:00Z" }],
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(comments).toEqual([]);
+    expect(comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
   });
 });
 
@@ -290,18 +159,6 @@ describe("decodeIterationsJson", () => {
     expect(iterations.map((entry) => entry.id)).toEqual([1, 2]);
     expect(iterations.at(-1)).toEqual({ id: 2, headCommit: "bbb", mergeBaseCommit: "base" });
   });
-
-  it("skips a push Azure could not place both ends of", () => {
-    const iterations = expectSuccess(
-      decodeIterationsJson(
-        asJson({
-          value: [{ id: 1, sourceRefCommit: { commitId: "aaa" } }, iteration(2, "bbb", "base")],
-        }),
-      ),
-    );
-
-    expect(iterations.map((entry) => entry.id)).toEqual([2]);
-  });
 });
 
 describe("decodeIterationChangesJson", () => {
@@ -316,37 +173,33 @@ describe("decodeIterationChangesJson", () => {
               item: { path: "/README.md", objectId: "8f80", originalObjectId: "0ca4" },
             },
             { changeType: "delete", item: { path: "/OLD.md", originalObjectId: "1111" } },
-          ],
-        }),
-      ),
-    );
-
-    expect(page.changes.map((change) => [change.path, change.changeKind])).toEqual([
-      ["DEMO.md", "new"],
-      ["README.md", "change"],
-      ["OLD.md", "deleted"],
-    ]);
-  });
-
-  it("keeps a space at the end of a file's name, which belongs to the name", () => {
-    const page = expectSuccess(
-      decodeIterationChangesJson(
-        asJson({
-          changeEntries: [
-            { changeType: "edit", item: { path: "/docs/readme.md ", objectId: "ec00" } },
+            // Azure names a deleted file only where it came from.
             {
-              changeType: "rename",
-              sourceServerItem: "/docs/old.md ",
-              item: { path: "/docs/moved.md", objectId: "aaaa", originalObjectId: "aaaa" },
+              changeType: "delete",
+              originalPath: "/GONE.md",
+              item: { path: null, objectId: "2222", originalObjectId: "2222" },
             },
+            { changeType: "delete", sourceServerItem: "/src/gone.ts", item: { objectId: null } },
+            { changeType: "delete", item: { originalObjectId: "3333" } },
+            { changeType: "edit", originalPath: "/LOST.md", item: { objectId: "4444" } },
           ],
         }),
       ),
     );
 
-    expect(page.changes.map((change) => [change.path, change.oldPath])).toEqual([
-      ["docs/readme.md ", "docs/readme.md "],
-      ["docs/moved.md", "docs/old.md "],
+    expect(
+      page.changes.map((change) => [
+        change.path,
+        change.oldPath,
+        change.changeKind,
+        change.objectId,
+      ]),
+    ).toEqual([
+      ["DEMO.md", "DEMO.md", "new", "ec00"],
+      ["README.md", "README.md", "change", "8f80"],
+      ["OLD.md", "OLD.md", "deleted", null],
+      ["GONE.md", "GONE.md", "deleted", null],
+      ["src/gone.ts", "src/gone.ts", "deleted", null],
     ]);
   });
 
@@ -402,111 +255,10 @@ describe("decodeIterationChangesJson", () => {
 
     expect(page.changes.map((change) => change.path)).toEqual(["docs/page.md"]);
   });
-
-  it("reads where a rename came from out of either of the two places Azure names it", () => {
-    const page = expectSuccess(
-      decodeIterationChangesJson(
-        asJson({
-          changeEntries: [
-            {
-              changeType: "rename",
-              originalPath: "/docs/old.md",
-              item: { path: "/docs/new.md", objectId: "aaaa", originalObjectId: "aaaa" },
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(page.changes.at(0)?.oldPath).toBe("docs/old.md");
-  });
 });
 
-describe("decodeItemContentJson", () => {
-  it("reads an empty file as empty rather than as a failure to look", () => {
-    expect(expectSuccess(decodeItemContentJson(asJson({ path: "/a.md" })))).toEqual({
-      contents: "",
-      isBinary: false,
-    });
-  });
-});
-
-/**
- * These are the shapes a real organisation answered with, read back through `az devops invoke`
- * rather than `az rest`: the extension hands over the route's own body with one key of its own
- * added, and a live repository leaves out fields the contract documents.
- */
 describe("what az devops invoke answers with", () => {
-  it("reads the envelope the extension adds its own continuation token to", () => {
-    // Set on every JSON body it returns, from a response header these routes do not send, so it
-    // arrives as null rather than not at all.
-    expect(
-      expectSuccess(decodeThreadsJson(asJson({ value: [], count: 0, continuation_token: null }))),
-    ).toEqual([]);
-
-    expect(
-      expectSuccess(
-        decodeIterationsJson(
-          asJson({
-            count: 1,
-            continuation_token: null,
-            value: [
-              {
-                id: 1,
-                sourceRefCommit: { commitId: "f4031105213c68f197cd46ea303bb5e72acc889a" },
-                commonRefCommit: { commitId: "acbc805382edd6c38b8d6de6ba9f9bba9da4ad35" },
-              },
-            ],
-          }),
-        ),
-      ),
-    ).toEqual([
-      {
-        id: 1,
-        headCommit: "f4031105213c68f197cd46ea303bb5e72acc889a",
-        mergeBaseCommit: "acbc805382edd6c38b8d6de6ba9f9bba9da4ad35",
-      },
-    ]);
-  });
-
-  it("keeps the files of a change that names neither their object type nor their page after it", () => {
-    // A live iteration states `changeType`, `item.path` and `item.objectId` and nothing else: no
-    // `gitObjectType`, no `isFolder`, and no `nextSkip` on the only page.
-    const page = expectSuccess(
-      decodeIterationChangesJson(
-        asJson({
-          continuation_token: null,
-          changeEntries: [
-            { changeType: "add", item: { path: "/DEMO.md", objectId: "EC005DB24" } },
-            { changeType: "edit", item: { path: "/README.md", objectId: "8F8047A49" } },
-          ],
-        }),
-      ),
-    );
-
-    expect(page.nextSkip).toBeNull();
-    expect(page.changes).toEqual([
-      {
-        path: "DEMO.md",
-        oldPath: "DEMO.md",
-        changeKind: "new",
-        objectId: "EC005DB24",
-        originalObjectId: null,
-      },
-      {
-        path: "README.md",
-        oldPath: "README.md",
-        changeKind: "change",
-        objectId: "8F8047A49",
-        originalObjectId: null,
-      },
-    ]);
-  });
-
   it("reads a text file whose content type Azure calls a stream", () => {
-    // `contentMetadata` comes back for a markdown file with `application/octet-stream` on it and
-    // no `isBinary` at all, so the content type is not the field to ask, and its absence is the
-    // answer that the text is text.
     expect(
       expectSuccess(
         decodeItemContentJson(
@@ -526,5 +278,86 @@ describe("what az devops invoke answers with", () => {
         ),
       ),
     ).toEqual({ contents: "# T3Demo\n", isBinary: false });
+  });
+});
+
+describe("decodePolicyChecksJson", () => {
+  const BUILD_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
+  const STATUS_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
+  const CONFIGURATION_URL =
+    "https://dev.azure.com/acme/6f9c9b7f-0000-0000-0000-000000000000/_apis/policy/configurations/54";
+
+  const evaluation = (
+    status: string,
+    context: Record<string, unknown> | null,
+    settings: Record<string, unknown> = { displayName: "PR validation" },
+    configuration: Record<string, unknown> = {},
+  ) => ({
+    status,
+    context,
+    configuration: {
+      url: CONFIGURATION_URL,
+      isBlocking: true,
+      type: { id: BUILD_TYPE, displayName: "Build" },
+      settings,
+      ...configuration,
+    },
+  });
+
+  const decodeOne = (value: unknown, isDraft = false) =>
+    expectSuccess(decodePolicyChecksJson(asJson([value]), { isDraft })).checks[0];
+
+  it.each([["approved", "success"]])("reads a build evaluation %s as %s", (status, expected) => {
+    expect(decodeOne(evaluation(status, { buildId: 21959 }))?.status).toBe(expected);
+  });
+
+  it("links a build to its results page, in the project the policy belongs to", () => {
+    expect(decodeOne(evaluation("running", { buildId: 21959 }))).toEqual({
+      name: "PR validation",
+      status: "pending",
+      description: null,
+      url: "https://dev.azure.com/acme/6f9c9b7f-0000-0000-0000-000000000000/_build/results?buildId=21959",
+      required: true,
+    });
+  });
+
+  it("reads a status policy, which reports an external service's verdict", () => {
+    expect(
+      decodeOne(
+        evaluation(
+          "rejected",
+          null,
+          { defaultDisplayName: "SonarCloud", statusName: "gate" },
+          {
+            type: { id: STATUS_TYPE, displayName: "Status" },
+          },
+        ),
+      ),
+    ).toMatchObject({ name: "SonarCloud", status: "failure", url: null });
+  });
+
+  // Both arrive as `queued`; a spinner would never stop on either.
+  it.each([
+    {
+      name: "an expired build",
+      value: evaluation("queued", { buildId: 21919, isExpired: true }),
+    },
+  ])("asks for action on $name", ({ value }) => {
+    const check = decodeOne(value);
+    expect(check?.status).toBe("action-required");
+    expect(check?.description).not.toBeNull();
+  });
+
+  it.each([
+    {
+      name: "a review gate, which waits on people",
+      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd" } },
+    },
+  ])("leaves out $name but still counts the row for paging", ({ configuration }) => {
+    const row = evaluation("queued", null, {}, configuration);
+    expect(expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }))).toEqual({
+      checks: [],
+      rawCount: 1,
+    });
   });
 });

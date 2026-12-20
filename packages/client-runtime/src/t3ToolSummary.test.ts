@@ -7,34 +7,6 @@ function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
 }
 
 describe("summarizeT3ToolCalls", () => {
-  it("reads provider result envelopes without treating JSON in the message as result data", () => {
-    const result = { messageId: "message-1", threadId: "actual-thread" };
-    const json = JSON.stringify(result);
-    const outputs = [
-      result,
-      { structuredContent: result },
-      [{ type: "text", text: json }],
-      { content: [{ text: { text: json } }], isError: false },
-      json,
-    ];
-    const calls = outputs.map((output) =>
-      completed(
-        {
-          toolName: "t3_thread_send",
-          args: { threadId: "input-thread", message: '{"threadId":"fake"}' },
-        },
-        output,
-      ),
-    );
-    expect(summarizeT3ToolCalls("thread-send", calls).label).toBe("Sent 1 message to 1 thread");
-    expect(
-      summarizeT3ToolCalls("thread-send", [
-        completed({ toolName: "t3_thread_send", args: { threadId: "input-thread" } }),
-        completed({ threadId: "input-thread" }),
-      ]).label,
-    ).toBe("Sent 2 messages to 1 thread");
-  });
-
   it("excludes failed and unfinished sends even if the provider reports completed", () => {
     const calls: T3ToolSummaryCall[] = [
       completed({ threadId: "success" }, { messageId: "ok", threadId: "success" }),

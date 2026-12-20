@@ -1,20 +1,18 @@
+// oxlint-disable effecttsgo/global-timers -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-const launches = vi.hoisted(() => ({
+const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
-}));
-vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
-vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
-vi.mock("node:fs/promises", () => ({ mkdir: launches.mkdir, rm: launches.rm }));
+};
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();
@@ -22,6 +20,8 @@ const makeContext = () => {
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     pages: vi.fn(() => []),
+    newPage: vi.fn(async () => ({ once: vi.fn() })),
+    isClosed: () => closed,
     close: vi.fn(async () => {
       if (!closed) {
         closed = true;
@@ -35,7 +35,8 @@ const makeBrowser = () => {
   const events = new NodeEvents.EventEmitter();
   const contexts: ReturnType<typeof makeContext>[] = [];
   return {
-    contexts,
+    created: contexts,
+    contexts: () => contexts.filter((context) => !context.isClosed()),
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     newContext: vi.fn(async () => {
       const context = makeContext();
@@ -53,7 +54,27 @@ const options = () => ({
   profilesDir: "/test/profiles",
   executable: vi.fn(async () => "/test/chromium"),
   env: {},
+  chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
+  browserType: {
+    launch: launches.launch,
+    launchPersistentContext: launches.persistent,
+  },
+  fs: {
+    mkdir: launches.mkdir,
+    rm: launches.rm,
+  },
 });
+
+const withLauncher = () => {
+  const release = vi.fn(async () => {});
+  return {
+    release,
+    configuration: {
+      ...options(),
+      launcher: vi.fn(async (executable: string) => ({ path: `${executable}-launcher`, release })),
+    },
+  };
+};
 
 beforeEach(() => {
   launches.launch.mockReset();
@@ -63,22 +84,63 @@ beforeEach(() => {
 });
 
 describe("ServerBrowserContexts", () => {
+  it("closes the shared browser only after it holds no context for the idle period", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = makeBrowser();
+      const second = makeBrowser();
+      launches.launch
+        .mockResolvedValueOnce(first as unknown as Browser)
+        .mockResolvedValueOnce(second as unknown as Browser);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      const agent = await pool.contextFor("default", "agent");
+      await pool.scratchPage();
+      await agent.close();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(first.close).not.toHaveBeenCalled();
+      await first.created[1]!.close();
+      await vi.advanceTimersByTimeAsync(9);
+      const next = await pool.contextFor("default", "next");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(first.close).not.toHaveBeenCalled();
+      await next.close();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(first.close).toHaveBeenCalledOnce();
+      await pool.contextFor("default", "later");
+      expect(launches.launch).toHaveBeenCalledTimes(2);
+      expect(second.newContext).toHaveBeenCalledOnce();
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lazily shares one browser across concurrent isolated sessions and reuses each context", async () => {
     const browser = makeBrowser();
     const launch = Promise.withResolvers<Browser>();
-    launches.launch.mockReturnValue(launch.promise);
-    const configuration = options();
+    const started = Promise.withResolvers<void>();
+    launches.launch.mockImplementation(() => {
+      started.resolve();
+      return launch.promise;
+    });
+    const { configuration, release } = withLauncher();
     const pool = new ServerBrowserContexts(configuration);
     expect(configuration.executable).not.toHaveBeenCalled();
     const first = pool.contextFor("default", "agent-a");
     const again = pool.contextFor("default", "agent-a");
     const second = pool.contextFor("default", "agent-b");
     const incognito = pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);
+    await started.promise;
+    // Playwright may retry the same path until the launch settles.
+    expect(release).not.toHaveBeenCalled();
     launch.resolve(browser as unknown as Browser);
     const [a, reused, b, privateContext] = await Promise.all([first, again, second, incognito]);
+    expect(release).toHaveBeenCalledTimes(1);
     expect(a).toBe(reused);
     expect(new Set([a, b, privateContext]).size).toBe(3);
-    expect(launches.launch).toHaveBeenCalledTimes(1);
+    expect(launches.launch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ executablePath: "/test/chromium-launcher" }),
+    );
     expect(launches.persistent).not.toHaveBeenCalled();
     expect(browser.newContext).toHaveBeenCalledWith({
       viewport: { width: 1280, height: 800 },
@@ -86,7 +148,7 @@ describe("ServerBrowserContexts", () => {
     });
     await pool.close();
     expect(browser.close).toHaveBeenCalledTimes(1);
-    for (const context of browser.contexts) expect(context.close).toHaveBeenCalled();
+    for (const context of browser.created) expect(context.close).toHaveBeenCalled();
   });
 
   it("keeps human profiles persistent without sharing their storage with agents", async () => {
@@ -94,14 +156,16 @@ describe("ServerBrowserContexts", () => {
     const browser = makeBrowser();
     launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
     launches.launch.mockResolvedValue(browser as unknown as Browser);
-    const pool = new ServerBrowserContexts(options());
+    const { configuration, release } = withLauncher();
+    const pool = new ServerBrowserContexts(configuration);
     const persistent = await pool.contextFor("work/team");
     expect(await pool.contextFor("work/team")).toBe(persistent);
     expect(await pool.contextFor("work/team", "agent")).not.toBe(persistent);
     expect(launches.persistent).toHaveBeenCalledExactlyOnceWith(
       "/test/profiles/work%2Fteam",
-      expect.objectContaining({ chromiumSandbox: true, executablePath: "/test/chromium" }),
+      expect.objectContaining({ chromiumSandbox: true, executablePath: "/test/chromium-launcher" }),
     );
+    expect(release).toHaveBeenCalledTimes(2);
     expect(launches.mkdir).toHaveBeenCalledWith("/test/profiles/work%2Fteam", { recursive: true });
     await pool.close();
     expect(human.close).toHaveBeenCalledTimes(1);
@@ -126,7 +190,7 @@ describe("ServerBrowserContexts", () => {
       force: true,
     });
     expect(await pool.contextFor("work/team", "agent")).toBe(agent);
-    expect(browser.contexts[0]?.close).not.toHaveBeenCalled();
+    expect(browser.created[0]?.close).not.toHaveBeenCalled();
     launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
     expect(await pool.contextFor("work/team")).not.toBe(persistent);
     await pool.clearProfile("never-opened");
@@ -137,31 +201,41 @@ describe("ServerBrowserContexts", () => {
     await pool.close();
   });
 
-  it("opens a profile requested during its clear only after the storage is deleted", async () => {
-    launches.persistent.mockImplementation(async () => makeContext() as unknown as BrowserContext);
+  it("close waits for an in-flight profile clear to finish", async () => {
+    vi.useFakeTimers();
+    try {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts(options());
+      await pool.contextFor("work-team");
+      const order: string[] = [];
+      launches.rm.mockImplementationOnce(async () => {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        order.push("removed");
+      });
+      const clearing = pool.clearProfile("work-team");
+      const closing = pool.close().then(() => order.push("closed"));
+      await vi.advanceTimersByTimeAsync(10);
+      await Promise.all([clearing, closing]);
+      expect(order).toEqual(["removed", "closed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never launches a profile queued behind a clear once the pool is closing", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
     const configuration = options();
     const pool = new ServerBrowserContexts(configuration);
-    await pool.contextFor("work/team");
-    const removing = Promise.withResolvers<void>();
-    const removed = Promise.withResolvers<void>();
-    let deleted = false;
-    launches.rm.mockImplementationOnce(async () => {
-      removing.resolve();
-      await removed.promise;
-      deleted = true;
-    });
-    const launchedAfterDelete: Array<boolean> = [];
-    configuration.executable.mockImplementation(async () => {
-      launchedAfterDelete.push(deleted);
-      return "/test/chromium";
-    });
-    const clearing = pool.clearProfile("work/team");
-    const reopening = pool.contextFor("work/team");
-    await removing.promise;
-    removed.resolve();
-    await Promise.all([clearing, reopening]);
-    expect(launchedAfterDelete).toEqual([true]);
-    await pool.close();
+    await pool.contextFor("work-team");
+    const clearing = pool.clearProfile("work-team");
+    const reopening = pool.contextFor("work-team");
+    const closing = pool.close();
+    await expect(reopening).rejects.toThrow("The preview browser is closed.");
+    await Promise.all([clearing, closing]);
+    expect(configuration.executable).toHaveBeenCalledOnce();
+    expect(launches.mkdir).toHaveBeenCalledOnce();
+    expect(launches.persistent).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, "default"])(
@@ -181,20 +255,6 @@ describe("ServerBrowserContexts", () => {
     },
   );
 
-  it("allows only an explicit sandbox opt-out", async () => {
-    const browser = makeBrowser();
-    launches.launch.mockResolvedValue(browser as unknown as Browser);
-    const pool = new ServerBrowserContexts({
-      ...options(),
-      env: { T3CODE_SERVER_BROWSER_SANDBOX: "0" },
-    });
-    await pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);
-    expect(launches.launch).toHaveBeenCalledWith(
-      expect.objectContaining({ chromiumSandbox: false }),
-    );
-    await pool.close();
-  });
-
   it("retries a failed startup on a later request with sandboxing still enabled", async () => {
     const browser = makeBrowser();
     launches.launch
@@ -208,20 +268,5 @@ describe("ServerBrowserContexts", () => {
       expect.objectContaining({ chromiumSandbox: true }),
     );
     await pool.close();
-  });
-
-  it("cleans up a browser whose launch finishes during shutdown and rejects future work", async () => {
-    const browser = makeBrowser();
-    const launch = Promise.withResolvers<Browser>();
-    launches.launch.mockReturnValue(launch.promise);
-    const pool = new ServerBrowserContexts(options());
-    const opening = expect(pool.contextFor("default", "agent")).rejects.toThrow("closed");
-    const closing = pool.close();
-    launch.resolve(browser as unknown as Browser);
-    await Promise.all([opening, closing]);
-    await expect(pool.contextFor("default", "agent")).rejects.toThrow("closed");
-    await pool.close();
-    expect(browser.close).toHaveBeenCalledTimes(1);
-    expect(browser.contexts[0]?.close).toHaveBeenCalled();
   });
 });

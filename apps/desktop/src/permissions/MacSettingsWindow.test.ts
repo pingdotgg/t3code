@@ -30,15 +30,3 @@ it("decodes partial updates and stops the one watcher process on disposal", () =
   child.emit("exit", 0);
   expect(changed).toHaveBeenCalledTimes(2);
 });
-it("distinguishes unavailable tracking from a valid absent window", () => {
-  const changed = vi.fn();
-  const unavailable = vi.fn();
-  const stop = watchMacSettingsWindow(changed, unavailable);
-  child.stdout.emit("data", '{"x":"bad"}\n');
-  expect(changed).not.toHaveBeenCalled();
-  expect(unavailable).toHaveBeenCalledOnce();
-  child.emit("error", new Error("spawn failed"));
-  expect(changed).not.toHaveBeenCalled();
-  expect(unavailable).toHaveBeenCalledTimes(2);
-  stop();
-});

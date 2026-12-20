@@ -1,11 +1,10 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -19,29 +18,21 @@ import {
   normalizeRelayIssuer,
   RELAY_HOOK_DELIVERY_HEADER,
   RELAY_HOOK_DELIVERY_TYP,
-  signRelayJwt,
 } from "@t3tools/shared/relayJwt";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { MANAGED_ENDPOINT_KEY_PATTERN } from "../deploymentConfig.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
-export const RELAY_HOOK_PATH_PREFIX = "/v1/hooks/";
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
-/**
- * Hook budgets are per URL, and a sender who knows an endpoint key can mint
- * new URLs for free, so every endpoint also has one overall budget.
- */
+/** URL budgets alone are bypassable by minting URLs; cap each endpoint too. */
 export const RELAY_HOOK_ENDPOINT_RATE_LIMIT = { limit: 600, periodSeconds: 60 } as const;
-/**
- * Upstream statuses that mean the environment did not take the request: the
- * tunnel has no origin (530) or cloudflared cannot reach the local server
- * (502, 503, 504) while it restarts.
- */
-export const ENVIRONMENT_UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([
+/** No tunnel origin (530) or local server unavailable (502/503/504) means the environment did not take the request. */
+const ENVIRONMENT_UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([
   502,
   503,
   504,
@@ -69,23 +60,40 @@ const DROPPED_REQUEST_HEADERS = new Set([
 ]);
 const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-"];
 
-export const isRelayHookPath = (url: string): boolean => url.startsWith(RELAY_HOOK_PATH_PREFIX);
-
-export const redactRelayHookUrl = (url: string): string => {
-  const path = url.split("?", 1)[0] ?? url;
-  const segments = path.split("/");
-  if (segments.length >= 6) {
-    segments[5] = "redacted";
+/**
+ * The path's segments as the router sees them: it ends the path at `?`, `#` or `;`, decodes
+ * escapes other than reserved characters, ignores empty segments and matches static segments
+ * case-insensitively.
+ */
+const relayRoutedSegments = (url: string): Array<string> => {
+  const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
+  let decoded = path;
+  try {
+    decoded = decodeURI(path.replaceAll("%25", "%2525"));
+  } catch {
+    // The router rejects a malformed escape; still redact by the undecoded segments.
   }
-  return segments.join("/");
+  return decoded.split("/").filter((segment) => segment !== "");
+};
+
+export const isRelayHookPath = (url: string): boolean => {
+  const [version, hooks] = relayRoutedSegments(url);
+  return version?.toLowerCase() === "v1" && hooks?.toLowerCase() === "hooks";
 };
 
 /**
- * Requests with a wrong token get their own budget, so they cannot use up a
- * real sender's; the environment rejects them. Built from decoded segments,
- * because the environment decodes them too: two spellings of one token
- * (`token`, `%74oken`) must share one budget.
+ * Keeps the endpoint key, and the hook id only when the path has the hook route's shape. Any
+ * other segment after the endpoint key may be a token, so it is redacted.
  */
+export const redactRelayHookUrl = (url: string): string => {
+  const segments = relayRoutedSegments(url);
+  const redacted = segments.map((segment, index) =>
+    index < 3 || (index === 3 && segments.length === 5) ? segment : "redacted",
+  );
+  return `/${redacted.join("/")}`;
+};
+
+/** Budget decoded tokens so equivalent spellings share limits and wrong tokens cannot exhaust a real sender's budget. */
 const hookBudgetKey = (hook: {
   readonly endpointKey: string;
   readonly hookId: string;
@@ -134,13 +142,10 @@ const hookNotFound = () => errorResponse(404, "hook_not_found");
 /** Longer than the inbox holds a request, so a held delivery's proof still verifies. */
 const DELIVERY_PROOF_LIFETIME_SECONDS = 25 * 60 * 60;
 
-/** Methods a webhook can arrive with; HEAD reaches the GET route and is refused. */
+// HEAD reaches GET routing but must be refused.
 const FORWARDED_METHODS = new Set(["GET", "POST", "PUT", "PATCH"]);
 
-/**
- * Whatever the environment answers is served from the relay's own origin, so
- * a body must never render or run there.
- */
+// Environment responses use the relay origin; never let their bodies render or run there.
 const SANDBOXED_RESPONSE_HEADERS = {
   "x-content-type-options": "nosniff",
   "content-security-policy": "sandbox; default-src 'none'",
@@ -234,7 +239,8 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const rateLimiter = yield* HookRateLimiter;
   const inbox = yield* HookInbox.HookInbox;
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
+  const mint = yield* CloudMintSigner.CloudMintSigner;
 
   const signDeliveryProof = Effect.fn("HookForwarder.signDeliveryProof")(
     function* (input: {
@@ -245,8 +251,7 @@ const make = Effect.gen(function* () {
       readonly jti: string;
     }) {
       const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-      return yield* signRelayJwt({
-        privateKey: Redacted.value(settings.cloudMintPrivateKey),
+      return yield* mint.sign({
         typ: RELAY_HOOK_DELIVERY_TYP,
         payload: {
           iss: normalizeRelayIssuer(settings.relayIssuer),
@@ -331,19 +336,16 @@ const make = Effect.gen(function* () {
       return errorResponse(400, "invalid_body");
     }
 
-    // One id per request, so a request that reached the environment before a
-    // timeout and is later delivered from the inbox runs only once.
+    // Reuse one delivery ID so inbox retries cannot rerun requests that reached the environment before timeout.
     yield* Effect.annotateCurrentSpan({ "relay.hook.body_bytes": body.success.byteLength });
-    const deliveryId = yield* crypto.randomUUIDv4().pipe(Effect.orDie);
-    // Proves to the environment that this delivery id, receive time and
-    // trace context came from the relay. Signed once here and stored with a
-    // held request, so the inbox never needs the signing key.
+    const deliveryId = yield* random.uuidV4();
+    // Sign once before storing held requests so the inbox needs no signing key.
     const proof = yield* signDeliveryProof({
       environmentId: endpoint.environmentId,
       deliveryId,
       receivedAt,
       hookId: parsed.hookId,
-      jti: yield* crypto.randomUUIDv4().pipe(Effect.orDie),
+      jti: yield* random.uuidV4(),
     });
     const hook = {
       id: deliveryId,

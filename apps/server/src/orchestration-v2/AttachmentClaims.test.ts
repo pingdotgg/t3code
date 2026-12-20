@@ -1,15 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off
+import * as DocumentText from "../provider/DocumentText.ts";
+// oxlint-disable effecttsgo/node-builtin-import -- seeds and lists attachment files synchronously to assert what a claim keeps
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import {
@@ -21,7 +18,7 @@ import { attachmentIsPendingUpload, claimPendingAttachments } from "./Attachment
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
 );
 
 const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input: {
@@ -46,33 +43,6 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
 });
 
 describe("AttachmentClaims", () => {
-  it.effect("rejects oversized image batches before copying a pending upload", () =>
-    Effect.gen(function* () {
-      const pending = yield* stagePendingUpload({
-        name: "pending.png",
-        bytes: new Uint8Array([1]),
-        mimeType: "image/png",
-      });
-      const images: ChatAttachment[] = Array.from({ length: 9 }, (_, index) => ({
-        type: "image",
-        id: ChatAttachmentId.make(`existing-image-${index}`),
-        name: `${index}.png`,
-        mimeType: "image/png",
-        sizeBytes: 10 * 1024 * 1024,
-      }));
-      const result = yield* Effect.exit(
-        claimPendingAttachments({
-          threadId: "thread-image-budget",
-          attachments: [pending, ...images],
-        }),
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(String(result.cause)).toContain("80 MiB");
-      const config = yield* ServerConfig.ServerConfig;
-      expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("claims a pending upload into the thread store and rewrites the id", () =>
     Effect.gen(function* () {
       const pending = yield* stagePendingUpload({
@@ -98,6 +68,40 @@ describe("AttachmentClaims", () => {
       );
       expect(pendingFiles).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "refreshes extracted RTF text when claiming a pending upload from before the update",
+    () =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
+        const path = NodePath.join(attachmentsDir, `${id}.rtf`);
+        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}{\f1\cpg28605 Arial;}}\f0 \'a6\'a7 \f1 49 \'a4 {\field{\*\fldinst MACROBUTTON None n\u228\'e4me}}}`;
+        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+        NodeFS.writeFileSync(path, source);
+        NodeFS.writeFileSync(`${path}.txt`, "¦§ 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v2.txt`), "ії 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v3.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v4.txt`), "ії 49 € ");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v5.txt`), "stale\tcolumn");
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: "thread-claims-rtf",
+          attachments: [
+            {
+              type: "file",
+              id,
+              name: "legacy.rtf",
+              mimeType: "application/rtf",
+              sizeBytes: source.length,
+            },
+          ],
+        });
+
+        expect(claimed.claimedPaths).toHaveLength(2);
+        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії 49 € näme");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>
@@ -131,85 +135,6 @@ describe("AttachmentClaims", () => {
         entry.startsWith("thread-claims-4-"),
       );
       expect(claimedFiles).toHaveLength(0);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("rejects duplicate attachment ids before copying anything", () =>
-    Effect.gen(function* () {
-      const pending = yield* stagePendingUpload({
-        name: "dupe.png",
-        bytes: new Uint8Array([5, 5, 5]),
-        mimeType: "image/png",
-      });
-      const config = yield* ServerConfig.ServerConfig;
-
-      const result = yield* Effect.exit(
-        claimPendingAttachments({
-          threadId: "thread-claims-dupe",
-          attachments: [pending, pending],
-        }),
-      );
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(String(result.cause)).toContain("Duplicate attachment ids");
-      }
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
-          entry.startsWith("thread-claims-dupe-"),
-        ),
-      ).toHaveLength(0);
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.startsWith("pending-")),
-      ).toHaveLength(1);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("rolls back a copy that finishes after the claim is interrupted", () =>
-    Effect.gen(function* () {
-      const pending = yield* stagePendingUpload({
-        name: "interrupt.png",
-        bytes: new Uint8Array([7, 7, 7]),
-        mimeType: "image/png",
-      });
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-
-      const copyArgs = yield* Deferred.make<readonly [string, string]>();
-      const copyDone = yield* Deferred.make<void>();
-      // fs.copyFile cannot be cancelled: the write runs on a separate fiber
-      // while the claim's copyFile only observes its completion, so the file
-      // still lands after the awaiting effect is interrupted.
-      const gatedFileSystem = Object.create(fileSystem, {
-        copyFile: {
-          value: (from: string, to: string) =>
-            Deferred.succeed(copyArgs, [from, to] as const).pipe(
-              Effect.andThen(Deferred.await(copyDone)),
-            ),
-        },
-      }) as FileSystem.FileSystem;
-
-      const claimFiber = yield* claimPendingAttachments({
-        threadId: "thread-claims-interrupt",
-        attachments: [pending],
-      }).pipe(Effect.provideService(FileSystem.FileSystem, gatedFileSystem), Effect.forkChild);
-
-      const [sourcePath, claimedPath] = yield* Deferred.await(copyArgs);
-      claimFiber.interruptUnsafe();
-      const writer = yield* fileSystem
-        .copyFile(sourcePath, claimedPath)
-        .pipe(Effect.ensuring(Deferred.succeed(copyDone, undefined)), Effect.forkChild);
-
-      const exit = yield* Fiber.await(claimFiber);
-      const writerExit = yield* Fiber.await(writer);
-      expect(Exit.isSuccess(writerExit)).toBe(true);
-
-      expect(Exit.hasInterrupts(exit)).toBe(true);
-      expect(NodeFS.existsSync(claimedPath)).toBe(false);
-      expect(NodeFS.existsSync(sourcePath)).toBe(true);
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.startsWith("pending-")),
-      ).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
   );
 });

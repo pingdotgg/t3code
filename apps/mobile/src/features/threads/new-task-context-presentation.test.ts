@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  fillNewTaskWorkspaceBranch,
+  filterNewTaskBranches,
   resolveNewTaskBranchWorktreePath,
-  resolveNewTaskLocalWorkspaceSelection,
   resolveNewTaskWorkspaceSelection,
 } from "./new-task-context-presentation";
 
@@ -13,67 +14,6 @@ describe("resolveNewTaskWorkspaceSelection", () => {
     expect(
       resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: false }),
     ).toEqual({ mode: "local", branch: null, worktreePath: null });
-  });
-
-  it.each(["local", "worktree"] as const)(
-    "clears stale %s selections for non-git projects",
-    (mode) => {
-      expect(
-        resolveNewTaskWorkspaceSelection({
-          selection: {
-            mode,
-            branch: "main",
-            worktreePath: "/old-worktree",
-            startFromOrigin: true,
-            pullRequestReference: "https://github.com/acme/repo/pull/123",
-          },
-          fallback,
-          isGitRepo: false,
-        }),
-      ).toEqual({ mode: "local", branch: null, worktreePath: null });
-    },
-  );
-
-  // regression: #21404 use current checkout for non-git projects
-  it("preserves the selection and defaults for git projects", () => {
-    const selection = { mode: "local", branch: "feature", worktreePath: "/worktree" } as const;
-    expect(resolveNewTaskWorkspaceSelection({ selection, fallback, isGitRepo: true })).toBe(
-      selection,
-    );
-    expect(
-      resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: true }),
-    ).toBe(fallback);
-  });
-});
-
-describe("resolveNewTaskLocalWorkspaceSelection", () => {
-  it("waits for refs instead of carrying a worktree base into Current checkout", () => {
-    expect(
-      resolveNewTaskLocalWorkspaceSelection({
-        branches: [],
-        projectCwd: "/repo",
-      }),
-    ).toEqual({
-      branch: null,
-      worktreePath: null,
-      awaitsCurrentBranch: true,
-    });
-  });
-
-  it("carries the worktree path when the current branch lives in another worktree", () => {
-    expect(
-      resolveNewTaskLocalWorkspaceSelection({
-        branches: [
-          { name: "feature/split", current: true, worktreePath: "/repo/.t3/worktrees/split" },
-          { name: "main", current: false, worktreePath: "/repo" },
-        ],
-        projectCwd: "/repo",
-      }),
-    ).toEqual({
-      branch: "feature/split",
-      worktreePath: "/repo/.t3/worktrees/split",
-      awaitsCurrentBranch: false,
-    });
   });
 });
 
@@ -86,5 +26,57 @@ describe("resolveNewTaskBranchWorktreePath", () => {
         branchWorktreePath: "/repo/.t3/worktrees/feature",
       }),
     ).toBeNull();
+  });
+});
+
+describe("fillNewTaskWorkspaceBranch", () => {
+  const branches = [
+    { name: "origin/main", current: false, isDefault: true, isRemote: true },
+    { name: "feature", current: true, isDefault: false, worktreePath: "/repo-feature" },
+  ];
+  const base = {
+    branches,
+    projectCwd: "/repo",
+    worktreeDefaultSettled: true,
+  };
+
+  it("bases a new worktree on the default branch, even when only the remote has it", () => {
+    expect(
+      fillNewTaskWorkspaceBranch({
+        ...base,
+        selection: { mode: "worktree", branch: null, worktreePath: null },
+      }),
+    ).toEqual({ mode: "worktree", branch: "origin/main", worktreePath: null });
+  });
+
+  it("follows the current checkout only for a local selection the user just chose", () => {
+    const selection = { mode: "local", branch: null, worktreePath: null } as const;
+    expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toBe(selection);
+    expect(
+      fillNewTaskWorkspaceBranch({
+        ...base,
+        selection: { ...selection, followsCurrentCheckout: true },
+      }),
+    ).toEqual({
+      mode: "local",
+      branch: "feature",
+      worktreePath: "/repo-feature",
+      followsCurrentCheckout: true,
+    });
+  });
+
+  it("keeps an explicit branch", () => {
+    const selection = { mode: "worktree", branch: "release", worktreePath: null } as const;
+    expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toBe(selection);
+  });
+});
+
+describe("filterNewTaskBranches", () => {
+  it("finds a Greek branch when the uppercase query prefix ends in sigma", () => {
+    for (const query of ["feature/ΟΣ", "feature/οσ"]) {
+      expect(filterNewTaskBranches([{ name: "feature/ΟΣΑ" }], query)).toEqual([
+        { name: "feature/ΟΣΑ" },
+      ]);
+    }
   });
 });

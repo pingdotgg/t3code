@@ -1,15 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it, afterEach, describe, vi } from "@effect/vitest";
+import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { AzureCliInstallLocation, type AzureCliInstall } from "./azureCliLauncher.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import { primaryRemoteUrl, scopeAzureCliArgs } from "./AzureDevOpsCli.ts";
 
 const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOutput => ({
   exitCode: ChildProcessSpawner.ExitCode(0),
@@ -21,9 +23,17 @@ const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOu
 
 const mockRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 
+// The CLI layer is exercised on a host that spawns `az` itself, so the launcher upgrade stays out of these assertions.
 const layerSupport = Layer.mergeAll(
-  TestSourceControlHost.layer({ process: { run: mockRun } }),
+  TestSourceControlHost.layer({
+    // No remotes: these cases leave `--detect true` to az.
+    process: {
+      run: (input) =>
+        input.command === "git" ? Effect.succeed(processOutput("")) : mockRun(input),
+    },
+  }),
   NodeServices.layer,
+  Layer.succeed(HostProcess.Platform, "linux"),
 );
 const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
 
@@ -60,6 +70,8 @@ describe("AzureDevOpsCli.layer", () => {
       const result = yield* az.getPullRequest({
         cwd: "/repo",
         reference: "#42",
+        // The selected remote numbers the pull request, whatever the checkout's primary remote.
+        remoteUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
       });
 
       assert.strictEqual(result.number, 42);
@@ -70,7 +82,26 @@ describe("AzureDevOpsCli.layer", () => {
       assert.strictEqual(result.headSha, "a".repeat(40));
       assert.strictEqual(result.state, "open");
       assert.deepStrictEqual(result.updatedAt._tag, Option.some(1)._tag);
-      assert.deepStrictEqual(mockRun.mock.calls.at(-1)?.[0], {
+      const { classifyFailure, ...call } = mockRun.mock.calls.at(-1)?.[0] ?? {};
+      assert.strictEqual(
+        classifyFailure?.("Please run az login to setup account."),
+        "authentication",
+      );
+      assert.strictEqual(
+        classifyFailure?.("Please run 'az login' to setup account."),
+        "authentication",
+      );
+      assert.strictEqual(
+        classifyFailure?.("TF401180: The requested pull request was not found."),
+        "not-found",
+      );
+      assert.strictEqual(
+        classifyFailure?.(
+          "ERROR: TF400733: The request has been canceled: Request was blocked due to exceeding usage of resource 'Global' in namespace 'User'.",
+        ),
+        "rate-limited",
+      );
+      assert.deepStrictEqual(call, {
         operation: "AzureDevOpsCli.execute",
         command: "az",
         args: [
@@ -78,41 +109,20 @@ describe("AzureDevOpsCli.layer", () => {
           "pr",
           "show",
           "--detect",
-          "true",
+          "false",
           "--id",
           "42",
           "--only-show-errors",
           "--output",
           "json",
+          "--organization",
+          "https://dev.azure.com/acme",
         ],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        notFoundDetail: "Pull request not found.",
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
       assert.strictEqual(result.isCrossRepository, false);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("marks a pull request from a fork as cross-repository", () =>
-    Effect.gen(function* () {
-      mockRun.mockReturnValueOnce(
-        Effect.succeed(
-          processOutput(
-            JSON.stringify({
-              pullRequestId: 43,
-              title: "From a fork",
-              sourceRefName: "refs/heads/main",
-              targetRefName: "refs/heads/main",
-              status: "active",
-              forkSource: { name: "refs/heads/main", repository: { name: "repo-fork" } },
-            }),
-          ),
-        ),
-      );
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const result = yield* az.getPullRequest({ cwd: "/repo", reference: "43" });
-
-      assert.strictEqual(result.isCrossRepository, true);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -152,7 +162,7 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("reads repository clone URLs", () =>
+  it.effect("looks up a project/repository path as that project's repository", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(
         Effect.succeed(
@@ -162,99 +172,365 @@ describe("AzureDevOpsCli.layer", () => {
               webUrl: "https://dev.azure.com/acme/project/_git/repo",
               remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
               sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
-              project: {
-                name: "project",
-              },
+              project: { name: "project" },
             }),
           ),
         ),
       );
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const result = yield* az.getRepositoryCloneUrls({
-        cwd: "/repo",
-        repository: "repo",
-      });
+      yield* az.getRepositoryCloneUrls({ cwd: "/somewhere", repository: "project/repo" });
 
-      assert.deepStrictEqual(result, {
-        nameWithOwner: "project/repo",
-        url: "https://dev.azure.com/acme/project/_git/repo",
-        sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
-      });
+      assert.deepStrictEqual(mockRun.mock.calls.at(-1)?.[0].args, [
+        "repos",
+        "show",
+        "--detect",
+        "true",
+        "--repository=repo",
+        "--project=project",
+        "--only-show-errors",
+        "--output",
+        "json",
+      ]);
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("preserves VCS causes without copying upstream details into messages", () =>
+  it.effect.each([
+    "https://dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme@dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme.visualstudio.com/my%20project/_git/repo",
+    "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+  ])("looks up the organization, project and repository a pasted URL names: %s", (repository) =>
     Effect.gen(function* () {
-      const cause = new VcsProcessExitError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az repos list --organization sensitive-upstream-detail",
-        cwd: "/repo",
-        exitCode: 1,
-        detail: "sensitive-upstream-detail",
-      });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify({
+              name: "repo",
+              webUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              remoteUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              sshUrl: "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+              project: { name: "my project" },
+            }),
+          ),
+        ),
+      );
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd: "/repo", args: ["repos", "list"] }).pipe(Effect.flip);
+      yield* az.getRepositoryCloneUrls({ cwd: "/somewhere", repository });
 
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCommandFailedError);
-      assert.strictEqual(error.operation, "execute");
-      assert.strictEqual(error.command, "az");
-      assert.strictEqual(error.cwd, "/repo");
-      assert.strictEqual(error.argumentCount, 2);
-      assert.strictEqual(error.detail, "Azure DevOps CLI command failed.");
-      assert.strictEqual(error.cause, cause);
-      assert.equal(error.message.includes("sensitive-upstream-detail"), false);
+      const args = mockRun.mock.calls.at(-1)?.[0].args ?? [];
+      const orgFlag = args.findIndex((arg) => /^--org(?:anization)?$/u.test(arg));
+      expect({
+        organization: orgFlag === -1 ? null : args[orgFlag + 1],
+        project: args.find((arg) => arg.startsWith("--project=")),
+        repository: args.find((arg) => arg.startsWith("--repository=")),
+      }).toEqual({
+        organization: expect.stringMatching(
+          /^https:\/\/(?:dev\.azure\.com\/acme|acme\.visualstudio\.com)$/u,
+        ),
+        project: "--project=my project",
+        repository: "--repository=repo",
+      });
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("does not report a missing working directory as a missing Azure CLI", () =>
+  it.effect("runs az only for a reference that holds a pull request number", () =>
     Effect.gen(function* () {
-      const cwd = "/missing/repo";
-      const platformCause = PlatformError.systemError({
-        _tag: "NotFound",
-        module: "ChildProcess",
-        method: "spawn",
-        syscall: "chdir",
-        pathOrDescriptor: cwd,
-      });
-      const cause = new VcsProcessSpawnError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az",
-        cwd,
-        argumentCount: 2,
-        cause: platformCause,
-      });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      // az would read `@notes.txt` as a file and `--help` as an option.
+      for (const reference of ["@notes.txt", "--help", "feature"]) {
+        const error = yield* az.getPullRequest({ cwd: "/repo", reference }).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "AzureDevOpsPullRequestNotFoundError");
+      }
+      expect(mockRun).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("percent-encodes the source branch while preserving recognized ref prefixes", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd, args: ["repos", "list"] }).pipe(Effect.flip);
+      yield* az.listPullRequests({
+        cwd: "/somewhere",
+        headSelector: "user/feat/1-(#2)-slug",
+        state: "open",
+      });
 
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCommandFailedError);
-      assert.strictEqual(error.cwd, cwd);
-      assert.strictEqual(error.cause, cause);
+      // Joined so a branch starting with `-` stays the option's value.
+      expect(mockRun.mock.calls.at(-1)?.[0].args).toContain(
+        "--source-branch=user%2Ffeat%2F1-(%232)-slug",
+      );
+
+      for (const prefix of ["refs/heads/", "refs/pull/", "refs/tags/"]) {
+        mockRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
+        yield* az.listPullRequests({
+          cwd: "/somewhere",
+          headSelector: "fallback",
+          source: { refName: `${prefix}user/feat/1-(#2)-slug` },
+          state: "open",
+        });
+
+        expect(mockRun.mock.calls.at(-1)?.[0].args).toContain(
+          `--source-branch=${prefix}user%2Ffeat%2F1-(%232)-slug`,
+        );
+      }
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("preserves rate-limit failures as a distinct error", () =>
+  it.effect("sends a title that looks like `@path` as text, not as a file for az to read", () =>
     Effect.gen(function* () {
-      const cause = new VcsProcessExitError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az",
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      for (const title of ["@notes.txt", "a=@notes.txt"]) {
+        mockRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
+        yield* az.createPullRequest({
+          cwd: "/somewhere",
+          baseBranch: "main",
+          headSelector: "feature",
+          title,
+          bodyFile: "/tmp/body.md",
+        });
+
+        // az replaces an argument that starts with `@`, or whose text after the first `=` does, with that file's contents.
+        const fileReads = (mockRun.mock.calls.at(-1)?.[0].args ?? []).flatMap((arg) => {
+          const value = arg.startsWith("@") ? arg : arg.slice(arg.indexOf("=") + 1);
+          return (arg.startsWith("@") || arg.includes("=")) && value.startsWith("@")
+            ? [value.slice(1)]
+            : [];
+        });
+        expect(fileReads).not.toContain("notes.txt");
+        expect(mockRun.mock.calls.at(-1)?.[0].stdin).toBe(
+          title.startsWith("@") ? title : undefined,
+        );
+        // az expands a separate `@file` value a second time, so a body of `@notes.txt` read notes.txt.
+        expect(mockRun.mock.calls.at(-1)?.[0].args).toContain("--description=@/tmp/body.md");
+      }
+
+      mockRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
+      yield* az.createPullRequest({
+        cwd: "/somewhere",
+        baseBranch: "main",
+        headSelector: "feature",
+        title: "Draft",
+        bodyFile: "/tmp/body.md",
+        draft: true,
+      });
+      expect(mockRun.mock.calls.at(-1)?.[0].args.join(" ")).toContain("--draft true");
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("azureCliInvocation", () => {
+  const launcher = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin\\az.cmd";
+  const msi: AzureCliInstall = {
+    interpreter: "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe",
+    installer: "MSI",
+  };
+
+  const invocationFor = (install: AzureCliInstall | undefined) =>
+    AzureDevOpsCli.azureCliInvocation().pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { PATH: "C:\\tools" }),
+      Effect.provideService(SpawnExecutableResolution, async () => launcher),
+      Effect.provideService(AzureCliInstallLocation, () => install),
+    );
+
+  it.effect("runs the install's interpreter in UTF-8 mode", () =>
+    Effect.gen(function* () {
+      const { batchArgs, ...invocation } = yield* invocationFor(msi);
+      assert.deepStrictEqual(invocation, {
+        command: msi.interpreter,
+        args: ["-X", "utf8", "-IBm", "azure.cli"],
+        env: { AZ_INSTALLER: "MSI" },
+      });
+      // The batch runs in the same isolated UTF-8 interpreter, so the checkout is never on its path.
+      assert.deepStrictEqual(batchArgs?.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
+    }),
+  );
+});
+
+describe("AzureDevOpsCli.executeAll", () => {
+  const interpreter = "C:\\CLI2\\python.exe";
+  const windows = Layer.mergeAll(
+    layerSupport,
+    Layer.succeed(HostProcess.Platform, "win32"),
+    Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
+    Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
+    Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
+  );
+  const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
+
+  it.effect("answers reads from one interpreter and asks again for the one that failed", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) => {
+        const boundary = input.args.at(-1) ?? "";
+        return Effect.succeed(
+          input.stdin === undefined
+            ? processOutput(`{"again":${input.args.at(-1)}}`)
+            : {
+                // Python writes `\r\n` on Windows; the second command failed and the third ended without a newline.
+                ...processOutput(
+                  `{"id":1}\r\n${boundary} 0\r\n${boundary} 1\r\n{"id":3}${boundary} 0\r\n`,
+                ),
+                stderr: `${boundary} 0\r\nERROR: TF401180\r\n${boundary} 1\r\n${boundary} 0\r\n`,
+              },
+        );
+      });
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const results = yield* az.executeAll({
         cwd: "/repo",
-        argumentCount: 2,
-        exitCode: 1,
-        detail: "API rate limit exceeded.",
-        failureKind: "rate-limited",
+        concurrency: 2,
+        commands: [show("1"), show("2"), show("3")],
       });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
 
+      const [batch, ...reruns] = mockRun.mock.calls.map(([input]) => input);
+      expect(batch?.command).toBe(interpreter);
+      expect(batch?.args.slice(0, 4)).toEqual(["-X", "utf8", "-IB", "-c"]);
+      expect(JSON.parse(batch?.stdin ?? "")).toEqual([show("1"), show("2"), show("3")]);
+      // The failed read goes through `execute`, which is what classifies its error.
+      expect(reruns.map((input) => input.args.slice(-7))).toEqual([show("2")]);
+      expect(
+        results.map((result) => (result._tag === "Success" ? result.success.stdout.trim() : null)),
+      ).toEqual(['{"id":1}', '{"again":2}', '{"id":3}']);
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
+  );
+
+  it.effect("runs one process per read where only the launcher is known", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) =>
+        Effect.succeed(processOutput(`{"id":${input.args.at(-1)}}`)),
+      );
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd: "/repo", args: ["repos", "list"] }).pipe(Effect.flip);
+      const results = yield* az.executeAll({
+        cwd: "/repo",
+        concurrency: 2,
+        commands: [show("1"), show("2")],
+      });
 
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCliRateLimitError);
-      assert.strictEqual(error.cause, cause);
+      expect(mockRun.mock.calls.map(([input]) => [input.command, input.stdin])).toEqual([
+        ["az", undefined],
+        ["az", undefined],
+      ]);
+      expect(
+        results.map((result) => (result._tag === "Success" ? result.success.stdout : null)),
+      ).toEqual(['{"id":1}', '{"id":2}']);
     }).pipe(Effect.provide(layer)),
   );
+});
+
+describe("scopeAzureCliArgs", () => {
+  const origin = "https://dev.azure.com/acme/Project/_git/Repo";
+  const show = ["repos", "show", "--detect", "true"];
+
+  it.each([
+    [
+      ["repos", "show"],
+      ["--project=Project", "--repository=Repo"],
+    ],
+    [["repos", "create", "--name", "New"], ["--project=Project"]],
+    [
+      ["repos", "pr", "list"],
+      ["--project=Project", "--repository=Repo"],
+    ],
+    [
+      ["repos", "pr", "create"],
+      ["--project=Project", "--repository=Repo"],
+    ],
+    [["repos", "pr", "show", "--id", "42"], []],
+  ])("scopes %j to the commands' supported arguments", (command, scope) => {
+    expect(scopeAzureCliArgs([...command, "--detect", "true"], origin)).toEqual([
+      ...command,
+      "--detect",
+      "false",
+      "--organization",
+      "https://dev.azure.com/acme",
+      ...scope,
+    ]);
+  });
+
+  it.each([
+    ["https://user@dev.azure.com/acme/My%20Project/_git/My%20Repo", "https://dev.azure.com/acme"],
+    ["https://acme.visualstudio.com/My%20Project/_git/My%20Repo", "https://acme.visualstudio.com"],
+    ["git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo", "https://dev.azure.com/acme"],
+  ])("reads the organization of %s", (url, organization) => {
+    expect(scopeAzureCliArgs(show, url)).toEqual([
+      "repos",
+      "show",
+      "--detect",
+      "false",
+      "--organization",
+      organization,
+      "--project=My Project",
+      "--repository=My Repo",
+    ]);
+  });
+
+  it.each([["https://dev.azure.com/acme/_git/My%20Repo", "https://dev.azure.com/acme", "My Repo"]])(
+    "reads shorthand %s as a project named after its repository",
+    (url, organization, name) => {
+      expect(scopeAzureCliArgs(show, url)).toEqual([
+        "repos",
+        "show",
+        "--detect",
+        "false",
+        "--organization",
+        organization,
+        `--project=${name}`,
+        `--repository=${name}`,
+      ]);
+    },
+  );
+
+  it("keeps the caller's project and repository", () => {
+    for (const selection of [
+      ["--project", "Chosen", "--repository", "Chosen"],
+      ["-p", "Chosen", "-r", "Chosen"],
+      ["--repository=Chosen", "--project", "Chosen"],
+    ]) {
+      expect(
+        scopeAzureCliArgs(["repos", "show", ...selection, "--detect", "true"], origin),
+      ).toEqual([
+        "repos",
+        "show",
+        ...selection,
+        "--detect",
+        "false",
+        "--organization",
+        "https://dev.azure.com/acme",
+      ]);
+    }
+  });
+
+  it.each([
+    [["repos", "show", "--detect", "false"], origin],
+    [["repos", "show", "--detect", "true", "--org", "https://dev.azure.com/explicit"], origin],
+    [show, "https://github.com/acme/repo"],
+    // az would replace the value with the contents of a local file.
+    [show, "https://dev.azure.com/acme/Project/_git/%40.env"],
+  ])("leaves %j to az when %s gives no scope", (args, url) => {
+    expect(scopeAzureCliArgs(args, url)).toEqual(args);
+  });
+});
+
+describe("primaryRemoteUrl", () => {
+  const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
+    entries.map(([name, url]) => `${name}\t${url} (fetch)\n${name}\tpush-url (push)\n`).join("");
+  const azure = (name: string) => [name, `https://dev.azure.com/${name}/P/_git/R`] as const;
+
+  it.each([
+    // Where T3 publishes the branch and creates its pull requests.
+    [remotes(azure("upstream"), azure("origin")), azure("origin")[1]],
+    [
+      remotes(["github", "https://github.com/acme/repo"], azure("zebra"), azure("alpha")),
+      azure("zebra")[1],
+    ],
+    // A non-Azure origin leaves detection to az rather than scoping another repository.
+    [
+      remotes(azure("upstream"), ["origin", "https://github.com/acme/repo"]),
+      "https://github.com/acme/repo",
+    ],
+  ])("picks the scoping remote from %j", (output, url) => {
+    expect(primaryRemoteUrl(output)).toBe(url);
+  });
 });

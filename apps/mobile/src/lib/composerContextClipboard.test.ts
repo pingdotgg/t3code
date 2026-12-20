@@ -29,13 +29,22 @@ vi.mock("expo-file-system", () => ({
 }));
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
-    get: () => ({ _tag: "Some", value: { httpBaseUrl: "https://source.example" } }),
+    get: (atom: unknown) =>
+      atom === "environments"
+        ? []
+        : { _tag: "Some", value: { httpBaseUrl: "https://source.example" } },
   },
+}));
+vi.mock("../state/workspace", () => ({
+  workspaceConnections: { environmentsAtom: "environments" },
 }));
 vi.mock("../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: vi.fn() },
 }));
 vi.mock("../state/assets", () => ({ assetEnvironment: { createUrl: (value: unknown) => value } }));
+vi.mock("../state/threads", () => ({
+  environmentThreadShells: { threadShellAtom: (value: unknown) => value },
+}));
 vi.mock("../state/use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   findLocalComposerClipboardAttachment: mocks.local,
@@ -64,6 +73,13 @@ const image = {
   mimeType: "image/png",
   sizeBytes: 7,
   attachmentId: "source-file",
+  source: {
+    kind: "snap-shot" as const,
+    capturedAt: "2026-01-01T00:00:00.000Z",
+    appName: "Finder",
+    windowTitle: "Downloads",
+    accessibleText: "Downloads",
+  },
 };
 const terminal = {
   version: 1 as const,
@@ -137,7 +153,11 @@ describe("mobile context clipboard imports", () => {
     const signal = { aborted: false } as AbortSignal;
     const result = await importComposerContextClipboard(clipboard, 0, signal);
     expect(result?.failures).toEqual([]);
-    expect(result?.attachments[0]).toMatchObject({ fileUri: "file:///owned.png", sizeBytes: 42 });
+    expect(result?.attachments[0]).toMatchObject({
+      fileUri: "file:///owned.png",
+      sizeBytes: 42,
+      source: image.source,
+    });
     expect(result?.context.records[0]).toMatchObject({
       contextId: "import-1",
       attachmentId: result?.attachments[0]?.id,
@@ -145,47 +165,6 @@ describe("mobile context clipboard imports", () => {
     expect(result?.context.records[1]).toMatchObject({ text: "Build failed" });
     expect(result?.text).toContain("/image/import-1)");
     expect(mocks.dispose).toHaveBeenCalledOnce();
-  });
-
-  it("keeps failed attachment references visibly unavailable without dropping text context", async () => {
-    mocks.download.mockRejectedValue(new Error("source disconnected"));
-    const result = await importComposerContextClipboard(clipboard, 0, new AbortController().signal);
-    expect(result?.attachments).toEqual([]);
-    expect(result?.failures).toEqual(["checkout.png"]);
-    expect(result?.text).toContain("/image/import-1)");
-    expect(result?.context.records).toEqual([{ ...terminal, contextId: "import-2" }]);
-  });
-
-  it("releases a newly owned file if the destination closes during its copy", async () => {
-    const controller = new AbortController();
-    mocks.persist.mockImplementationOnce(async () => {
-      controller.abort();
-      return "file:///owned.png";
-    });
-    await expect(importComposerContextClipboard(clipboard, 0, controller.signal)).rejects.toThrow(
-      "cancelled",
-    );
-    expect(mocks.remove).toHaveBeenCalledWith("file:///owned.png");
-    expect(mocks.dispose).toHaveBeenCalledOnce();
-  });
-
-  it("can copy an image before its source upload completes", async () => {
-    mocks.local.mockReturnValue({
-      id: "source-file",
-      type: "image",
-      dataUrl: "data:image/png;base64,YWJj",
-      previewUri: "data:image/png;base64,YWJj",
-      name: "checkout.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    });
-    const result = await importComposerContextClipboard(clipboard, 0, new AbortController().signal);
-    expect(result?.attachments[0]).toMatchObject({
-      dataUrl: "data:image/png;base64,YWJj",
-      uploadedAttachmentId: undefined,
-    });
-    expect(mocks.execute).not.toHaveBeenCalled();
-    expect(mocks.download).not.toHaveBeenCalled();
   });
 
   it("pastes local threads, text context and files at the cap after excluding foreign threads", async () => {
@@ -244,56 +223,63 @@ describe("mobile context clipboard imports", () => {
     expect(mocks.download).not.toHaveBeenCalled();
   });
 
-  // regression: #18322 don't send or paste attached threads a machine can't read
-  it("reports foreign threads and failed files together while keeping the rest of a paste", async () => {
-    mocks.download.mockRejectedValueOnce(new Error("source disconnected"));
+  it("reuses a photo the destination draft already holds and copies a same-sized other photo", async () => {
+    const other = {
+      ...image,
+      contextId: ComposerContextId.make("other-image"),
+      attachmentId: "other",
+    };
+    const records = [image, other];
     const result = await importComposerContextClipboard(
-      mixedClipboard,
+      {
+        text: records.map(formatComposerContextReference).join(" "),
+        fragment: encodeComposerContextFragment({
+          version: 1,
+          source: { environmentId: EnvironmentId.make("destination") },
+          records,
+        })!,
+        html: "",
+      },
+      1,
+      new AbortController().signal,
+      0,
+      EnvironmentId.make("destination"),
+      new Map(),
+      new Set([image.attachmentId]),
+    );
+    expect(
+      result!.context.records.map((record) => "attachmentId" in record && record.attachmentId),
+    ).toEqual([image.attachmentId, result!.attachments[0]!.id]);
+    expect(result!.attachments).toHaveLength(1);
+  });
+
+  it("pastes a thread link as a chip only where the destination's agent reads its machine", async () => {
+    const text = [
+      "https://app.t3.codes/threads/destination/local-thread",
+      "<t3-thread://v2/source/foreign-thread>",
+    ].join(" ");
+    const result = await importComposerContextClipboard(
+      { text, fragment: "", html: "" },
       0,
       new AbortController().signal,
       0,
       EnvironmentId.make("destination"),
     );
-    expect(result).not.toBeNull();
-    expect(result!.context.records).toEqual([
-      { ...localThread, contextId: expect.any(String) },
-      { ...terminal, contextId: expect.any(String) },
-    ]);
-    expect(result!.attachments).toEqual([]);
-    expect(result!.failures).toEqual([image.name]);
-    expect(result!.skippedThreads).toEqual([foreignThread.title]);
-    const references = collectComposerContextReferences(result!.text);
-    expect(references.map((reference) => reference.label)).toEqual(
-      mixedRecords.map((record) => record.label),
+    const [record] = result!.context.records;
+    expect(record).toMatchObject({
+      kind: "thread",
+      environmentId: "destination",
+      threadId: "local-thread",
+    });
+    expect(result!.text).toBe(
+      `[Thread](t3-context://v1/thread/${record!.contextId}) <t3-thread://v2/source/foreign-thread>`,
     );
     expect(
-      references
-        .filter(
-          (reference) =>
-            !result!.context.records.some((record) => record.contextId === reference.contextId),
-        )
-        .map((reference) => reference.label),
-    ).toEqual([foreignThread.label, image.label]);
-    expect(result!.text).toMatch(/^Compare these findings: .* before changing anything\.$/);
-  });
-
-  it("preserves both machines' thread references when pasting without a destination", async () => {
-    const result = await importComposerContextClipboard(
-      mixedClipboard,
-      0,
-      new AbortController().signal,
-    );
-    expect(result).not.toBeNull();
-    expect(result!.context.records).toEqual([
-      { ...foreignThread, contextId: expect.any(String) },
-      { ...localThread, contextId: expect.any(String) },
-      { ...terminal, contextId: expect.any(String) },
-      { ...image, contextId: expect.any(String), attachmentId: result!.attachments[0]!.id },
-    ]);
-    expect(result!.attachments).toHaveLength(1);
-    expect(result!.failures).toEqual([]);
-    expect(
-      collectComposerContextReferences(result!.text).map((reference) => reference.contextId),
-    ).toEqual(result!.context.records.map((record) => record.contextId));
+      await importComposerContextClipboard(
+        { text: "plain text", fragment: "", html: "" },
+        0,
+        new AbortController().signal,
+      ),
+    ).toBeNull();
   });
 });

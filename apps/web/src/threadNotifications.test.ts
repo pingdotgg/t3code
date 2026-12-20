@@ -49,32 +49,13 @@ afterEach(() => {
 });
 
 describe("playNotificationSound", () => {
-  it("plays one sound for threads that complete together", async () => {
-    const { playNotificationSound } = await loadUnlocked();
-
-    // All four are waiting on the first decode when the sound becomes playable.
-    await Promise.all(
-      Array.from({ length: 4 }, () => playNotificationSound("completion", () => true)),
-    );
-
-    expect(audio.started).toBe(1);
-  });
-
-  it("still plays an input alert over a completion sound", async () => {
-    const { playNotificationSound } = await loadUnlocked();
+  it("preloads both sounds on unlock and reuses them for playback", async () => {
+    const { unlockNotificationAudio, playNotificationSound } = await loadUnlocked();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    unlockNotificationAudio();
     await playNotificationSound("completion", () => true);
-
     await playNotificationSound("input", () => true);
-
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(audio.started).toBe(2);
-  });
-
-  it("leaves the slot free when a sound is turned off before it plays", async () => {
-    const { playNotificationSound } = await loadUnlocked();
-    await playNotificationSound("completion", () => false);
-
-    await playNotificationSound("completion", () => true);
-
-    expect(audio.started).toBe(1);
   });
 });

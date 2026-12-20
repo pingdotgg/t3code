@@ -1,20 +1,5 @@
-/**
- * Why an OpenCode execution failed as oversized.
- *
- * OpenCode reports a session that outgrew the model's context window as a
- * bare `provider.invalid-request` ("The request contains invalid parameters"),
- * which reads as a bug in the request. Retrying the same run then fails
- * identically, because the history that broke the request is still there.
- * This maps that case to an actionable message: fork from an earlier
- * completed run or start a fresh thread.
- *
- * Only fires with per-request size evidence: the last step's live context
- * size (`input + cache.read + cache.write + output`) must already meet a
- * known positive window. Cumulative turn totals are deliberately not used —
- * several steps that each fit the window can sum past it, and a later
- * unrelated rejection must keep its original error. Unknown windows and
- * step-less failures are left alone for the same reason.
- */
+// OpenCode reports context-window overflow as bare `provider.invalid-request`.
+// Check only the last step's live context size, never cumulative turn totals.
 export const oversizedSessionMessage = (input: {
   readonly errorType: string | undefined;
   readonly lastStepTokens: number | undefined;

@@ -6,6 +6,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import {
+  GitRefName,
   PositiveInt,
   SourceControlProviderError,
   TrimmedNonEmptyString,
@@ -20,12 +21,15 @@ import {
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { parsePullRequestUrl } from "../shared/definition.ts";
 
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
 
 const AUTH_HOST = "git.cafe";
+const isGitCafeApiError = Schema.is(GitCafeApi.GitCafeApiError);
 const ADMISSION_TIMEOUT = "30 seconds";
 const ADMISSION_POLL_INTERVAL = "500 millis";
 const cliArgs = (host: string) => [
@@ -78,7 +82,7 @@ const cliDiscovery = {
     const failure = cliFailure(input.stderr) ?? cliFailure(input.stdout);
     if (failure)
       return providerAuth({
-        // Only a refusal says the login is gone; a forbidden or offline answer says nothing.
+        // Forbidden/offline responses do not establish that a login is gone.
         status:
           failure.code === "AUTHENTICATION_REQUIRED" || failure.status === 401
             ? "unauthenticated"
@@ -107,12 +111,32 @@ export const makeDiscovery = Effect.gen(function* () {
     installHint: cliDiscovery.installHint,
     probe: (cwd: string) =>
       credentials.cliEnv(AUTH_HOST).pipe(
+        Effect.result,
         Effect.flatMap((env) =>
           probeSourceControlProvider({
             cwd,
             spec: cliDiscovery,
-            process: { run: (input) => process.run({ ...input, env: { ...input.env, ...env } }) },
-          }),
+            process: {
+              run: (input) =>
+                process.run({
+                  ...input,
+                  env: { ...input.env, ...(Result.isSuccess(env) ? env.success : {}) },
+                }),
+            },
+          }).pipe(
+            Effect.map((item) =>
+              Result.isSuccess(env)
+                ? item
+                : {
+                    ...item,
+                    auth: providerAuth({
+                      status: "unauthenticated",
+                      host: AUTH_HOST,
+                      detail: env.failure.message,
+                    }),
+                  },
+            ),
+          ),
         ),
       ),
     refineUnknownRemote: () => Effect.succeed(null),
@@ -121,7 +145,7 @@ export const makeDiscovery = Effect.gen(function* () {
 
 const Repository = Schema.Struct({
   name: TrimmedNonEmptyString,
-  defaultBranch: Schema.NullOr(TrimmedNonEmptyString),
+  defaultBranch: Schema.NullOr(GitRefName),
 });
 const Pull = Schema.Struct({
   number: PositiveInt,
@@ -129,7 +153,7 @@ const Pull = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   draft: Schema.Boolean,
   sourceBranch: TrimmedNonEmptyString,
-  targetBranch: TrimmedNonEmptyString,
+  targetBranch: GitRefName,
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 });
@@ -164,9 +188,7 @@ const cloneUrls = (target: Target) => ({
 });
 
 const isSshRemote = (remoteUrl: string | undefined) =>
-  remoteUrl !== undefined && (/^ssh:\/\//iu.test(remoteUrl) || /^[^/:]+@[^/:]+:/u.test(remoteUrl));
-
-const pullUrlPattern = /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pulls\/(\d+)\/?(?:[?#].*)?$/u;
+  remoteUrl !== undefined && isSshRemoteUrl(remoteUrl);
 
 export const make = Effect.gen(function* () {
   const api = yield* GitCafeApi.GitCafeApi;
@@ -242,15 +264,15 @@ export const make = Effect.gen(function* () {
     readonly context?: SourceControlProvider.SourceControlProviderContext;
     readonly reference: string;
   }) {
-    const match = pullUrlPattern.exec(input.reference.trim());
-    const urlHost = match?.[1] ? GitCafeHosts.gitCafeHost(match[1]) : null;
+    const match = parsePullRequestUrl(input.reference.trim());
+    const urlHost = match === null ? null : GitCafeHosts.gitCafeHost(match.host);
     const target: Target =
-      urlHost && match?.[2]
-        ? { host: urlHost, repository: match[2] }
+      urlHost && match
+        ? { host: urlHost, repository: match.repository }
         : yield* resolveTarget("getChangeRequest", input);
     const number = match
       ? urlHost
-        ? match[3]
+        ? String(match.number)
         : undefined
       : /^#?([1-9]\d*)$/u.exec(input.reference.trim())?.[1];
     if (number === undefined)
@@ -315,7 +337,7 @@ export const make = Effect.gen(function* () {
           );
           for (const pull of page.items) {
             if (pull.sourceBranch !== branch || items.length >= limit) continue;
-            // List rows omit fork identity, so only the branch's own rows are read in full.
+            // List rows omit fork identity; read matching branches in full.
             const detail = yield* getPull({
               cwd: input.cwd,
               reference: `https://${target.host}/${target.repository}/pulls/${pull.number}`,
@@ -390,6 +412,20 @@ export const make = Effect.gen(function* () {
           input.cwd,
           { host: target.host, path: `/repos/${target.repository}` },
           Repository,
+        ).pipe(
+          Effect.mapError((failure) => {
+            const cause = failure.cause;
+            if (!isGitCafeApiError(cause) || cause.reason !== "not-found") return failure;
+            return error(
+              "getRepositoryCloneUrls",
+              input.cwd,
+              failure.detail,
+              new GitCafeApi.GitCafeApiError({
+                ...cause,
+                userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(target.repository),
+              }),
+            );
+          }),
         );
         return cloneUrls(target);
       },
@@ -452,7 +488,7 @@ export const make = Effect.gen(function* () {
       );
       return repository.defaultBranch;
     }),
-    // `cafe` has no forced checkout, so the branch is fetched and switched to with git.
+    // `cafe` has no forced checkout.
     checkoutChangeRequest: Effect.fn("GitCafeSourceControlProvider.checkoutChangeRequest")(
       function* (input) {
         const pull = yield* getPull(input);
@@ -493,8 +529,10 @@ export const make = Effect.gen(function* () {
             yield* git.execute({
               operation: "GitCafeSourceControlProvider.checkoutChangeRequest",
               cwd: input.cwd,
+              // The upstream is recorded next, through the host's serialized config write.
               args: [
                 "checkout",
+                "--no-track",
                 "-B",
                 localBranch,
                 `refs/remotes/${remoteName}/${pull.headRefName}`,

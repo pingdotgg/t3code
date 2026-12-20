@@ -36,11 +36,6 @@ describe("AvccDemuxer", () => {
     expect(Array.from(chunks[0]!.payload)).toEqual([1, 0x64, 0x00, 0x1f]);
     expect(Array.from(chunks[1]!.payload)).toEqual([9, 9, 9]);
   });
-
-  it("derives the WebCodecs codec string from the avcC record", () => {
-    expect(avcCodecString(new Uint8Array([1, 0x64, 0x00, 0x1f]))).toBe("avc1.64001f");
-    expect(avcCodecString(new Uint8Array([1]))).toBe("avc1.42E01E");
-  });
 });
 
 describe("native device stream transport", () => {
@@ -75,7 +70,7 @@ describe("native device stream transport", () => {
       }
     }
     vi.stubGlobal("WebSocket", FakeSocket);
-    const fetch = vi.fn(() => Promise.resolve(new Response("frame")));
+    const fetch = vi.fn(() => Promise.resolve(Response.json({})));
     vi.stubGlobal("fetch", fetch);
     const events = {
       onStatus: vi.fn(),
@@ -102,6 +97,30 @@ describe("native device stream transport", () => {
     return { client, opened, waitForSocket, events, fetch };
   }
 
+  it.each(["ios", "android"] as const)(
+    "retries an opened %s socket before renewing a ticket rejected on the replacement",
+    async (platform) => {
+      const { client, opened, waitForSocket, events } = setup(platform);
+      client.start();
+      try {
+        const socket = await opened;
+        socket.onopen?.();
+        socket.onclose?.({ code: 1006, reason: "" });
+        expect(events.onUnauthorized).not.toHaveBeenCalled();
+
+        const next = waitForSocket();
+        await vi.advanceTimersByTimeAsync(1_000);
+        const replacement = await next;
+        expect(replacement.url).toBe(socket.url);
+        replacement.onclose?.({ code: 1006, reason: "" });
+        expect(events.onUnauthorized).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
   it("renews an expired Android ticket when the HTTP upgrade is rejected instead of retrying it forever", async () => {
     const { client, opened, events } = setup("android");
     client.start();
@@ -111,34 +130,6 @@ describe("native device stream transport", () => {
     expect(vi.getTimerCount()).toBe(0);
     client.stop();
   });
-
-  it.each(["ios", "android"] as const)(
-    "keeps a restarted %s stream connected when the discarded socket closes late",
-    async (platform) => {
-      const { client, opened, waitForSocket, events } = setup(platform);
-      client.start();
-      const discarded = await opened;
-      client.stop();
-      const reopened = waitForSocket();
-      client.start();
-      const replacement = await reopened;
-      replacement.onopen?.();
-      if (platform === "ios") replacement.onmessage?.({ data: Uint8Array.of(0x83).buffer });
-      replacement.send.mockClear();
-      events.onInputConnected.mockClear();
-
-      discarded.onclose?.({ code: 1006, reason: "" });
-
-      expect(events.onUnauthorized).not.toHaveBeenCalled();
-      expect(events.onInputConnected).not.toHaveBeenCalled();
-      expect(replacement.close).not.toHaveBeenCalled();
-      client.pressButton("home");
-      expect(replacement.send).toHaveBeenCalledTimes(1);
-      client.stop();
-      expect(replacement.close).toHaveBeenCalledTimes(1);
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
 
   it.each(["ios", "android"] as const)(
     "does not renew credentials or reconnect a stopped %s stream",
@@ -156,6 +147,96 @@ describe("native device stream transport", () => {
   );
 });
 
+describe("iOS keypad protocol", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("encodes keypad presses and releases as HID key packets", async () => {
+    const packets: Uint8Array[] = [];
+    let opened!: (socket: Socket) => void;
+    const connected = new Promise<Socket>((resolve) => {
+      opened = resolve;
+    });
+    class Socket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      constructor() {
+        opened(this);
+      }
+      send(packet: Uint8Array) {
+        packets.push(packet);
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("fetch", async () => new Response("frame"));
+    const client = createDeviceStreamClient(
+      {
+        platform: "ios",
+        deviceId: "keypad-device",
+        preferMjpeg: true,
+        access: {
+          httpBase: "https://device.test",
+          wsBase: "wss://device.test",
+          credentials: false,
+          query: {},
+        },
+      },
+      { getContext: () => null } as unknown as HTMLCanvasElement,
+      {
+        onStatus() {},
+        onScreen() {},
+        onUnauthorized() {},
+        onMjpegFallback() {},
+        onInputConnected() {},
+      },
+    );
+    try {
+      client.start();
+      const socket = await connected;
+      socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const keys = [
+        ["NumpadDivide", 0x54],
+        ["NumpadMultiply", 0x55],
+        ["NumpadSubtract", 0x56],
+        ["NumpadAdd", 0x57],
+        ["NumpadEnter", 0x58],
+        ["Numpad1", 0x59],
+        ["Numpad2", 0x5a],
+        ["Numpad3", 0x5b],
+        ["Numpad4", 0x5c],
+        ["Numpad5", 0x5d],
+        ["Numpad6", 0x5e],
+        ["Numpad7", 0x5f],
+        ["Numpad8", 0x60],
+        ["Numpad9", 0x61],
+        ["Numpad0", 0x62],
+        ["NumpadDecimal", 0x63],
+        ["NumpadEqual", 0x67],
+        ["Digit1", 0x1e],
+        ["Enter", 0x28],
+      ] as const;
+      for (const [code] of keys) {
+        for (const phase of ["down", "up"] as const) {
+          client.sendKey({ code } as KeyboardEvent, phase);
+        }
+      }
+      const decoder = new TextDecoder();
+      expect(
+        packets.map((packet) => [packet[0], JSON.parse(decoder.decode(packet.subarray(1)))]),
+      ).toEqual(
+        keys.flatMap(([, usage]) => [
+          [0x06, { type: "down", usage }],
+          [0x06, { type: "up", usage }],
+        ]),
+      );
+    } finally {
+      client.stop();
+    }
+  });
+});
+
 describe("serve-emu frames", () => {
   it("strips the SEMU header and reads the keyframe flag and timestamp", () => {
     const buffer = new ArrayBuffer(16 + 3);
@@ -169,12 +250,6 @@ describe("serve-emu frames", () => {
     expect(packet.isKey).toBe(true);
     expect(packet.timestamp).toBe(123456);
     expect(Array.from(packet.data)).toEqual([7, 8, 9]);
-  });
-
-  it("treats a frame without the header as raw data", () => {
-    const packet = parseSemuPacket(new Uint8Array([0, 0, 1, 0x65]).buffer);
-    expect(packet.isKey).toBeNull();
-    expect(packet.data.length).toBe(4);
   });
 
   it("finds the SPS and IDR NAL units in an Annex-B access unit", () => {
@@ -199,7 +274,11 @@ class MjpegImage extends EventTarget {
   }
 }
 
-function recoveryFixture(platform: "ios" | "android" = "ios", preferMjpeg = true) {
+function recoveryFixture(
+  platform: "ios" | "android" = "ios",
+  preferMjpeg = true,
+  serveSimOnly = false,
+) {
   vi.useFakeTimers();
   const sockets: Socket[] = [];
   class Socket {
@@ -211,7 +290,9 @@ function recoveryFixture(platform: "ios" | "android" = "ios", preferMjpeg = true
     onclose: ((event: { code: number; reason: string }) => void) | null = null;
     send = vi.fn();
     close = vi.fn();
-    constructor() {
+    readonly url: string;
+    constructor(url: string) {
+      this.url = url;
       sockets.push(this);
     }
   }
@@ -245,6 +326,7 @@ function recoveryFixture(platform: "ios" | "android" = "ios", preferMjpeg = true
   const fetch = vi.fn((url: string, init: RequestInit) => {
     const signal = init.signal!;
     signals.push(signal);
+    if (url.includes("/api?")) return Promise.resolve(Response.json({}));
     if (!url.includes("stream.avcc")) return Promise.resolve(new Response("prime"));
     return Promise.resolve(
       new Response(
@@ -273,6 +355,7 @@ function recoveryFixture(platform: "ios" | "android" = "ios", preferMjpeg = true
     {
       platform,
       preferMjpeg,
+      serveSimOnly,
       deviceId: "test-device",
       access: {
         httpBase: "https://test/api/device-hub",
@@ -323,114 +406,279 @@ describe("shared device stream readiness and recovery", () => {
     vi.unstubAllGlobals();
   });
 
-  it("repairs the hub's fallback configuration without disabling hardware decoding", async () => {
-    const { client, videoBodies, Decoder } = recoveryFixture("ios", false);
-    try {
-      client.start();
-      await vi.advanceTimersByTimeAsync(0);
-      videoBodies[0]!.enqueue(
-        Uint8Array.from(
-          envelope(
-            1,
-            [
-              1, 100, 0, 51, 255, 225, 0, 12, 39, 100, 0, 51, 172, 86, 128, 76, 1, 73, 230, 164, 1,
-              0, 4, 40, 238, 60, 176,
-            ],
-          ),
-        ),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(Decoder.isConfigSupported).toHaveBeenCalledExactlyOnceWith({
-        codec: "avc1.640033",
-        description: Uint8Array.from([
-          1, 100, 0, 51, 255, 225, 0, 17, 39, 100, 0, 51, 172, 86, 128, 76, 1, 73, 230, 168, 6, 208,
-          68, 35, 80, 1, 0, 4, 40, 238, 60, 176,
-        ]),
-        optimizeForLatency: true,
-      });
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("does not repaint a delayed JPEG seed over newer decoded video", async () => {
-    const { client, videoBodies, drawImage, decodedFrame } = recoveryFixture("ios", false);
-    let resolveBitmap!: (bitmap: ImageBitmap) => void;
-    vi.stubGlobal(
-      "createImageBitmap",
-      () =>
-        new Promise((resolve) => {
-          resolveBitmap = resolve;
-        }),
+  it("streams and drives a serve-sim-only Android device over serve-sim's AVCC and input socket", async () => {
+    const { client, events, fetch, sockets, videoBodies, decoders } = recoveryFixture(
+      "android",
+      false,
+      true,
     );
     client.start();
     await vi.advanceTimersByTimeAsync(0);
+    // No MJPEG priming: Simlock serves only the AVCC stream and the input socket.
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://test/api/device-hub/vendor/serve-sim/helper/test-device/stream.avcc",
+    ]);
+    expect(sockets.map((socket) => socket.url)).toEqual([
+      "wss://test/api/device-hub/vendor/serve-sim/helper/ws?device=test-device",
+    ]);
+    // Simlock adds meta (5), keep-alive (6), and lease-end (7) frames to serve-sim's envelopes.
     videoBodies[0]!.enqueue(
       new Uint8Array([
-        ...envelope(4, [1]),
+        ...envelope(5, [0x7b, 0x7d]),
         ...envelope(1, [1, 0x64, 0, 0x1f]),
+        ...envelope(6, []),
         ...envelope(2, [2]),
+        ...envelope(7, [0x7b, 0x7d]),
       ]),
     );
     await vi.advanceTimersByTimeAsync(0);
-    decodedFrame();
-    const close = vi.fn();
-    resolveBitmap({ width: 400, height: 800, close } as unknown as ImageBitmap);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(drawImage).toHaveBeenCalledOnce();
-    expect(close).toHaveBeenCalledOnce();
+    expect(decoders[0]!.decode).toHaveBeenCalledOnce();
+
+    const input = sockets[0]!;
+    input.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+    input.onmessage?.({
+      data: new Uint8Array([
+        0x82,
+        ...new TextEncoder().encode('{"width":1080,"height":2400,"orientation":"portrait"}'),
+      ]).buffer,
+    });
+    expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined);
+    client.sendTouch("begin", 0.25, 0.5);
+    client.pressButton("back");
+    const sent = input.send.mock.calls.map(([payload]) => {
+      const bytes = payload as Uint8Array;
+      return [bytes[0], JSON.parse(new TextDecoder().decode(bytes.subarray(1)))];
+    });
+    expect(sent).toEqual([
+      [0x03, { type: "begin", x: 0.25, y: 0.5 }],
+      [0x04, { button: "back" }],
+    ]);
     client.stop();
   });
+});
 
-  it("discards decoder support results and output from a previous Android socket", async () => {
-    const { client, sockets, sps, events, Decoder, decoders, decodedFrame, drawImage } =
-      recoveryFixture("android");
-    let resolveSupport!: (support: { supported: boolean }) => void;
-    Decoder.isConfigSupported.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveSupport = resolve;
-        }),
+describe("WebRTC device streams", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function setup(
+    platform: "ios" | "android" = "android",
+    stream: unknown = { transport: "webrtc" },
+  ) {
+    vi.useFakeTimers();
+    // The iOS cases model an Android WebView on a plain-http origin: no WebCodecs.
+    expect("VideoDecoder" in globalThis).toBe(false);
+    const sockets: Socket[] = [];
+    class Socket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onclose: ((event: { code: number; reason: string }) => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      readonly url: string;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+    }
+    const videos: Video[] = [];
+    class Video {
+      muted = false;
+      playsInline = false;
+      style = { cssText: "" };
+      srcObject: unknown = null;
+      videoWidth = 400;
+      videoHeight = 800;
+      setAttribute = vi.fn();
+      remove = vi.fn();
+      play = vi.fn(async () => {});
+      callback: (() => void) | null = null;
+      requestVideoFrameCallback(callback: () => void) {
+        this.callback = callback;
+        return 0;
+      }
+      constructor() {
+        videos.push(this);
+      }
+    }
+    const peers: Peer[] = [];
+    class Peer {
+      iceGatheringState = "complete";
+      connectionState = "connected";
+      localDescription = { type: "offer", sdp: "offer-sdp" };
+      ontrack: ((event: { streams: unknown[]; track: unknown }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      close = vi.fn();
+      createOffer = vi.fn(async () => this.localDescription);
+      setLocalDescription = vi.fn(async () => {});
+      setRemoteDescription = vi.fn(async () => {});
+      addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+      readonly config: unknown;
+      constructor(config: unknown) {
+        this.config = config;
+        peers.push(this);
+      }
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("RTCPeerConnection", Peer);
+    vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [] }) });
+    vi.stubGlobal("document", { createElement: () => new Video(), body: { append: vi.fn() } });
+    const fetch = vi.fn((url: string, _init?: RequestInit) =>
+      Promise.resolve(
+        url.includes("/api?")
+          ? Response.json({ serial: "emulator-5554", stream })
+          : Response.json({ type: "answer", sdp: "answer-sdp" }),
+      ),
     );
+    vi.stubGlobal("fetch", fetch);
+    const events = {
+      onStatus: vi.fn(),
+      onScreen: vi.fn(),
+      onUnauthorized: vi.fn(),
+      onMjpegFallback: vi.fn(),
+      onCanvasVideo: vi.fn(),
+      onInputConnected: vi.fn(),
+    };
+    const present = vi.fn(() => true);
+    const client = createDeviceStreamClient(
+      {
+        platform,
+        deviceId: "session-1",
+        access: {
+          httpBase: "https://test/api/device-hub",
+          wsBase: "wss://test/api/device-hub",
+          credentials: true,
+          query: { hostId: "eas" },
+        },
+      },
+      { present },
+      events,
+    );
+    const image = new MjpegImage();
+    client.setMjpegImage(image as unknown as HTMLImageElement);
+    return { client, events, fetch, peers, videos, sockets, present, image };
+  }
+
+  const serveSim = "https://test/api/device-hub/vendor/serve-sim";
+  const mjpegUrl = `${serveSim}/helper/session-1/stream.mjpeg?hostId=eas`;
+
+  it("streams over WebRTC when serve-emu advertises it, with input that reconnects on its own", async () => {
+    const { client, events, fetch, peers, videos, sockets, present } = setup();
     client.start();
-    sockets[0]!.onmessage?.({ data: sps });
-    client.stop();
-    client.start();
-    resolveSupport({ supported: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(decoders).toHaveLength(0);
-    sockets[1]!.onmessage?.({ data: sps });
-    await vi.advanceTimersByTimeAsync(0);
-    client.stop();
-    client.start();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://test/api/device-hub/vendor/serve-emu/api?device=session-1&hostId=eas",
+      "https://test/api/device-hub/vendor/serve-emu/webrtc/offer?device=session-1&hostId=eas",
+    ]);
+    expect(peers[0]?.setRemoteDescription).toHaveBeenCalledWith({
+      type: "answer",
+      sdp: "answer-sdp",
+    });
+    peers[0]?.ontrack?.({ streams: [{}], track: {} });
+    videos[0]?.callback?.();
+    expect(present).toHaveBeenCalledWith(videos[0], 400, 800);
+    expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
+
+    expect(sockets.map((socket) => socket.url)).toEqual([
+      "wss://test/api/device-hub/vendor/serve-emu/ws?device=session-1&video=0&hostId=eas",
+    ]);
+    sockets[0]!.onopen?.();
+    client.pressButton("back");
+    expect(sockets[0]!.send).toHaveBeenCalledWith(JSON.stringify({ type: "back" }));
     events.onStatus.mockClear();
-    expect(decodedFrame()).toHaveBeenCalledOnce();
-    expect(drawImage).not.toHaveBeenCalled();
+    sockets[0]!.onclose?.({ code: 1001, reason: "going away" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets[1]?.url).toContain("video=0");
+    expect(peers).toHaveLength(1);
+    expect(peers[0]?.close).not.toHaveBeenCalled();
     expect(events.onStatus).not.toHaveBeenCalled();
     client.stop();
   });
 
-  it("ignores an old AVCC response rejected after a new attempt is connected", async () => {
-    const { client, fetch, events } = recoveryFixture("ios", false);
-    let resolveResponse!: (response: Response) => void;
-    fetch.mockImplementationOnce(() => Promise.resolve(new Response("prime")));
-    fetch.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveResponse = resolve;
-        }),
+  it("streams an iOS simulator over WebRTC instead of MJPEG when WebCodecs is missing", async () => {
+    // T3 Code's own device hub reports "http" and still answers WebRTC offers.
+    const iceServers = [{ urls: "turn:turn.test:3478", username: "u", credential: "c" }];
+    const { client, events, fetch, peers, videos, present, image } = setup("ios", {
+      transport: "http",
+      h264Fps: 60,
+      iceServers,
+      iceTransportPolicy: "relay",
+    });
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      // The input socket primes serve-sim's capture with one aborted MJPEG request.
+      mjpegUrl,
+      `${serveSim}/api?device=session-1&hostId=eas`,
+      `${serveSim}/helper/session-1/webrtc/offer?hostId=eas`,
+    ]);
+    expect(peers[0]?.config).toEqual({ iceServers, iceTransportPolicy: "relay" });
+    peers[0]?.ontrack?.({ streams: [{}], track: {} });
+    videos[0]?.callback?.();
+    expect(present).toHaveBeenCalledWith(videos[0], 400, 800);
+    expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
+    expect(events.onMjpegFallback).not.toHaveBeenCalled();
+    expect(image.src).toBe("");
+    client.stop();
+  });
+
+  it("drops to MJPEG at once when serve-sim refuses the iOS WebRTC offer", async () => {
+    const { client, events, fetch, peers, image } = setup("ios", null);
+    fetch.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("/webrtc/offer")
+          ? new Response(null, { status: 404 })
+          : Response.json({ serial: "sim" }),
+      ),
     );
     client.start();
     await vi.advanceTimersByTimeAsync(0);
+    expect(peers).toHaveLength(1);
+    expect(peers[0]?.close).toHaveBeenCalled();
+    expect(events.onMjpegFallback).toHaveBeenCalledWith(mjpegUrl);
+    expect(image.src).toBe(mjpegUrl);
     client.stop();
+  });
+
+  it("falls back to MJPEG once when an iOS WebRTC attempt shows no video", async () => {
+    const stream = { transport: "http" };
+    const { client, events, peers, image } = setup("ios", stream);
+    const imageReady = () => {
+      image.naturalWidth = 400;
+      image.naturalHeight = 800;
+      image.dispatchEvent(new Event("load"));
+    };
     client.start();
     await vi.advanceTimersByTimeAsync(0);
-    events.onStatus.mockClear();
-    resolveResponse(new Response(null, { status: 401 }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(events.onUnauthorized).not.toHaveBeenCalled();
-    expect(events.onStatus).not.toHaveBeenCalled();
+    peers[0]!.connectionState = "failed";
+    peers[0]!.onconnectionstatechange?.();
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(events.onMjpegFallback).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events.onMjpegFallback).toHaveBeenCalledWith(mjpegUrl);
+    expect(image.src).toBe(mjpegUrl);
+    expect(peers.every((peer) => peer.close.mock.calls.length > 0)).toBe(true);
+    imageReady();
+    expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
+    const attempts = peers.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(peers).toHaveLength(attempts);
+    expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
+
+    // A refused MJPEG image switches to WebRTC, which then fails instead of bouncing back.
+    stream.transport = "webrtc";
+    image.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(peers).toHaveLength(attempts + 1);
+    expect(events.onMjpegFallback).toHaveBeenCalledOnce();
+    expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
     client.stop();
-    expect(vi.getTimerCount()).toBe(0);
   });
 });

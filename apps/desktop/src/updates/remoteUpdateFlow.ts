@@ -11,12 +11,7 @@ export type RemoteDesktopUpdateStep =
       readonly reason?: string;
     };
 
-/**
- * The caps are what stop a check -> up-to-date -> check loop and endless
- * download retries; they are counts rather than booleans because a state event
- * raced by the local 4-minute poller can re-show an already-handled status
- * once.
- */
+/** Bound retries with counts: background poller races can repeat an already-handled status once. */
 export interface RemoteDesktopUpdateAttempts {
   readonly checks: number;
   readonly downloads: number;
@@ -34,6 +29,13 @@ function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {
   );
 }
 
+export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
+  return (
+    state.notAppliedVersion !== undefined &&
+    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
+  );
+}
+
 export function nextRemoteDesktopUpdateStep(
   state: DesktopUpdateState,
   attempts: RemoteDesktopUpdateAttempts,
@@ -46,29 +48,25 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
-  // An install of this version already failed to apply here. Installing it
-  // again from afar would stop the app's threads for nothing, so only the user
-  // on this machine retries it.
-  if (
-    state.notAppliedVersion !== undefined &&
-    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
-  ) {
+  // Checks and downloads keep the previous offer in state until they finish, so judge it only afterwards.
+  if (state.status === "downloading" || state.status === "checking") {
+    return { action: "wait" };
+  }
+  // Reinstalling a failed version disrupts threads without updating; retries require the local user.
+  // The feed may have a replacement by now, so only refuse after this request's own check.
+  if (offersNotAppliedVersion(state)) {
+    if (attempts.checks === 0) {
+      return { action: "check" };
+    }
     return {
       action: "done",
       outcome: "failed",
       reason: `Update ${state.notAppliedVersion} did not apply on this machine. Retry it from the desktop app there.`,
     };
   }
-  // Mirror installDownloadedUpdate's own admission rule exactly, so the run
-  // never reports an install that the updater then refuses. A download
-  // survives an unrelated background updater error (errorContext null) and
-  // a previous failed install (errorContext "install"); it does not survive
-  // a check or download error, which fall through to the error branch.
+  // Match install admission, including retained downloads after unrelated background or earlier install errors.
   if (isInstallableDesktopUpdateState(state)) {
     return { action: "install" };
-  }
-  if (state.status === "downloading" || state.status === "checking") {
-    return { action: "wait" };
   }
   if (state.status === "available") {
     if (attempts.downloads >= MAX_REMOTE_UPDATE_DOWNLOADS) {
@@ -80,9 +78,7 @@ export function nextRemoteDesktopUpdateStep(
     }
     return { action: "download" };
   }
-  // "up-to-date" and "error" are retained from earlier/background checks,
-  // so before this run has issued its own check they are stale, not
-  // terminal: the whole point of a remote request is to look again.
+  // Background up-to-date/error states are stale until this request has issued its own check.
   if (state.status === "up-to-date") {
     if (attempts.checks === 0) {
       return { action: "check" };
@@ -109,11 +105,7 @@ export function nextRemoteDesktopUpdateStep(
   return { action: "check" };
 }
 
-/**
- * Updater messages are plain strings and may be blank; a blank reason would
- * fail encoding and silently drop the terminal report, leaving the server to
- * wait for its timeout.
- */
+/** Blank reasons fail encoding and drop the terminal report, forcing the server to time out. */
 export function normalizeRemoteUpdateReason(reason: string | undefined): string | undefined {
   const trimmed = reason?.trim();
   return trimmed ? trimmed : undefined;

@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
@@ -7,42 +8,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
-  resolvePrimaryOperateAccess,
   resolveRemoteOperateAccess,
+  resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
-
-describe("primary operate access", () => {
-  it("denies unauthenticated sessions and sessions without the operate scope", () => {
-    expect(
-      resolvePrimaryOperateAccess({
-        isPrimary: true,
-        hasDesktopBridge: false,
-        session: { authenticated: false },
-        isPending: false,
-        hasError: false,
-      }),
-    ).toBe("denied");
-    expect(
-      resolvePrimaryOperateAccess({
-        isPrimary: true,
-        hasDesktopBridge: false,
-        session: { authenticated: true, scopes: ["orchestration:read"] },
-        isPending: false,
-        hasError: false,
-      }),
-    ).toBe("denied");
-    expect(
-      resolvePrimaryOperateAccess({
-        isPrimary: true,
-        hasDesktopBridge: false,
-        session: null,
-        isPending: false,
-        hasError: false,
-      }),
-    ).toBe("denied");
-  });
-});
 
 describe("buildProviderInstanceOverridePatch", () => {
   const projectId = ProjectId.make("project-a");
@@ -65,18 +35,6 @@ describe("buildProviderInstanceOverridePatch", () => {
         providerInstances: { [instanceId]: { enabled: false } },
       },
     });
-  });
-
-  it("resets the only override by clearing the whole project entry", () => {
-    const settings: Pick<ServerSettings, "projectSettingsOverrides"> = {
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: true } } },
-      },
-    };
-
-    expect(
-      buildProviderInstanceOverridePatch(settings, [projectId], instanceId, undefined),
-    ).toEqual({ [projectId]: null });
   });
 
   it("sends providerInstances: {} explicitly when clearing the last instance override leaves other keys", () => {
@@ -143,5 +101,28 @@ describe("remote operate access", () => {
         hasError: false,
       }),
     ).toBe("denied");
+  });
+});
+
+describe("buildProviderEnvironmentOptions", () => {
+  it("orders pinned environments ahead of the primary and unpinned environments", () => {
+    const primary = EnvironmentId.make("env-primary");
+    const alpha = EnvironmentId.make("env-alpha");
+    const zeta = EnvironmentId.make("env-zeta");
+    const beta = EnvironmentId.make("env-beta");
+
+    const ordered = buildProviderEnvironmentOptions(
+      [
+        { environmentId: alpha, label: "Alpha" },
+        { environmentId: primary, label: "Primary" },
+        { environmentId: zeta, label: "Zeta", pinned: true },
+        { environmentId: beta, label: "Beta", pinned: true },
+      ],
+      primary,
+    );
+
+    expect(ordered.map((env) => env.environmentId)).toEqual([beta, zeta, primary, alpha]);
+    // Implicit selection ignores pin order so pinning does not silently switch the active server.
+    expect(resolveSelectedProviderEnvironmentId(ordered, null, null)).toBe(alpha);
   });
 });

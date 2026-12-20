@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   gitHubApiHostForRemote,
+  resolveGitHubRepository,
+  parseGitHubRepositorySelector,
   selectGitHubBaseRepository,
 } from "./gitHubRepositoryResolution.ts";
 
@@ -46,35 +48,24 @@ describe("selectGitHubBaseRepository", () => {
       { owner: "acme", name: "web" },
     );
   });
+});
 
-  it("leaves gh to choose when it might weigh the remotes differently", () => {
-    for (const input of [
-      { remotes: "" },
-      {
-        remotes: remotes(["a", "git@github.com:me/web.git"], ["b", "git@github.com:acme/web.git"]),
-      },
-      {
-        remotes: remotes(
-          ["origin", "git@github.com:me/web.git"],
-          ["mirror", "git@gitlab.com:me/web.git"],
-        ),
-      },
-      { remotes: remotes(["origin", "git@github-work:me/web.git"]) },
-      {
-        remotes: remotes(
-          ["origin", "git@github.com:me/web.git"],
-          ["Origin", "git@github.com:acme/web.git"],
-        ),
-      },
-      {
-        remotes: remotes(
-          ["origin", "git@github.com:me/web.git"],
-          ["upstream", "git@github.com:acme/web.git"],
-        ),
-        resolved: "remote.origin.gh-resolved base\nremote.upstream.gh-resolved base",
-      },
-    ]) {
-      assert.strictEqual(select(input), null);
+describe("parseGitHubRepositorySelector", () => {
+  it("drops a clone URL's .git suffix wherever the selector ends", () => {
+    for (const [selector, host, name] of [
+      ["https://github.com/acme/web.git", "github.com", "web"],
+      ["https://github.com/acme/web.git/", "github.com", "web"],
+      ["https://github.com/acme/web.git?tab=readme", "github.com", "web"],
+      ["https://github.com/acme/web.git.git", "github.com", "web.git"],
+      ["https://github.com/acme/web.git.git/", "github.com", "web.git"],
+      ["acme/web.git/", "github.com", "web"],
+      ["ghe.example.com/acme/web.git/", "ghe.example.com", "web"],
+    ] as const) {
+      assert.deepStrictEqual(parseGitHubRepositorySelector(selector, "github.com"), {
+        host,
+        owner: "acme",
+        name,
+      });
     }
   });
 });
@@ -87,5 +78,55 @@ describe("gitHubApiHostForRemote", () => {
       "github.example.com",
     );
     assert.strictEqual(gitHubApiHostForRemote("git@gitlab.com:a/b.git"), null);
+  });
+});
+
+describe("github.com-<name> SSH aliases", () => {
+  it("never maps a hostile or real DNS host onto github.com", () => {
+    for (const [url, host] of [
+      ["git@github.com-evil.example:acme/web.git", "github.com-evil.example"],
+      ["ssh://git@github.com-evil.example/acme/web.git", "github.com-evil.example"],
+      ["git@github.com.evil.example:acme/web.git", "github.com.evil.example"],
+      ["git@evil-github.com:acme/web.git", null],
+      ["https://github.com-scale/acme/web.git", "github.com-scale"],
+    ] as const) {
+      assert.strictEqual(gitHubApiHostForRemote(url), host, url);
+    }
+  });
+
+  it("resolves the API host and repository from an alias remote and its host hint", () => {
+    const remotes = [
+      "origin\tgit@github.com-scale:scalable-so/scalablev2.git (fetch)",
+      "origin\tgit@github.com-scale:scalable-so/scalablev2.git (push)",
+    ].join("\n");
+    const expected = {
+      host: "github.com",
+      locator: { host: "github.com", owner: "scalable-so", name: "scalablev2" },
+    };
+    for (const hostHint of ["github.com-scale", undefined]) {
+      assert.deepStrictEqual(
+        resolveGitHubRepository({ remotes, resolved: "", hostHint, defaultHost: "github.com" }),
+        expected,
+      );
+    }
+  });
+});
+
+describe("parseGitHubRepositorySelector", () => {
+  it("reads host/owner/name only when the host is a plain hostname", () => {
+    assert.deepStrictEqual(parseGitHubRepositorySelector("GHE.corp:8443/acme/web", "github.com"), {
+      host: "ghe.corp:8443",
+      owner: "acme",
+      name: "web",
+    });
+    for (const selector of [
+      "evil.com#.ghe.com/acme/web",
+      "evil.com?.ghe.com/acme/web",
+      "token@evil.com/acme/web",
+      "evil.com\\.ghe.com/acme/web",
+      "-evil.com/acme/web",
+    ]) {
+      assert.strictEqual(parseGitHubRepositorySelector(selector, "github.com"), null, selector);
+    }
   });
 });

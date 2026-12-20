@@ -69,6 +69,10 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => {
   }
 });
 
+vi.mock("./recordingCompositor", () => ({
+  createRecordingCompositor: async (stream: MediaStream) => ({ stream, dispose: () => {} }),
+}));
+
 vi.mock("~/rpc/atomRegistry", () => ({
   appAtomRegistry: { set: registrySet },
 }));
@@ -79,16 +83,11 @@ vi.mock("~/hooks/useSettings", () => ({
 }));
 
 import {
-  BrowserRecordingConflictError,
-  findActiveBrowserRecordingRuntimeTabId,
   readActiveBrowserRecordingTabIds,
-  readActiveBrowserRecordingTargets,
   startBrowserRecording,
   stopBrowserRecording,
-  stopBrowserRecordingForUpload,
 } from "./browserRecording";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
-import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 class FakeMediaRecorder {
   static readonly instances: FakeMediaRecorder[] = [];
@@ -172,83 +171,6 @@ describe("browser recording", () => {
     vi.unstubAllGlobals();
   });
 
-  it("saves locally and releases capture before transferring the encoded recording once", async () => {
-    const stopTrack = vi.fn();
-    getDisplayMedia.mockResolvedValue({
-      getVideoTracks: () => [],
-      getTracks: () => [{ stop: stopTrack }],
-    });
-    await startBrowserRecording("transfer-tab");
-    let finishUpload!: () => void;
-    const uploaded = new Promise<void>((resolve) => {
-      finishUpload = resolve;
-    });
-    const transfer = vi.fn(async (artifact, blob: Blob) => {
-      expect(save).toHaveBeenCalledOnce();
-      expect(stopTrack).toHaveBeenCalled();
-      expect(artifact.path).toBe("/tmp/recording-test.webm");
-      expect(blob.type).toBe("video/webm;codecs=vp9");
-      await uploaded;
-      return "uploaded-recording";
-    });
-    const localStop = stopBrowserRecording("transfer-tab");
-    const firstStop = stopBrowserRecordingForUpload("transfer-tab", transfer);
-    const secondStop = stopBrowserRecordingForUpload("transfer-tab", transfer);
-    finishUpload();
-    expect(await firstStop).toEqual(await secondStop);
-    expect((await firstStop)?.uploadedAttachmentId).toBe("uploaded-recording");
-    expect((await localStop)?.path).toBe("/tmp/recording-test.webm");
-    expect(transfer).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the saved desktop file and releases the recording when transfer fails", async () => {
-    await startBrowserRecording("failed-transfer-tab");
-    await expect(
-      stopBrowserRecordingForUpload("failed-transfer-tab", async () => {
-        throw new Error("Connection interrupted");
-      }),
-    ).rejects.toThrow("Connection interrupted");
-    expect(save).toHaveBeenCalledOnce();
-    expect(readActiveBrowserRecordingTabIds().has("failed-transfer-tab")).toBe(false);
-    await startBrowserRecording("failed-transfer-tab");
-    await stopBrowserRecording("failed-transfer-tab");
-  });
-
-  it("stops the native stream when MediaRecorder cleanup fails", async () => {
-    const stopTrack = vi.fn();
-    getDisplayMedia.mockResolvedValueOnce({
-      getVideoTracks: () => [],
-      getTracks: () => [{ stop: stopTrack }],
-    });
-
-    await startBrowserRecording("recording-tab");
-    const cleanupCause = new DOMException("Could not start video source", "NotReadableError");
-    FakeMediaRecorder.stopError = cleanupCause;
-
-    await expect(stopBrowserRecording("recording-tab")).rejects.toMatchObject({
-      operation: "cleanup",
-      tabId: "recording-tab",
-      message: "Browser recording operation cleanup failed for tab recording-tab.",
-    });
-    expect(stopTrack).toHaveBeenCalledOnce();
-  });
-
-  it("releases the native capture lease when stream acquisition fails", async () => {
-    const cause = new Error("capture failed");
-    cause.name = "NotReadableError";
-    getDisplayMedia.mockRejectedValueOnce(cause);
-
-    await expect(startBrowserRecording("recording-tab")).rejects.toMatchObject({
-      operation: "capture-media-stream",
-      tabId: "recording-tab",
-      cause,
-      message: "Browser recording operation capture-media-stream failed for tab recording-tab.",
-    });
-
-    expect(stopScreencast).toHaveBeenCalledWith("recording-tab");
-    expect(events.at(-1)).toBe("clear");
-  });
-
   it("records separate tabs concurrently", async () => {
     const firstThreadRef = {
       environmentId: EnvironmentId.make("environment-recording"),
@@ -276,29 +198,5 @@ describe("browser recording", () => {
     await stopBrowserRecording("recording-tab-2");
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
     expect(save).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps a recording reachable through its runtime id after a server epoch changes", async () => {
-    const threadRef = {
-      environmentId: EnvironmentId.make("environment-recording"),
-      threadId: ThreadId.make("thread-recording-scoped"),
-    };
-    const runtimeTabId = previewRuntimeTabId(threadRef, "epoch-a", "tab_1");
-    await startBrowserRecording(runtimeTabId, threadRef, "tab_1");
-
-    expect(startScreencast).toHaveBeenCalledWith(runtimeTabId);
-    expect(readActiveBrowserRecordingTabIds(threadRef)).toEqual(new Set([runtimeTabId]));
-    expect(readActiveBrowserRecordingTargets(threadRef)).toEqual([
-      { runtimeTabId, serverTabId: "tab_1" },
-    ]);
-    expect(findActiveBrowserRecordingRuntimeTabId(threadRef, "tab_1")).toBe(runtimeTabId);
-
-    const replacementRuntimeTabId = previewRuntimeTabId(threadRef, "epoch-b", "tab_1");
-    await expect(
-      startBrowserRecording(replacementRuntimeTabId, threadRef, "tab_1"),
-    ).rejects.toBeInstanceOf(BrowserRecordingConflictError);
-    expect(startScreencast).toHaveBeenCalledTimes(1);
-
-    await stopBrowserRecording(runtimeTabId);
   });
 });

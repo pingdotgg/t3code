@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -11,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -18,11 +20,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { applyToProjection, emptyProjection } from "./ProjectionStore.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const threadId = ThreadId.make("thread:delete-plan");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -222,7 +225,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
       (event) => event.type === "run.updated" && event.payload.id === queuedRun.id,
     );
     assert.lengthOf(queuedRunUpdates, 1);
-  }).pipe(Effect.provide(IdAllocator.layer)),
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
 
 it.effect("queues provider and resource cleanup and preserves an earlier deletion timestamp", () =>
@@ -238,7 +241,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         status: status === "running" ? "running" : status === "stopped" ? "stopped" : "error",
         cwd: "/workspace/feature",
         model: null,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt,
         updatedAt: createdAt,
         lastError: null,
@@ -279,7 +282,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
     assert.deepEqual(deleted.thread.deletedAt, createdAt);
     assert.deepEqual(
       deleted.providerSessions.map((session) => session.status),
-      ["stopped", "error"],
+      ["stopped"],
     );
     assert.deepEqual(
       plan.effects.map((effect) => effect.request),
@@ -290,11 +293,52 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
           detail: "Thread deleted.",
           revokeMcpCredential: true,
         },
+        {
+          type: "provider-session.detach",
+          providerSessionId: ProviderSessionId.make("session:delete-plan:error"),
+          detail: "Thread deleted.",
+          revokeMcpCredential: true,
+        },
         { type: "scheduled-tasks.cleanup" },
         { type: "terminal.cleanup" },
         { type: "preview.cleanup" },
         { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
+        { type: "thread-content.purge" },
       ],
     );
-  }).pipe(Effect.provide(IdAllocator.layer)),
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+);
+
+it.effect("ends the running provider turn of a run it cancels", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const runningRun = base.runs.find((run) => run.status === "running")!;
+    const projection: OrchestrationV2ThreadProjection = {
+      ...base,
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("provider-turn:delete-plan:running"),
+          providerThreadId,
+          nodeId: runningRun.rootNodeId!,
+          runAttemptId: runningRun.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: createdAt,
+          completedAt: null,
+        },
+      ],
+    };
+    const plan = yield* planThreadDeletion({
+      command,
+      projection,
+      attachmentIds: [],
+      now: deletedAt,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    });
+    const deleted = plan.events.reduce(applyToProjection, projection);
+    const providerTurn = deleted.providerTurns[0]!;
+    assert.notEqual(providerTurn.status, "running");
+    assert.deepEqual(providerTurn.completedAt, deletedAt);
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );

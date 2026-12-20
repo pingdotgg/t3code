@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   phase: "connected" as "connected" | "offline",
   sessionAtom: {},
   searchAtom: {},
+  searchRequests: vi.fn(),
   contentAtom: {},
   contentRequests: vi.fn(),
   contentError: null as string | null,
@@ -17,6 +18,10 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A>(callback: A) => callback,
@@ -28,13 +33,18 @@ vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
 vi.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: state.phase, error: null } },
+    connection: { phase: state.phase, error: null },
   }),
 }));
 vi.mock("./projects", () => ({
-  projectEnvironment: { searchEntries: () => state.searchAtom },
+  projectEnvironment: {
+    searchEntries: (target: unknown) => {
+      state.searchRequests(target);
+      return state.searchAtom;
+    },
+  },
   projectContentSearch: (target: unknown) => {
     state.contentRequests(target);
     return state.contentAtom;
@@ -67,7 +77,7 @@ vi.mock("./query", () => ({
   }),
 }));
 
-import { useProjectContentSearch } from "./queries";
+import { useComposerPathSearch, useProjectContentSearch } from "./queries";
 
 const target = {
   environmentId: EnvironmentId.make("test-environment"),
@@ -80,6 +90,7 @@ beforeEach(() => {
   state.sessionError = null;
   state.sessionWaiting = false;
   state.phase = "connected";
+  state.searchRequests.mockClear();
   state.contentRequests.mockClear();
   state.contentError = null;
 });
@@ -91,6 +102,22 @@ const contentTarget = {
   wholeWord: true,
   useRegex: false,
 };
+
+it.each([{ query: "src", expected: "src" }])(
+  "bounds the path search request while preserving query identity: $query",
+  ({ query, expected }) => {
+    state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+    const result = useComposerPathSearch({ ...target, query: ` ${query} ` });
+
+    expect(state.searchRequests).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { cwd: target.cwd, query: expected, limit: 80 },
+    });
+    expect(result.searchedTarget).toMatchObject({ ...target, query });
+    expect(result.searchedQuery).toBe(query);
+    expect(result.isPending).toBe(false);
+  },
+);
 
 it("shows content-search denial before typing and never issues an unauthorized request", () => {
   state.session = { authenticated: true, scopes: [] };

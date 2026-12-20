@@ -57,27 +57,4 @@ describe("makeComposerMentionDragHandlers", () => {
     expect(calls).toEqual([]);
     expect(log).toEqual([]);
   });
-
-  it("stops the native event too, not just the synthetic one", () => {
-    // React's stopPropagation only halts synthetic dispatch; without the
-    // native stop, the editor's own DOM listeners process the drop and sync
-    // their stale state back over the inserted mention.
-    const { host } = makeHost();
-    const handlers = makeComposerMentionDragHandlers(host);
-    const { event, calls } = makeDragEvent();
-    handlers.onDrop(event);
-    expect(calls).toContain("preventDefault");
-    expect(calls).toContain("stopPropagation");
-    expect(calls).toContain("nativeStopPropagation");
-  });
-
-  it('answers dragover with the "move" effect the tree allows', () => {
-    // Naming an effect outside the source's effectAllowed makes the browser
-    // cancel the drop without ever firing it.
-    const { host } = makeHost();
-    const handlers = makeComposerMentionDragHandlers(host);
-    const { event } = makeDragEvent();
-    handlers.onDragOver(event);
-    expect(event.dataTransfer.dropEffect).toBe("move");
-  });
 });

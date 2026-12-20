@@ -1,3 +1,20 @@
+diff --git a/dev/index.d.ts b/dev/index.d.ts
+--- a/dev/index.d.ts
++++ b/dev/index.d.ts
+@@ -1,6 +1,5 @@
+ import type {KatexOptions} from 'katex'
+ 
+-export {mathHtml} from './lib/html.js'
+ export {math} from './lib/syntax.js'
+ 
+ /**
+diff --git a/dev/index.js b/dev/index.js
+--- a/dev/index.js
++++ b/dev/index.js
+@@ -1,3 +1,2 @@
+ // Note: types exported from `index.d.ts`.
+ export {math} from './lib/syntax.js'
+-export {mathHtml} from './lib/html.js'
 diff --git a/dev/lib/math-flow.js b/dev/lib/math-flow.js
 --- a/dev/lib/math-flow.js
 +++ b/dev/lib/math-flow.js
@@ -163,7 +180,18 @@ diff --git a/dev/lib/math-flow.js b/dev/lib/math-flow.js
 diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
 --- a/dev/lib/math-tex-flow.js
 +++ b/dev/lib/math-tex-flow.js
-@@ -26,6 +26,7 @@
+@@ -7,6 +7,10 @@
+ import {markdownLineEnding} from 'micromark-util-character'
+ import {codes, constants, types} from 'micromark-util-symbol'
+ 
++// Only EOF proves that every later opener in this flow lacks a closing fence.
++/** @type {WeakMap<TokenizeContext, number>} */
++const failedUntil = new WeakMap()
++
+ /** @type {Construct} */
+ export const mathTexFlow = {
+   tokenize: tokenizeMathFenced,
+@@ -26,6 +30,7 @@
   */
  function tokenizeMathFenced(effects, ok, nok) {
    const self = this
@@ -171,7 +199,15 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
    const tail = self.events[self.events.length - 1]
    const initialSize =
      tail && tail[1].type === types.linePrefix
-@@ -90,6 +91,7 @@
+@@ -47,6 +52,7 @@
+    * @type {State}
+    */
+   function start(code) {
++    if ((failedUntil.get(self) || 0) > self.now().offset) return nok(code)
+     assert(code === codes.backslash, 'expected `\\`')
+     effects.enter('mathFlow')
+     effects.enter('mathFlowFence')
+@@ -90,6 +96,7 @@
     * @type {State}
     */
    function metaAfter(code) {
@@ -179,15 +215,26 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
      effects.exit('mathFlowFence')
  
      if (self.interrupt) {
-@@ -245,6 +247,7 @@
+@@ -245,6 +252,10 @@
     * @type {State}
     */
    function after(code) {
-+    if (!closed) return nok(code)
++    if (!closed) {
++      if (code === codes.eof) failedUntil.set(self, self.now().offset)
++      return nok(code)
++    }
      effects.exit('mathFlow')
      return ok(code)
    }
-@@ -327,6 +330,7 @@
+@@ -284,6 +295,7 @@
+      * @type {State}
+      */
+     function beforeSequenceClose(code) {
++      if (code !== codes.backslash) return nok(code)
+       effects.enter('mathFlowFence')
+       effects.enter('mathFlowFenceSequence')
+       effects.consume(code)
+@@ -327,6 +339,7 @@
      function afterSequenceClose(code) {
        if (code === codes.eof || markdownLineEnding(code)) {
          effects.exit('mathFlowFence')
@@ -198,7 +245,32 @@ diff --git a/dev/lib/math-tex-flow.js b/dev/lib/math-tex-flow.js
 diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
 --- a/dev/lib/math-tex-text.js
 +++ b/dev/lib/math-tex-text.js
-@@ -25,6 +25,7 @@
+@@ -1,5 +1,5 @@
+ /**
+- * @import {Construct, Previous, State, Token, TokenizeContext, Tokenizer} from 'micromark-util-types'
++ * @import {Construct, Event, Previous, State, Token, TokenizeContext, Tokenizer} from 'micromark-util-types'
+  */
+ 
+ import {ok as assert} from 'devlop'
+@@ -7,6 +7,12 @@
+ import {codes, types} from 'micromark-util-symbol'
+ import {mathText} from './math-text.js'
+ 
++// Failed scans are local to a text tokenizer and delimiter, never shared across documents.
++/** @type {WeakMap<Array<Event>, Record<number, number>>} */
++const failedUntil = new WeakMap()
++/** @type {WeakMap<Array<Event>, Record<number, number>>} */
++const singleLineFailedUntil = new WeakMap()
++
+ /** @type {Construct} */
+ export const mathTexText = {
+   tokenize: tokenizeMathText,
+@@ -21,10 +27,12 @@
+  */
+ function tokenizeMathText(effects, ok, nok) {
+   const self = this
++  const failures = self.mathSingleLine ? singleLineFailedUntil : failedUntil
+   /** @type {Token} */
    let token
    /** @type {number} */
    let openSequenceCode
@@ -206,25 +278,50 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
  
    return start
  
-@@ -83,7 +84,7 @@
+@@ -66,6 +74,8 @@
+       return nok(code)
+     }
+ 
++    if ((failures.get(self.events)?.[code] || 0) > self.now().offset) return nok(code)
++
+     openSequenceCode = code
+     effects.consume(code)
+     effects.exit('mathTextSequence')
+@@ -83,8 +93,8 @@
     * @type {State}
     */
    function between(code) {
 -    if (code === codes.eof) {
+-      return nok(code)
 +    if (code === codes.eof || code === codes.graveAccent || (self.mathSingleLine && markdownLineEnding(code))) {
-       return nok(code)
++      return unmatched(code)
      }
  
-@@ -124,6 +125,8 @@
+     if (code === codes.backslash) {
+@@ -124,6 +134,8 @@
     * @type {State}
     */
    function data(code) {
-+    if (code === codes.graveAccent) return nok(code)
++    if (code === codes.graveAccent) return unmatched(code)
 +    if (code !== codes.backslash && code !== codes.eof && code !== codes.space && code !== codes.comma && !markdownLineEnding(code) && !(code >= codes.digit0 && code <= codes.digit9)) substantive = true
      if (
        code === codes.eof ||
        code === codes.space ||
-@@ -155,6 +158,7 @@
+@@ -138,6 +150,13 @@
+     return data
+   }
+ 
++  function unmatched(code) {
++    const ends = failures.get(self.events) || {}
++    ends[openSequenceCode] = self.now().offset
++    failures.set(self.events, ends)
++    return nok(code)
++  }
++
+   /**
+    * In closing sequence.
+    *
+@@ -155,6 +174,7 @@
          ? codes.rightParenthesis
          : codes.rightSquareBracket
      if (code === closeSequenceCode) {
@@ -232,10 +329,29 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
        effects.consume(code)
        effects.exit('mathTextSequence')
        effects.exit('mathText')
+@@ -180,5 +200,8 @@
+  */
+ function previous(code) {
+   // If there is a previous code, there will always be a tail.
+-  return code !== codes.backslash
++  return (
++    code !== codes.backslash ||
++    this.events[this.events.length - 1][1].type === types.characterEscape
++  )
+ }
 diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 --- a/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
-@@ -42,6 +42,13 @@
+@@ -10,1 +10,1 @@
+-import {markdownLineEnding} from 'micromark-util-character'
++import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
+@@ -19,3 +19,5 @@
+ export function mathText(options) {
++  const labelScans = new WeakMap()
++  const noTail = new WeakMap()
+   const options_ = options || {}
+   let single = options_.singleDollarTextMath
+@@ -42,6 +44,17 @@
      let size
      /** @type {Token} */
      let token
@@ -246,10 +362,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let slashes = 0
 +    let previousData
 +    let beforeData
++    const beforeMath = self.events.length
++    let brackets = 0
++    let destination = 0
++    let labelEnd = false
  
      return start
  
-@@ -89,6 +96,16 @@
+@@ -89,6 +102,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -266,7 +386,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +120,14 @@
+@@ -103,13 +126,14 @@
       * @type {State}
       */
      function between(code) {
@@ -282,7 +402,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +162,16 @@
+@@ -144,6 +168,31 @@
       * @type {State}
       */
      function data(code) {
@@ -293,13 +413,101 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        return data
 +      }
 +      if (code === codes.slash && previousData === codes.slash && beforeData === codes.colon) return nok(code)
++      // A single-dollar span cannot cross out of a link label or close in
++      // its destination. Balanced expressions such as $[a,b](x)$ stay math.
++      if (sizeOpen === 1 && slashes % 2 === 0) {
++        if (code === codes.leftParenthesis && labelEnd) {
++          if (brackets === 0) return nok(code)
++          brackets--
++          destination++
++        } else {
++          if (labelEnd && brackets) brackets--
++          if (code === codes.leftSquareBracket) brackets++
++          if (destination && code === codes.leftParenthesis) destination++
++          if (destination && code === codes.rightParenthesis) destination--
++        }
++        labelEnd = code === codes.rightSquareBracket
++      }
 +      beforeData = previousData
 +      previousData = code
 +      slashes = code === codes.backslash ? slashes + 1 : 0
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -179,9 +207,26 @@
+@@ -161,3 +210,72 @@
++    function finish(code) {
++      effects.exit('mathTextSequence')
++      effects.exit('mathText')
++      return ok(code)
++    }
++
++    // The enclosing label owns its closing bracket, as in [$[0,1)$](url).
++    function inLabel() {
++      const events = self.events
++      // Reuse the last scan unless the tokenizer rewound or closed that label.
++      const last = labelScans.get(events)
++      const reuse = last && events[last.end - 1] === last.event && !last.label?._balanced
++      const floor = reuse ? last.end : 0
++      let label = reuse ? last.label : undefined
++      for (let i = beforeMath - 1; i >= floor; i--) {
++        const token = events[i][1]
++        if ((token.type === types.labelLink || token.type === types.labelImage) && !token._balanced) {
++          label = token
++          break
++        }
++      }
++      labelScans.set(events, {end: beforeMath, event: events[beforeMath - 1], label})
++      return label && !label._inactive
++    }
++
++    function labelTail(effects, ok, nok) {
++      let depth = brackets
++      let mathBrackets = 0
++      let escaped = false
++      // Inline labels have no reference-label length limit. Reuse a failed
++      // suffix when no ] could close a bracket open at any dollar in it.
++      const start = self.now().offset
++      const skipped = noTail.get(self.events)
++      if (skipped && start >= skipped.start && start <= skipped.end) return nok
++      let maxDollarDepth = depth
++      let reusable = true
++      return inside
++
++      function inside(code) {
++        if (code === codes.eof || (self.mathSingleLine && markdownLineEnding(code))) {
++          if (reusable) noTail.set(self.events, {start, end: self.now().offset})
++          return nok(code)
++        }
++        // The dollar we are testing can instead open math in the label.
++        // Keep both readings until ](, since $[0,1)$ has an unmatched [.
++        if (!escaped && code === codes.dollarSign && depth > brackets) {
++          maxDollarDepth = Math.max(depth, maxDollarDepth)
++          mathBrackets = depth - brackets
++        }
++        if (!escaped && code === codes.leftSquareBracket) depth++
++        if (!escaped && code === codes.rightSquareBracket) {
++          depth--
++          if (depth < maxDollarDepth) reusable = false
++          if (depth === 0 || depth === mathBrackets) {
++            effects.consume(code)
++            return afterBracket
++          }
++        }
++        escaped = !escaped && code === codes.backslash
++        effects.consume(code)
++        return inside
++      }
++
++      function afterBracket(code) {
++        if (code === codes.leftParenthesis) return ok(code)
++        return depth === 0 ? nok(code) : inside(code)
++      }
++    }
++
+     /**
+      * In closing sequence.
+      *
+@@ -179,9 +297,30 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -314,21 +522,35 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        if (code !== null && code >= codes.digit0 && code <= codes.digit9) {
 +          return nok(code)
 +        }
++        if (charBeforeClose === codes.comma && !openWhitespace && code !== codes.eof && !markdownLineEndingOrSpace(code) && !/[.,;:)\]}]/.test(String.fromCharCode(code))) {
++          return nok(code)
++        }
 +        // Check if closing sequence has matching whitespace pattern
 +        const closeWhitespace =
 +          charBeforeClose === codes.space ||
 +          charBeforeClose === codes.horizontalTab ||
-+          charBeforeClose === codes.comma
++          (charBeforeClose === codes.comma && openWhitespace)
 +        if (openWhitespace === closeWhitespace) {
-+          effects.exit('mathTextSequence')
-+          effects.exit('mathText')
-+          return ok(code)
++          if (destination) return nok(code)
++          // A price before [routes/$id](...) must not consume the label.
++          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
++          return finish(code)
 +        }
 +        // Whitespace mismatch: mark as data
 +        return nok(code)
        }
  
        // More or less accents: mark as data.
+diff --git a/index.d.ts b/index.d.ts
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -1,6 +1,5 @@
+ import type {KatexOptions} from 'katex'
+ 
+-export {mathHtml} from './lib/html.js'
+ export {math} from './lib/syntax.js'
+ 
+ /**
 diff --git a/package.json b/package.json
 --- a/package.json
 +++ b/package.json

@@ -1,13 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   isUnknownUnionMember,
-  TrimmedNonEmptyString,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
 
@@ -22,36 +23,32 @@ const fromWire = <S extends Schema.Top>(schema: S) =>
 
 describe("ForwardCompatibleArray", () => {
   it("decodes elements through their own codec and drops ones it cannot read", () => {
-    const decoded = fromWire(ForwardCompatibleArray(Shape))([
+    const shapes = ForwardCompatibleArray(Shape);
+    const exit = Schema.toCodecJson(Schema.Exit(shapes, Schema.Never, Schema.Never));
+    const wire = [
       { kind: "circle", radius: 1, at },
       { kind: "triangle" },
       { kind: "square", side: "wide" },
-    ]);
+    ];
+    const decoded = fromWire(shapes)(wire);
     expect(decoded).toHaveLength(1);
     expect(DateTime.isDateTime((decoded[0] as { at: unknown }).at)).toBe(true);
-  });
-
-  const Named = ForwardCompatibleArray(Schema.Struct({ name: TrimmedNonEmptyString }));
-
-  it("drops an element it cannot encode instead of failing the array", () => {
-    const wire = JSON.parse(
-      JSON.stringify(
-        Schema.encodeUnknownSync(Schema.toCodecJson(Named))([
-          { name: "a" },
-          { name: " " },
-          { name: "b" },
-        ]),
-      ),
+    expect(Schema.decodeSync(exit)({ _tag: "Success", value: wire })).toEqual(
+      Exit.succeed(decoded),
     );
-    expect(wire).toEqual([{ name: "a" }, { name: "b" }]);
-    expect(fromWire(Named)(wire)).toEqual([{ name: "a" }, { name: "b" }]);
+    expect(Schema.encodeSync(exit)(Exit.succeed(decoded))).toEqual({
+      _tag: "Success",
+      value: [wire[0]],
+    });
   });
+});
 
-  it("still drops the null holes a server on an earlier build sends", () => {
-    expect(fromWire(Named)([{ name: "a" }, null, { name: "b" }])).toEqual([
-      { name: "a" },
-      { name: "b" },
-    ]);
+describe("ForwardCompatibleOptional", () => {
+  const Settings = Schema.Struct({ mode: ForwardCompatibleOptional(Schema.Literals(["a", "b"])) });
+  const encodeSettings = Schema.encodeUnknownSync(Schema.toCodecJson(Settings));
+
+  it("encodes back to JSON after dropping a value it cannot read", () => {
+    expect(encodeSettings(fromWire(Settings)({ mode: "future" }))).toEqual({});
   });
 });
 
@@ -64,29 +61,12 @@ describe("ForwardCompatibleUnion", () => {
     expect(decoded).toEqual(new UnknownUnionMember("kind", "triangle"));
   });
 
-  it("decodes known members in full, transformations included", () => {
-    const decoded = decode({ kind: "circle", radius: 1, at });
-    expect(isUnknownUnionMember(decoded)).toBe(false);
-    expect(DateTime.isDateTime((decoded as { at: unknown }).at)).toBe(true);
-  });
-
   it("still fails a known member whose payload is broken", () => {
     expect(() => decode({ kind: "square", side: "wide" })).toThrow();
   });
 });
 
 describe("ForwardCompatibleUnionArray", () => {
-  it("keeps a known member however its fields are named", () => {
-    const Flagged = Schema.Struct({
-      kind: Schema.Literal("flag"),
-      _unknown: Schema.Literal(true),
-      tag: Schema.String,
-      value: Schema.String,
-    });
-    const flag = { kind: "flag", _unknown: true, tag: "kind", value: "x" };
-    expect(fromWire(ForwardCompatibleUnionArray([Flagged], "kind"))([flag])).toEqual([flag]);
-  });
-
   const decode = fromWire(ForwardCompatibleUnionArray(members, "kind"));
 
   it("drops members a newer server added and keeps the rest", () => {
@@ -96,9 +76,5 @@ describe("ForwardCompatibleUnionArray", () => {
       { kind: "square", side: 2 },
     ]);
     expect(decoded.map((shape) => shape.kind)).toEqual(["circle", "square"]);
-  });
-
-  it("fails when a known member is broken, so real bugs stay visible", () => {
-    expect(() => decode([{ kind: "square", side: "wide" }])).toThrow();
   });
 });

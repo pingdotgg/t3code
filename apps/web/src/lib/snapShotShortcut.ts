@@ -21,6 +21,17 @@ const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
   down: "arrowdown",
   plus: "+",
   minus: "-",
+  equal: "=",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  semicolon: ";",
+  apostrophe: "'",
+  grave: "`",
+  backslash: "\\",
+  bracketleft: "[",
+  bracketright: "]",
+  print: "printscreen",
 };
 
 export function parseDesktopSnapShotShortcut(label: string): KeybindingShortcut | null {
@@ -63,6 +74,7 @@ function modifierKeyLabel(modifier: SnapShotModifier, platform: string): string 
     if (modifier === "control") return "⌃";
     return "⌥";
   }
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- key names stay English
   if (modifier === "meta") return isWindowsPlatform(platform) ? "⊞" : "Super";
   return modifier === "control" ? "Ctrl" : "Alt";
 }

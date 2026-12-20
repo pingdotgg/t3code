@@ -1,21 +1,29 @@
 import {
+  AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
+  type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentShellState } from "@t3tools/client-runtime/state/shell";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createAllEnvironmentProjectSnapshotsReadyAtom } from "./shell";
+import { environmentCatalog } from "../connection/catalog";
+import {
+  allEnvironmentShellsBootstrappedAtom,
+  createAllEnvironmentProjectSnapshotsReadyAtom,
+  environmentShell,
+} from "./shell";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
 
 function shellState(status: EnvironmentShellState["status"]): EnvironmentShellState {
   return {
+    ...EMPTY_SHELL_STATE,
     status,
     snapshot:
       status === "empty"
@@ -74,14 +82,6 @@ function makeHarness(requiresPrimaryEnvironment = true) {
 }
 
 describe("project snapshot readiness", () => {
-  it("does not clear a saved scope while the ready catalog is still empty", () => {
-    const { catalog, ready, registry } = makeHarness();
-    expect(registry.get(ready)).toBe(false);
-    registry.set(catalog, catalogState([]));
-    expect(registry.get(ready)).toBe(false);
-    registry.dispose();
-  });
-
   it("waits for primary discovery even if a persisted remote is already live", () => {
     const { catalog, shells, ready, registry } = makeHarness();
     registry.set(catalog, catalogState([REMOTE]));
@@ -123,14 +123,66 @@ describe("project snapshot readiness", () => {
     expect(registry.get(ready)).toBe(true);
     registry.dispose();
   });
+});
 
-  it("stops waiting for an environment only when it leaves the catalog", () => {
-    const { catalog, shells, ready, registry } = makeHarness();
-    registry.set(catalog, catalogState([LOCAL, REMOTE]));
-    registry.set(shells(LOCAL), shellState("live"));
-    expect(registry.get(ready)).toBe(false);
-    registry.set(catalog, catalogState([LOCAL]));
-    expect(registry.get(ready)).toBe(true);
-    registry.dispose();
+describe("all environment shells bootstrapped", () => {
+  const connectionState = (
+    phase: SupervisorConnectionState["phase"],
+  ): SupervisorConnectionState => ({
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    phase,
+  });
+
+  function bootstrapped(
+    catalog: EnvironmentCatalogState,
+    connections: Partial<Record<EnvironmentId, SupervisorConnectionState>> = {},
+    live: readonly EnvironmentId[] = [],
+  ): boolean {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [environmentCatalog.catalogAtom, AsyncResult.success(catalog)],
+        ...[...catalog.entries.keys()].flatMap((environmentId) => [
+          [
+            environmentCatalog.stateAtom(environmentId),
+            AsyncResult.success(connections[environmentId] ?? AVAILABLE_CONNECTION_STATE),
+          ] as const,
+          [
+            environmentShell.stateValueAtom(environmentId),
+            shellState(live.includes(environmentId) ? "live" : "empty"),
+          ] as const,
+        ]),
+      ],
+    });
+    try {
+      return registry.get(allEnvironmentShellsBootstrappedAtom);
+    } finally {
+      registry.dispose();
+    }
+  }
+
+  it("waits for the catalog, primary discovery and each environment's first connection state", () => {
+    expect(bootstrapped({ isReady: false, entries: new Map() })).toBe(false);
+    expect(bootstrapped(catalogState([REMOTE]), {}, [REMOTE])).toBe(false);
+    expect(bootstrapped(catalogState([LOCAL, REMOTE]), {}, [LOCAL])).toBe(false);
+    expect(
+      bootstrapped(catalogState([LOCAL, REMOTE]), { [REMOTE]: connectionState("connecting") }, [
+        LOCAL,
+      ]),
+    ).toBe(false);
+    expect(
+      bootstrapped(catalogState([LOCAL, REMOTE]), { [REMOTE]: connectionState("offline") }, [
+        LOCAL,
+      ]),
+    ).toBe(true);
+  });
+
+  it("settles with no environments when no primary is expected", () => {
+    vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => false } });
+    try {
+      expect(bootstrapped(catalogState([]))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

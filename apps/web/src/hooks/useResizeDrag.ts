@@ -1,86 +1,90 @@
-import { type PointerEvent, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { type PointerEvent, useState } from "react";
+import { isPressMove } from "~/lib/pressPointer";
+
+export interface ResizeBounds {
+  readonly min: number;
+  readonly max: number;
+}
 
 interface ResizeSession {
   width: number;
   edge: "left" | "right";
-  resize: (width: number) => number;
+  /** The first `resize` argument is clamped; the second retains pointer intent. */
+  bounds: ResizeBounds;
+  resize: (width: number, rawWidth: number) => number;
+  cancelOnInterrupt?: boolean;
   finish: (width: number, moved: boolean) => void;
   cleanup?: (committed: boolean) => void;
 }
 
-export function useResizeDrag<T extends HTMLElement>(
-  start: (event: PointerEvent<T>) => ResizeSession | null,
-  resetKey?: string,
-) {
-  const drag = useRef<{
-    session: ResizeSession;
-    target: T;
-    pointerId: number;
-    startX: number;
-    pendingX: number;
-    width: number;
-    moved: boolean;
-    frame: number | null;
-  } | null>(null);
+function clampToBounds(width: number, bounds: ResizeBounds): number {
+  return Math.max(bounds.min, Math.min(bounds.max, width));
+}
+
+interface ActiveDrag<T extends HTMLElement> {
+  session: ResizeSession;
+  target: T;
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  pendingX: number;
+  width: number;
+  moved: boolean;
+  frame: number | null;
+  onBlur: () => void;
+}
+
+function createResizeDrag<T extends HTMLElement>() {
+  let drag: ActiveDrag<T> | null = null;
 
   const flush = () => {
-    const active = drag.current;
+    const active = drag;
     if (!active) return;
     const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
     if (Math.abs(delta) > 2) active.moved = true;
-    active.width = active.session.resize(active.session.width + delta);
+    const rawWidth = active.session.width + delta;
+    active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
   };
 
-  const finish = (commit = true) => {
-    const active = drag.current;
+  const finish = (commit: boolean) => {
+    const active = drag;
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
+    // The handle's own window: a thread pop-out is another one.
+    const doc = active.target.ownerDocument;
+    doc.defaultView?.removeEventListener("blur", active.onBlur);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
-    drag.current = null;
+    drag = null;
     try {
       if (active.target.hasPointerCapture(active.pointerId)) {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
+    doc.body.style.removeProperty("cursor");
+    doc.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
     if (commit) active.session.finish(active.width, active.moved);
   };
 
-  // The effects must not rerun while a drag is live: their cleanup cancels it.
-  const finishDrag = useEffectEvent((commit: boolean) => finish(commit));
-
-  const previousResetKey = useRef(resetKey);
-  useLayoutEffect(() => {
-    if (previousResetKey.current !== resetKey) {
-      finishDrag(false);
-      previousResetKey.current = resetKey;
-    }
-  }, [resetKey]);
-
-  useEffect(() => {
-    const onBlur = () => finishDrag(true);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("blur", onBlur);
-      finishDrag(false);
-    };
-  }, []);
-
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
-    const active = drag.current;
+    const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
     if (usePosition) active.pendingX = event.clientX;
-    finish();
+    finish(usePosition || !active.session.cancelOnInterrupt);
   };
 
   return {
-    refresh: flush,
-    onPointerDown(event: PointerEvent<T>) {
-      if (event.button !== 0 || drag.current) return;
+    ref: (node: T | null) => (node === null ? undefined : () => finish(false)),
+    cancel: () => finish(false),
+    refresh(bounds?: ResizeBounds) {
+      if (!drag) return;
+      if (bounds) drag.session.bounds = bounds;
+      flush();
+    },
+    begin(event: PointerEvent<T>, start: (event: PointerEvent<T>) => ResizeSession | null) {
+      if (event.button !== 0 || drag) return;
       const session = start(event);
       if (!session) return;
       try {
@@ -91,22 +95,27 @@ export function useResizeDrag<T extends HTMLElement>(
       }
       event.preventDefault();
       event.stopPropagation();
-      drag.current = {
+      const onBlur = () => finish(!session.cancelOnInterrupt);
+      const doc = event.currentTarget.ownerDocument;
+      doc.defaultView?.addEventListener("blur", onBlur);
+      drag = {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
+        pointerType: event.pointerType,
         startX: event.clientX,
         pendingX: event.clientX,
         width: session.width,
         moved: false,
         frame: null,
+        onBlur,
       };
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      doc.body.style.cursor = "col-resize";
+      doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
-      const active = drag.current;
-      if (!active || active.pointerId !== event.pointerId) return;
+      const active = drag;
+      if (!active || !isPressMove(active, event)) return;
       event.preventDefault();
       active.pendingX = event.clientX;
       if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
@@ -120,4 +129,18 @@ export function useResizeDrag<T extends HTMLElement>(
     onPointerCancel: (event: PointerEvent<T>) => end(event, false),
     onLostPointerCapture: (event: PointerEvent<T>) => end(event, false),
   };
+}
+
+/**
+ * A pointer drag that resizes along one edge. The session `start` returns owns
+ * everything the drag needs, so options read at pointer-down hold for the whole
+ * drag. Attach `ref` to the handle so unmounting it abandons the drag.
+ */
+export function useResizeDrag<T extends HTMLElement>(
+  start: (event: PointerEvent<T>) => ResizeSession | null,
+) {
+  // Created once: `ref` must keep its identity, or a re-render mid-drag would run its cleanup.
+  const [drag] = useState(createResizeDrag<T>);
+  const { begin, ...rest } = drag;
+  return { ...rest, onPointerDown: (event: PointerEvent<T>) => begin(event, start) };
 }

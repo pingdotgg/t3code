@@ -62,7 +62,12 @@ export type ToolKind = V2.ToolKind;
 export type ClientCapabilities = {
   readonly fs?: { readonly readTextFile?: boolean; readonly writeTextFile?: boolean };
   readonly terminal?: boolean;
-  readonly session?: { readonly list?: Meta } | null;
+  readonly session?: {
+    readonly list?: Meta;
+    readonly notices?: Meta;
+    readonly compaction?: Meta;
+    readonly promptSuggestions?: Meta;
+  } | null;
   readonly plan?: Meta;
   readonly auth?: { readonly terminal?: boolean };
   readonly elicitation?: V2.ElicitationCapabilities | null;
@@ -242,6 +247,7 @@ export type PromptRequest = Omit<V2.PromptRequest, "prompt"> & {
 export interface PromptResponse {
   readonly stopReason: StopReason;
   readonly usage?: V2.Usage | null;
+  readonly error?: V2.Error | null;
   readonly _meta?: Meta;
 }
 
@@ -292,6 +298,9 @@ type MessageUpdate = {
   readonly _meta?: Meta;
 };
 
+/** One entry of a `state_update` background snapshot: `terminal`, `tool_call`, `subagent`, or a future type. */
+export type BackgroundWork = { readonly type: string; readonly [key: string]: Schema.Json };
+
 export type SessionUpdate =
   | (MessageChunkUpdate & { readonly sessionUpdate: "user_message_chunk" })
   | (MessageChunkUpdate & { readonly sessionUpdate: "agent_message_chunk" })
@@ -310,6 +319,7 @@ export type SessionUpdate =
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "running";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
@@ -318,11 +328,13 @@ export type SessionUpdate =
       readonly stopReason?: StopReason | null;
       readonly usage?: Usage | null;
       readonly error?: V2.Error | null;
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | {
       readonly sessionUpdate: "state_update";
       readonly state: "requires_action";
+      readonly background?: ReadonlyArray<BackgroundWork> | null;
       readonly _meta?: Meta;
     }
   | Extract<V2.SessionUpdate, { readonly sessionUpdate: "terminal_update" }>
@@ -357,6 +369,19 @@ export type SessionUpdate =
     }
   | { readonly sessionUpdate: "plan"; readonly entries: ReadonlyArray<V2.PlanEntry> }
   | { readonly sessionUpdate: "current_mode_update"; readonly currentModeId: string }
+  // Unstable and v1-only here: the v2 schema release we generate from predates it.
+  | {
+      readonly sessionUpdate: "prompt_suggestions_update";
+      readonly suggestions: ReadonlyArray<{ readonly prompt: ReadonlyArray<ContentBlock> }>;
+      readonly _meta?: Meta;
+    }
+  | {
+      readonly sessionUpdate: "notice";
+      readonly severity: string;
+      readonly title: string;
+      readonly description?: string | null;
+      readonly _meta?: Meta;
+    }
   | {
       readonly sessionUpdate: "_t3_unknown";
       readonly originalSessionUpdate: string;

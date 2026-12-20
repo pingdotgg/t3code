@@ -1,78 +1,127 @@
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AndroidScreenHeader } from "../../components/ui/AndroidScreenHeader";
 import { AppText as Text } from "../../components/ui/AppText";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR, type FollowUpBehavior } from "../../lib/followUpBehavior";
-import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
-import { SettingsChoiceRow } from "./components/SettingsChoiceRow";
+import {
+  mobilePreferencesAtom,
+  resizeImageAttachmentsFromPreferences,
+  saveMobilePreferences,
+} from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { SettingsScreen } from "./components/SettingsScreen";
 
 const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   readonly behavior: FollowUpBehavior;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly description: string;
 }> = [
   {
     behavior: "queue",
-    label: "Queue",
-    description: "Your message waits and runs after the current turn finishes.",
+    label: msg({ context: "verb, follow-up behavior" })`Queue`,
+    description: msg("Your message waits and runs after the current turn finishes."),
   },
   {
     behavior: "steer",
-    label: "Steer",
-    description: "Your message reaches the agent right away, changing what it is working on.",
+    label: msg({ context: "verb, follow-up behavior" })`Steer`,
+    description: msg("Your message reaches the agent right away, changing what it is working on."),
   },
 ];
 
 export function SettingsFollowUpRouteScreen() {
-  const navigation = useNavigation();
+  const gt = useGT();
+  const m = useMessages();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
-  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const selectedBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : null;
+  const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.streamingHapticsEnabled === true
+    : false;
+  const openThreadsAtLastUserMessage = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.openThreadsAtLastUserMessage === true
+    : false;
+  const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
+    ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
+    : true;
 
-  return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      {Platform.OS === "android" ? (
-        <>
-          <NativeStackScreenOptions options={{ headerShown: false }} />
-          <AndroidScreenHeader title="Follow-ups" onBack={() => navigation.goBack()} />
-        </>
-      ) : null}
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
-      >
-        <SettingsSection title="While the agent is running">
+  const content = (
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      showsVerticalScrollIndicator={false}
+      className="flex-1"
+      contentContainerClassName="gap-6 px-5 pt-4"
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+    >
+      <View className="gap-3">
+        <SettingsSection title={gt`While the agent is running`}>
           {FOLLOW_UP_OPTIONS.map((option, index) => (
             <SettingsChoiceRow
               key={option.behavior}
-              label={option.label}
-              description={option.description}
+              label={m(option.label)}
+              description={m(option.description)}
               selected={selectedBehavior === option.behavior}
               separated={index > 0}
               disabled={!preferencesReady}
-              onPress={() => savePreferences({ followUpBehavior: option.behavior })}
+              onPress={() => {
+                void savePreferences({ followUpBehavior: option.behavior });
+              }}
             />
           ))}
         </SettingsSection>
         <Text className="px-2 text-sm text-foreground-muted">
-          Long-press the send button to use the other option for a single message. With a hardware
-          keyboard, hold Command while sending.
+          <T>
+            Long-press the send button to use the other option for a single message. With a hardware
+            keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while
+            sending.
+          </T>
         </Text>
-      </ScrollView>
-    </View>
+      </View>
+      <SettingsSection title={gt`Opening threads`}>
+        <SettingsSwitchRow
+          label={gt`Open threads at your last message`}
+          subtitle={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          value={openThreadsAtLastUserMessage}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ openThreadsAtLastUserMessage: value });
+          }}
+        />
+      </SettingsSection>
+      <SettingsSection title={gt`Attachments`}>
+        <SettingsSwitchRow
+          label={gt`Resize image attachments`}
+          subtitle={gt`Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.`}
+          value={resizeImageAttachments}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ resizeImageAttachments: value });
+          }}
+        />
+      </SettingsSection>
+      <SettingsSection title={gt({ context: "settings section for haptic feedback" })`Feedback`}>
+        <SettingsSwitchRow
+          label={gt`Streaming haptics`}
+          subtitle={gt`Vibrate while replies stream in.`}
+          value={streamingHapticsEnabled}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ streamingHapticsEnabled: value });
+          }}
+        />
+      </SettingsSection>
+    </ScrollView>
   );
+
+  return <SettingsScreen title={gt`Chat`}>{content}</SettingsScreen>;
 }

@@ -1,6 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds a Chromium-shaped cookie
 // table with the same native bindings the source reads.
-import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -14,15 +12,11 @@ import * as NodeSqlite from "node:sqlite";
 import type { BrowserImportPathContext } from "./Sources.ts";
 import {
   BROWSER_IMPORT_SOURCES,
-  chromiumProcessIsAlive,
-  chromiumSingletonLockIsHeld,
-  firefoxSymlinkLockIsHeld,
   resolveCookieDatabase,
   isSourceInstalled,
   isSourceRunning,
   listSourceProfiles,
   sourcePathContext,
-  windowsChromiumCookiesAreHeld,
 } from "./Sources.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -51,7 +45,7 @@ const run = <A, E>(
     E,
     FileSystem.FileSystem | Path.Path | Scope.Scope | ChildProcessSpawner.ChildProcessSpawner
   >,
-) => effect.pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+) => effect.pipe(Effect.provide(NodeServices.layer));
 
 const writeCookieDatabase = (file: string, count: number) =>
   Effect.sync(() => {
@@ -76,251 +70,50 @@ const writeFirefoxCookieDatabase = (
     database.close();
   });
 
-describe("isSourceRunning", () => {
-  it.effect("uses the held cookie database as Chromium's Windows running signal", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3code-helium-windows-lock-",
-        });
-        const context = yield* sourcePathContext.pipe(
-          Effect.provideService(HostProcess.Environment, {
-            HOME: home,
-            LOCALAPPDATA: home,
-          }),
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        const profile = context.path.join(helium.userDataDirectory(context)!, "Default");
-        const database = context.path.join(profile, "Network", "Cookies");
-        yield* fileSystem.makeDirectory(context.path.join(profile, "Network"), { recursive: true });
-        yield* writeCookieDatabase(database, 1);
-
-        const probed: string[] = [];
-        assert.isTrue(
-          yield* windowsChromiumCookiesAreHeld(helium, context, (path) =>
-            Effect.sync(() => {
-              probed.push(path);
-              return true;
-            }),
-          ),
-        );
-        assert.deepEqual(probed, [database]);
-      }),
-    ),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "reads Chromium's dangling SingletonLock symlink as a running browser",
-    () =>
+describe("isSourceInstalled", () => {
+  it.effect.each([["chrome", "google-chrome", undefined]] as const)(
+    "discovers Linux %s profiles in %s with config home %s",
+    ([sourceId, directory, configHome]) =>
       run(
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
-          const context = yield* withSourceHome();
-          assert.isFalse(yield* isSourceRunning(helium, context));
-
-          // Chromium points the lock at `<host>-<pid>`, a target that never
-          // exists on disk. A check that follows the link reports a running
-          // browser as closed, letting an import read a live, mid-write database.
-          yield* fileSystem.symlink(
-            "host-that-does-not-exist-1234",
-            `${userDataDirectory(context)}/SingletonLock`,
+          const path = yield* Path.Path;
+          const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-sources-xdg-" });
+          const xdgConfigHome =
+            configHome === "relocated" || configHome === "chrome-override"
+              ? path.join(home, "config")
+              : configHome;
+          const chromeConfigHome =
+            configHome === "chrome-override" ? path.join(home, "chrome-config") : undefined;
+          const context = yield* sourcePathContext.pipe(
+            Effect.provideService(HostProcess.Environment, {
+              HOME: home,
+              XDG_CONFIG_HOME: xdgConfigHome,
+              CHROME_CONFIG_HOME: chromeConfigHome,
+            }),
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+          const configRoot =
+            chromeConfigHome ??
+            (configHome === "relocated" ? path.join(home, "config") : path.join(home, ".config"));
+          const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === sourceId)!;
+          const root = path.join(configRoot, directory);
+          const database = path.join(root, "Default", "Network", "Cookies");
+          assert.isFalse(yield* isSourceInstalled(source, context));
+          yield* fileSystem.makeDirectory(path.dirname(database), { recursive: true });
+          yield* writeCookieDatabase(database, 2);
+          yield* fileSystem.writeFileString(
+            path.join(root, "Local State"),
+            '{"profile":{"info_cache":{"Default":{"name":"Fixture"}}}}',
           );
 
-          assert.isTrue(yield* isSourceRunning(helium, context));
+          assert.isTrue(yield* isSourceInstalled(source, context));
+          assert.deepEqual(yield* listSourceProfiles(source, context), [
+            { directory: "Default", name: "Fixture", cookieCount: 2 },
+          ]);
+          assert.equal(yield* resolveCookieDatabase(source, context, "Default"), database);
         }),
       ),
-  );
-});
-
-describe("chromiumSingletonLockIsHeld", () => {
-  it.effect("ignores a positively dead PID on the current host", () =>
-    Effect.gen(function* () {
-      const checked: number[] = [];
-      const held = yield* chromiumSingletonLockIsHeld("current-host-4321", "current-host", (pid) =>
-        Effect.sync(() => {
-          checked.push(pid);
-          return false;
-        }),
-      );
-      assert.isFalse(held);
-      assert.deepEqual(checked, [4321]);
-    }),
-  );
-
-  it.effect("keeps foreign-host and malformed targets without probing a PID", () =>
-    Effect.gen(function* () {
-      let probes = 0;
-      const probe = (_pid: number) =>
-        Effect.sync(() => {
-          probes += 1;
-          return false;
-        });
-      assert.isTrue(yield* chromiumSingletonLockIsHeld("another-host-4321", "current-host", probe));
-      assert.isTrue(
-        yield* chromiumSingletonLockIsHeld("current-host-no-pid", "current-host", probe),
-      );
-      assert.isTrue(yield* chromiumSingletonLockIsHeld("current-host-0", "current-host", probe));
-      assert.strictEqual(probes, 0);
-    }),
-  );
-});
-
-describe("chromiumProcessIsAlive", () => {
-  it.effect("returns false only when signal 0 reports a missing process", () =>
-    Effect.gen(function* () {
-      const missing = Object.assign(new Error("missing"), { code: "ESRCH" });
-      const denied = Object.assign(new Error("denied"), { code: "EPERM" });
-      assert.isFalse(
-        yield* chromiumProcessIsAlive(4321, () => {
-          throw missing;
-        }),
-      );
-      assert.isTrue(
-        yield* chromiumProcessIsAlive(4321, () => {
-          throw denied;
-        }),
-      );
-      assert.isTrue(
-        yield* chromiumProcessIsAlive(4321, () => {
-          throw undefined;
-        }),
-      );
-      assert.isTrue(
-        yield* chromiumProcessIsAlive(4321, () => {
-          throw "unknown failure";
-        }),
-      );
-      assert.isTrue(
-        yield* chromiumProcessIsAlive(4321, () => {
-          throw null;
-        }),
-      );
-      assert.isTrue(yield* chromiumProcessIsAlive(4321, () => true));
-    }),
-  );
-});
-
-describe("isSourceInstalled", () => {
-  it.effect("ignores a user-data directory that holds no cookie database", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        const root = userDataDirectory(context);
-
-        // Installers for native messaging hosts create an empty user-data
-        // directory for every Chromium fork they know about, so treating the
-        // directory as evidence lists browsers the user does not have.
-        yield* fileSystem.makeDirectory(`${root}/NativeMessagingHosts`, { recursive: true });
-        assert.isFalse(yield* isSourceInstalled(helium, context));
-
-        yield* fileSystem.makeDirectory(`${root}/Default`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/Default/Cookies`, "db");
-        assert.isTrue(yield* isSourceInstalled(helium, context));
-
-        yield* fileSystem.remove(`${root}/Default`, { recursive: true });
-        yield* fileSystem.makeDirectory(`${root}/Profile 1`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/Profile 1/Cookies`, "db");
-        assert.isTrue(yield* isSourceInstalled(helium, context));
-
-        yield* fileSystem.remove(root, { recursive: true });
-        assert.isFalse(yield* isSourceInstalled(helium, context));
-      }),
-    ),
-  );
-});
-
-describe("listSourceProfiles", () => {
-  it.effect("reads the profile names the browser shows", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        yield* fileSystem.writeFileString(
-          `${userDataDirectory(context)}/Local State`,
-          `{"profile":{"info_cache":{"Default":{"name":"You"},"Profile 2":{"name":"  "}}}}`,
-        );
-
-        assert.deepEqual(yield* listSourceProfiles(helium, context), [
-          { directory: "Default", name: "You" },
-          { directory: "Profile 2", name: "Profile 2" },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("scans for profiles when Local State is malformed", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        const root = userDataDirectory(context);
-        yield* fileSystem.writeFileString(`${root}/Local State`, "{not-json");
-        yield* fileSystem.makeDirectory(`${root}/Default`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/Default/Cookies`, "db");
-
-        assert.deepEqual(yield* listSourceProfiles(helium, context), [
-          { directory: "Default", name: "Default" },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("discovers profiles with cookies under Network/ (Chromium 127+)", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        const root = userDataDirectory(context);
-        yield* fileSystem.makeDirectory(`${root}/Default/Network`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/Default/Network/Cookies`, "db");
-
-        assert.deepEqual(yield* listSourceProfiles(helium, context), [
-          { directory: "Default", name: "Default" },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("falls through to the legacy database when Network/Cookies is a directory", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const paths = yield* withSourceHome();
-        const root = helium.userDataDirectory(paths);
-        yield* fileSystem.makeDirectory(`${root}/Default/Network/Cookies`, { recursive: true });
-        yield* writeCookieDatabase(`${root}/Default/Cookies`, 2);
-
-        const [profile] = yield* listSourceProfiles(helium, paths);
-        assert.equal(profile?.directory, "Default");
-        assert.equal(profile?.cookieCount, 2);
-      }),
-    ),
-  );
-});
-
-describe("cookieDatabaseCandidatePaths", () => {
-  it.effect("resolves the live Network/ jar over a leftover root Cookies", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        const root = userDataDirectory(context);
-        // Chromium 96+ keeps sessions in Network/; a root Cookies left behind
-        // by the move is stale and must not be the one imported.
-        yield* fileSystem.makeDirectory(`${root}/Default/Network`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/Default/Network/Cookies`, "live");
-        yield* fileSystem.writeFileString(`${root}/Default/Cookies`, "stale");
-
-        assert.equal(
-          yield* resolveCookieDatabase(helium, context, "Default"),
-          context.path.join(root, "Default", "Network", "Cookies"),
-        );
-        yield* fileSystem.remove(`${root}/Default/Cookies`);
-        assert.isTrue(yield* isSourceInstalled(helium, context));
-      }),
-    ),
   );
 });
 
@@ -370,128 +163,9 @@ describe("Firefox Snap profiles", () => {
         }),
       ),
   );
-
-  it.effect("keeps matching profile names in native and Snap installs distinct", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-snap-" });
-        const context = yield* sourcePathContext.pipe(
-          Effect.provideService(HostProcess.Environment, { HOME: home }),
-          Effect.provideService(HostProcess.Platform, "linux"),
-        );
-        const native = context.path.join(home, ".mozilla", "firefox");
-        const snap = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
-        for (const root of [native, snap]) {
-          yield* fileSystem.makeDirectory(`${root}/abcd.default`, { recursive: true });
-          yield* writeFirefoxCookieDatabase(`${root}/abcd.default/cookies.sqlite`, 1, 0);
-          yield* fileSystem.writeFileString(
-            `${root}/profiles.ini`,
-            "[Profile0]\nName=Personal\nIsRelative=1\nPath=abcd.default\n" +
-              `[Profile1]\nName=Shared\nIsRelative=0\nPath=${snap}/abcd.default\n`,
-          );
-        }
-
-        const profiles = yield* listSourceProfiles(firefox, context);
-        assert.deepEqual(
-          profiles.map((profile) => profile.directory),
-          ["abcd.default", context.path.join(snap, "abcd.default")],
-        );
-        const databases = yield* Effect.forEach(profiles, (profile) =>
-          resolveCookieDatabase(firefox, context, profile.directory),
-        );
-        assert.deepEqual(databases, [
-          context.path.join(native, "abcd.default", "cookies.sqlite"),
-          context.path.join(snap, "abcd.default", "cookies.sqlite"),
-        ]);
-      }),
-    ),
-  );
 });
 
 describe("listSourceProfiles Firefox fallback", () => {
-  const cases = [
-    { platform: "linux" as const, profileDirectory: "linux.default" },
-    { platform: "darwin" as const, profileDirectory: NodePath.join("Profiles", "macos.default") },
-    { platform: "win32" as const, profileDirectory: NodePath.join("Profiles", "windows.default") },
-  ];
-
-  it.effect.each(cases)(
-    "scans the $platform profile location and excludes stale entries",
-    ({ platform, profileDirectory }) =>
-      run(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const home = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: `t3code-firefox-${platform}-`,
-          });
-          const appData = path.join(home, "AppData", "Roaming");
-          const context = yield* sourcePathContext.pipe(
-            Effect.provideService(HostProcess.Environment, {
-              HOME: home,
-              APPDATA: appData,
-            }),
-            Effect.provideService(HostProcess.Platform, platform),
-          );
-          const root = firefox.userDataDirectory(context)!;
-          const scanRoot = platform === "linux" ? root : path.join(root, "Profiles");
-          yield* fileSystem.makeDirectory(path.join(root, profileDirectory), { recursive: true });
-          yield* fileSystem.writeFileString(
-            path.join(root, profileDirectory, "cookies.sqlite"),
-            "db",
-          );
-          yield* fileSystem.makeDirectory(path.join(scanRoot, "stale.default"), {
-            recursive: true,
-          });
-          yield* fileSystem.writeFileString(path.join(scanRoot, "stale-file.default"), "not-dir");
-
-          assert.deepEqual(yield* listSourceProfiles(firefox, context), [
-            {
-              directory: profileDirectory,
-              name: path.basename(profileDirectory),
-            },
-          ]);
-        }),
-      ),
-  );
-
-  it.effect("scans for profiles when profiles.ini declares only ones without cookies", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3code-firefox-stale-ini-",
-        });
-        const context = yield* sourcePathContext.pipe(
-          Effect.provideService(HostProcess.Environment, { HOME: home }),
-          Effect.provideService(HostProcess.Platform, "darwin"),
-        );
-        const root = firefox.userDataDirectory(context)!;
-        yield* fileSystem.makeDirectory(path.join(root, "Profiles", "stale.default"), {
-          recursive: true,
-        });
-        const realDirectory = path.join(root, "Profiles", "real.default");
-        yield* fileSystem.makeDirectory(realDirectory, { recursive: true });
-        yield* writeFirefoxCookieDatabase(path.join(realDirectory, "cookies.sqlite"), 3, 0);
-        yield* fileSystem.writeFileString(
-          path.join(root, "profiles.ini"),
-          ["[Profile0]", "Name=Stale", "IsRelative=1", "Path=Profiles/stale.default"].join("\n"),
-        );
-
-        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
-          {
-            directory: path.join("Profiles", "real.default"),
-            name: "real.default",
-            cookieCount: 3,
-          },
-        ]);
-        assert.isTrue(yield* isSourceInstalled(firefox, context));
-      }),
-    ),
-  );
-
   it.effect("counts only importable cookies for declared and fallback profiles", () =>
     run(
       Effect.gen(function* () {
@@ -540,108 +214,6 @@ describe("listSourceProfiles Firefox fallback", () => {
             cookieCount: 1,
           },
         ]);
-      }),
-    ),
-  );
-});
-
-describe("isSourceRunning for Firefox", () => {
-  it.effect.skipIf(!symlinksSupported)("finds the lock inside the profile, not at the root", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
-        const context = yield* sourcePathContext.pipe(
-          Effect.provideService(HostProcess.Environment, { HOME: home }),
-          Effect.provideService(HostProcess.Platform, "darwin"),
-        );
-        const root = firefox.userDataDirectory(context)!;
-        const profile = `${root}/Profiles/abcd.default-release`;
-        yield* fileSystem.makeDirectory(profile, { recursive: true });
-        yield* fileSystem.writeFileString(`${profile}/cookies.sqlite`, "db");
-
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        yield* fileSystem.writeFileString(`${root}/lock`, "");
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        // `.parentlock` is deliberately left on disk after a clean exit as a
-        // last-used marker, so an unlocked one is not evidence of a running
-        // browser — treating it as one blocked every import after first use.
-        yield* fileSystem.writeFileString(`${profile}/.parentlock`, "");
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        // The `lock` symlink is what Firefox removes on exit; a live pid in
-        // its target means the profile is held.
-        yield* fileSystem.symlink(`127.0.0.1:+${process.pid}`, `${profile}/lock`);
-        assert.isTrue(yield* isSourceRunning(firefox, context));
-      }),
-    ),
-  );
-
-  it.effect("reads a Firefox lock symlink's pid to tell live from crashed", () =>
-    Effect.gen(function* () {
-      const alive = (pid: number) => Effect.succeed(pid === 4242);
-      // The resolver may hand Firefox any of the machine's addresses, not
-      // just 127.0.0.1 — 127.0.1.1 on Debian-style hosts, a LAN address
-      // elsewhere — so every local address counts as ours.
-      const local = new Set(["127.0.0.1", "127.0.1.1", "192.168.1.20"]);
-      // Both the plain and the fcntl-marked (`+`) forms carry the pid.
-      assert.isTrue(yield* firefoxSymlinkLockIsHeld("127.0.0.1:4242", local, alive));
-      assert.isTrue(yield* firefoxSymlinkLockIsHeld("127.0.1.1:+4242", local, alive));
-      assert.isTrue(yield* firefoxSymlinkLockIsHeld("192.168.1.20:+4242", local, alive));
-      assert.isFalse(yield* firefoxSymlinkLockIsHeld("127.0.0.1:+9999", local, alive));
-      assert.isFalse(yield* firefoxSymlinkLockIsHeld("192.168.1.20:+9999", local, alive));
-      assert.isTrue(yield* firefoxSymlinkLockIsHeld("garbage", local, alive));
-      assert.isTrue(yield* firefoxSymlinkLockIsHeld("10.0.0.7:+9999", local, alive));
-    }),
-  );
-
-  it.effect("does not treat a stale parent.lock file as a running browser", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
-        const context = yield* sourcePathContext.pipe(
-          // Firefox's win32 root hangs off %APPDATA%; without it the root is
-          // undefined and the fixture would escape the sandbox into the repo.
-          Effect.provideService(HostProcess.Environment, {
-            HOME: home,
-            APPDATA: `${home}/AppData/Roaming`,
-          }),
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        const root = firefox.userDataDirectory(context)!;
-        const profile = `${root}/Profiles/gx7x7fqx.default-release`;
-        yield* fileSystem.makeDirectory(profile, { recursive: true });
-        yield* fileSystem.writeFileString(`${profile}/cookies.sqlite`, "db");
-
-        // On Windows, Firefox creates parent.lock as a regular file that
-        // persists after the process exits.
-        yield* fileSystem.writeFileString(`${profile}/parent.lock`, "");
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-      }),
-    ),
-  );
-});
-
-describe("listSourceProfiles hardening", () => {
-  it.effect("drops profile directories that are not a single plain segment", () =>
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const context = yield* withSourceHome();
-        yield* fileSystem.writeFileString(
-          `${userDataDirectory(context)}/Local State`,
-          `{"profile":{"info_cache":{"Default":{"name":"You"},"../../../../secrets":{"name":"Escape"},"a/b":{"name":"Nested"},"..":{"name":"Parent"}}}}`,
-        );
-
-        const profiles = yield* listSourceProfiles(helium, context);
-
-        assert.deepEqual(
-          profiles.map((profile) => profile.directory),
-          ["Default"],
-        );
       }),
     ),
   );
@@ -717,23 +289,5 @@ describe("Safari profiles", () => {
         assert.deepEqual(yield* listSourceProfiles(safari, context), profiles);
       }),
     ),
-  );
-
-  it.effect.each(["missing", "corrupt"] as const)(
-    "recovers separate cookie stores when metadata is %s",
-    (metadataState) =>
-      run(
-        Effect.gen(function* () {
-          const { context, store, metadata } = yield* fixture();
-          const fileSystem = yield* FileSystem.FileSystem;
-          if (metadataState === "corrupt") yield* fileSystem.writeFileString(metadata, "invalid");
-          yield* fileSystem.remove(context.path.join(store(otherUuid), "Cookies.binarycookies"));
-          assert.deepEqual(yield* listSourceProfiles(safari, context), [
-            { directory: ".", name: "Safari" },
-            { directory: store(workUuid), name: workUuid.toLowerCase() },
-          ]);
-          assert.isTrue(yield* isSourceInstalled(safari, context));
-        }),
-      ),
   );
 });

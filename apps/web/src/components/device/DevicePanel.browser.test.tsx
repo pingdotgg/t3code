@@ -20,8 +20,11 @@ type CommandResult =
 const mocks = vi.hoisted(() => ({
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
+  closeStoppedDevice: vi.fn(),
 }));
 const phone = {
   hostId: "local",
@@ -61,23 +64,51 @@ const deviceState: DeviceServiceState = {
   revision: 1,
 };
 let currentState = deviceState;
-vi.mock("~/state/device", () => ({
-  deviceEnvironment: { list: "list", open: "open", close: "close" },
-  useDeviceState: () => ({ state: currentState, loaded: true }),
-}));
+// One probe per environment, however many views mount it; each probe sends one list.
+vi.mock("~/state/device", async () => {
+  const Effect = await import("effect/Effect");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
+    deviceHostProbeAtom: Atom.family((environmentId: string) =>
+      Atom.make(() => Effect.promise(() => mocks.list({ environmentId, input: {} }))),
+    ),
+    NO_DEVICE_PROBE_ATOM: Atom.make(AsyncResult.initial<void, never>()),
+    useDeviceState: () => ({ state: currentState, loaded: true }),
+  };
+});
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (command: string) =>
     command === "open"
       ? mocks.open
       : command === "close"
         ? mocks.close
-        : () => Promise.resolve({ _tag: "Success", value: {} }),
+        : command === "list"
+          ? mocks.list
+          : command === "shutdown"
+            ? mocks.shutdown
+            : () => Promise.resolve({ _tag: "Success", value: {} }),
 }));
 vi.mock("~/state/query", () => ({ formatEnvironmentQueryError: () => "Device failed" }));
 vi.mock("~/rightPanelStore", () => ({
   useRightPanelStore: {
-    getState: () => ({ openDevice: mocks.openDevice, closeSurface: mocks.closeSurface }),
+    getState: () => ({
+      byThreadKey: {},
+      openDevice: mocks.openDevice,
+      closeSurface: mocks.closeSurface,
+      closeStoppedDevice: mocks.closeStoppedDevice,
+    }),
+    subscribe: () => () => undefined,
   },
+  rightPanelHostRef: (ref: unknown) => ref,
+  selectThreadRightPanelState: () => ({
+    isOpen: true,
+    activeSurfaceId: "device",
+    surfaces: [picker],
+  }),
+}));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
@@ -136,6 +167,7 @@ const errors = () => container.querySelectorAll('[role="alert"]');
 
 function setup() {
   vi.resetAllMocks();
+  mocks.list.mockResolvedValue({ _tag: "Success", value: { hostId: "local", deviceId: "" } });
   currentState = deviceState;
   container = document.createElement("div");
   container.style.width = "480px";
@@ -178,5 +210,42 @@ describe("DevicePanel thread switches", () => {
       [threadB, phoneTarget],
       [threadA, phoneTarget],
     ]);
+  });
+});
+
+describe("DevicePanel stopping devices", () => {
+  const tablet = { ...phone, id: "tablet", name: "Tablet", booted: true } as const;
+  const usbPhone = {
+    ...phone,
+    id: "usb",
+    name: "USB Phone",
+    booted: true,
+    physical: true,
+  } as const;
+  const shutdownOf = (device: { readonly id: string }) => [
+    {
+      environmentId: threadA.environmentId,
+      input: { hostId: "local", deviceId: device.id, platform: "ios" },
+    },
+  ];
+
+  it("stops one running device, and stop all stops every running simulator", async () => {
+    setup();
+    const runningPhone = { ...phone, booted: true };
+    currentState = { ...deviceState, devices: [runningPhone, tablet, usbPhone] };
+    mocks.shutdown.mockResolvedValue(opened);
+    await using screen = await render(devicePanel(threadA), { container });
+
+    await expect
+      .element(screen.getByRole("button", { name: "Stop USB Phone" }))
+      .not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Stop Tablet" }).click();
+    await vi.waitFor(() => expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(tablet)]));
+
+    mocks.shutdown.mockClear();
+    await screen.getByRole("button", { name: "Stop all devices" }).click();
+    await vi.waitFor(() =>
+      expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
+    );
   });
 });

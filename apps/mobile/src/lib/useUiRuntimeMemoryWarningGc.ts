@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { AppState } from "react-native";
 import { scheduleOnUI } from "react-native-worklets";
 
@@ -9,15 +8,18 @@ function collectUiRuntimeGarbage() {
 }
 
 /**
- * React Native only collects the main JS runtime on an iOS memory warning. The
- * worklets UI runtime is a separate Hermes heap that holds native shadow nodes and
- * serializables alive until its own GC runs, so collect it on the same warning.
+ * iOS memory warnings collect only RN's heap; collect worklets too to release shadow nodes and
+ * serializables. Android sends JS no memory warning, and the idle worklet runtime allocates too
+ * little to collect on its own, so leaving the app collects it as well.
  */
-export function useUiRuntimeMemoryWarningGc() {
-  useEffect(() => {
-    const subscription = AppState.addEventListener("memoryWarning", () => {
-      scheduleOnUI(collectUiRuntimeGarbage);
-    });
-    return () => subscription.remove();
-  }, []);
+export function installUiRuntimeMemoryWarningGc(): () => void {
+  const collect = () => scheduleOnUI(collectUiRuntimeGarbage);
+  const warning = AppState.addEventListener("memoryWarning", collect);
+  const leave = AppState.addEventListener("change", (state) => {
+    if (state === "background") collect();
+  });
+  return () => {
+    warning.remove();
+    leave.remove();
+  };
 }

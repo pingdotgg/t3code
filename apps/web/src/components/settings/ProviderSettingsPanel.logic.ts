@@ -1,10 +1,10 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
-  type AuthSessionState,
   type EnvironmentId,
   type ProjectId,
   type ProjectSettingsOverrides,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
@@ -14,6 +14,7 @@ import {
 export interface ProviderEnvironmentOptionLike {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned?: boolean;
 }
 
 export function isProviderSettingsEnvironmentAvailable(input: {
@@ -21,6 +22,22 @@ export function isProviderSettingsEnvironmentAvailable(input: {
   readonly hasServerConfig: boolean;
 }): boolean {
   return input.connectionPhase === "connected" && input.hasServerConfig;
+}
+
+export function compareProviderEnvironmentBaseOrder(
+  left: ProviderEnvironmentOptionLike,
+  right: ProviderEnvironmentOptionLike,
+  primaryEnvironmentId: EnvironmentId | null,
+): number {
+  const leftIsPrimary = left.environmentId === primaryEnvironmentId;
+  const rightIsPrimary = right.environmentId === primaryEnvironmentId;
+  if (leftIsPrimary !== rightIsPrimary) {
+    return leftIsPrimary ? -1 : 1;
+  }
+  return (
+    left.label.localeCompare(right.label) ||
+    String(left.environmentId).localeCompare(String(right.environmentId))
+  );
 }
 
 export function buildProviderEnvironmentOptions<T extends ProviderEnvironmentOptionLike>(
@@ -32,15 +49,12 @@ export function buildProviderEnvironmentOptions<T extends ProviderEnvironmentOpt
   return environments
     .filter((environment) => !allowed || allowed.has(environment.environmentId))
     .toSorted((left, right) => {
-      const leftIsPrimary = left.environmentId === primaryEnvironmentId;
-      const rightIsPrimary = right.environmentId === primaryEnvironmentId;
-      if (leftIsPrimary !== rightIsPrimary) {
-        return leftIsPrimary ? -1 : 1;
+      const leftPinned = left.pinned === true;
+      const rightPinned = right.pinned === true;
+      if (leftPinned !== rightPinned) {
+        return leftPinned ? -1 : 1;
       }
-      return (
-        left.label.localeCompare(right.label) ||
-        String(left.environmentId).localeCompare(String(right.environmentId))
-      );
+      return compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId);
     });
 }
 
@@ -61,7 +75,11 @@ export function resolveSelectedProviderEnvironmentId(
   ) {
     return primaryEnvironmentId;
   }
-  return environments[0]?.environmentId ?? null;
+  return (
+    environments.toSorted((left, right) =>
+      compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
+    )[0]?.environmentId ?? null
+  );
 }
 
 export type ProviderEnvironmentAccess =
@@ -73,7 +91,7 @@ export type ProviderEnvironmentAccess =
 
 export type ProviderOperateAccess = "granted" | "denied" | "pending";
 
-function resolveSessionOperateAccess(input: {
+export function resolveRemoteOperateAccess(input: {
   readonly session: SessionGrantInput | null;
   readonly isPending: boolean;
   readonly hasError: boolean;
@@ -83,30 +101,21 @@ function resolveSessionOperateAccess(input: {
   return sessionGrantsScope(input.session, AuthProvidersManageScope) ? "granted" : "denied";
 }
 
-export function resolvePrimaryOperateAccess(input: {
-  readonly isPrimary: boolean;
-  readonly hasDesktopBridge: boolean;
-  readonly session: SessionGrantInput | null;
-  readonly isPending: boolean;
-  readonly hasError: boolean;
-}): ProviderOperateAccess {
-  return resolveSessionOperateAccess(input);
-}
+/** Send providerInstances even when empty; omission preserves the stored map for older clients. */
 
-export function resolveRemoteOperateAccess(input: {
-  readonly session: SessionGrantInput | null;
-  readonly isPending: boolean;
-  readonly hasError: boolean;
-}): ProviderOperateAccess {
-  return resolveSessionOperateAccess(input);
+/** Older servers save an instance without the fields their schema lacks (e.g. `usageAccess`). */
+export function providerInstanceFieldsDropped(
+  sent: ProviderInstanceConfig,
+  saved: ProviderInstanceConfig | undefined,
+): boolean {
+  if (saved === undefined) return false;
+  return Object.entries(sent).some(
+    ([key, value]) =>
+      key !== "config" &&
+      value !== undefined &&
+      saved[key as keyof ProviderInstanceConfig] === undefined,
+  );
 }
-
-/**
- * `providerInstances` is always sent explicitly, even as `{}`, because the
- * server keeps a stored `providerInstances` map when an incoming entry omits
- * the key (so older clients that don't know the field cannot wipe it by editing
- * another setting).
- */
 
 export function buildProviderInstanceOverridePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,

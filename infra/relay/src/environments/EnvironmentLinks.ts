@@ -9,10 +9,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -100,6 +101,20 @@ export class EnvironmentLinkRevokePersistenceError extends Schema.TaggedError<En
   }
 }
 
+export class EnvironmentLinkPrunePersistenceError extends Schema.TaggedError<EnvironmentLinkPrunePersistenceError>()(
+  "EnvironmentLinkPrunePersistenceError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to prune revoked environment links";
+  }
+}
+
+export const REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS = 30;
+const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
+
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
@@ -126,11 +141,7 @@ export class EnvironmentLinks extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<RelayLinkedEnvironmentRecord | null, EnvironmentLinkLookupPersistenceError>;
-    /**
-     * Active relay-managed links for an environment, narrowed to one user or to
-     * links proven by one environment key. The environment id alone is public
-     * and any account can link it, so callers acting on it must narrow.
-     */
+    /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
     readonly findActiveManagedForEnvironment: (input: {
       readonly environmentId: string;
       readonly userId?: string;
@@ -149,14 +160,22 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly holdWebhooksWhileOffline: boolean;
     }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    readonly updateLiveActivityPreference: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly liveActivitiesEnabled: boolean;
+    }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
+    /** Deletes links revoked before the retention period; returns how many were removed. */
+    readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
-function agentAwarenessDeliveryUserKeyCondition(input: {
+export function agentAwarenessDeliveryUserKeyCondition(input: {
   readonly environmentId: string;
   readonly environmentPublicKey: string;
 }) {
@@ -182,10 +201,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const { request, proof } = input;
       const environmentId = proof.environmentId;
-      // The webhook-hold opt-in belongs to the environment: a new or re-made
-      // link carries it over from the environment's other active links. Only
-      // links proven by the same key count; an environment id is public, so
-      // anyone can link one and switch the opt-in on for their own link.
+      // Inherit opt-in only from links proven by the same key; anyone can claim the public environment id.
       const inheritedHoldWebhooks = sql<boolean>`EXISTS (
         SELECT 1 FROM ${relayEnvironmentLinks} AS other
         WHERE other.environment_id = ${environmentId}
@@ -194,42 +210,62 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      yield* db
-        .insert(relayEnvironmentLinks)
-        .values({
-          userId: input.userId,
-          environmentId,
-          holdWebhooksWhileOffline: inheritedHoldWebhooks,
-          environmentLabel: proof.descriptor.label,
-          environmentPublicKey: proof.environmentPublicKey,
-          endpointHttpBaseUrl: endpoint.httpBaseUrl,
-          endpointWsBaseUrl: endpoint.wsBaseUrl,
-          endpointProviderKind: endpoint.providerKind,
-          notificationsEnabled: request.notificationsEnabled,
-          liveActivitiesEnabled: request.liveActivitiesEnabled,
-          managedTunnelsEnabled: request.managedTunnelsEnabled,
-          createdByDeviceId: request.deviceId ?? null,
-          revokedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
-          set: {
-            environmentPublicKey: proof.environmentPublicKey,
-            environmentLabel: proof.descriptor.label,
-            endpointHttpBaseUrl: endpoint.httpBaseUrl,
-            endpointWsBaseUrl: endpoint.wsBaseUrl,
-            endpointProviderKind: endpoint.providerKind,
-            notificationsEnabled: request.notificationsEnabled,
-            liveActivitiesEnabled: request.liveActivitiesEnabled,
-            managedTunnelsEnabled: request.managedTunnelsEnabled,
-            createdByDeviceId: request.deviceId ?? null,
-            revokedAt: null,
-            updatedAt: now,
-            holdWebhooksWhileOffline: inheritedHoldWebhooks,
-          },
-        })
+      yield* db.$client
+        .withTransaction(
+          Effect.gen(function* () {
+            // Serialize account switches for the same proven environment identity.
+            yield* db.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
+            );
+            yield* db
+              .insert(relayEnvironmentLinks)
+              .values({
+                userId: input.userId,
+                environmentId,
+                holdWebhooksWhileOffline: inheritedHoldWebhooks,
+                environmentLabel: proof.descriptor.label,
+                environmentPublicKey: proof.environmentPublicKey,
+                endpointHttpBaseUrl: endpoint.httpBaseUrl,
+                endpointWsBaseUrl: endpoint.wsBaseUrl,
+                endpointProviderKind: endpoint.providerKind,
+                notificationsEnabled: request.notificationsEnabled,
+                liveActivitiesEnabled: request.liveActivitiesEnabled,
+                managedTunnelsEnabled: request.managedTunnelsEnabled,
+                createdByDeviceId: request.deviceId ?? null,
+                revokedAt: null,
+                createdAt: now,
+                updatedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+                set: {
+                  environmentPublicKey: proof.environmentPublicKey,
+                  environmentLabel: proof.descriptor.label,
+                  endpointHttpBaseUrl: endpoint.httpBaseUrl,
+                  endpointWsBaseUrl: endpoint.wsBaseUrl,
+                  endpointProviderKind: endpoint.providerKind,
+                  notificationsEnabled: request.notificationsEnabled,
+                  liveActivitiesEnabled: request.liveActivitiesEnabled,
+                  managedTunnelsEnabled: request.managedTunnelsEnabled,
+                  createdByDeviceId: request.deviceId ?? null,
+                  revokedAt: null,
+                  updatedAt: now,
+                  holdWebhooksWhileOffline: inheritedHoldWebhooks,
+                },
+              });
+            yield* db
+              .update(relayEnvironmentLinks)
+              .set({ revokedAt: now, updatedAt: now })
+              .where(
+                and(
+                  eq(relayEnvironmentLinks.environmentId, environmentId),
+                  eq(relayEnvironmentLinks.environmentPublicKey, proof.environmentPublicKey),
+                  ne(relayEnvironmentLinks.userId, input.userId),
+                  isNull(relayEnvironmentLinks.revokedAt),
+                ),
+              );
+          }),
+        )
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -452,6 +488,36 @@ const make = Effect.gen(function* () {
         );
     }),
 
+    updateLiveActivityPreference: Effect.fn(
+      "relay.environment_links.update_live_activity_preference",
+    )(function* (input) {
+      const rows = yield* db
+        .update(relayEnvironmentLinks)
+        .set({
+          liveActivitiesEnabled: input.liveActivitiesEnabled,
+          updatedAt: DateTime.formatIso(yield* DateTime.now),
+        })
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkEnvironmentLookupPersistenceError({
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+      return rows.length > 0;
+    }),
+
     revokeForUser: Effect.fn("relay.environment_links.revoke_for_user")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
@@ -483,6 +549,63 @@ const make = Effect.gen(function* () {
         );
       return rows.length > 0;
     }),
+
+    pruneRevoked: Effect.gen(function* () {
+      const before = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { days: REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS }),
+      );
+      yield* Effect.annotateCurrentSpan({ "relay.environment_links_prune.before": before });
+      // Tunnel limits read a revoked link to skip an allocation whose teardown is still owed.
+      const prunable = and(
+        lt(relayEnvironmentLinks.revokedAt, before),
+        notExists(
+          new QueryBuilder()
+            .select({ userId: relayManagedEndpointAllocations.userId })
+            .from(relayManagedEndpointAllocations)
+            .where(
+              and(
+                eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+                eq(
+                  relayManagedEndpointAllocations.environmentId,
+                  relayEnvironmentLinks.environmentId,
+                ),
+              ),
+            ),
+        ),
+      );
+      const keys = yield* db
+        .select({
+          userId: relayEnvironmentLinks.userId,
+          environmentId: relayEnvironmentLinks.environmentId,
+        })
+        .from(relayEnvironmentLinks)
+        .where(prunable)
+        .limit(ENVIRONMENT_LINK_PRUNE_BATCH_SIZE);
+      if (keys.length === 0) return 0;
+      const deleted = yield* db
+        .delete(relayEnvironmentLinks)
+        .where(
+          and(
+            prunable,
+            or(
+              ...keys.map((key) =>
+                and(
+                  eq(relayEnvironmentLinks.userId, key.userId),
+                  eq(relayEnvironmentLinks.environmentId, key.environmentId),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId });
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment_links_prune.deleted": deleted.length,
+      });
+      return deleted.length;
+    }).pipe(
+      Effect.mapError((cause) => new EnvironmentLinkPrunePersistenceError({ cause })),
+      Effect.withSpan("relay.environment_links.prune_revoked"),
+    ),
   });
 });
 

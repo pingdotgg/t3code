@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import {
   useId,
   useRef,
@@ -9,40 +10,71 @@ import {
 
 import type { HsvColor } from "../../lib/color";
 import { cn } from "../../lib/utils";
+import { isPressMove } from "~/lib/pressPointer";
 
 function clamp(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
 function useColorDrag(
-  update: (event: PointerEvent<HTMLDivElement>) => void,
+  update: (x: number, y: number) => void,
   onInteractionEnd?: () => void,
   focusTarget?: RefObject<HTMLElement | null>,
 ) {
   const [isDragging, setIsDragging] = useState(false);
-  const pointerId = useRef<number | null>(null);
+  const thumbRef = useRef<HTMLSpanElement>(null);
+  const drag = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    const grip = drag.current;
+    if (!grip || !isPressMove(grip, event)) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const width = bounds.width - grip.width;
+    const height = bounds.height - grip.height;
+    if (width <= 0 || height <= 0) return;
+    update(
+      clamp((event.clientX - bounds.left - grip.x) / width),
+      clamp((event.clientY - bounds.top - grip.y) / height),
+    );
+  };
   const stopDragging = (event: PointerEvent<HTMLDivElement>) => {
-    if (pointerId.current !== event.pointerId) return;
-    pointerId.current = null;
+    if (drag.current?.pointerId !== event.pointerId) return;
+    drag.current = null;
     setIsDragging(false);
     onInteractionEnd?.();
   };
   return {
+    thumbRef,
     thumbTransition: isDragging
       ? undefined
       : "left 80ms linear, top 80ms linear, background-color 80ms linear",
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
-        if (pointerId.current !== null || event.button !== 0) return;
-        pointerId.current = event.pointerId;
+        if (drag.current || event.button !== 0) return;
+        event.preventDefault();
+        // Grabbing the thumb keeps the grab point and uses its travel, not the full gradient.
+        const thumb =
+          event.target === thumbRef.current ? thumbRef.current.getBoundingClientRect() : null;
+        drag.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          x: thumb ? event.clientX - thumb.left : 0,
+          y: thumb ? event.clientY - thumb.top : 0,
+          width: thumb?.width ?? 0,
+          height: thumb?.height ?? 0,
+        };
         (focusTarget?.current ?? event.currentTarget).focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
         setIsDragging(true);
-        update(event);
+        if (!thumb) move(event);
       },
-      onPointerMove(event: PointerEvent<HTMLDivElement>) {
-        if (pointerId.current === event.pointerId) update(event);
-      },
+      onPointerMove: move,
       onPointerUp: stopDragging,
       onPointerCancel: stopDragging,
       onLostPointerCapture: stopDragging,
@@ -66,18 +98,11 @@ export function ColorSaturationValuePlane({
   className,
   variant = "inset",
 }: ColorControlProps<HsvColor> & { variant?: "inset" | "edge" }) {
+  const gt = useGT();
   const instructionsId = useId();
   const saturationRef = useRef<HTMLInputElement>(null);
-  const { handlers, thumbTransition } = useColorDrag(
-    (event) => {
-      const bounds = event.currentTarget.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) return;
-      onChange({
-        ...value,
-        s: clamp((event.clientX - bounds.left) / bounds.width),
-        v: 1 - clamp((event.clientY - bounds.top) / bounds.height),
-      });
-    },
+  const { handlers, thumbRef, thumbTransition } = useColorDrag(
+    (x, y) => onChange({ ...value, s: x, v: 1 - y }),
     onInteractionEnd,
     saturationRef,
   );
@@ -109,10 +134,10 @@ export function ColorSaturationValuePlane({
 
   return (
     <div
-      aria-label={`${label} saturation and brightness`}
+      aria-label={gt`${{ label }} saturation and brightness`}
       role="group"
       className={cn(
-        "relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
+        "relative cursor-crosshair touch-none overflow-hidden forced-color-adjust-none bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
         variant === "edge" ? "h-36 rounded-none" : "h-32 rounded-lg",
         className,
       )}
@@ -122,15 +147,25 @@ export function ColorSaturationValuePlane({
       {...handlers}
     >
       <span id={instructionsId} className="sr-only">
-        Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End
-        for the minimum and maximum. Press Tab to move between saturation and brightness.
+        <T>
+          Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End
+          for the minimum and maximum. Press Tab to move between saturation and brightness.
+        </T>
       </span>
       {(
         [
-          ["s", "Saturation"],
-          ["v", "Brightness"],
+          [
+            "s",
+            gt`${{ label }} saturation`,
+            gt`Saturation ${{ value: Math.round(value.s * 100) }}%`,
+          ],
+          [
+            "v",
+            gt`${{ label }} brightness`,
+            gt`Brightness ${{ value: Math.round(value.v * 100) }}%`,
+          ],
         ] as const
-      ).map(([axis, axisLabel]) => (
+      ).map(([axis, axisLabel, axisValueText]) => (
         <label key={axis} className="contents">
           <input
             ref={axis === "s" ? saturationRef : undefined}
@@ -139,7 +174,7 @@ export function ColorSaturationValuePlane({
             max={100}
             step="any"
             value={value[axis] * 100}
-            aria-label={`${label} ${axisLabel.toLowerCase()}`}
+            aria-label={axisLabel}
             aria-describedby={instructionsId}
             aria-valuetext={`${Math.round(value[axis] * 100)}%`}
             className="peer sr-only"
@@ -150,14 +185,15 @@ export function ColorSaturationValuePlane({
           />
           <span
             aria-hidden
-            className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
+            className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover forced-color-adjust-auto px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
           >
-            {axisLabel} {Math.round(value[axis] * 100)}%
+            {axisValueText}
           </span>
         </label>
       ))}
       <span
-        className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
+        ref={thumbRef}
+        className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
         style={{
           left: `calc(${value.s} * (100% - 0.75rem) + 0.375rem)`,
           top: `calc(${1 - value.v} * (100% - 0.75rem) + 0.375rem)`,
@@ -175,13 +211,17 @@ export function ColorHueSlider({
   onInteractionEnd,
   className,
 }: ColorControlProps<number>) {
-  const { handlers, thumbTransition } = useColorDrag((event) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    if (!bounds.width) return;
-    onChange(clamp((event.clientX - bounds.left) / bounds.width) * 360);
-  }, onInteractionEnd);
+  const { handlers, thumbRef, thumbTransition } = useColorDrag(
+    (x) => onChange(x * 360),
+    onInteractionEnd,
+  );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      onChange(event.key === "Home" ? 0 : 360);
+      return;
+    }
     if (!["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
@@ -196,7 +236,7 @@ export function ColorHueSlider({
       aria-valuemin={0}
       aria-valuenow={Math.round(value)}
       className={cn(
-        "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
+        "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none forced-color-adjust-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
         className,
       )}
       role="slider"
@@ -209,7 +249,8 @@ export function ColorHueSlider({
         className="h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]"
       />
       <span
-        className="pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
+        ref={thumbRef}
+        className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
         style={{
           left: `calc(${value / 360} * (100% - 1rem) + 0.5rem)`,
           backgroundColor: `hsl(${value} 100% 50%)`,

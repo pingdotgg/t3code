@@ -11,7 +11,15 @@ export type AssetUrlState =
 export function deriveAssetUrlState(input: {
   readonly connectionPhase: EnvironmentConnectionPhase;
   readonly shared: SharedAssetUrlState;
+  /**
+   * Readers that fetch from the URL when asked (playback, web views, file text) cannot use one
+   * while the environment is down. A rendered image does not fetch again: it is in the image cache.
+   */
+  readonly requiresConnection?: boolean;
 }): AssetUrlState {
+  if (input.shared._tag === "Success" && input.requiresConnection !== true) {
+    return input.shared;
+  }
   if (
     input.connectionPhase === "offline" ||
     input.connectionPhase === "reconnecting" ||
@@ -24,10 +32,7 @@ export function deriveAssetUrlState(input: {
     return input.shared;
   }
   switch (input.connectionPhase) {
-    // "available" is the idle, not yet dialled state. A pending query there is
-    // still on its way, but the query atom fails at once while idle, so a
-    // failure means the environment is not connected rather than the file is
-    // missing.
+    // available means idle before dialing. A query failure there means disconnected, not missing file.
     case "available":
       return input.shared._tag === "Failure"
         ? { _tag: "Failure", reason: "disconnected" }

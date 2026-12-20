@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
@@ -63,6 +64,12 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
     createEnvironmentLinkChallenge: () => Effect.die("unused"),
     linkEnvironment: () => Effect.die("unused"),
     unlinkEnvironment: () => Effect.die("unused"),
+    getT3ChatLink: () => Effect.die("unused"),
+    createT3ChatLinkRequest: () => Effect.die("unused"),
+    unlinkT3Chat: () => Effect.die("unused"),
+    listHostRequests: () => Effect.die("unused"),
+    approveHostRequest: () => Effect.die("unused"),
+    rejectHostRequest: () => Effect.die("unused"),
     getEnvironmentStatus: () =>
       Effect.succeed({
         environmentId: environment.environmentId,
@@ -90,7 +97,7 @@ function setSession() {
 function clerkToken(expiresAtSeconds: number): string {
   const encode = (value: unknown) =>
     btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
-  return `${encode({ alg: "none" })}.${encode({ exp: expiresAtSeconds })}.signature`;
+  return `${encode({ alg: "RS256" })}.${encode({ exp: expiresAtSeconds })}.c2lnbmF0dXJl`;
 }
 
 describe("createManagedRelayQueryManager", () => {
@@ -142,6 +149,27 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
+  it.effect("replaces a Clerk token read that has not answered after 4 seconds", () =>
+    Effect.gen(function* () {
+      const token = clerkToken(4_102_444_800);
+      const readClerkToken = vi
+        .fn<() => Promise<string | null>>()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue(token);
+      const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+      const readsFiber = yield* Effect.all([session.readClerkToken(), session.readClerkToken()], {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("3999 millis");
+      expect(readClerkToken).toHaveBeenCalledTimes(1);
+
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(readsFiber)).toEqual([token, token]);
+      expect(readClerkToken).toHaveBeenCalledTimes(2);
+    }),
+  );
+
   it.effect("updates the token provider without replacing a same-account session", () =>
     Effect.gen(function* () {
       const firstRead = vi.fn(() => Promise.resolve<string | null>(null));
@@ -163,31 +191,6 @@ describe("createManagedRelayQueryManager", () => {
       expect(yield* firstSession!.readClerkToken()).toBe("refreshed-token");
       expect(firstRead).toHaveBeenCalledTimes(1);
       expect(secondRead).toHaveBeenCalledTimes(1);
-    }),
-  );
-
-  it.effect("does not pin a refreshed session to an older pending token read", () =>
-    Effect.gen(function* () {
-      let resolveFirst!: (token: string) => void;
-      setManagedRelaySession(registry, {
-        accountId: "account-1",
-        readClerkToken: () =>
-          new Promise<string>((resolve) => {
-            resolveFirst = resolve;
-          }),
-      });
-      const session = registry.get(managedRelaySessionAtom);
-      const firstRead = yield* session!.readClerkToken().pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-
-      setManagedRelaySession(registry, {
-        accountId: "account-1",
-        readClerkToken: () => Promise.resolve("refreshed-token"),
-      });
-
-      expect(yield* session!.readClerkToken()).toBe("refreshed-token");
-      resolveFirst("older-token");
-      expect(yield* Fiber.join(firstRead)).toBe("older-token");
     }),
   );
 });

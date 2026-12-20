@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the rendered launcher in a real shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the rendered launcher in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -39,12 +39,12 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
   });
 
 const REPORTER =
-  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$T3CODE_CLI_PATH home=$T3CODE_HOME"\nprintf "%s\\n" "$@"\nexit 3\n';
+  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$T3CODE_CLI_PATH home=$T3CODE_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
 
-const fakeAppImage = (canMount = true) => {
+const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
-  writeExecutable(NodePath.join(image, "t3code"), REPORTER);
+  writeExecutable(NodePath.join(image, "t3code"), app);
   const appImage = NodePath.join(root, "T3 Code.AppImage");
   writeExecutable(
     appImage,
@@ -53,8 +53,12 @@ const fakeAppImage = (canMount = true) => {
       `if [ "$1" = --appimage-extract ]; then cp -R '${image}' squashfs-root; exit 0; fi`,
       '[ "$1" = --appimage-mount ] || exit 9',
       '[ -n "$APPIMAGE_EXTRACT_AND_RUN" ] && exit 8',
+      // Like the FUSE runtime, any of these unmounts. fd 3 reports to the test when it is open.
+      // Trapped before the mount is announced, or the test's probe can arrive first and be lost.
+      "trap 'echo unmounted >&3 2>/dev/null; exit 0' TERM HUP INT",
+      "trap 'echo mounted >&3 2>/dev/null' WINCH",
+      `echo $$ >'${root}/mounter.pid'`,
       canMount ? `echo '${image}'` : 'echo "Cannot mount AppImage"; exit 1',
-      `trap 'touch "${root}/unmounted"; exit 0' TERM`,
       "while :; do sleep 0.05; done",
       "",
     ].join("\n"),
@@ -63,14 +67,76 @@ const fakeAppImage = (canMount = true) => {
   return { root, image, appImage, shim };
 };
 
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+
 describe("renderCliShim", () => {
-  it("extracts the AppImage where it cannot be mounted", () => {
-    const { shim } = fakeAppImage(false);
-    const result = run(shim, ["--version"], { APPIMAGE_EXTRACT_AND_RUN: "1" });
+  // The server skips its compile cache only under APPIMAGE; each mount path is new.
+  it("tells the CLI it runs from the mounted AppImage", () => {
+    const { appImage, shim } = fakeAppImage();
+    const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
-    expect(result.stdout).toMatch(
-      /squashfs-root\/resources\/app\.asar\/apps\/server\/dist\/bin\.mjs/,
+    expect(result.stdout).toContain(`appimage=${appImage}`);
+    const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
+    expect(closedStdin.status).toBe(3);
+  });
+
+  // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
+  // leaves both ignoring it on top of the TERM the shim ignores.
+  it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
+    const root = tempRoot();
+    const image = NodePath.join(root, "image");
+    // The CLI empties the mount, as the server's files leave it once the image is unmounted.
+    writeExecutable(NodePath.join(image, "t3code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
+    const runtime = NodePath.join(root, "runtime");
+    writeExecutable(
+      runtime,
+      [
+        "#!/bin/sh",
+        "trap '' HUP TERM",
+        `echo $$ >'${root}/runtime.pid'`,
+        `echo '${image}'`,
+        "while :; do sleep 60; done",
+        "",
+      ].join("\n"),
     );
+    const appImage = NodePath.join(root, "T3 Code.AppImage");
+    writeExecutable(
+      appImage,
+      [
+        "#!/bin/sh",
+        '[ "$1" = --appimage-mount ] || exit 9',
+        "trap '' HUP",
+        `echo $$ >'${root}/wrapper.pid'`,
+        `'${runtime}' &`,
+        "wait",
+        "",
+      ].join("\n"),
+    );
+    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+    const pids: Array<number> = [];
+    try {
+      expect(run(shim, ["--version"]).status).toBe(3);
+      for (const name of ["wrapper.pid", "runtime.pid"]) {
+        pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
+      }
+      expect(pids.filter(isAlive)).toEqual([]);
+      expect(NodeFS.existsSync(image)).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 
   it("keeps the install's T3 home under sudo, unless one is set", () => {
@@ -81,7 +147,6 @@ describe("renderCliShim", () => {
       executable: NodePath.join(root, "app"),
       entry: "/bin.mjs",
     });
-    // sudo clears the environment, so the launcher supplies its own.
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
     expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
     const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });

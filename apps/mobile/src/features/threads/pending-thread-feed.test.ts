@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   CommandId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { appendPendingThreadMessages } from "./pending-thread-feed";
+import {
+  appendAcceptedThreadMessages,
+  appendPendingThreadMessages,
+  createThreadFeedGrouping,
+  selectPendingAcknowledgedMessages,
+} from "./pending-thread-feed";
 
 const pending = (id: string): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("env"),
@@ -21,6 +26,80 @@ const pending = (id: string): QueuedThreadMessage => ({
 });
 
 describe("pending timeline messages", () => {
+  it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
+    const group = createThreadFeedGrouping();
+    const [first, second, third] = appendPendingThreadMessages(
+      [],
+      [],
+      [pending("first"), pending("second"), pending("third")],
+    );
+    if (first?.type !== "message" || second?.type !== "message" || third?.type !== "message") {
+      throw new Error("Expected message rows");
+    }
+    const reply = {
+      ...third,
+      id: "reply",
+      message: { ...third.message, role: "assistant" as const, text: "start" },
+    };
+    const initial = group([first, second, reply], {});
+    const streamed = group(
+      [first, second, { ...reply, message: { ...reply.message, text: "streamed" } }],
+      {},
+    );
+    expect(streamed[0]).toBe(initial[0]);
+    expect(streamed[1]).toBe(initial[1]);
+    expect(streamed[2]).not.toBe(initial[2]);
+    const appended = group([first, second, third, reply], {});
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).not.toBe(initial[1]);
+    expect(appended[1]?.userMessageGrouping.groupedWithNext).toBe(true);
+    expect(appended[2]?.userMessageGrouping.groupedWithPrevious).toBe(true);
+    const removed = group([first, second, reply], {});
+    expect(removed[1]?.userMessageGrouping.groupedWithNext).toBe(false);
+    const steer = {
+      ...second,
+      message: { ...second.message, inputIntent: "promoted_queued_to_steer" as const },
+    };
+    const singleSteer = group([first, steer], {});
+    const steers = group(
+      [{ ...first, message: { ...first.message, inputIntent: "steer" } }, steer],
+      {},
+    );
+    expect(steers[1]?.userMessageGrouping.continuesSteer).toBe(true);
+    expect(singleSteer[1]?.userMessageGrouping.continuesSteer).toBe(false);
+    expect(steers[1]).not.toBe(singleSteer[1]);
+  });
+
+  it("moves the assistant footer when a later answer arrives in the same run", () => {
+    const group = createThreadFeedGrouping();
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const runId = RunId.make("run");
+    const answer = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: prompt.createdAt,
+      message: { ...prompt.message, role: "assistant" as const, id: MessageId.make(id), runId },
+    });
+    const first = answer("first");
+    const last = answer("last");
+    const initial = group([prompt, first], {});
+    const feed = [prompt, first, last];
+    const appended = group(feed, {});
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).not.toBe(initial[1]);
+    expect(initial[1]?.terminalAssistant).toBe(true);
+    expect(appended[1]?.terminalAssistant).toBe(false);
+    expect(appended[2]?.terminalAssistant).toBe(true);
+
+    const folded = group([prompt, first], { unfoldedFeed: feed });
+    expect(folded[1]).toBe(appended[1]);
+    const failed = group(feed, { failedRunIds: new Set([runId]) });
+    expect(failed[1]).toBe(appended[1]);
+    expect(failed[2]).not.toBe(appended[2]);
+    expect(failed[2]?.failedRun).toBe(true);
+  });
+
   it("marks the synthetic creation prompt pending without duplicating it", () => {
     const queued = {
       ...pending("creation"),
@@ -37,24 +116,12 @@ describe("pending timeline messages", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.pendingMessage).toEqual(queued);
     expect(result[0]?.acknowledged).toBe(false);
-  });
 
-  it("retains context records while a message is waiting for delivery", () => {
-    const record = {
-      version: 1 as const,
-      kind: "mention" as const,
-      contextId: ComposerContextId.make("setup-file"),
-      label: "Checkout.tsx",
-      path: "src/Checkout.tsx",
-    };
-    const context = { version: 1 as const, records: [record] };
-    const text = "[Checkout.tsx](t3-context://v1/mention/setup-file)";
-    const entries = appendPendingThreadMessages([], [], [{ ...pending("context"), text, context }]);
-    const entry = entries[0];
-    expect(entry?.type).toBe("message");
-    if (entry?.type !== "message") throw new Error("Expected a pending message");
-    expect(entry.message.text).toBe(text);
-    expect(entry.message.context).toEqual(context);
+    // An audio-only prompt has no text to anchor before the server lists its recording.
+    const accepted = appendAcceptedThreadMessages([], [queued], queued);
+    expect(accepted.map((entry) => entry.id)).toEqual([queued.messageId]);
+    expect(accepted[0]?.pendingMessage).toBe(queued);
+    expect(accepted[0]?.acknowledged).toBe(true);
   });
 
   it("keeps pending messages after newer agent activity in queue order", () => {
@@ -79,5 +146,24 @@ describe("pending timeline messages", () => {
     const delivered = { ...optimistic, pendingMessage: undefined };
     expect(appendPendingThreadMessages([delivered], [delivered], [queued])).toEqual([delivered]);
     expect(appendPendingThreadMessages([], [delivered], [queued])).toEqual([]);
+  });
+
+  it("stops showing an acknowledged message once the thread catches up, even when the feed hides it", () => {
+    // A rolled-back or cancelled queued run keeps its message in projection.messages
+    // while its user_message item leaves the visible feed.
+    const echoed = pending("rolled-back");
+    // A bounded projection pages an applied message out; it must not come back as pending.
+    const pagedOut = { ...pending("paged-out"), sequence: 40 };
+    const waiting = { ...pending("waiting"), sequence: 50 };
+    const shown = selectPendingAcknowledgedMessages([echoed, pagedOut, waiting], {
+      threadKey: "env:thread",
+      queuedMessages: [],
+      sequence: 45,
+      projectedMessages: [{ id: echoed.messageId }],
+    });
+    expect(shown).toEqual([waiting]);
+    expect(appendPendingThreadMessages([], [], shown).map((entry) => entry.id)).toEqual([
+      "waiting",
+    ]);
   });
 });

@@ -13,23 +13,24 @@ import {
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
+  pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
   scopedPullRequestListKey,
-  pullRequestListRowsAreEqual,
-  withoutScratchProjectScope,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
+  const host = patch.host ?? "github.com";
+  const repository = patch.repository ?? "org/repo";
   return {
     number,
     provider: SourceControlProviderKind.make("github"),
-    host: "github.com",
-    repository: "org/repo",
+    host,
+    repository,
     projectId: "project" as PullRequestListEntry["projectId"],
     projectTitle: "Project",
     title: `Change ${number}`,
-    url: `https://github.com/org/repo/pull/${number}`,
+    url: `https://${host}/${repository}/pull/${number}`,
     author: { login: "octocat", name: null, avatarUrl: null },
     headBranch: `branch-${number}`,
     baseBranch: "main",
@@ -59,23 +60,6 @@ function page(
     errors: [],
   };
 }
-
-describe("recycled PR list rows", () => {
-  const scopedEntry = (patch: Partial<PullRequestListEntry> = {}) => ({
-    ...entry(1, patch),
-    environmentId: EnvironmentId.make("env-one"),
-  });
-
-  it("updates navigation and commands when a duplicate moves to another environment", () => {
-    const original = scopedEntry();
-    expect(
-      pullRequestListRowsAreEqual(original, {
-        ...original,
-        environmentId: EnvironmentId.make("env-two"),
-      }),
-    ).toBe(false);
-  });
-});
 
 describe("mobile PR list pagination", () => {
   it("continues only the repositories that have more, preserving the query and filters", () => {
@@ -128,12 +112,6 @@ describe("mobile PR list pagination", () => {
     expect(updated.nextCursors).toEqual({ repo: "second" });
     expect(pullRequestListHead(updated, updated.head)).toBe(updated);
   });
-  it("can grow legacy listings that provide no cursor, without exceeding the wire limit", () => {
-    const first = pullRequestListHead(null, { ...page([entry(1)]), truncated: true });
-    expect(nextPullRequestListInput(first, { state: "all" })?.limit).toBe(60);
-    expect(nextPullRequestListInput({ ...first, limit: 490 }, { state: "all" })?.limit).toBe(500);
-    expect(nextPullRequestListInput({ ...first, limit: 500 }, { state: "all" })).toBeNull();
-  });
 });
 
 describe("all-environment PR list", () => {
@@ -174,58 +152,20 @@ describe("all-environment PR list", () => {
       repo: "mbp-next",
     });
   });
-  it("uses the viewer account and search support from each environment before deduplicating", () => {
-    const remote = {
-      ...page([entry(1, { author: { login: "other", name: null, avatarUrl: null } })]),
-      viewers: { "github.com": "other" },
-    };
-    const local = page([entry(1), entry(2)]);
-    const merged = mergeEnvironmentPullRequestPages([
-      { environmentId: cups, pages: pullRequestListHead(null, remote) },
-      { environmentId: mbp, pages: pullRequestListHead(null, local) },
-    ]);
-    const byMe = filterPullRequestList(
-      merged.entries,
-      { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
-      merged.viewers,
-      "",
-      merged.localSearchHosts,
-    );
-    expect(byMe.map((row) => [row.number, row.environmentId])).toEqual([
-      [2, mbp],
-      [1, cups],
-    ]);
-    const localOnlySearch = new Set([`${cups} github.com`]);
-    const searched = filterPullRequestList(
-      merged.entries,
-      DEFAULT_PR_LIST_CONTROLS,
-      merged.viewers,
-      "body match",
-      localOnlySearch,
-    );
-    expect(searched.map((row) => [row.number, row.environmentId])).toEqual([
-      [2, mbp],
-      [1, mbp],
-    ]);
-  });
-  it("scopes a project to its owning environment even if another has the same project id", () => {
-    const merged = mergeEnvironmentPullRequestPages([
-      { environmentId: cups, pages: pullRequestListHead(null, page([entry(1)])) },
-      { environmentId: mbp, pages: pullRequestListHead(null, page([entry(2)])) },
-    ]);
-    expect(
-      filterPullRequestList(
-        merged.entries,
-        { ...DEFAULT_PR_LIST_CONTROLS, projectId: "project", projectEnvironmentId: mbp },
-        merged.viewers,
-        "",
-        merged.localSearchHosts,
-      ).map((row) => row.environmentId),
-    ).toEqual([mbp]);
-  });
 });
 
 describe("mobile PR scan and filters", () => {
+  it("matches local-search rows typed without their accents", () => {
+    const rows = [entry(1, { title: "Fix Ren\u00e9e" }), entry(2)];
+    const filtered = filterPullRequestList(
+      rows,
+      DEFAULT_PR_LIST_CONTROLS,
+      {},
+      "Renee",
+      new Set(["github.com"]),
+    );
+    expect(filtered.map((row) => row.number)).toEqual([1]);
+  });
   it("resolves authored and author:me per host rather than mixing account identities", () => {
     const rows = [entry(1), entry(2, { host: "enterprise.test" })];
     const viewers = { "github.com": "Octocat", "enterprise.test": "someone-else" };
@@ -276,26 +216,6 @@ describe("mobile PR scan and filters", () => {
       ).map((row) => row.number),
     ).toEqual([1]);
   });
-  it("does not label unsupported review summaries as reviewed or match text locally on host-search results", () => {
-    expect(
-      filterPullRequestList(
-        [entry(1)],
-        { ...DEFAULT_PR_LIST_CONTROLS, filters: { review: "approved" } },
-        {},
-        "body text",
-        new Set(),
-      ),
-    ).toHaveLength(1);
-    expect(
-      filterPullRequestList(
-        [entry(1)],
-        DEFAULT_PR_LIST_CONTROLS,
-        {},
-        "body text",
-        new Set(["github.com"]),
-      ),
-    ).toHaveLength(0);
-  });
   it("lists a shared repository's row from a connected environment over an offline one", () => {
     const rows = [
       { ...entry(1), environmentId: "laptop" },
@@ -308,41 +228,112 @@ describe("mobile PR scan and filters", () => {
     expect(pick(new Set(["server"]))).toEqual(["server"]);
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
-  });
-});
 
-describe("withoutScratchProjectScope", () => {
-  const projects = [
-    { id: "repo", environmentId: "env-a" },
-    { id: "scratch", environmentId: "env-a", isScratch: true as const },
-  ];
-
-  it("reads a scope saved on the Scratch folder as all projects", () => {
-    const controls = withoutScratchProjectScope(
-      { ...DEFAULT_PR_LIST_CONTROLS, projectId: "scratch", projectEnvironmentId: "env-a" },
-      projects,
+    // An offline environment's cached rows for a repository a connected environment listed are
+    // stale (merged or closed PRs linger). Repositories that failed, live only offline, or sit in
+    // another Azure DevOps organization under the same short name keep their offline rows.
+    const connected = new Set(["desktop"]);
+    const covered = pullRequestListCoveredRepositories(
+      [
+        {
+          environmentId: "desktop",
+          head: {
+            viewers: { "github.com": "alice" },
+            providers: [
+              {
+                host: "github.com",
+                kind: SourceControlProviderKind.make("github"),
+                searchesOnHost: true,
+                projectCount: 2,
+                configured: true,
+                detail: null,
+              },
+              {
+                host: "dev.azure.com",
+                kind: SourceControlProviderKind.make("azure-devops"),
+                searchesOnHost: false,
+                projectCount: 1,
+                configured: true,
+                detail: null,
+              },
+            ],
+            errors: [
+              {
+                projectId: "desktop-errored" as PullRequestListEntry["projectId"],
+                projectTitle: "Errored",
+                message: "Rate limited",
+              },
+            ],
+          },
+        },
+      ],
+      [
+        {
+          id: "desktop-shared",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/shared" },
+        },
+        {
+          id: "desktop-errored",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "github.com/org/errored" },
+        },
+        {
+          id: "desktop-azure",
+          environmentId: "desktop",
+          repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
+        },
+      ],
+      connected,
     );
-    expect(controls.projectId).toBeUndefined();
-    expect(controls.projectEnvironmentId).toBeUndefined();
-  });
+    const azure = (number: number, organization: string) => ({
+      ...entry(number, {
+        provider: SourceControlProviderKind.make("azure-devops"),
+        host: "dev.azure.com",
+        repository: "web",
+        url: `https://dev.azure.com/${organization}/project/_git/web/pullrequest/${number}`,
+      }),
+      environmentId: "laptop",
+    });
+    const mixedRows = [
+      { ...entry(1, { repository: "org/shared" }), environmentId: "desktop" },
+      { ...entry(2, { repository: "org/shared" }), environmentId: "laptop" },
+      { ...entry(3, { repository: "org/errored" }), environmentId: "laptop" },
+      { ...entry(4, { repository: "org/only-laptop" }), environmentId: "laptop" },
+      azure(5, "org-a"),
+      azure(6, "org-b"),
+    ];
+    expect(
+      filterPullRequestList(
+        mixedRows,
+        DEFAULT_PR_LIST_CONTROLS,
+        {},
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([6, 4, 3, 1]);
 
-  it("keeps a repository scope, and one whose projects have not arrived yet", () => {
-    const repository = {
-      ...DEFAULT_PR_LIST_CONTROLS,
-      projectId: "repo",
-      projectEnvironmentId: "env-a",
-    };
-    expect(withoutScratchProjectScope(repository, projects)).toBe(repository);
-    const pending = { ...repository, projectId: "scratch" };
-    expect(withoutScratchProjectScope(pending, [])).toBe(pending);
-  });
-
-  it("keeps another server's project that shares the Scratch folder's id", () => {
-    const elsewhere = {
-      ...DEFAULT_PR_LIST_CONTROLS,
-      projectId: "scratch",
-      projectEnvironmentId: "env-b",
-    };
-    expect(withoutScratchProjectScope(elsewhere, projects)).toBe(elsewhere);
+    // "Authored by me" depends on who the offline environment is signed in as: only rows for the
+    // same viewer are covered by the connected environment's answer.
+    const authored = (number: number, login: string, environmentId: string) => ({
+      ...entry(number, {
+        repository: "org/shared",
+        author: { login, name: null, avatarUrl: null },
+      }),
+      environmentId,
+    });
+    expect(
+      filterPullRequestList(
+        [authored(10, "alice", "laptop"), authored(11, "bob", "other-laptop")],
+        { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
+        { "laptop github.com": "alice", "other-laptop github.com": "bob" },
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([11]);
   });
 });

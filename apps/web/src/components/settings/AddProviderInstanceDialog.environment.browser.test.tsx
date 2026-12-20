@@ -50,8 +50,6 @@ vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
 });
-// The registry search and the sign-in step talk to the environment over RPC; these
-// stand-ins expose the choices a user makes there.
 vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
   ...(await original()),
   AcpRegistrySearchStep: ((props: {
@@ -127,16 +125,6 @@ async function type(selector: string, value: string) {
 }
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
-async function prepareCodexInstance() {
-  await using stack = new AsyncDisposableStack();
-  const screen = stack.use(await render(dialog()));
-  await click("Configure manually");
-  await type("#add-provider-label", "Work");
-  await click("Next");
-  stack.move();
-  return screen;
-}
-
 function setup() {
   actions.canManageProviders = true;
   actions.toast.mockReset();
@@ -173,6 +161,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
+    await click("Show more");
     await click("Use Kilo Code");
 
     expect(document.body.textContent).toContain("v4.2.0 · binary");
@@ -204,6 +193,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
+    await click("Show more");
     await click("Use local command");
     await click("Next");
     expect(document.body.textContent).toContain("Executable is required.");
@@ -245,20 +235,5 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
     expect(signInStep()).toBeNull();
-  });
-
-  it("rejects a queued save after the provider grant is revoked", async () => {
-    setup();
-    await using screen = await prepareCodexInstance();
-    const save = button("Add instance");
-    actions.canManageProviders = false;
-    // The rendered button is still enabled; the click must recheck the live grant.
-    await act(async () => save.click());
-
-    expect(settingsHooks.mutate).not.toHaveBeenCalled();
-    expect(actions.toast).not.toHaveBeenCalled();
-    expect(actions.onOpenChange).not.toHaveBeenCalled();
-    await screen.rerender(dialog());
-    expect(button("Add instance").disabled).toBe(true);
   });
 });

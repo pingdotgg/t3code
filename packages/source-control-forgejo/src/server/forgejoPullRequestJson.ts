@@ -1,9 +1,9 @@
+import { toIsoUtc } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Schema from "effect/Schema";
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import type {
   PullRequestActor,
   PullRequestCheck,
+  PullRequestCheckStatus,
   PullRequestComment,
   PullRequestCommit,
   PullRequestReaction,
@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import type { ProviderChangeRequest } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { forgejoHeadBranch } from "./forgejoPullRequests.ts";
 
 export const ForgejoUser = Schema.Struct({
   login: Schema.String,
@@ -31,11 +32,13 @@ export const ForgejoRepository = Schema.Struct({
   allow_merge_commits: Schema.optional(Schema.Boolean),
   allow_squash_merge: Schema.optional(Schema.Boolean),
   allow_rebase: Schema.optional(Schema.Boolean),
+  allow_fast_forward_only_merge: Schema.optional(Schema.Boolean),
   allow_rebase_update: Schema.optional(Schema.Boolean),
   default_delete_branch_after_merge: Schema.optional(Schema.Boolean),
 });
 const Branch = Schema.Struct({
   ref: Schema.String,
+  label: Schema.optional(Schema.String),
   sha: Schema.String,
   repo: Schema.NullOr(ForgejoRepository),
 });
@@ -47,6 +50,7 @@ export const ForgejoPullRequest = Schema.Struct({
   user: Schema.NullOr(ForgejoUser),
   state: Schema.String,
   draft: Schema.optional(Schema.Boolean),
+  flow: Schema.optional(Schema.Int),
   merged: Schema.Boolean,
   mergeable: Schema.optional(Schema.Boolean),
   is_locked: Schema.optional(Schema.Boolean),
@@ -57,6 +61,8 @@ export const ForgejoPullRequest = Schema.Struct({
   updated_at: Schema.String,
   closed_at: Schema.NullOr(Schema.String),
   merged_at: Schema.NullOr(Schema.String),
+  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  merged_by: Schema.optional(Schema.NullOr(ForgejoUser)),
   additions: Schema.optional(Schema.NullOr(Schema.Int)),
   deletions: Schema.optional(Schema.NullOr(Schema.Int)),
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -64,6 +70,22 @@ export const ForgejoPullRequest = Schema.Struct({
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
   requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
 });
+export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
+
+/**
+ * Forgejo's pull request reply never says whether auto-merge is scheduled; only the timeline
+ * records each schedule and cancellation, so the latest of the two decides.
+ */
+export function forgejoAutoMergeScheduled(
+  events: ReadonlyArray<typeof ForgejoTimelineEvent.Type>,
+): boolean {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const type = events[index]?.type;
+    if (type === "pull_scheduled_merge") return true;
+    if (type === "pull_cancel_scheduled_merge") return false;
+  }
+  return false;
+}
 export const ForgejoComment = Schema.Struct({
   id: Schema.Int,
   body: Schema.String,
@@ -77,6 +99,7 @@ export const ForgejoReview = Schema.Struct({
   body: Schema.String,
   user: Schema.NullOr(ForgejoUser),
   state: Schema.String,
+  dismissed: Schema.optional(Schema.Boolean),
   submitted_at: Schema.String,
   html_url: Schema.optional(Schema.String),
   comments_count: Schema.Int,
@@ -95,6 +118,9 @@ export const ForgejoCommit = Schema.Struct({
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -103,6 +129,7 @@ export const ForgejoCommit = Schema.Struct({
   ),
 });
 export const ForgejoStatus = Schema.Struct({
+  id: Schema.optional(Schema.Int),
   context: Schema.String,
   status: Schema.String,
   description: Schema.NullOr(Schema.String),
@@ -122,17 +149,13 @@ export function forgejoActor(
     : null;
 }
 
-function toIsoUtc(value: string): string {
-  return Option.match(DateTime.make(value), { onNone: () => value, onSome: DateTime.formatIso });
-}
-
 export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
   return {
     number: pr.number,
     title: pr.title,
     url: pr.html_url,
     author: forgejoActor(pr.user),
-    headBranch: pr.head.ref,
+    headBranch: forgejoHeadBranch(pr),
     baseBranch: pr.base.ref,
     headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
     state: pr.merged ? "merged" : pr.state === "closed" ? "closed" : "open",
@@ -146,7 +169,11 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
     reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
-    labels: (pr.labels ?? []).map((label) => ({ name: label.name, color: label.color ?? null })),
+    labels: (pr.labels ?? []).map((label) => ({
+      name: label.name,
+      color: label.color ?? null,
+      description: label.description || null,
+    })),
   } satisfies ProviderChangeRequest;
 }
 
@@ -176,11 +203,13 @@ export function forgejoReview(review: typeof ForgejoReview.Type): PullRequestCom
     url: review.html_url || null,
     path: null,
     reviewState:
-      review.state === "REQUEST_CHANGES"
-        ? "CHANGES_REQUESTED"
-        : review.state === "COMMENT"
-          ? "COMMENTED"
-          : review.state,
+      review.dismissed === true
+        ? "DISMISSED"
+        : review.state === "REQUEST_CHANGES"
+          ? "CHANGES_REQUESTED"
+          : review.state === "COMMENT"
+            ? "COMMENTED"
+            : review.state,
   };
 }
 
@@ -201,7 +230,10 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
   return {
     oid: commit.sha,
     messageHeadline: commit.commit.message.split("\n")[0] ?? "",
@@ -213,6 +245,25 @@ export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCom
   };
 }
 
+// Forgejo Actions reports a job that did not run as `skipped` and a cancelled one as `failure`,
+// and `warning` is finished without being a pass. Only `pending` and states we do not know may
+// hold a watch open.
+function forgejoCheckStatus(state: string): PullRequestCheckStatus {
+  switch (state) {
+    case "success":
+      return "success";
+    case "failure":
+    case "error":
+      return "failure";
+    case "skipped":
+      return "skipped";
+    case "warning":
+      return "neutral";
+    default:
+      return "pending";
+  }
+}
+
 export function forgejoChecks(
   statuses: ReadonlyArray<typeof ForgejoStatus.Type>,
   pullRequestUrl: string,
@@ -221,18 +272,14 @@ export function forgejoChecks(
     statuses.map((status) => ({
       workflowName: null,
       at: status.updated_at,
+      ...(status.id === undefined ? {} : { sequence: status.id }),
       check: {
         name: status.context || "check",
         description: status.description || null,
         url: status.target_url
           ? (URL.parse(status.target_url, pullRequestUrl)?.href ?? null)
           : null,
-        status:
-          status.status === "success"
-            ? "success"
-            : status.status === "failure" || status.status === "error"
-              ? "failure"
-              : "pending",
+        status: forgejoCheckStatus(status.status),
       },
     })),
   );

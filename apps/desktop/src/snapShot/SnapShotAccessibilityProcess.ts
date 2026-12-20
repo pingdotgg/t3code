@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off -- Helper timeouts run at child-process callback boundaries outside Effect fibers.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
+// oxlint-disable effecttsgo/global-timers -- Helper timeouts run at child-process callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only helper owns a Node child process.
 
 import * as NodeChildProcess from "node:child_process";
 
@@ -49,8 +49,7 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
   let worker: NodeChildProcess.ChildProcess;
   try {
     worker = NodeChildProcess.fork(workerPath, ["read"], {
-      // Electron defaults to its Helper executable on macOS, which does not
-      // share the main app's Accessibility grant checked during setup.
+      // Electron's default macOS Helper executable lacks the main app's Accessibility grant.
       execPath: process.execPath,
       env: {
         ...process.env,

@@ -2,6 +2,9 @@ export const COMPOSER_ATTACHMENT_DIRECTORY = "t3-composer-attachments";
 
 const UUID_PATTERN = "[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}";
 const GENERATED_FILE_NAME = new RegExp(`^${UUID_PATTERN}-`, "i");
+const DOCUMENT_PICKER_DIRECTORY = "DocumentPicker";
+// Expo stages picks as `<uuid>.<ext>`, or `<uuid>.` without an extension, on iOS and Android.
+const DOCUMENT_PICKER_FILE_NAME = new RegExp(`^${UUID_PATTERN}\\.[^/]*$`, "i");
 const IOS_DOCUMENTS_PATH = new RegExp(
   `^(.*/Containers/Data/Application/)${UUID_PATTERN}/Documents$`,
   "i",
@@ -75,11 +78,7 @@ export function isComposerAttachmentFileRetained(uri: string): boolean {
   return retainedFiles.has(composerAttachmentFileReferenceKey(uri));
 }
 
-/**
- * iOS preserves Documents on updates but can change its container UUID. Picker
- * and open-in-place source URIs must bypass this resolver so another app's
- * document keeps its original location.
- */
+/** iOS updates can change the Documents container UUID. Bypass source URIs from pickers or other apps. */
 export function resolveOwnedComposerAttachmentFileUri(
   uri: string,
   documentDirectoryUri: string,
@@ -102,4 +101,15 @@ export function resolveOwnedComposerAttachmentFileUri(
   const resolved = new URL(documentDirectoryUri);
   resolved.pathname = `${resolved.pathname.replace(/\/+$/, "")}/${COMPOSER_ATTACHMENT_DIRECTORY}/${encodeURIComponent(location.name)}`;
   return resolved.href;
+}
+
+/** Only copies expo-document-picker staged in our cache are ours to delete; picks can be external files. */
+export function isDocumentPickerCacheFile(uri: string, cacheDirectoryUri: string): boolean {
+  const path = fileUriPath(uri);
+  const cachePath = fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "");
+  if (!path || !cachePath) {
+    return false;
+  }
+  const prefix = `${cachePath}/${DOCUMENT_PICKER_DIRECTORY}/`;
+  return path.startsWith(prefix) && DOCUMENT_PICKER_FILE_NAME.test(path.slice(prefix.length));
 }

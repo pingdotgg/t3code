@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { PullRequestDiffResult } from "@t3tools/contracts";
 import type { ReviewParsedDiff } from "../review/reviewModel";
-import { combinePullRequestDiffPages, retainPullRequestDiffPage } from "./pullRequestDiffPages";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  combinePullRequestDiffPages,
+  retainPullRequestDiffPage,
+  withWithheldFiles,
+  type WithheldFileLoad,
+} from "./pullRequestDiffPages";
+
+const GITHUB = sourceControlClients.get("github").changeRequest;
 
 function diff(path: string): PullRequestDiffResult {
   return {
@@ -21,28 +29,6 @@ function withheldDiff(): PullRequestDiffResult {
 }
 
 describe("paged mobile pull request diffs", () => {
-  it("withheld PR hunks must retain provider line counts", () => {
-    const result = withheldDiff();
-    const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
-    const pages = [{ cursor: null, result }];
-    const parsed = combinePullRequestDiffPages(pages, cache, "pr");
-    if (parsed.kind !== "files") throw new Error("Expected structured diff");
-    expect(parsed.files[0]).toMatchObject({
-      path: "large.ts",
-      additions: 3000,
-      deletions: 1800,
-      rows: [],
-    });
-    expect(parsed.additions).toBe(3000);
-    expect(parsed.deletions).toBe(1800);
-    expect(parsed.notice).toBe(
-      "Some file contents are unavailable. Open the pull request on its provider to see the full changes.",
-    );
-    const cached = combinePullRequestDiffPages(pages, cache, "pr");
-    if (cached.kind !== "files") throw new Error("Expected structured diff");
-    expect(cached.files[0]).toBe(parsed.files[0]);
-  });
-
   it("combines normal and withheld pages and refreshes counts with unchanged patch text", () => {
     const first = { ...diff("first.ts"), nextCursor: "second" };
     const withheld = withheldDiff();
@@ -52,7 +38,7 @@ describe("paged mobile pull request diffs", () => {
       "second",
       withheld,
     );
-    const before = combinePullRequestDiffPages(pages, cache, "pr");
+    const before = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
     if (before.kind !== "files") throw new Error("Expected structured diff");
     expect(before.files.map((file) => [file.path, file.additions, file.deletions])).toEqual([
       ["first.ts", 1, 1],
@@ -65,7 +51,7 @@ describe("paged mobile pull request diffs", () => {
       ...withheld,
       omittedFileStats: [{ path: "large.ts", additions: 4000, deletions: 2000 }],
     });
-    const after = combinePullRequestDiffPages(refreshed, cache, "pr");
+    const after = combinePullRequestDiffPages(refreshed, cache, "pr", GITHUB);
     if (after.kind !== "files") throw new Error("Expected structured diff");
     expect(after.files[0]).toBe(before.files[0]);
     expect(after.files[1]?.id).toBe(before.files[1]?.id);
@@ -88,5 +74,42 @@ describe("paged mobile pull request diffs", () => {
     const refreshed = retainPullRequestDiffPage(pages, null, diff("changed.ts"));
     expect(refreshed).toHaveLength(1);
     expect(refreshed[0]?.result.patch).toContain("changed.ts");
+  });
+
+  it("swaps a loaded withheld file in under its id and says what a tap does for the rest", () => {
+    const pages = [{ cursor: null, result: withheldDiff() }];
+    const parsed = combinePullRequestDiffPages(pages, new WeakMap(), "pr", GITHUB);
+    if (parsed.kind !== "files") throw new Error("Expected structured diff");
+    const placeholder = parsed.files[0];
+    let merged: ReviewParsedDiff = parsed;
+    const fileWith = (load: WithheldFileLoad | undefined, canLoad = true) => {
+      merged = withWithheldFiles(
+        parsed,
+        new Map(load === undefined ? [] : [["large.ts", load]]),
+        canLoad,
+        "pr",
+      );
+      return merged.kind === "files" ? merged.files[0] : undefined;
+    };
+    expect(fileWith(undefined)).toMatchObject({
+      notice: "Diff too large to display. Tap to load it.",
+      noticeTone: "warning",
+      noticeActionable: true,
+    });
+    expect(fileWith(undefined, false)).toMatchObject({
+      notice: "Diff too large to display here.",
+      noticeActionable: false,
+    });
+    expect(fileWith({ status: "loading" })).toMatchObject({ noticeActionable: false });
+    expect(fileWith({ status: "error" })).toMatchObject({
+      notice: "Couldn't load this diff. Tap to try again.",
+      noticeActionable: true,
+    });
+    const loaded = fileWith({ status: "loaded", result: diff("large.ts") });
+    expect(loaded).toMatchObject({ id: placeholder?.id, path: "large.ts" });
+    expect(loaded?.notice).toBeUndefined();
+    expect(loaded?.rows.length).toBeGreaterThan(0);
+    // The totals follow the loaded file, which may have changed since the page was read.
+    expect(merged).toMatchObject({ additions: 1, deletions: 1 });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { PullRequestReviewThread } from "@t3tools/contracts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
-import { annotatePullRequestDiff, reviewPositionLabel } from "./pullRequestDiffComments";
+import { annotatePullRequestDiff } from "./pullRequestDiffComments";
 const data: NativeReviewDiffData = {
   rows: [
     { kind: "file", id: "header", fileId: "f", filePath: "a.ts" },
@@ -83,23 +83,9 @@ describe("PR comments in continuous native diffs", () => {
       "new",
       "draft:draft",
     ]);
+    expect(
+      annotated.rows.filter((row) => row.kind === "comment").map((row) => row.filePath),
+    ).toEqual(["a.ts", "a.ts"]);
     expect(annotated.commentTargetsByRowId).toBe(data.commentTargetsByRowId);
-  });
-  it("uses the old line number for left-side context when the line numbers differ", () => {
-    const position = { kind: "context" as const, side: "left" as const, oldLine: 7, newLine: 8 };
-    const annotated = annotatePullRequestDiff(
-      {
-        ...data,
-        rows: [
-          ...data.rows,
-          { kind: "line", id: "context", fileId: "f", oldLineNumber: 7, newLineNumber: 8 },
-        ],
-      },
-      [],
-      [{ id: "left", path: "a.ts", position, headSha: "abc", code: "", body: "Feedback" }],
-      "abc",
-    );
-    expect(annotated.rows.at(-1)?.id).toBe("draft:left");
-    expect(reviewPositionLabel(position)).toBe("Old line 7");
   });
 });

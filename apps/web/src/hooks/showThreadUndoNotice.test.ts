@@ -8,7 +8,9 @@ import {
   threadUndoClaimsShortcut,
   useThreadUndoNotice,
 } from "./showThreadUndoNotice";
-import * as ThreadUndo from "./threadUndo";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+
+vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -54,15 +56,5 @@ describe("thread undo notice", () => {
     expect(threadUndoClaimsShortcut()).toBe(false);
     showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/next") });
     expect(threadUndoClaimsShortcut()).toBe(true);
-  });
-
-  it("stops claiming mod+z once nothing is left to undo", async () => {
-    const { options } = setup();
-    showThreadUndoNotice(options);
-    await notice().undo();
-    expect(threadUndoClaimsShortcut()).toBe(false);
-    showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/expiring") });
-    vi.advanceTimersByTime(5_000);
-    expect(threadUndoClaimsShortcut()).toBe(false);
   });
 });

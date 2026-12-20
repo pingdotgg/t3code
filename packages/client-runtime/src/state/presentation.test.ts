@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
 import {
@@ -13,7 +12,10 @@ import type { EnvironmentCatalogState } from "./connections.ts";
 
 const FIRST = EnvironmentId.make("first");
 const SECOND = EnvironmentId.make("second");
-function entry(environmentId: EnvironmentId, label = environmentId as string) {
+function entry(
+  environmentId: EnvironmentId,
+  label = environmentId as string,
+): ConnectionCatalogEntry {
   return {
     target: new PrimaryConnectionTarget({
       environmentId,
@@ -25,10 +27,10 @@ function entry(environmentId: EnvironmentId, label = environmentId as string) {
     profile: Option.none(),
   };
 }
-function config(pullRequests = false, cwd = "/workspace"): ServerConfig {
+function config(cwd = "/workspace"): ServerConfig {
   return {
     cwd,
-    environment: { capabilities: { pullRequests }, platform: { machine: "desktop" } },
+    environment: { capabilities: {}, platform: { machine: "desktop" } },
   } as ServerConfig;
 }
 function harness() {
@@ -54,14 +56,16 @@ function harness() {
 }
 
 describe("environment summary subscriptions", () => {
-  it("tracks capabilities across environments, config loss and removal", () => {
+  it("tracks loaded configs across environments, config loss and removal", () => {
     const h = harness();
     const stop = h.registry.subscribe(h.pullRequestsSupportedAtom, () => {});
     try {
+      h.registry.set(h.configs(FIRST), null);
+      h.registry.set(h.configs(SECOND), null);
       expect(h.registry.get(h.pullRequestsSupportedAtom)).toBe(false);
-      h.registry.set(h.configs(FIRST), config(true));
+      h.registry.set(h.configs(FIRST), config());
       expect(h.registry.get(h.pullRequestsSupportedAtom)).toBe(true);
-      h.registry.set(h.configs(SECOND), config(true));
+      h.registry.set(h.configs(SECOND), config());
       h.registry.set(h.configs(FIRST), null);
       expect(h.registry.get(h.pullRequestsSupportedAtom)).toBe(true);
       h.registry.set(h.catalog, { isReady: true, entries: new Map([[FIRST, entry(FIRST)]]) });
@@ -77,7 +81,7 @@ describe("environment summary subscriptions", () => {
       });
       expect(h.registry.get(h.environmentIdsAtom)).toEqual([SECOND, FIRST]);
       expect(h.registry.get(h.pullRequestsSupportedAtom)).toBe(true);
-      h.registry.set(h.configs(SECOND), config(false));
+      h.registry.set(h.configs(SECOND), null);
       expect(h.registry.get(h.pullRequestsSupportedAtom)).toBe(false);
       h.registry.set(h.catalog, { isReady: true, entries: new Map() });
       expect(h.registry.get(h.environmentIdsAtom)).toEqual([]);
@@ -103,7 +107,7 @@ describe("presentations with providers", () => {
     });
     const stop = h.registry.subscribe(atom, () => {});
     try {
-      h.registry.set(h.configs(SECOND), config(false, "/second"));
+      h.registry.set(h.configs(SECOND), config("/second"));
       h.registry.set(h.catalog, withSecond(false));
       expect([...h.registry.get(atom).keys()]).toEqual([FIRST]);
       expect(h.registry.get(h.full.presentationsAtom).has(SECOND)).toBe(true);
@@ -116,19 +120,73 @@ describe("presentations with providers", () => {
     }
   });
 
-  it("leaves out unsupported environments", () => {
+  it("orders pinned environments first and re-emits when pin state changes", () => {
     const h = harness();
-    const atom = h.full.presentationsWithProvidersAtom;
-    const stop = h.registry.subscribe(atom, () => {});
+    const stopPresentations = h.registry.subscribe(h.full.presentationsAtom, () => {});
+    const stopSummaries = h.registry.subscribe(h.environmentsAtom, () => {});
     try {
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [FIRST, false],
+        [SECOND, false],
+      ]);
+
       h.registry.set(h.catalog, {
         isReady: true,
-        entries: new Map<EnvironmentId, ConnectionCatalogEntry>([
+        entries: new Map([
           [FIRST, entry(FIRST)],
-          [SECOND, { ...entry(SECOND), unsupportedReason: "Server is too old." }],
+          [SECOND, { ...entry(SECOND), pinned: true }],
         ]),
       });
-      expect([...h.registry.get(atom).keys()]).toEqual([FIRST]);
+
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([SECOND, FIRST]);
+      expect(h.registry.get(h.identitiesAtom).map((item) => item.environmentId)).toEqual([
+        SECOND,
+        FIRST,
+      ]);
+      expect(
+        h.registry.get(h.environmentsAtom).map((env) => [env.environmentId, env.isPinned]),
+      ).toEqual([
+        [SECOND, true],
+        [FIRST, false],
+      ]);
+
+      h.registry.set(h.catalog, {
+        isReady: true,
+        entries: new Map([
+          [FIRST, entry(FIRST)],
+          [SECOND, entry(SECOND)],
+        ]),
+      });
+
+      expect([...h.registry.get(h.full.presentationsAtom).keys()]).toEqual([FIRST, SECOND]);
+      expect(h.registry.get(h.environmentIdsAtom)).toEqual([FIRST, SECOND]);
+    } finally {
+      stopPresentations();
+      stopSummaries();
+      h.registry.dispose();
+    }
+  });
+});
+
+describe("connection subscriptions", () => {
+  it("does not notify connection readers when only the server config changes", () => {
+    const h = harness();
+    const atom = h.full.connectionAtom(FIRST);
+    let notifications = 0;
+    const stop = h.registry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    try {
+      const connection = h.registry.get(atom);
+      h.registry.set(h.configs(FIRST), config("/elsewhere"));
+      expect(h.registry.get(h.full.presentationAtom(FIRST))?.serverConfig?.cwd).toBe("/elsewhere");
+      expect(h.registry.get(atom)).toBe(connection);
+      expect(notifications).toBe(0);
     } finally {
       stop();
       h.registry.dispose();

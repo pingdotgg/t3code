@@ -1,50 +1,56 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
-import { useLinkTo } from "@react-navigation/native";
 
+import { whenRootNavigationReady } from "../../lib/rootNavigation";
+import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
-export function useAgentNotificationNavigation(pathname: string): void {
-  const linkTo = useLinkTo();
-  const handledResponseIds = useRef(new Set<string>());
-  const deepLinkOnScreen = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const thread = threadDeepLinkOnScreen(pathname);
-    deepLinkOnScreen.current = thread;
-    setAndroidThreadOnScreen(thread);
-  }, [pathname]);
+let deepLinkOnScreen: string | null = null;
 
-  useEffect(() => {
-    Notifications.setNotificationHandler({
-      handleNotification: (notification) =>
-        Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen.current)),
-    });
-    return () => {
-      Notifications.setNotificationHandler(null);
-    };
-  }, []);
+/** Called with the workspace pathname on every root navigation state change. */
+export function setAgentNotificationPathname(pathname: string): void {
+  deepLinkOnScreen = threadDeepLinkOnScreen(pathname);
+  setAndroidThreadOnScreen(deepLinkOnScreen);
+}
 
-  useEffect(() => {
-    const handleResponse = (response: Notifications.NotificationResponse): void => {
-      routeAgentNotificationResponseOnce({
-        handledResponseIds: handledResponseIds.current,
-        response,
-        navigate: linkTo,
+/**
+ * App-lifetime notification routing: foreground presentation suppresses the
+ * thread already on screen, and taps (including the cold-start tap) open the
+ * notification's deep link through `navigate`.
+ */
+export function installAgentNotificationNavigation(navigate: (href: string) => void): () => void {
+  let disposed = false;
+  const handledResponseIds = new Set<string>();
+  Notifications.setNotificationHandler({
+    handleNotification: (notification) =>
+      Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
+  });
+
+  const handleResponse = (response: Notifications.NotificationResponse): void => {
+    routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
+  };
+  const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+  void consumeLastAgentNotificationResponse({
+    getLastResponse: () => Notifications.getLastNotificationResponseAsync(),
+    clearLastResponse: async () => {
+      await Notifications.clearLastNotificationResponseAsync();
+      if (disposed) return;
+      // Wait for root navigation readiness so Android's ReactContext has an attached currentActivity.
+      whenRootNavigationReady(() => {
+        if (disposed) return;
+        void consumeAndroidLaunchIntent("notification").catch((error: unknown) => {
+          console.warn("[notifications] failed to consume launch notification intent", error);
+        });
       });
-    };
+    },
+    handleResponse,
+  });
 
-    const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
-    void consumeLastAgentNotificationResponse({
-      getLastResponse: () => Notifications.getLastNotificationResponseAsync(),
-      clearLastResponse: () => Notifications.clearLastNotificationResponseAsync(),
-      handleResponse,
-    });
-
-    return () => {
-      subscription.remove();
-    };
-  }, [linkTo]);
+  return () => {
+    disposed = true;
+    subscription.remove();
+    Notifications.setNotificationHandler(null);
+  };
 }

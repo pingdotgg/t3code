@@ -2,12 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/**
- *    Dynamic `import("...")` calls are excluded from this rule on purpose:
- *    they are the deliberate async escape hatch (e.g. composer-draft cleanup
- *    reaching `lib/attachmentUpload`), and Metro resolves them after both
- *    modules have initialized, so they cannot create an initialization cycle.
- */
+/** Dynamic imports cannot create Metro initialization cycles: they resolve after both modules initialize. */
 
 const SOURCE_ROOT = __dirname;
 
@@ -35,9 +30,12 @@ function isRelevantForPlatform(filePath: string, platform: Platform): boolean {
 }
 
 function collectSourceFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of NodeFS.readdirSync(dir)) {
-    const filePath = NodePath.join(dir, entry);
-    if (NodeFS.statSync(filePath).isDirectory()) {
+  for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+    const filePath = NodePath.join(dir, entry.name);
+    if (
+      entry.isDirectory() ||
+      (entry.isSymbolicLink() && NodeFS.statSync(filePath).isDirectory())
+    ) {
       collectSourceFiles(filePath, out);
     } else if (isGraphFile(filePath)) {
       out.push(filePath);

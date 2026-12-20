@@ -3,6 +3,7 @@ import type {
   OtlpEndpointCheckResult,
   OtlpSignal,
 } from "@t3tools/contracts";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,6 +14,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
 
@@ -40,29 +42,49 @@ const emptyExport = (
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const httpClient = yield* HttpClient.HttpClient;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   const running = {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
   } satisfies Record<OtlpSignal, unknown>;
+  const savedKey = {
+    traces: "otlpTracesUrl",
+    metrics: "otlpMetricsUrl",
+    logs: "otlpLogsUrl",
+  } as const satisfies Record<OtlpSignal, string>;
 
   const check = Effect.fn("OtlpEndpointCheck.check")(function* ({
     signal,
     url,
   }: OtlpEndpointCheckInput) {
     const { url: runningUrl, export: signalExport } = running[signal];
-    const headers = url === runningUrl ? signalExport.headers : undefined;
+    const saved =
+      runningUrl !== undefined && url === runningUrl
+        ? undefined
+        : yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.observability[savedKey[signal]]),
+            Effect.orElseSucceed(() => undefined),
+          );
+    // Clients see saved and running endpoints redacted. A saved endpoint whose credentials changed
+    // since startup can share the running one's redacted form; the saved one is what is shown, so
+    // it is checked, without running headers, as at startup.
+    const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
+    const isRunning =
+      runningUrl !== undefined &&
+      (url === runningUrl ||
+        (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
+    const target = isRunning ? runningUrl : isSaved ? saved : url;
+    const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
       return emptyExport(serialization, signal);
     }).pipe(Effect.provide(layerOtlpSerialization(signalExport.protocol)));
     const startedAt = yield* Clock.currentTimeMillis;
-    // Only the status matters. The scope aborts the request once it is read, so a receiver
-    // that keeps its body open cannot hold the connection. Tracing stays off, as it does for
-    // real exports, because request spans record the URL and custom credential headers.
+    // Close after reading status so open bodies cannot hang; disable tracing to keep URLs and credentials out of spans.
     const response = yield* HttpClient.withScope(httpClient)
-      .post(url, { body, headers })
+      .post(target, { body, headers })
       .pipe(
         Effect.map(({ status }) => ({ status })),
         Effect.scoped,

@@ -1,35 +1,170 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyReviewDiffMetadata, buildReviewParsedDiff } from "./reviewModel";
+import {
+  applyReviewDiffMetadata,
+  buildReviewParsedDiff,
+  buildReviewSectionItems,
+  filterReviewParsedDiffToFolder,
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  type ReviewRenderableFile,
+  type ReviewSectionItem,
+} from "./reviewModel";
 
-describe("buildReviewParsedDiff", () => {
-  it.each([
-    ["a/example.ts", "a/example.ts"],
-    ["a/before.ts", "b/after.ts"],
-  ])("preserves repository paths from %s to %s", (previousPath, path) => {
-    const parsed = buildReviewParsedDiff(
-      [
-        `diff --git a/${previousPath} b/${path}`,
-        ...(previousPath === path
-          ? []
-          : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
-        `--- a/${previousPath}`,
-        `+++ b/${path}`,
-        "@@ -1 +1 @@",
-        "-before",
-        "+after",
-      ].join("\n"),
-      "repository-paths",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(parsed.files[0]).toMatchObject({
-      path,
-      previousPath: previousPath === path ? null : previousPath,
-      additions: 1,
+function makeSection(id: string): ReviewSectionItem {
+  return {
+    id,
+    kind: id.startsWith("turn:") ? "turn" : "branch-range",
+    title: id,
+    subtitle: null,
+    diff: null,
+    isLoading: false,
+  };
+}
+
+describe("resolveReviewSelectedSectionId", () => {
+  const turn = makeSection("turn:2");
+  const changes = makeSection("git:branch-range");
+
+  it("shows the default while the picked section loads and returns to the pick once it does", () => {
+    expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
+    expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
+  });
+
+  it("opens on the kind picked last, falling back to Changes while it is missing", () => {
+    const olderTurn = makeSection("turn:1");
+    const sections = [turn, olderTurn, changes];
+    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
+    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
+    expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
+    expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
+    expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
+    expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
+  });
+});
+
+describe("filterReviewParsedDiffToFolder", () => {
+  it("keeps the files of one folder, giving a nested repository its own", () => {
+    const file = (path: string) => ({ path, additions: 2, deletions: 1 }) as ReviewRenderableFile;
+    const parsed = {
+      kind: "files" as const,
+      files: ["README.md", "api/src/a.ts", "api/vendor/lib/a.ts", "apiary/a.ts"].map(file),
+      fileCount: 4,
+      additions: 8,
+      deletions: 4,
+      notice: null,
+    };
+    const folders = ["", "api", "api/vendor/lib"];
+    const paths = (folder: string) => {
+      const filtered = filterReviewParsedDiffToFolder(parsed, folder, folders);
+      return filtered.kind === "files" ? filtered.files.map((entry) => entry.path) : null;
+    };
+
+    expect(paths("")).toEqual(["README.md", "apiary/a.ts"]);
+    expect(paths("api/vendor/lib")).toEqual(["api/vendor/lib/a.ts"]);
+    expect(filterReviewParsedDiffToFolder(parsed, "api", folders)).toMatchObject({
+      files: [{ path: "api/src/a.ts" }],
+      fileCount: 1,
+      additions: 2,
       deletions: 1,
     });
   });
+});
+
+describe("buildReviewParsedDiff", () => {
+  it("keeps UI identities compact, stable, and isolated from parser cache keys", () => {
+    const patch =
+      "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n";
+    const scope = JSON.stringify({ target: 'remote\\"scope'.repeat(100) });
+    const parsed = buildReviewParsedDiff(patch + patch, scope);
+    const repeated = buildReviewParsedDiff(patch + patch, scope);
+    const otherSection = buildReviewParsedDiff(patch + patch, `${scope}:other`);
+    const changed = buildReviewParsedDiff((patch + patch).replaceAll("after", "changed"), scope);
+    if (
+      parsed.kind !== "files" ||
+      repeated.kind !== "files" ||
+      otherSection.kind !== "files" ||
+      changed.kind !== "files"
+    )
+      throw new Error("Expected structured diffs");
+
+    expect(parsed.files).toHaveLength(2);
+    expect(parsed.files.map((file) => file.id)).toEqual(repeated.files.map((file) => file.id));
+    expect(parsed.files.map((file) => file.cacheKey)).toEqual(
+      repeated.files.map((file) => file.cacheKey),
+    );
+    const ids = parsed.files.flatMap((file) => [file.id, ...file.rows.map((row) => row.id)]);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(id.length).toBeLessThan(48);
+    for (const variant of [otherSection, changed]) {
+      const otherIds = variant.files.flatMap((file) => [
+        file.id,
+        ...file.rows.map((row) => row.id),
+      ]);
+      expect(otherIds.some((id) => ids.includes(id))).toBe(false);
+    }
+    expect(parsed.files[0]!.cacheKey.length).toBeGreaterThan(scope.length);
+    expect(parsed.files[0]!.id).not.toBe(parsed.files[0]!.cacheKey);
+    expect(repeated.files[0]!.rows.map((row) => row.id)).toEqual(
+      parsed.files[0]!.rows.map((row) => row.id),
+    );
+  });
+
+  it.each([[true, true]])(
+    "preserves missing-newline flags for old=%s and new=%s",
+    (oldMissing, newMissing) => {
+      const parsed = buildReviewParsedDiff(
+        [
+          "diff --git a/a.ts b/a.ts",
+          "--- a/a.ts",
+          "+++ b/a.ts",
+          "@@ -1 +1 @@",
+          "-value",
+          ...(oldMissing ? ["\\ No newline at end of file"] : []),
+          "+value",
+          ...(newMissing ? ["\\ No newline at end of file"] : []),
+          "",
+        ].join("\n"),
+        "eof",
+      );
+      expect(parsed.kind).toBe("files");
+      if (parsed.kind !== "files") return;
+      expect(parsed.files[0]).toMatchObject({
+        noEOFCRDeletions: oldMissing,
+        noEOFCRAdditions: newMissing,
+        deletionLines: [oldMissing ? "value" : "value\n"],
+        additionLines: [newMissing ? "value" : "value\n"],
+      });
+    },
+  );
+
+  it.each([["a/before.ts", "b/after.ts"]])(
+    "preserves repository paths from %s to %s",
+    (previousPath, path) => {
+      const parsed = buildReviewParsedDiff(
+        [
+          `diff --git a/${previousPath} b/${path}`,
+          ...(previousPath === path
+            ? []
+            : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
+          `--- a/${previousPath}`,
+          `+++ b/${path}`,
+          "@@ -1 +1 @@",
+          "-before",
+          "+after",
+        ].join("\n"),
+        "repository-paths",
+      );
+      expect(parsed.kind).toBe("files");
+      if (parsed.kind !== "files") return;
+      expect(parsed.files[0]).toMatchObject({
+        path,
+        previousPath: previousPath === path ? null : previousPath,
+        additions: 1,
+        deletions: 1,
+      });
+    },
+  );
 
   it("builds renderable rows from a unified patch", () => {
     const parsed = buildReviewParsedDiff(
@@ -124,6 +259,44 @@ describe("buildReviewParsedDiff", () => {
       kind: "hunk",
       header: "@@ -1,1 +1,2 @@",
     });
+  });
+});
+
+describe("buildReviewSectionItems", () => {
+  it("keeps a failed or loading git source selectable beside the other one", () => {
+    const source = (kind: "working-tree" | "branch-range") => ({
+      id: kind,
+      kind,
+      title: kind === "working-tree" ? "Uncommitted" : "Changes",
+      baseRef: "HEAD",
+      headRef: null,
+      diff: "diff --git a/a.ts b/a.ts\n",
+      diffHash: "hash",
+      truncated: false,
+    });
+    const build = (
+      gitSections: ReadonlyArray<ReturnType<typeof source>>,
+      gitSectionStates: Parameters<typeof buildReviewSectionItems>[0]["gitSectionStates"],
+    ) =>
+      buildReviewSectionItems({
+        checkpoints: [],
+        gitSections,
+        turnDiffById: {},
+        gitSectionStates,
+      }).map((section) => [section.id, section.diff === null, section.isLoading]);
+
+    expect(
+      build([source("working-tree")], { "working-tree": null, "branch-range": "failed" }),
+    ).toEqual([
+      ["git:working-tree", false, false],
+      ["git:branch-range", true, false],
+    ]);
+    expect(
+      build([source("branch-range")], { "working-tree": "loading", "branch-range": null }),
+    ).toEqual([
+      ["git:working-tree", true, true],
+      ["git:branch-range", false, false],
+    ]);
   });
 });
 

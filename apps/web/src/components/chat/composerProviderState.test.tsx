@@ -6,12 +6,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import {
-  getComposerProviderState,
-  getComposerReasoningStep,
-  withImplicitFastModeDefault,
-} from "./composerProviderState";
-import { readPromptUltrathink } from "./TraitsPicker";
+import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -72,7 +67,6 @@ describe("getComposerProviderState", () => {
         ]),
       ]),
       modelOptions: undefined,
-      planModeEnabled: true,
     });
 
     expect(state).toEqual({
@@ -91,7 +85,6 @@ describe("getComposerProviderState", () => {
         booleanDescriptor("fastMode"),
       ]),
       modelOptions: selections(["effort", "high"], ["fastMode", false]),
-      planModeEnabled: true,
     });
 
     expect(state.modelOptionsForDispatch).toEqual(
@@ -105,7 +98,6 @@ describe("getComposerProviderState", () => {
       model: MODEL,
       models: modelWith([booleanDescriptor("thinking")]),
       modelOptions: selections(["effort", "max"], ["thinking", false]),
-      planModeEnabled: true,
     });
 
     expect(state).toEqual({
@@ -115,93 +107,26 @@ describe("getComposerProviderState", () => {
     });
   });
 
-  it("derives promptEffort from the first select descriptor and preserves all others for dispatch", () => {
-    const state = getComposerProviderState({
-      provider: PROVIDER,
-      model: MODEL,
-      models: modelWith([
-        selectDescriptor("effort", [{ id: "high", label: "High", isDefault: true }]),
-        selectDescriptor("contextWindow", [
-          { id: "200k", label: "200k", isDefault: true },
-          { id: "1m", label: "1M" },
-        ]),
-        selectDescriptor("agent", [
-          { id: "build", label: "Build", isDefault: true },
-          { id: "plan", label: "Plan" },
-        ]),
-      ]),
-      modelOptions: selections(["agent", "plan"]),
-      planModeEnabled: true,
-    });
-
-    expect(state.promptEffort).toBe("high");
-    expect(state.modelOptionsForDispatch).toEqual(selections(["agent", "plan"]));
-  });
-
-  it("drops the plan agent from dispatch when legacy plan mode is disabled", () => {
-    const state = getComposerProviderState({
-      provider: PROVIDER,
-      model: MODEL,
-      models: modelWith([
-        selectDescriptor("agent", [
-          { id: "build", label: "Build", isDefault: true },
-          { id: "plan", label: "Plan" },
-        ]),
-      ]),
-      modelOptions: selections(["agent", "plan"]),
-      planModeEnabled: false,
-    });
-
-    expect(state.modelOptionsForDispatch).toEqual(selections(["agent", "build"]));
-  });
-
-  it("preserves explicit options when the selected model is absent from the catalog", () => {
-    const state = getComposerProviderState({
-      provider: ProviderDriverKind.make("opencode"),
+  it.each([
+    {
+      driver: "opencode",
       model: "opencode/kimi-k3",
-      models: [
-        {
-          slug: "opencode/big-pickle",
-          name: "Big Pickle",
-          isCustom: false,
-          capabilities: {},
-        },
-      ],
-      modelOptions: selections(["variant", "max"], ["agent", "build"]),
-      planModeEnabled: false,
-    });
+      catalogModel: "opencode/big-pickle",
+      options: selections(["variant", "max"], ["agent", "build"]),
+    },
+  ])(
+    "preserves explicit $driver options when the selected model is absent from the catalog",
+    ({ driver, model, catalogModel, options }) => {
+      const state = getComposerProviderState({
+        provider: ProviderDriverKind.make(driver),
+        model,
+        models: [{ slug: catalogModel, name: catalogModel, isCustom: false, capabilities: {} }],
+        modelOptions: options,
+      });
 
-    expect(state.modelOptionsForDispatch).toEqual(
-      selections(["variant", "max"], ["agent", "build"]),
-    );
-  });
-
-  it("validates options for a known model selected through a legacy alias", () => {
-    const state = getComposerProviderState({
-      provider: ProviderDriverKind.make("claudeAgent"),
-      model: "legacy-test-model",
-      models: [
-        {
-          slug: "test-model",
-          name: "Test Model",
-          aliases: ["legacy-test-model"],
-          isCustom: false,
-          capabilities: {
-            optionDescriptors: [
-              selectDescriptor("effort", [
-                { id: "low", label: "Low" },
-                { id: "high", label: "High", isDefault: true },
-              ]),
-            ],
-          },
-        },
-      ],
-      modelOptions: selections(["effort", "low"], ["unknown", "value"]),
-      planModeEnabled: false,
-    });
-
-    expect(state.modelOptionsForDispatch).toEqual(selections(["effort", "low"]));
-  });
+      expect(state.modelOptionsForDispatch).toEqual(options);
+    },
+  );
 
   it("defaults fastMode to false when the provider reports true but the user has not selected it", () => {
     const state = getComposerProviderState({
@@ -209,42 +134,9 @@ describe("getComposerProviderState", () => {
       model: MODEL,
       models: modelWith([booleanDescriptor("fastMode", true)]),
       modelOptions: undefined,
-      planModeEnabled: true,
     });
 
     expect(state.modelOptionsForDispatch).toEqual(selections(["fastMode", false]));
-  });
-});
-
-describe("withImplicitFastModeDefault", () => {
-  // regression: #2981 a remembered Fast mode choice must survive the implicit default on new chats
-  it("injects fastMode false only when the model exposes fastMode and no selection exists", () => {
-    expect(
-      withImplicitFastModeDefault(
-        {
-          optionDescriptors: [booleanDescriptor("fastMode", true)],
-        },
-        undefined,
-      ),
-    ).toEqual(selections(["fastMode", false]));
-
-    expect(
-      withImplicitFastModeDefault(
-        {
-          optionDescriptors: [booleanDescriptor("fastMode", true)],
-        },
-        selections(["fastMode", true]),
-      ),
-    ).toEqual(selections(["fastMode", true]));
-  });
-});
-
-describe("readPromptUltrathink", () => {
-  it("tells the Ultrathink prefix apart from the word in the body", () => {
-    expect(readPromptUltrathink("Fix the bug")).toBe("none");
-    expect(readPromptUltrathink("Ultrathink: Fix the bug")).toBe("prefix");
-    expect(readPromptUltrathink("ultrathink about the bug")).toBe("body");
-    expect(readPromptUltrathink("Ultrathink: ultrathink harder")).toBe("body");
   });
 });
 
@@ -253,23 +145,9 @@ describe("getComposerReasoningStep", () => {
     { id: "low", label: "Low" },
     { id: "medium", label: "Medium", isDefault: true },
     { id: "high", label: "High" },
+    { id: "persistent", label: "Persistent" },
   ];
   const INSTANCE = ProviderInstanceId.make("codex");
-  const CLAUDE = {
-    provider: ProviderDriverKind.make("claudeAgent"),
-    instanceId: ProviderInstanceId.make("claudeAgent"),
-    models: modelWith([
-      selectDescriptor(
-        "effort",
-        [
-          { id: "medium", label: "Medium" },
-          { id: "high", label: "High", isDefault: true },
-          { id: "ultrathink", label: "Ultrathink" },
-        ],
-        ["ultrathink"],
-      ),
-    ]),
-  };
 
   function step(input: Partial<Parameters<typeof getComposerReasoningStep>[0]>) {
     return getComposerReasoningStep({
@@ -280,7 +158,6 @@ describe("getComposerReasoningStep", () => {
       modelOptions: undefined,
       prompt: "Fix the bug",
       cursor: 0,
-      planModeEnabled: true,
       direction: 1,
       ...input,
     });
@@ -295,9 +172,10 @@ describe("getComposerReasoningStep", () => {
       selectDescriptor("reasoningEffort", LEVELS),
     ]);
     for (const [from, direction, to] of [
-      ["low", -1, "high"],
+      ["low", -1, "persistent"],
       ["low", 1, "medium"],
-      ["high", 1, "low"],
+      ["high", 1, "persistent"],
+      ["persistent", 1, "low"],
       ["high", -1, "medium"],
     ] as const) {
       expect(
@@ -312,122 +190,6 @@ describe("getComposerReasoningStep", () => {
         cursor: 0,
         modelOptions: selections(["contextWindow", "1m"], ["reasoningEffort", to]),
       });
-    }
-  });
-
-  it("adds and strips the Ultrathink prefix while the caret stays on the same character", () => {
-    for (const { prompt, modelOptions, direction, expected } of [
-      {
-        prompt: "  Fix the bug \n",
-        modelOptions: selections(["effort", "high"]),
-        direction: 1,
-        expected: { prompt: "Ultrathink:\nFix the bug", cursor: 20 },
-      },
-      {
-        // The prefix, not the draft's Medium, is the current level.
-        prompt: "Ultrathink:\n  Fix the bug",
-        modelOptions: selections(["effort", "medium"]),
-        direction: -1,
-        expected: {
-          prompt: "Fix the bug",
-          cursor: 8,
-          modelOptions: selections(["effort", "high"]),
-        },
-      },
-    ] as const) {
-      const result = step({
-        ...CLAUDE,
-        prompt,
-        cursor: prompt.indexOf("bug"),
-        modelOptions,
-        direction,
-      });
-      expect(result).toStrictEqual(expected);
-      expect(result?.prompt.slice(result.cursor)).toMatch(/^bug/);
-    }
-    // A caret in leading whitespace must not land inside the new prefix.
-    expect(
-      step({ ...CLAUDE, prompt: "   Fix", modelOptions: selections(["effort", "high"]) })?.cursor,
-    ).toBe("Ultrathink:\n".length);
-  });
-
-  it("skips Ultrathink for slash commands and does nothing when the prompt locks it", () => {
-    expect(
-      step({ ...CLAUDE, prompt: "/review", modelOptions: selections(["effort", "high"]) }),
-    ).toStrictEqual({
-      prompt: "/review",
-      cursor: 0,
-      modelOptions: selections(["effort", "medium"]),
-    });
-    for (const [prompt, direction] of [
-      ["Please ultrathink harder", 1],
-      ["Ultrathink:\nPlease ultrathink harder", -1],
-    ] as const) {
-      expect(
-        step({ ...CLAUDE, prompt, modelOptions: selections(["effort", "high"]), direction }),
-        prompt,
-      ).toBeNull();
-    }
-  });
-
-  it("keeps a provider-default Fast mode off unless the user chose it", () => {
-    const cursor = {
-      provider: ProviderDriverKind.make("cursor"),
-      instanceId: ProviderInstanceId.make("cursor"),
-      models: modelWith([
-        selectDescriptor("reasoning_effort", LEVELS),
-        booleanDescriptor("fastMode", true),
-      ]),
-    };
-
-    expect(step({ ...cursor, modelOptions: undefined })?.modelOptions).toStrictEqual(
-      selections(["reasoning_effort", "high"], ["fastMode", false]),
-    );
-    expect(
-      step({ ...cursor, modelOptions: selections(["fastMode", true]) })?.modelOptions,
-    ).toStrictEqual(selections(["reasoning_effort", "high"], ["fastMode", true]));
-  });
-
-  it("steps from the provider-reported level for the same instance and model", () => {
-    const reported = {
-      instanceId: INSTANCE,
-      model: MODEL,
-      options: selections(["reasoningEffort", "high"]),
-    };
-    for (const { label, modelOptions, reportedModelSelection, to } of [
-      { label: "reported", modelOptions: undefined, reportedModelSelection: reported, to: "low" },
-      {
-        label: "other instance",
-        modelOptions: undefined,
-        reportedModelSelection: { ...reported, instanceId: ProviderInstanceId.make("codex-work") },
-        to: "high",
-      },
-      {
-        label: "other model",
-        modelOptions: undefined,
-        reportedModelSelection: { ...reported, model: "other-model" },
-        to: "high",
-      },
-      {
-        label: "explicit draft",
-        modelOptions: selections(["reasoningEffort", "low"]),
-        reportedModelSelection: reported,
-        to: "medium",
-      },
-      {
-        // OpenCode reports "default" when no variant was chosen.
-        label: "reported value outside the catalog",
-        modelOptions: undefined,
-        reportedModelSelection: {
-          ...reported,
-          options: selections(["reasoningEffort", "default"]),
-        },
-        to: "high",
-      },
-    ]) {
-      expect(step({ modelOptions, reportedModelSelection })?.modelOptions, label).toStrictEqual(
-        selections(["reasoningEffort", to]),
-      );
     }
   });
 });

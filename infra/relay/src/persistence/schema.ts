@@ -1,7 +1,11 @@
+import { sql } from "drizzle-orm";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
+  RelayHostRequestObserved,
+  RelayHostRequestReported,
+  RelayHostRequestStatus,
   RelayManagedEndpointOrigin,
 } from "@t3tools/contracts/relay";
 import {
@@ -139,7 +143,6 @@ export const relayEnvironmentCredentials = pgTable(
   },
   (table) => [
     uniqueIndex("idx_relay_environment_credentials_hash").on(table.credentialHash),
-    index("idx_relay_environment_credentials_environment").on(table.environmentId, table.revokedAt),
     index("idx_relay_environment_credentials_environment_key").on(
       table.environmentId,
       table.environmentPublicKey,
@@ -160,7 +163,6 @@ export const relayAgentActivityRows = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.environmentId, table.environmentPublicKey, table.threadId] }),
-    index("idx_relay_agent_activity_rows_updated").on(table.updatedAt),
   ],
 );
 
@@ -182,11 +184,8 @@ export const relayDeliveryAttempts = pgTable(
     transportError: text("transport_error"),
   },
   (table) => [
-    index("idx_relay_delivery_attempts_environment").on(
-      table.environmentId,
-      table.threadId,
-      table.createdAt,
-    ),
+    index("idx_relay_delivery_attempts_created").on(table.createdAt),
+    index("idx_relay_delivery_attempts_user").on(table.userId),
     uniqueIndex("idx_relay_delivery_attempts_source_job").on(table.sourceJobId),
   ],
 );
@@ -201,7 +200,60 @@ export const relayDpopProofs = pgTable(
     createdAt: varchar("created_at", { length: 64 }).notNull(),
   },
   (table) => [
+    // No index on expires_at: pruning a few minutes of proofs is cheaper as a scan than
+    // maintaining a second index on every request's insert.
     primaryKey({ columns: [table.thumbprint, table.jti] }),
-    index("idx_relay_dpop_proofs_expires_at").on(table.expiresAt),
+  ],
+);
+
+// Clerk account deletions: pending until a pass succeeds after every relay token issued before
+// the request has expired, then kept as the record of what was deleted and when. Re-run after a
+// backup restore by clearing completed_at.
+export const relayAccountDeletions = pgTable(
+  "relay_account_deletions",
+  {
+    userId: varchar("user_id", { length: 255 }).primaryKey(),
+    requestedAt: varchar("requested_at", { length: 64 }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    completedAt: varchar("completed_at", { length: 64 }),
+    // Where to send the deletion notice. Cleared once it is sent, or given up on.
+    notifyEmail: varchar("notify_email", { length: 320 }),
+    // When sending the notice last failed, so the next sweep tries untried notices first.
+    notifyFailedAt: varchar("notify_failed_at", { length: 64 }),
+  },
+  (table) => [
+    index("idx_relay_account_deletions_pending")
+      .on(table.attempts, table.requestedAt)
+      .where(sql`${table.completedAt} is null`),
+  ],
+);
+
+// Machines asking to join an account without holding its credentials. Rows store a digest of the
+// intended address, never the address. `linked` means the approval was claimed once; it is terminal.
+// The cron deletes rows a week after they expire.
+export const relayHostRequests = pgTable(
+  "relay_host_requests",
+  {
+    requestId: varchar("request_id", { length: 64 }).primaryKey(),
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    environmentPublicKey: text("environment_public_key").notNull(),
+    hostKeyThumbprint: varchar("host_key_thumbprint", { length: 64 }).notNull(),
+    addressDigest: varchar("address_digest", { length: 64 }).notNull(),
+    managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
+    reportedJson: jsonb("reported_json").notNull().$type<RelayHostRequestReported>(),
+    observedJson: jsonb("observed_json").$type<RelayHostRequestObserved>(),
+    status: varchar("status", { length: 16 }).notNull().$type<RelayHostRequestStatus>(),
+    approverUserId: varchar("approver_user_id", { length: 255 }),
+    createdAt: varchar("created_at", { length: 64 }).notNull(),
+    lastSeenAt: varchar("last_seen_at", { length: 64 }).notNull(),
+    expiresAt: varchar("expires_at", { length: 64 }).notNull(),
+    decidedAt: varchar("decided_at", { length: 64 }),
+  },
+  (table) => [
+    index("idx_relay_host_requests_address").on(table.addressDigest, table.createdAt),
+    uniqueIndex("idx_relay_host_requests_active_key")
+      .on(table.environmentId, table.hostKeyThumbprint)
+      .where(sql`${table.status} in ('pending', 'approved')`),
+    index("idx_relay_host_requests_expires").on(table.expiresAt),
   ],
 );

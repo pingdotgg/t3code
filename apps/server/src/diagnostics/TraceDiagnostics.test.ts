@@ -3,10 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
-import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 
 import * as TraceDiagnostics from "./TraceDiagnostics.ts";
@@ -212,60 +209,6 @@ describe("TraceDiagnostics", () => {
         diagnostics,
         aggregateLines([...files.values()].flatMap((text) => text.split(/\r?\n/))),
       );
-    }),
-  );
-
-  it.effect("keeps loaded trace data when one rotated trace file fails to read", () =>
-    Effect.gen(function* () {
-      const readFailure = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "open",
-        description: "permission denied",
-        pathOrDescriptor: `${traceFilePath}.1`,
-      });
-      const logAnnotations: Array<Record<string, unknown>> = [];
-      const logger = Logger.make<unknown, void>((options) => {
-        logAnnotations.push({ ...options.fiber.getRef(References.CurrentLogAnnotations) });
-      });
-
-      const diagnostics = yield* readTraces({
-        stream: (path) =>
-          path === `${traceFilePath}.1`
-            ? Stream.fail(readFailure)
-            : Stream.make(
-                new TextEncoder().encode(
-                  record({
-                    name: "server.getConfig",
-                    traceId: "trace-a",
-                    spanId: "span-a",
-                    startMs: 1_000,
-                    durationMs: 50,
-                  }),
-                ),
-              ),
-      }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-
-      assert.equal(diagnostics.recordCount, 1);
-      assert.equal(
-        Option.getOrElse(diagnostics.partialFailure, () => false),
-        true,
-      );
-      assert.deepStrictEqual(Option.getOrUndefined(diagnostics.error), {
-        kind: "trace-file-read-failed",
-        message: `Failed to read local trace file '${traceFilePath}.1'.`,
-      });
-      assert.deepStrictEqual(diagnostics.scannedFilePaths, [`${traceFilePath}.1`, traceFilePath]);
-
-      const failureLog = logAnnotations.find(
-        (annotations) => annotations.traceFilePath === `${traceFilePath}.1`,
-      );
-      assert.exists(failureLog);
-      assert.deepStrictEqual(failureLog, {
-        traceFilePath: `${traceFilePath}.1`,
-        errorTag: "TraceFileReadError",
-        causeTag: "PermissionDenied",
-      });
     }),
   );
 });

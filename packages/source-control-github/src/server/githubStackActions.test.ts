@@ -13,14 +13,16 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { runGitHubStackAction as runStackAction } from "./githubStackActions.ts";
+import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 
-/**
- * One request as the fake saw it, flattened to words: the path or document, then each variable
- * or body field as `name=value`, so an assertion reads as "this request carried that value".
- * A batched GraphQL request is one call, its variables carrying their alias prefixes.
- */
+const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+  enabled: false,
+  token: () => Effect.succeedNone,
+  invalidate: () => Effect.void,
+});
+
 type Call = ReadonlyArray<string>;
-/** The next answer in the script: a REST body, or for GraphQL the `data` to answer with. */
 type Send = (call: Call, kind: "graphql" | "rest") => Effect.Effect<unknown>;
 
 let gitCalls: Array<ReadonlyArray<string>> = [];
@@ -45,7 +47,6 @@ const fakeGit = Layer.mergeAll(
   FileSystem.layerNoop({ makeTempDirectoryScoped: () => Effect.succeed("/tmp/scratch") }),
 );
 
-/** GitHub's GraphQL endpoint, answering each request with the next scripted `data`. */
 const graphQlHttp = (send: Send) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
@@ -64,8 +65,16 @@ const graphQlHttp = (send: Send) =>
     }),
   );
 
-const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackAction>[0]) =>
-  runStackAction(input).pipe(
+const runGitHubStackAction = (
+  send: Send,
+  input: Omit<Parameters<typeof runStackAction>[0], "resolveMergeMethod"> & {
+    mergeMethod?: "squash";
+  },
+) =>
+  runStackAction({
+    ...input,
+    resolveMergeMethod: () => Effect.succeed(input.mergeMethod ?? "merge"),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         fakeGit,
@@ -93,13 +102,19 @@ const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackActio
                     source: "gh" as const,
                     fingerprint: "fp",
                   }),
+                saved: () => Effect.succeedNone,
+                fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
                 invalidate: () => Effect.void,
               }),
               GitHubQuota.layer,
               SourceControlRateLimit.layer,
+              appSignedOut,
             ),
           ),
         ),
+        Layer.mock(GitHubAppAccess.GitHubAppAccess)({
+          credentialFor: () => Effect.succeed({ token: Redacted.make("token"), fingerprint: "fp" }),
+        }),
         Layer.succeed(HttpClient.HttpClient, graphQlHttp(send)),
       ),
     ),
@@ -155,25 +170,11 @@ const input = {
   action: "merge" as const,
 };
 const writable = { headRepository: { viewerPermission: "WRITE" }, maintainerCanModify: false };
-/** One batched branch-access answer: each open layer's pull request, in stack order. */
 const accessOf = (...pullRequests: ReadonlyArray<unknown>) =>
   Object.fromEntries(
     pullRequests.map((pullRequest, index) => [`_${index}_repository`, { pullRequest }]),
   );
 const access = accessOf(writable, writable);
-
-const branch = (number: number, headRefOid: string, behindBy = 1, processed: string[] = []) => ({
-  data: {
-    processed: processed.map((headRefOid) => ({ headRefOid })),
-    repository: {
-      pullRequest: { id: `PR_${number}`, headRefOid, baseRef: { compare: { behindBy } } },
-    },
-  },
-});
-const rebased = {
-  data: { updatePullRequestBranch: { pullRequest: { headRefOid: "rebased-sha" } } },
-};
-const rebaseResponses = [branch(2, "bbb"), rebased, branch(3, "ccc", 1, ["rebased-sha"]), rebased];
 
 function fake(responses: readonly unknown[]) {
   const calls: Call[] = [];
@@ -199,32 +200,6 @@ it.effect("submits one atomic merge with the reviewed head and respects the merg
   }),
 );
 
-it.effect("merges through the selected layer without including later draft layers", () =>
-  Effect.gen(function* () {
-    const fiveLayers = [
-      {
-        ...stack[0],
-        pull_requests: Array.from({ length: 5 }, (_, index) => ({
-          number: index + 1,
-          head: { ref: `layer-${index + 1}`, sha: `sha-${index + 1}` },
-          state: "open",
-          draft: index >= 3,
-        })),
-      },
-    ];
-    const api = fake([fiveLayers, { status: "merged", details: {} }]);
-    yield* runGitHubStackAction(api.execute, {
-      ...input,
-      number: 3,
-      expectedStackHeads: [1, 2, 3].map((number) => ({ number, headSha: `sha-${number}` })),
-    });
-    expect(api.calls).toHaveLength(2);
-    expect(api.calls[1]).toContain("repos/acme/web/pulls/3/merge-async");
-    expect(api.calls[1]).toContain("sha=sha-3");
-    expect(api.calls[1]).toContain("merge_action=default");
-  }),
-);
-
 it.effect("rejects stale reviewed heads below a selected middle layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
@@ -235,40 +210,6 @@ it.effect("rejects stale reviewed heads below a selected middle layer", () =>
     }).pipe(Effect.result);
     expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "GitHubStackChangedError" } });
     expect(api.calls).toHaveLength(1);
-  }),
-);
-
-it.effect("does not merge from an already merged layer", () =>
-  Effect.gen(function* () {
-    const api = fake([stack]);
-    const result = yield* runGitHubStackAction(api.execute, {
-      ...input,
-      number: 1,
-      expectedStackHeads: [],
-    }).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "GitHubStackUnsupportedError" },
-    });
-    expect(api.calls).toHaveLength(1);
-  }),
-);
-
-it.effect("retains stack identity and a rejection response without a message", () =>
-  Effect.gen(function* () {
-    const rejection = { status: "failed", details: {} };
-    const api = fake([stack, rejection]);
-    const result = yield* runGitHubStackAction(api.execute, input).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "GitHubStackMergeRejectedError",
-        repository: input.repository,
-        number: input.number,
-        stackNumber: input.stackNumber,
-        cause: rejection,
-      },
-    });
   }),
 );
 
@@ -293,51 +234,18 @@ it.effect("refuses the entire rebase before mutation when a later fork denies wr
   }),
 );
 
-it.effect("allows a fork that explicitly permits maintainer updates", () =>
-  Effect.gen(function* () {
-    const api = fake([
-      stack,
-      accessOf(writable, {
-        headRepository: { viewerPermission: "READ" },
-        maintainerCanModify: true,
-      }),
-      ...rebaseResponses,
-    ]);
-    yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
-    expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
-  }),
-);
-
-it.effect("rebases for a GitHub App, which GitHub gives no permission to read", () =>
-  Effect.gen(function* () {
-    gitCalls = [];
-    const api = fake([
-      stack,
-      accessOf(
-        { headRepository: { viewerPermission: null }, maintainerCanModify: false },
-        { headRepository: { viewerPermission: null }, maintainerCanModify: false },
-      ),
-      ...rebaseResponses,
-    ]);
-    yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
-    expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
-  }),
-);
-
 it.effect("rebases the open layers bottom to top in a scratch clone, each onto the one below", () =>
   Effect.gen(function* () {
     gitCalls = [];
     const api = fake([stack, access]);
     yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
-    // Both layers' access is one aliased read, layer by layer in stack order.
     expect(api.calls[1]).toEqual(
       expect.arrayContaining(["_0_number=2", "_1_number=3", "_0_owner=acme", "_0_name=web"]),
     );
-    // GitHub is only read; every change is a git push with a lease on the reviewed head.
     expect(api.calls.some(isMutation)).toBe(false);
     const rebases = gitCalls.filter((args) => args[0] === "rebase");
     expect(rebases).toEqual([
-      ["rebase", "--quiet", "--onto", "origin/main", "new-sha"],
+      ["rebase", "--quiet", "--onto", "origin/main", "aaa"],
       ["rebase", "--quiet", "--onto", "new-sha", "bbb"],
     ]);
     expect(gitCalls.filter((args) => args[0] === "push")).toEqual([

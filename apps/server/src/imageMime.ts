@@ -42,13 +42,38 @@ function isBase64Char(code: number): boolean {
 }
 
 function isBase64Whitespace(code: number): boolean {
-  return code === 0x0d || code === 0x0a || code === 0x20;
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
-// Data URLs carry the full image payload, so this parser must never run a
-// regex across the payload: V8's regex engine borrows the JS call stack, and
-// matching a multi-megabyte string from a deep call stack (e.g. inside fiber
-// execution) throws "Maximum call stack size exceeded".
+const BASE64_CHUNK_CHARS = 65_536;
+const BASE64_SCRATCH = new Uint8Array((BASE64_CHUNK_CHARS / 4) * 3);
+
+// setFromBase64 skips whitespace and accepts padding at any chunk end, so exact read/written
+// counts are what prove the payload is contiguous base64. Node < 26 lacks it and falls back.
+function isPlainBase64(payload: string): boolean {
+  if (typeof BASE64_SCRATCH.setFromBase64 !== "function") return false;
+  const len = payload.length;
+  if (len === 0 || (len & 3) !== 0) return false;
+  const pad =
+    payload.charCodeAt(len - 1) === 0x3d ? (payload.charCodeAt(len - 2) === 0x3d ? 2 : 1) : 0;
+  for (let offset = 0; offset < len; offset += BASE64_CHUNK_CHARS) {
+    const end = Math.min(offset + BASE64_CHUNK_CHARS, len);
+    const chunkLen = end - offset;
+    const expected = (chunkLen >>> 2) * 3 - (end === len ? pad : 0);
+    try {
+      const { read, written } = BASE64_SCRATCH.setFromBase64(
+        offset === 0 && end === len ? payload : payload.slice(offset, end),
+        { lastChunkHandling: "loose" },
+      );
+      if (read !== chunkLen || written !== expected) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+// V8 regexes use the JS stack; scanning image payloads can overflow a deep fiber stack.
 export function parseBase64DataUrl(
   dataUrl: string,
 ): { readonly mimeType: string; readonly base64: string } | null {
@@ -79,6 +104,7 @@ export function parseBase64DataUrl(
   if (!mimeType) return null;
 
   const payload = trimmed.slice(commaIndex + 1);
+  if (isPlainBase64(payload)) return { mimeType, base64: payload };
   const runs: Array<string> = [];
   let runStart = -1;
   for (let index = 0; index < payload.length; index += 1) {
@@ -100,8 +126,7 @@ export function parseBase64DataUrl(
   if (base64.length === 0 || base64.length % 4 !== 0) return null;
   const firstPad = base64.indexOf("=");
   if (firstPad !== -1) {
-    // '=' is only valid as one or two trailing padding characters; Node's
-    // decoder would otherwise silently truncate at the first '='.
+    // Node silently truncates at the first =; allow only one or two trailing padding characters.
     if (base64.length - firstPad > 2) return null;
     for (let index = firstPad; index < base64.length; index += 1) {
       if (base64.charCodeAt(index) !== 0x3d) return null;

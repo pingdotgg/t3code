@@ -24,16 +24,11 @@ function sameIgnoringCheckedAt(previous: object, next: object, nested: boolean):
   });
 }
 
-/**
- * Keeps each provider from `previous` when `next` only moved its `checkedAt`
- * timestamps. Every status push restamps them, so views that never show them
- * would otherwise redraw each provider on every push. Relies on the config
- * projection already sharing unchanged nested values.
- */
-export function reuseProvidersIgnoringCheckedAt(
-  previous: ReadonlyArray<ServerProvider> | null,
-  next: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<ServerProvider> {
+/** Ignores checkedAt; requires config projection to preserve unchanged nested references. */
+export function reuseProvidersIgnoringCheckedAt<T extends ServerProvider>(
+  previous: ReadonlyArray<T> | null,
+  next: ReadonlyArray<T>,
+): ReadonlyArray<T> {
   if (previous === null) return next;
   const previousById = new Map(previous.map((provider) => [provider.instanceId, provider]));
   let same = previous.length === next.length;

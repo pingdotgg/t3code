@@ -3,7 +3,10 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contracts";
-import { detectSourceControlProviderFromRemoteUrl } from "@t3tools/shared/sourceControl";
+import {
+  parseGitRemoteHost,
+  unknownRemoteProvider as unknownHostProvider,
+} from "@t3tools/source-control-core/shared/definition";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabChangeRequestTemplate from "./gitLabChangeRequestTemplate.ts";
@@ -19,12 +22,20 @@ import {
   type SourceControlCliDiscoverySpec,
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
-import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
+import {
+  HOST_LINE_PATTERN,
+  findAuthenticatedGitLabHost,
+  parseGitLabAuthStatusHosts,
+} from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({ title: Schema.String, description: Schema.NullOr(Schema.String) }),
   ),
+);
+
+const decodeProject = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Number, path_with_namespace: Schema.String })),
 );
 
 function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRequest {
@@ -105,13 +116,10 @@ function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementIn
   } as const;
 }
 
+/** The caller refines only an identity no host recognised, so its remote is on an unknown host. */
 function unknownRemoteProvider(remoteUrl: string) {
-  // The shared detector does not recognize userless SCP remotes.
-  const scpHost = /^([^@:/\\\s]{2,}):\/?[^/\s]+(?:\/[^/\s]+)+$/u.exec(remoteUrl.trim())?.[1];
-  const provider = detectSourceControlProviderFromRemoteUrl(
-    scpHost ? `ssh://${scpHost}` : remoteUrl,
-  );
-  return provider?.kind === "unknown" ? provider : null;
+  const remote = parseGitRemoteHost(remoteUrl);
+  return remote === null ? null : unknownHostProvider(remote);
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
@@ -144,8 +152,26 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
+  // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
+  // glab lists every host and rejects --all. --all waits on every host, so ask it only after
+  // the current host reports signed out.
   authArgs: ["auth", "status"],
-  // glab matches its configured hosts by exact name, so ask with the remote's own spelling.
+  // A probe that names no host covers every host glab has a login for, so it runs without the
+  // environment token; the default host is asked with it last, by name.
+  authRetryArgs: (environment) => [
+    ["auth", "status", "--all"],
+    ...(GitLabCli.hasEnvironmentToken(environment)
+      ? [["auth", "status", "--hostname", GitLabCli.defaultHost(environment)]]
+      : []),
+  ],
+  probeEnv: (args, environment) => {
+    const named = args.indexOf("--hostname");
+    return named !== -1 &&
+      GitLabCli.hostOf(args[named + 1] ?? "") === GitLabCli.defaultHost(environment)
+      ? {}
+      : GitLabCli.WITHOUT_ENVIRONMENT_TOKEN;
+  },
+  // glab host matching requires the remote's exact spelling.
   remoteRefinementArgs: ({ provider, remoteUrl }) => {
     const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
     const remoteHost = authority
@@ -164,7 +190,49 @@ export const discovery = {
 
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
-  const { git } = yield* SourceControlHost.SourceControlHost;
+  const { git, process } = yield* SourceControlHost.SourceControlHost;
+
+  const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
+    function* ({ cwd }: { readonly cwd: string }) {
+      const remotes = yield* process.run({
+        operation: "GitLabSourceControlProvider.publishHost.remotes",
+        command: "git",
+        args: ["remote", "-v"],
+        cwd,
+      });
+      if (remotes.stdout.trim()) {
+        // glab can list every login for gitlab.com, even a single unrelated one. Only
+        // trust a scoped result when the checkout points to that host alone.
+        const hosts = new Set(
+          remotes.stdout
+            .trim()
+            .split("\n")
+            .map((line) => parseGitRemoteHost(line.split(/\s+/)[1] ?? "")?.host),
+        );
+        if (hosts.size !== 1 || hosts.has(undefined)) return null;
+        const status = yield* process.run({
+          operation: "GitLabSourceControlProvider.publishHost.status",
+          command: "glab",
+          args: discovery.authArgs,
+          env: GitLabCli.WITHOUT_ENVIRONMENT_TOKEN,
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+          maxOutputBytes: 8_000,
+          cwd,
+        });
+        const context = parseGitLabAuthStatusHosts(combinedAuthOutput(status));
+        const host = context[0]?.host;
+        if (context.length !== 1 || !host || status.stdoutTruncated || status.stderrTruncated) {
+          return null;
+        }
+        return hosts.has(host) ? host : null;
+      }
+      const config = yield* gitlab.execute({ cwd, args: ["config", "get", "host"] });
+      const host = config.stdout.trim() || "gitlab.com";
+      return HOST_LINE_PATTERN.test(host) ? host : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
   const readLinkSubject = Effect.fn("GitLabSourceControlProvider.readLinkSubject")(function* (
     input: { readonly cwd: string; readonly url: URL },
@@ -173,6 +241,7 @@ export const make = Effect.gen(function* () {
     const result = yield* gitlab
       .execute({
         cwd: input.cwd,
+        callerNamedHost: input.url.host,
         args: ["api", "--hostname", input.url.host, endpoint],
         timeoutMs: 3_000,
         maxOutputBytes: 32_000,
@@ -206,8 +275,22 @@ export const make = Effect.gen(function* () {
 
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("gitlab"),
-    readChangeRequestTemplate: ({ cwd, treeish }) =>
-      GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute),
+    // GitLab lists fork merge requests by source branch with no owner filter, so read a full page
+    // once per branch. The first selector wins: GitManager puts `owner:branch` first for a fork
+    // head, which tells the list to name fork source projects.
+    headBranchProbe: ({ headSelectors }) => {
+      const byBranch = new Map<string, string>();
+      for (const selector of headSelectors) {
+        const branch = SourceControlProvider.sourceBranch({ headSelector: selector });
+        if (!byBranch.has(branch)) byBranch.set(branch, selector);
+      }
+      return { headSelectors: [...byBranch.values()], limit: 100 };
+    },
+    readChangeRequestTemplate: Effect.fn("GitLabSourceControlProvider.readChangeRequestTemplate")(
+      function ({ cwd, treeish }) {
+        return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
+      },
+    ),
     refineRepositoryIdentity,
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
@@ -221,36 +304,39 @@ export const make = Effect.gen(function* () {
         `projects/${encodeURIComponent(match[1]!)}/${match[2]}/${match[3]}`,
       );
     },
-    listChangeRequests: (input) => {
-      const source = SourceControlProvider.sourceControlRefFromInput(input);
-      return gitlab
-        .listMergeRequests({
-          cwd: input.cwd,
-          headSelector: input.headSelector,
-          ...(source ? { source } : {}),
-          state: input.state,
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
-        })
-        .pipe(
-          Effect.map((items) => items.map(toChangeRequest)),
-          Effect.mapError(
-            (error) =>
-              new SourceControlProviderError({
-                provider: SourceControlProviderKind.make("gitlab"),
-                operation: "listChangeRequests",
-                command: error.command,
-                cwd: input.cwd,
-                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                  input.headSelector,
-                ),
-                detail: error.detail,
-                cause: error,
-              }),
-          ),
-        );
-    },
-    getChangeRequest: (input) =>
-      gitlab.getMergeRequest(input).pipe(
+    listChangeRequests: Effect.fn("GitLabSourceControlProvider.listChangeRequests")(
+      function (input) {
+        const source = SourceControlProvider.sourceControlRefFromInput(input);
+        return gitlab
+          .listMergeRequests({
+            cwd: input.cwd,
+            headSelector: input.headSelector,
+            ...(source ? { source } : {}),
+            state: input.state,
+            ...(input.limit !== undefined ? { limit: input.limit } : {}),
+            ...(input.repository !== undefined ? { repository: input.repository } : {}),
+          })
+          .pipe(
+            Effect.map((items) => items.map(toChangeRequest)),
+            Effect.mapError(
+              (error) =>
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("gitlab"),
+                  operation: "listChangeRequests",
+                  command: error.command,
+                  cwd: input.cwd,
+                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                    input.headSelector,
+                  ),
+                  detail: error.detail,
+                  cause: error,
+                }),
+            ),
+          );
+      },
+    ),
+    getChangeRequest: Effect.fn("GitLabSourceControlProvider.getChangeRequest")(function (input) {
+      return gitlab.getMergeRequest(input).pipe(
         Effect.map(toChangeRequest),
         Effect.mapError(
           (error) =>
@@ -266,55 +352,94 @@ export const make = Effect.gen(function* () {
               cause: error,
             }),
         ),
-      ),
-    createChangeRequest: (input) => {
-      const source = SourceControlProvider.sourceControlRefFromInput(input);
-      return gitlab
-        .createMergeRequest({
-          cwd: input.cwd,
-          baseBranch: input.baseRefName,
-          headSelector: input.headSelector,
-          ...(source ? { source } : {}),
-          ...(input.target ? { target: input.target } : {}),
-          title: input.title,
-          bodyFile: input.bodyFile,
-        })
-        .pipe(
+      );
+    }),
+    // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
+    // glab's pick among the checkout's remotes, which prefers upstream over origin.
+    createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
+      function* ({ cwd, repository }) {
+        if (repository === null) return true;
+        const readProject = (project: string) =>
+          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
+            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
+            Effect.option,
+          );
+        const target = yield* readProject(":fullpath");
+        if (Option.isNone(target)) return true;
+        if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
+          return true;
+        }
+        // A remote that still names a renamed project reaches it through GitLab's redirect.
+        const remote = yield* readProject(encodeURIComponent(repository));
+        return Option.isSome(remote) && remote.value.id === target.value.id;
+      },
+    ),
+    createsDraftChangeRequests: true,
+    createChangeRequest: Effect.fn("GitLabSourceControlProvider.createChangeRequest")(
+      function (input) {
+        const source = SourceControlProvider.sourceControlRefFromInput(input);
+        return gitlab
+          .createMergeRequest({
+            cwd: input.cwd,
+            baseBranch: input.baseRefName,
+            headSelector: input.headSelector,
+            ...(source ? { source } : {}),
+            ...(input.target ? { target: input.target } : {}),
+            title: input.title,
+            bodyFile: input.bodyFile,
+            ...(input.draft === true ? { draft: true } : {}),
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("gitlab"),
+                  operation: "createChangeRequest",
+                  command: error.command,
+                  cwd: input.cwd,
+                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                    input.headSelector,
+                  ),
+                  detail: error.detail,
+                  cause: error,
+                }),
+            ),
+          );
+      },
+    ),
+    getRepositoryCloneUrls: Effect.fn("GitLabSourceControlProvider.getRepositoryCloneUrls")(
+      function (input) {
+        return gitlab.getRepositoryCloneUrls(input).pipe(
           Effect.mapError(
             (error) =>
               new SourceControlProviderError({
                 provider: SourceControlProviderKind.make("gitlab"),
-                operation: "createChangeRequest",
+                operation: "getRepositoryCloneUrls",
                 command: error.command,
                 cwd: input.cwd,
-                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                  input.headSelector,
+                repository: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.repository,
                 ),
                 detail: error.detail,
                 cause: error,
               }),
           ),
         );
-    },
-    getRepositoryCloneUrls: (input) =>
-      gitlab.getRepositoryCloneUrls(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("gitlab"),
-              operation: "getRepositoryCloneUrls",
-              command: error.command,
-              cwd: input.cwd,
-              repository: SourceControlProvider.transportSafeSourceControlErrorValue(
-                input.repository,
-              ),
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      ),
-    createRepository: (input) =>
-      gitlab.createRepository(input).pipe(
+      },
+    ),
+    createRepository: Effect.fn("GitLabSourceControlProvider.createRepository")(function* (input) {
+      if (input.expectedHost && (yield* publishHost(input)) !== input.expectedHost) {
+        const detail =
+          "The GitLab destination could not be confirmed. Reopen the publish dialog and try again.";
+        return yield* new SourceControlProviderError({
+          provider: discovery.kind,
+          operation: "createRepository",
+          cwd: input.cwd,
+          detail,
+          cause: { userFacingDetail: detail },
+        });
+      }
+      return yield* gitlab.createRepository(input).pipe(
         Effect.mapError(
           (error) =>
             new SourceControlProviderError({
@@ -329,9 +454,11 @@ export const make = Effect.gen(function* () {
               cause: error,
             }),
         ),
-      ),
-    getDefaultBranch: (input) =>
-      gitlab.getDefaultBranch(input).pipe(
+      );
+    }),
+    publishHost,
+    getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function (input) {
+      return gitlab.getDefaultBranch(input).pipe(
         Effect.mapError(
           (error) =>
             new SourceControlProviderError({
@@ -343,23 +470,27 @@ export const make = Effect.gen(function* () {
               cause: error,
             }),
         ),
-      ),
-    checkoutChangeRequest: (input) =>
-      gitlab.checkoutMergeRequest(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("gitlab"),
-              operation: "checkoutChangeRequest",
-              command: error.command,
-              cwd: input.cwd,
-              reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                input.reference,
-              ),
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      ),
+      );
+    }),
+    checkoutChangeRequest: Effect.fn("GitLabSourceControlProvider.checkoutChangeRequest")(
+      function (input) {
+        return gitlab.checkoutMergeRequest(input).pipe(
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("gitlab"),
+                operation: "checkoutChangeRequest",
+                command: error.command,
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.reference,
+                ),
+                detail: error.detail,
+                cause: error,
+              }),
+          ),
+        );
+      },
+    ),
   });
 });

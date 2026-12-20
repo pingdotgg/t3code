@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { deriveBottomControlInsets, type NativeLayoutMetrics } from "./reserved-regions";
+import {
+  deriveBottomControlInsets,
+  deriveContentSideInsets,
+  deriveSharedTopBand,
+  type NativeLayoutMetrics,
+} from "./reserved-regions";
 import { deriveLayout, deriveWorkspacePaneLayout } from "./layout";
 
 const innerDisplay: NativeLayoutMetrics = {
@@ -20,26 +25,47 @@ describe("bottom controls around reserved regions", () => {
     expect(insets).toEqual({ left: 8, right: 504, bottom: 0 });
     expect(innerDisplay.width - insets.left - insets.right).toBeGreaterThan(320);
   });
+});
 
-  it("keeps controls below a horizontal fold in a hands-free pose", () => {
+describe("content side insets around reserved regions", () => {
+  it("keeps transcript text on the wider side of a book fold", () => {
     expect(
-      deriveBottomControlInsets({
+      deriveContentSideInsets({
         ...innerDisplay,
-        reservedRegions: [{ kind: "division", x: 0, y: 240, width: 960, height: 40 }],
+        reservedRegions: [{ kind: "division", x: 456, y: 0, width: 48, height: 560 }],
       }),
-    ).toEqual({ left: 8, right: 72, bottom: 0 });
+    ).toEqual({ left: 8, right: 504 });
+    expect(
+      deriveContentSideInsets({
+        ...innerDisplay,
+        width: 800,
+        reservedRegions: [{ kind: "division", x: 240, y: 0, width: 40, height: 560 }],
+      }),
+    ).toEqual({ left: 280, right: 72 });
   });
+});
 
-  it("moves a control away from a bottom camera while leaving a top camera alone", () => {
-    expect(
-      deriveBottomControlInsets({
-        ...innerDisplay,
-        reservedRegions: [
-          { kind: "occlusion", x: 8, y: 0, width: 60, height: 60 },
-          { kind: "occlusion", x: 8, y: 510, width: 60, height: 50 },
-        ],
-      }),
-    ).toEqual({ left: 68, right: 72, bottom: 0 });
+describe("a bar sharing the top band with the system status", () => {
+  // The folded Duo with horizontal bars: its status block sits at the right of a tall top band.
+  const foldedDuo: NativeLayoutMetrics = {
+    width: 466,
+    height: 678,
+    hasHinge: true,
+    horizontalSizeClass: "compact",
+    verticalBarEdge: "none",
+    safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
+    reservedRegions: [
+      { kind: "occlusion", x: 399.67, y: 29.33, width: 37, height: 37 },
+      { kind: "occlusion", x: 266, y: 0, width: 200, height: 82 },
+    ],
+  };
+
+  it.each([
+    ["status block on the right", foldedDuo, { height: 82, left: 0, right: 200 }],
+    ["no status block (a notch or island)", { ...foldedDuo, reservedRegions: [] }, null],
+    ["the same status block on a device without a hinge", { ...foldedDuo, hasHinge: false }, null],
+  ])("%s", (_, metrics, expected) => {
+    expect(deriveSharedTopBand(metrics)).toEqual(expected);
   });
 });
 
@@ -56,7 +82,6 @@ describe("Duo workspace sizing", () => {
       reservedRegions: [{ kind: "occlusion", x: 535, y: 0, width: 134, height: 82 }],
     };
     expect(deriveLayout({ ...portrait, nativeMetrics: portrait }).usesSplitView).toBe(true);
-    // Without the hinge, the same window is an ordinary narrow iPad-style window.
     const withoutHinge = { ...portrait, hasHinge: false };
     expect(deriveLayout({ ...withoutHinge, nativeMetrics: withoutHinge }).usesSplitView).toBe(
       false,

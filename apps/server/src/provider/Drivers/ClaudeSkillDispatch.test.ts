@@ -20,7 +20,6 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({
       leadingText: "ok, now /implement all the tickets",
       commandText: "/implement all the tickets",
-      skillName: "implement",
     });
   });
 
@@ -28,7 +27,6 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("$review\nfocus on auth", SKILLS)).toEqual({
       leadingText: undefined,
       commandText: "/review\nfocus on auth",
-      skillName: "review",
     });
   });
 
@@ -36,41 +34,17 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("$review the diff, then $implement the fixes", SKILLS)).toEqual({
       leadingText: "/review the diff, then /implement the fixes",
       commandText: "/implement the fixes",
-      skillName: "implement",
     });
   });
 
-  it("dispatches currency-prefixed mentions and preserves their source boundaries", () => {
-    for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `${symbol}review the diff, then ${symbol}implement the fixes`,
-          SKILLS,
-        ),
-      ).toEqual({
-        leadingText: "/review the diff, then /implement the fixes",
-        commandText: "/implement the fixes",
-        skillName: "implement",
-      });
-      expect(planClaudeSkillDispatch(`${symbol}2spec for this`, SKILLS)).toEqual({
-        leadingText: undefined,
-        commandText: "/2spec for this",
-        skillName: "2spec",
-      });
-      expect(planClaudeSkillDispatch(`5${symbol}review ${symbol}unknown`, SKILLS)).toBeUndefined();
-    }
-  });
-
-  it("ignores currency amounts and compact monetary expressions", () => {
-    const skillsWithCurrency = skillMap([...SKILLS.keys(), "20", "20k", "100M", "1e6"]);
-    for (const symbol of ["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `pay ${symbol}20 ${symbol}20k ${symbol}100M ${symbol}1e6 tomorrow`,
-          skillsWithCurrency,
-        ),
-      ).toBeUndefined();
-    }
+  it("separates punctuation typed after the last mention from the command name", () => {
+    expect(planClaudeSkillDispatch("ok, run $review, then stop.", SKILLS)).toEqual({
+      leadingText: "ok, run /review, then stop.",
+      commandText: "/review , then stop.",
+    });
+    expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
+      "/implement 。",
+    );
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {
@@ -86,7 +60,6 @@ describe("planClaudeSkillDispatch", () => {
     ).toEqual({
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
-      skillName: "implement",
     });
   });
 });

@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
+const GuidePath = Schema.NonEmptyString;
+
 export const PullRequestReviewGuideAttention = Schema.Struct({
   kind: Schema.Literals(["tradeoff", "contract", "product", "risk", "accessibility"]),
   note: TrimmedNonEmptyString,
@@ -10,7 +12,7 @@ export const PullRequestReviewGuideAttention = Schema.Struct({
 export type PullRequestReviewGuideAttention = typeof PullRequestReviewGuideAttention.Type;
 
 export const PullRequestReviewGuideExcerpt = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: GuidePath,
   side: Schema.Literals(["new", "old"]),
   start: PositiveInt,
   end: PositiveInt,
@@ -19,7 +21,7 @@ export const PullRequestReviewGuideExcerpt = Schema.Struct({
 export type PullRequestReviewGuideExcerpt = typeof PullRequestReviewGuideExcerpt.Type;
 
 export const PullRequestReviewGuideNote = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: GuidePath,
   line: PositiveInt,
   title: TrimmedNonEmptyString,
   body: Schema.String,
@@ -33,7 +35,7 @@ export const PullRequestReviewGuideStop = Schema.Struct({
   excerpts: Schema.Array(PullRequestReviewGuideExcerpt),
   files: Schema.Array(
     Schema.Struct({
-      path: TrimmedNonEmptyString,
+      path: GuidePath,
       note: Schema.optionalKey(Schema.String),
     }),
   ),

@@ -100,11 +100,26 @@ export class ElectronDialog extends Context.Service<
       options: Electron.MessageBoxOptions,
       owner?: Electron.BrowserWindow,
     ) => Effect.Effect<Electron.MessageBoxReturnValue, ElectronDialogShowMessageBoxError>;
+    /** Blocks the main process until answered; only for an answer an Electron event needs before it returns. */
+    readonly showMessageBoxSync: (
+      options: Electron.MessageBoxSyncOptions,
+      owner?: Electron.BrowserWindow,
+    ) => Effect.Effect<number, ElectronDialogShowMessageBoxError>;
     readonly showErrorBox: (title: string, content: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
 
-/** @public Service construction is part of the canonical Effect module API. */
+const showMessageBoxError = (options: Electron.MessageBoxSyncOptions, cause: unknown) =>
+  new ElectronDialogShowMessageBoxError({
+    type: options.type ?? null,
+    titleLength: options.title?.length ?? null,
+    messageLength: options.message.length,
+    detailLength: options.detail?.length ?? null,
+    buttonCount: options.buttons?.length ?? 0,
+    cause,
+  });
+
+/** @public */
 export const make = ElectronDialog.of({
   pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")(function* (input) {
     const ownerWindowId = Option.match(input.owner, {
@@ -166,24 +181,26 @@ export const make = ElectronDialog.of({
     });
     return result.canceled ? [] : result.filePaths;
   }),
-  showMessageBox: (options, owner) =>
-    Effect.tryPromise({
+  showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
+    return Effect.tryPromise({
       try: () =>
         owner === undefined
           ? Electron.dialog.showMessageBox(options)
           : Electron.dialog.showMessageBox(owner, options),
-      catch: (cause) =>
-        new ElectronDialogShowMessageBoxError({
-          type: options.type ?? null,
-          titleLength: options.title?.length ?? null,
-          messageLength: options.message.length,
-          detailLength: options.detail?.length ?? null,
-          buttonCount: options.buttons?.length ?? 0,
-          cause,
-        }),
-    }),
-  showErrorBox: (title, content) =>
-    Effect.try({
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showMessageBoxSync: Effect.fn("ElectronDialog.showMessageBoxSync")(function (options, owner) {
+    return Effect.try({
+      try: () =>
+        owner === undefined
+          ? Electron.dialog.showMessageBoxSync(options)
+          : Electron.dialog.showMessageBoxSync(owner, options),
+      catch: (cause) => showMessageBoxError(options, cause),
+    });
+  }),
+  showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {
+    return Effect.try({
       try: () => Electron.dialog.showErrorBox(title, content),
       catch: (cause) =>
         new ElectronDialogShowErrorBoxError({
@@ -191,7 +208,8 @@ export const make = ElectronDialog.of({
           contentLength: content.length,
           cause,
         }),
-    }).pipe(Effect.orDie),
+    }).pipe(Effect.orDie);
+  }),
 });
 
 export const layer = Layer.succeed(ElectronDialog, make);

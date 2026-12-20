@@ -1,13 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs once at test setup, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- runs once at test setup, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as HostProcess from "../HostProcess.ts";
 
-// GitHub's Windows runners hand out the temp directory by its 8.3 short name
-// (C:\Users\RUNNER~1\...). Anything that canonicalises a path, such as git or
-// realpath, reports the long form, so equality checks between a temp path and
-// its canonical form fail.
-if (HostProcess.Platform.defaultValue() === "win32") {
+// Windows runner temp paths use 8.3 names; canonicalize to long names before equality checks.
+// oxlint-disable-next-line t3code/no-global-process-runtime -- test bootstrap needs the real host before Effect is loaded.
+if (process.platform === "win32") {
   try {
     const longForm = NodeFS.realpathSync.native(NodeOS.tmpdir());
     process.env.TEMP = longForm;

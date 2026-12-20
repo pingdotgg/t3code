@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { part, plural, useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
 import type { NativeSyntheticEvent } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import * as Arr from "effect/Array";
@@ -6,39 +7,78 @@ import { pipe } from "effect/Function";
 import * as Result from "effect/Result";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
 import {
   buildReviewCommentTarget,
   clearReviewCommentTarget,
+  completeReviewCommentRange,
   formatReviewSelectedRangeLabel,
   getSelectedReviewCommentLines,
+  nextReviewSheetId,
+  reviewCommentComposerDraft,
+  reviewCommentRangeText,
+  reviewCommentSelectionScope,
+  selectReviewCommentAnchor,
   setReviewCommentTarget,
-  useReviewCommentTarget,
+  startReviewCommentRange,
+  useReviewCommentSelection,
 } from "./reviewCommentSelection";
-import type {
-  NativeReviewDiffData,
-  NativeReviewDiffCommentTarget,
-} from "./nativeReviewDiffAdapter";
-import type { ReviewSectionItem } from "./reviewModel";
+import type { NativeReviewDiffData } from "./nativeReviewDiffAdapter";
 
-interface PendingNativeCommentSelection extends NativeReviewDiffCommentTarget {
-  readonly sectionId: string;
-  readonly sectionTitle: string;
-  readonly rowId: string;
+export interface ReviewSelectionActionState {
+  readonly title: string;
+  readonly subtitle: string | null;
+  readonly onOpenComment: (() => void) | null;
+  readonly onQuote: (() => void) | null;
 }
 
 export function useReviewCommentSelectionController(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
-  readonly selectedSection: ReviewSectionItem | null;
-  readonly nativeReviewDiffData: NativeReviewDiffData;
+  readonly selectedSection: {
+    readonly id: string;
+    readonly title: string;
+    readonly diff: string | null;
+    readonly source?: { readonly diffHash?: string | null };
+  } | null;
+  readonly nativeReviewDiffData: Pick<
+    NativeReviewDiffData,
+    "commentTargetsByRowId" | "rowIdByCommentLineId"
+  >;
+  readonly selectionMode?: "diff" | "file";
+  readonly onQuoted?: () => void;
 }) {
-  const { environmentId, nativeReviewDiffData, selectedSection, threadId } = input;
+  const {
+    environmentId,
+    nativeReviewDiffData,
+    onQuoted,
+    selectedSection,
+    selectionMode = "diff",
+    threadId,
+  } = input;
+  const gt = useGT();
+  const messages = useMessages();
   const navigation = useNavigation();
-  const activeCommentTarget = useReviewCommentTarget();
-  const [pendingNativeCommentSelection, setPendingNativeCommentSelection] =
-    useState<PendingNativeCommentSelection | null>(null);
+  const [sheetId] = useState(nextReviewSheetId);
+  // Scoping the selection to this sheet, thread, section and diff drops it when the sheet
+  // reopens, either changes, or a section comes back with different lines.
+  const scope = reviewCommentSelectionScope(
+    sheetId,
+    environmentId && threadId ? scopedThreadKey(environmentId, threadId) : null,
+    selectedSection === null
+      ? null
+      : {
+          id: selectedSection.id,
+          content: selectedSection.source?.diffHash ?? selectedSection.diff,
+        },
+  );
+  const { target: activeCommentTarget, pending: pendingRange } = useReviewCommentSelection(scope);
+  const hasActiveTarget =
+    activeCommentTarget !== null &&
+    (selectionMode === "file" || activeCommentTarget.startIndex !== activeCommentTarget.endIndex);
 
-  const openReviewCommentSheet = useCallback(() => {
+  const openReviewCommentSheet = () => {
     if (!environmentId || !threadId) {
       return;
     }
@@ -47,152 +87,162 @@ export function useReviewCommentSelectionController(input: {
       environmentId,
       threadId,
     });
-  }, [environmentId, navigation, threadId]);
+  };
 
-  const selectedRowIds = useMemo(() => {
+  const quoteActiveTarget = () => {
+    if (!activeCommentTarget || !environmentId || !threadId) {
+      return;
+    }
+
     if (
-      activeCommentTarget &&
-      activeCommentTarget.sectionTitle === selectedSection?.title &&
-      activeCommentTarget.startIndex !== activeCommentTarget.endIndex
+      !appendReviewCommentToDraft(
+        {
+          environmentId,
+          threadId,
+          draft: reviewCommentComposerDraft(activeCommentTarget, ""),
+        },
+        messages,
+      )
     ) {
-      return pipe(
+      return;
+    }
+    clearReviewCommentTarget();
+    onQuoted?.();
+  };
+
+  const selectedRowIds = hasActiveTarget
+    ? pipe(
         getSelectedReviewCommentLines(activeCommentTarget),
         Arr.filterMap((line) => {
           const rowId = nativeReviewDiffData.rowIdByCommentLineId.get(line.id);
           return rowId ? Result.succeed(rowId) : Result.failVoid;
         }),
-      );
+      )
+    : pendingRange
+      ? [pendingRange.rowId]
+      : [];
+
+  const selectionAction: ReviewSelectionActionState | null = hasActiveTarget
+    ? (() => {
+        const rangeText = reviewCommentRangeText(
+          formatReviewSelectedRangeLabel(activeCommentTarget),
+          messages,
+        );
+        const lineCount = activeCommentTarget.endIndex - activeCommentTarget.startIndex + 1;
+        return {
+          title: rangeText,
+          subtitle:
+            selectionMode === "file" && lineCount === 1
+              ? gt`Tap another line to select a range`
+              : gt`${plural(
+                  { count: lineCount },
+                  {
+                    one: part`${{ count: lineCount }} line`,
+                    other: part`${{ count: lineCount }} lines`,
+                  },
+                )}`,
+          onOpenComment: openReviewCommentSheet,
+          onQuote: quoteActiveTarget,
+        };
+      })()
+    : pendingRange
+      ? {
+          title: gt`Select range end`,
+          subtitle: null,
+          onOpenComment: null,
+          onQuote: null,
+        }
+      : null;
+
+  const pressLine = (rowId: string | undefined, gesture: "tap" | "longPress" | undefined) => {
+    if (!selectedSection || scope === null || !rowId) {
+      return;
     }
 
-    return pendingNativeCommentSelection ? [pendingNativeCommentSelection.rowId] : [];
-  }, [
-    activeCommentTarget,
-    nativeReviewDiffData.rowIdByCommentLineId,
-    pendingNativeCommentSelection,
-    selectedSection?.title,
-  ]);
+    const target = nativeReviewDiffData.commentTargetsByRowId.get(rowId);
+    if (!target) {
+      return;
+    }
 
-  const selectionAction = useMemo(() => {
-    if (
-      activeCommentTarget &&
-      activeCommentTarget.sectionTitle === selectedSection?.title &&
-      activeCommentTarget.startIndex !== activeCommentTarget.endIndex
-    ) {
-      return {
-        title: `Comment on ${formatReviewSelectedRangeLabel(activeCommentTarget)}`,
-        onOpenComment: openReviewCommentSheet,
+    if (selectionMode === "file") {
+      const anchor = {
+        sectionId: selectedSection.id,
+        sectionTitle: selectedSection.title,
+        filePath: target.filePath,
+        lines: target.lines,
+        lineIndex: target.lineIndex,
+        rowId,
       };
-    }
-
-    if (
-      pendingNativeCommentSelection &&
-      pendingNativeCommentSelection.sectionTitle === selectedSection?.title
-    ) {
-      return {
-        title: "Select range end",
-        onOpenComment: null,
-      };
-    }
-
-    return null;
-  }, [
-    activeCommentTarget,
-    openReviewCommentSheet,
-    pendingNativeCommentSelection,
-    selectedSection?.title,
-  ]);
-
-  useEffect(() => {
-    clearReviewCommentTarget();
-    setPendingNativeCommentSelection(null);
-  }, [selectedSection?.id]);
-
-  useEffect(() => {
-    if (activeCommentTarget === null) {
-      setPendingNativeCommentSelection(null);
-    }
-  }, [activeCommentTarget]);
-
-  const onPressLine = useCallback(
-    (
-      event: NativeSyntheticEvent<{
-        readonly rowId?: string;
-        readonly gesture?: "tap" | "longPress";
-      }>,
-    ) => {
-      if (!selectedSection) {
-        return;
-      }
-
-      const { rowId, gesture } = event.nativeEvent;
-      if (!rowId) {
-        return;
-      }
-
-      const target = nativeReviewDiffData.commentTargetsByRowId.get(rowId);
-      if (!target) {
-        return;
-      }
-
-      if (gesture === "longPress") {
-        clearReviewCommentTarget();
-        setPendingNativeCommentSelection({
-          ...target,
-          sectionId: selectedSection.id,
-          sectionTitle: selectedSection.title,
-          rowId,
-        });
-        return;
-      }
-
-      if (
-        pendingNativeCommentSelection &&
-        pendingNativeCommentSelection.sectionTitle === selectedSection.title &&
-        pendingNativeCommentSelection.filePath === target.filePath
-      ) {
-        setReviewCommentTarget(
-          buildReviewCommentTarget(
-            {
-              sectionTitle: pendingNativeCommentSelection.sectionTitle,
-              sectionId: pendingNativeCommentSelection.sectionId,
-              filePath: pendingNativeCommentSelection.filePath,
-              lines: pendingNativeCommentSelection.lines,
-            },
-            pendingNativeCommentSelection.lineIndex,
-            target.lineIndex,
-          ),
+      if (gesture === "longPress" || !pendingRange || pendingRange.filePath !== target.filePath) {
+        selectReviewCommentAnchor(
+          scope,
+          anchor,
+          buildReviewCommentTarget(anchor, target.lineIndex, target.lineIndex),
         );
         return;
       }
 
-      setPendingNativeCommentSelection(null);
-      setReviewCommentTarget({
-        sectionTitle: selectedSection.title,
+      if (
+        activeCommentTarget &&
+        activeCommentTarget.startIndex === target.lineIndex &&
+        activeCommentTarget.endIndex === target.lineIndex
+      ) {
+        clearReviewCommentTarget();
+        return;
+      }
+
+      completeReviewCommentRange(
+        scope,
+        buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
+      );
+      return;
+    }
+
+    if (gesture === "longPress") {
+      startReviewCommentRange(scope, {
         sectionId: selectedSection.id,
+        sectionTitle: selectedSection.title,
         filePath: target.filePath,
         lines: target.lines,
-        startIndex: target.lineIndex,
-        endIndex: target.lineIndex,
+        lineIndex: target.lineIndex,
+        rowId,
       });
-      openReviewCommentSheet();
-    },
-    [
-      nativeReviewDiffData.commentTargetsByRowId,
-      openReviewCommentSheet,
-      pendingNativeCommentSelection,
-      selectedSection,
-    ],
-  );
+      return;
+    }
 
-  const clearSelection = useCallback(() => {
-    clearReviewCommentTarget();
-    setPendingNativeCommentSelection(null);
-  }, []);
+    if (pendingRange && pendingRange.filePath === target.filePath) {
+      completeReviewCommentRange(
+        scope,
+        buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
+      );
+      return;
+    }
+
+    setReviewCommentTarget(scope, {
+      sectionTitle: selectedSection.title,
+      sectionId: selectedSection.id,
+      filePath: target.filePath,
+      lines: target.lines,
+      startIndex: target.lineIndex,
+      endIndex: target.lineIndex,
+    });
+    openReviewCommentSheet();
+  };
+
+  const onPressLine = (
+    event: NativeSyntheticEvent<{
+      readonly rowId?: string;
+      readonly gesture?: "tap" | "longPress";
+    }>,
+  ) => {
+    pressLine(event.nativeEvent.rowId, event.nativeEvent.gesture);
+  };
 
   return {
     selectedRowIds,
     selectionAction,
+    pressLine,
     onPressLine,
-    clearSelection,
+    clearSelection: clearReviewCommentTarget,
   };
 }

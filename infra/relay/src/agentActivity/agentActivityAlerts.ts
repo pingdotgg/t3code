@@ -11,9 +11,9 @@ export interface AgentActivityAlert {
   readonly body: string;
 }
 
-export const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
+const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-export function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
+function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
@@ -21,7 +21,7 @@ export function isFreshTerminalNotification(updatedAt: string, nowMs: number): b
 }
 
 type TransitionInput = {
-  readonly previousAggregate: RelayAgentActivityAggregateState | null;
+  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -45,7 +45,7 @@ function isAttentionPhase(phase: string): boolean {
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-export function alertAllowedForPhase(
+function alertAllowedForPhase(
   preferences: RelayAgentAwarenessPreferences | null,
   phase: string,
 ): boolean {
@@ -78,8 +78,8 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
-export function newlyTerminalRows(
-  previousAggregate: RelayAgentActivityAggregateState | null,
+function newlyTerminalRows(
+  previousAggregate: TransitionInput["previousAggregate"],
   nextAggregate: RelayAgentActivityAggregateState,
   includeUnobserved = false,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {

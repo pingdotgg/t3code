@@ -5,6 +5,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
+  agentActivityExpiresAt,
   isExpiredAgentActivityState,
   isTerminalPhase,
   MAX_ACTIVITY_ROWS,
@@ -22,8 +23,7 @@ export function statusForPhase(phase: RelayAgentActivityState["phase"]): string 
     case "failed":
       return "Failed";
     case "starting":
-      // Matches the web sidebar's pill wording (Sidebar.logic.ts) so the same
-      // thread reads the same across surfaces.
+      // Match the web sidebar's wording in Sidebar.logic.ts.
       return "Connecting";
     case "running":
       return "Working";
@@ -72,6 +72,18 @@ function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): b
   return nowMs - updatedAtMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
 }
 
+/** When the relay stops showing every row of the aggregate, in epoch milliseconds. */
+export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState): number {
+  return Math.max(
+    0,
+    ...aggregate.activities.map((row) =>
+      row.phase === "completed" || row.phase === "failed"
+        ? Date.parse(row.updatedAt) + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS
+        : agentActivityExpiresAt(row),
+    ),
+  );
+}
+
 export function makeAggregateState(input: {
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
@@ -84,8 +96,7 @@ export function makeAggregateState(input: {
     if (input.terminalState !== null) {
       return terminalAggregateState(input.terminalState);
     }
-    // The newly-terminal alert rules key off the previously delivered
-    // aggregate, so replays repaint this without buzzing.
+    // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
     const recentTerminal = input.activeStates
       .filter((state) => isRecentTerminalState(state, input.nowMs))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

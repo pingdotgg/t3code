@@ -32,13 +32,12 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
+const SCROLL_REPORT_PX = 24;
 const MAX_PIXEL_RATIO = 2;
-// A tap this close to an answered probe, this soon, reuses its answer. On a slow
-// link the answer lands after touch end, too late for iOS to raise the keyboard.
+// Reuse nearby probe answers so a repeat tap opens the keyboard without waiting on the server.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
-// Kept in the hidden textarea so a soft keyboard's backspace has something to
-// delete and fires `input`; Gboard's keydown carries keyCode 229 and no key.
+// A sentinel makes backspace fire input; Gboard keydown supplies only keyCode 229.
 const SENTINEL = "\u200b";
 const AGENT_CURSOR_ACTIVE_MS = 700;
 const AGENT_CURSOR_SVG =
@@ -76,14 +75,14 @@ export function start(configuration: PreviewStreamConfiguration) {
   const container = document.createElement("div");
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", "Browser page");
+  canvas.setAttribute("aria-label", configuration.labels.page);
   const agentCursor = document.createElement("div");
   agentCursor.className = "agent-cursor";
   agentCursor.setAttribute("aria-hidden", "true");
   agentCursor.innerHTML = AGENT_CURSOR_SVG;
   container.append(canvas, agentCursor);
   const input = document.createElement("textarea");
-  input.setAttribute("aria-label", "Browser page input");
+  input.setAttribute("aria-label", configuration.labels.pageInput);
   input.autocapitalize = "off";
   input.autocomplete = "off";
   input.spellcheck = false;
@@ -177,6 +176,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onClipboard: (text) => post({ type: "clipboard", text }),
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
+        onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
         onViewport: (page) => {
           if (viewport?.width === page.width && viewport.height === page.height) return;
           viewport = page;
@@ -199,14 +199,15 @@ export function start(configuration: PreviewStreamConfiguration) {
           probe = null;
           if (current.end === "panned") return;
           if (current.end === "acted" && current.editable === result.editable) return;
-          // Late or corrected answer: Android still raises the keyboard; iOS waits
-          // for the next tap, which can reuse this answer.
           if (result.editable) input.focus({ preventScroll: true });
           else input.blur();
         },
         onControl: (nextControl) => {
           const previous = control;
           control = nextControl;
+          // An HTTP challenge can pause the page before it draws the first frame.
+          if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
+            reportStatus("streaming");
           post({ type: "control", ...nextControl });
           if (nextControl.controller === "you") agentCursor.style.opacity = "0";
           if (nextControl.controller !== "you") clearInput();
@@ -227,6 +228,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onUnauthorized: () => post({ type: "unauthorized" }),
         onGone: () => post({ type: "gone" }),
         onHostSetup: (setup) => post({ type: "hostSetup", ...setup }),
+        onUnavailable: (reason) => post({ type: "status", status: "error", detail: reason }),
       },
     );
     client = next;
@@ -246,7 +248,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     const height = Math.round((interactive ? next.height : side) * ratio);
     if (cap && cap.width >= width && cap.height >= height) return;
     cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
-    connect();
+    // Reconnecting makes this a new viewer and drops the control it holds; older servers need it.
+    if (!client?.setFrameCap(cap.width, cap.height)) connect();
   };
   const observer = new ResizeObserver(() => {
     if (resizeTimer !== null) clearTimeout(resizeTimer);
@@ -254,8 +257,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   });
   observer.observe(container);
 
-  // iOS keeps the layout viewport under the soft keyboard; follow the visible area
-  // so the page resizes above it.
+  // iOS keeps its layout viewport under the keyboard; resize to the visual viewport.
   const visualViewport = window.visualViewport;
   const followVisualViewport = () => {
     if (!visualViewport) return;
@@ -311,12 +313,20 @@ export function start(configuration: PreviewStreamConfiguration) {
     };
   };
 
+  let scrolled = 0;
   const flushWheel = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     wheelFrame = null;
     const wheel = pendingWheel;
     pendingWheel = null;
-    if (wheel) send(wheel);
+    if (!wheel) return;
+    send(wheel);
+    // The app shrinks its bar while the page scrolls down, so it only needs the direction.
+    scrolled =
+      Math.sign(scrolled) === Math.sign(wheel.deltaY) ? scrolled + wheel.deltaY : wheel.deltaY;
+    if (Math.abs(scrolled) < SCROLL_REPORT_PX) return;
+    post({ type: "scroll", direction: scrolled > 0 ? "down" : "up" });
+    scrolled = 0;
   };
   const queueWheel = (point: { x: number; y: number }, deltaX: number, deltaY: number) => {
     pendingWheel = {
@@ -484,7 +494,6 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) return;
-    // Focusing inside the tap's user activation is what lets iOS raise the keyboard.
     if (answered?.editable === true) input.focus({ preventScroll: true });
     else if (answered?.editable === false) input.blur();
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
@@ -573,8 +582,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (text) send({ type: "text", text });
     resetInput();
   };
+  const onBlur = () => {
+    probe = null;
+  };
 
   if (interactive) {
+    window.addEventListener("blur", onBlur);
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerEnd);
@@ -602,10 +615,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     ((document.pictureInPictureEnabled === true &&
       typeof videoPrototype.requestPictureInPicture === "function") ||
       typeof videoPrototype.webkitSetPresentationMode === "function");
-  // Since the iOS 17 SDK, WebKit revokes the activation it grants an injected script when
-  // the script returns, so the native button's request must start before any await. The
-  // video is ready ahead of the tap: paused, and fed a frame only when it has none or
-  // floats, so the inline view captures nothing.
+  // WebKit revokes activation after return; start picture in picture before awaiting. Prepare paused video before the tap.
   let video: PresentationVideo | null = null;
   let track: CanvasCaptureMediaStreamTrack | null = null;
   const pictureInPictureActive = () =>
@@ -657,7 +667,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     if (element.readyState === HTMLMediaElement.HAVE_NOTHING) {
-      reportPictureInPicture("The page has not shown yet. Try again in a moment.");
+      reportPictureInPicture(configuration.labels.pictureInPictureNotReady);
       return;
     }
     // The page may have changed since the video's last frame. WebKit captures only on a draw.
@@ -666,7 +676,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const fail = (error: unknown) => {
       element.pause();
       reportPictureInPicture(
-        error instanceof Error ? error.message : "Picture in picture is unavailable.",
+        error instanceof Error ? error.message : configuration.labels.pictureInPictureUnavailable,
       );
     };
     if (document.pictureInPictureEnabled) {
@@ -682,6 +692,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     stop: () => {
       stopped = true;
       observer.disconnect();
+      window.removeEventListener("blur", onBlur);
       visualViewport?.removeEventListener("resize", followVisualViewport);
       visualViewport?.removeEventListener("scroll", followVisualViewport);
       if (resizeTimer !== null) clearTimeout(resizeTimer);
@@ -695,6 +706,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (video) video.srcObject = null;
     },
     command: (message) => {
+      probe = null;
       send(message);
     },
     togglePictureInPicture,

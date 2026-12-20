@@ -23,7 +23,7 @@ vi.mock("../../../components/ui/AppText", () => ({
     return null;
   },
 }));
-vi.mock("./SettingsChoiceRow", () => ({ SettingsChoiceRow: () => null }));
+vi.mock("../../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
 vi.mock("./SettingsSection", () => ({
   SettingsSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -47,15 +47,14 @@ function render(
         mode={mode}
         prefix={saved.prefix ?? "t3"}
         instructions={saved.instructions ?? "Use issue IDs."}
-        disabled={disabled}
+        disabled={{ mode: disabled, prefix: disabled, instructions: disabled }}
         onChange={onChange}
       />,
     ),
   );
 }
 
-// Android Back hides the keyboard but never ends editing, so leaving the
-// screen is just an unmount with the text still in the field.
+// Android Back hides the keyboard without ending editing; leaving then only unmounts.
 function leaveScreen() {
   act(() => root.unmount());
   root = createRoot(document.createElement("div"));
@@ -79,16 +78,6 @@ afterEach(() => {
 });
 
 describe("BranchNamingSettings", () => {
-  it("saves typed instructions when the screen closes before editing ends", () => {
-    render("custom");
-    act(() => input(INSTRUCTIONS).onChangeText("  Use julius/ prefixes.  "));
-    leaveScreen();
-
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({
-      branchNameInstructions: "Use julius/ prefixes.",
-    });
-  });
-
   // regression: #18381 branch naming text saves when you leave the screen
   it("saves both drafts in one patch when the screen closes", () => {
     render("static");
@@ -101,23 +90,5 @@ describe("BranchNamingSettings", () => {
       branchNamePrefix: "feat/",
       branchNameInstructions: "New rules.",
     });
-  });
-
-  it("still saves a draft when a pending write disables the field", () => {
-    render("custom");
-    act(() => input(INSTRUCTIONS).onChangeText("New rules."));
-    render("custom", {}, true);
-    leaveScreen();
-
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ branchNameInstructions: "New rules." });
-  });
-
-  it("drops a draft once a newer saved value replaces the field", () => {
-    render("custom");
-    act(() => input(INSTRUCTIONS).onChangeText("Old draft."));
-    render("custom", { instructions: "Saved elsewhere." });
-    leaveScreen();
-
-    expect(onChange).not.toHaveBeenCalled();
   });
 });

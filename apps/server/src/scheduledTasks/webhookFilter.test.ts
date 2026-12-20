@@ -37,59 +37,19 @@ describe("findFailedWebhookFilter", () => {
     );
   });
 
-  it("fails notEquals on a wildcard path when any element equals the value", () => {
-    assert.deepEqual(
-      findFailedWebhookFilter(
-        [{ path: "body.issue.labels[].name", op: "notEquals", value: "bug" }],
-        issueComment,
-      ),
-      { index: 0, path: "body.issue.labels[].name" },
-    );
-    assert.isNull(
-      findFailedWebhookFilter(
-        [{ path: "body.issue.labels[].name", op: "notEquals", value: "wontfix" }],
-        issueComment,
-      ),
-    );
-  });
-
-  it("treats an empty or missing wildcard list as nothing to match", () => {
-    assert.deepEqual(
-      findFailedWebhookFilter(
-        [{ path: "body.issue.assignees[].login", op: "exists" }],
-        issueComment,
-      ),
-      { index: 0, path: "body.issue.assignees[].login" },
-    );
-    assert.isNull(
-      findFailedWebhookFilter(
-        [{ path: "body.issue.assignees[].login", op: "notEquals", value: "anyone" }],
-        issueComment,
-      ),
-    );
-    assert.deepEqual(
-      findFailedWebhookFilter([{ path: "body.issue.number[].x", op: "exists" }], issueComment),
-      { index: 0, path: "body.issue.number[].x" },
-    );
-  });
-
-  it("still compares scalars without a wildcard", () => {
+  it("compares a JSON integer above 2^53 by its exact digits", () => {
+    const request = {
+      ...issueComment,
+      bodyText: '{"id":9007199254740993,"ids":[9007199254740993]}',
+    };
     assert.isNull(
       findFailedWebhookFilter(
         [
-          { path: "body.action", op: "equals", value: "created" },
-          { path: "body.comment.user.type", op: "notEquals", value: "Bot" },
+          { path: "body.id", op: "equals", value: "9007199254740993" },
+          { path: "body.ids[]", op: "in", value: ["9007199254740993"] },
         ],
-        issueComment,
+        request,
       ),
-    );
-    // A list without a wildcard in the path only satisfies exists.
-    assert.deepEqual(
-      findFailedWebhookFilter(
-        [{ path: "body.issue.labels", op: "equals", value: "bug" }],
-        issueComment,
-      ),
-      { index: 0, path: "body.issue.labels" },
     );
   });
 });

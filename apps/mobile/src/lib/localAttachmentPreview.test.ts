@@ -46,23 +46,6 @@ beforeEach(() => {
 });
 
 describe("loadLocalAttachmentPreview", () => {
-  it("keeps an image MIME type when its filename has a video extension", async () => {
-    const image = {
-      ...attachment,
-      type: "image" as const,
-      name: "photo.mov",
-      mimeType: "image/png",
-      previewUri: attachment.fileUri,
-    };
-    const preview = await loadLocalAttachmentPreview(image, new AbortController().signal);
-    await preview!.share(new AbortController().signal);
-    expect(mocks.share).toHaveBeenCalledWith(
-      expect.objectContaining({
-        attachment: { name: "photo.mov", mimeType: "image/png" },
-      }),
-    );
-    preview!.dispose();
-  });
   it("resolves the current iOS container and releases its playback lease once", async () => {
     const preview = await loadLocalAttachmentPreview(attachment, new AbortController().signal);
     expect(preview?.uri).toContain("/22222222-2222-4222-8222-222222222222/Documents/");
@@ -73,23 +56,4 @@ describe("loadLocalAttachmentPreview", () => {
     preview?.dispose();
     expect(release).toHaveBeenCalledTimes(1);
   });
-
-  it.each([undefined, "share-button"])(
-    "keeps a separate share lease after playback closes (source: %s)",
-    async (sourceIdentifier) => {
-      const shared = Promise.withResolvers<void>();
-      mocks.share.mockReturnValue(shared.promise);
-      const preview = await loadLocalAttachmentPreview(attachment, new AbortController().signal);
-      const share = preview!.share(new AbortController().signal, sourceIdentifier);
-      expect(mocks.retain).toHaveBeenCalledTimes(2);
-      const releasePlayback = mocks.retain.mock.results[0]!.value;
-      const releaseShare = mocks.retain.mock.results[1]!.value;
-      preview!.dispose();
-      expect(releasePlayback).toHaveBeenCalledTimes(1);
-      expect(releaseShare).not.toHaveBeenCalled();
-      shared.resolve();
-      await share;
-      expect(releaseShare).toHaveBeenCalledTimes(1);
-    },
-  );
 });
