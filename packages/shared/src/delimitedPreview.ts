@@ -202,10 +202,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         if (delimiter !== undefined) return delimiter;
       }
       if (dataRecords > 0) return quotedDelimiter ?? ",";
-      if (inHeader) return ",";
+      if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
-      return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
+      return quotedDelimiter ?? (headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",");
     },
   };
 }
