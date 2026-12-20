@@ -1143,58 +1143,21 @@ describe("document preview contents", () => {
       .file(
         "nav.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Solving ${math("<mrow><msup><mi>x</mi><mn>2</mn></msup><mo>=</mo><mn>4</mn></mrow>")}</a></li>
+          <li><a href="a.xhtml">Solving ${math("<mrow><msup><mi>x</mi><mn>2</mn></msup><mo>=</mo><mn>4</mn></mrow>")} for ${math("<msqrt><mn>2</mn></msqrt>")} and ${math("<mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></mfrac>")}</a></li>
           <li><a href="b.xhtml">Terms ${math("<msub><mi>a</mi><mn>1</mn></msub>")}, ${math("<msup><mn>10</mn><mrow><mo>−</mo><mn>3</mn></mrow></msup>")}, ${math("<msup><mi>x</mi><mi>n</mi></msup>")} and ${math("<msup><mi>x</mi><mfrac><mn>1</mn><mn>2</mn></mfrac></msup>")}</a></li>
         </ol></nav></body></html>`,
       )
       .file("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>')
       .file(
         "b.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Area in ${math("<msup><mi>m</mi><mn>2</mn></msup>")}</h1></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Area in ${math("<msup><mi>m</mi><mn>2</mn></msup>")} of side ${math("<msqrt><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></msqrt>")}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
-      { index: 0, title: "Solving x²=4" },
+      { index: 0, title: "Solving x²=4 for √2 and (a+b)/2" },
       { index: 1, title: "Terms a₁, 10⁻³, xn and x1/2" },
     ]);
-    expect((await book.page(1)).title).toBe("Area in m²");
-  });
-
-  it("keeps MathML fractions and square roots readable in EPUB chapter titles", async () => {
-    // Pandoc writes $\frac{1}{2}$ and $\sqrt{2}$ headings into nav.xhtml as MathML.
-    const math = (body: string) =>
-      `<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">tex</annotation></semantics></math>`;
-    const archive = new JSZip()
-      .file(
-        "META-INF/container.xml",
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      )
-      .file(
-        "book.opf",
-        `<package><manifest>
-          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
-        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
-      )
-      .file(
-        "nav.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
-          <li><a href="a.xhtml">Halves: ${math("<mfrac><mn>1</mn><mn>2</mn></mfrac>")} of a cup</a></li>
-          <li><a href="b.xhtml">Roots: ${math("<msqrt><mn>2</mn></msqrt>")} and ${math("<mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></mfrac>")}</a></li>
-        </ol></nav></body></html>`,
-      )
-      .file("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>')
-      .file(
-        "b.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Side ${math("<msqrt><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></msqrt>")}</h1></body></html>`,
-      );
-    const book = await openEpub(archive);
-    expect(book.contents).toEqual([
-      { index: 0, title: "Halves: 1/2 of a cup" },
-      { index: 1, title: "Roots: √2 and (a+b)/2" },
-    ]);
-    expect((await book.page(1)).title).toBe("Side √(x+1)");
+    expect((await book.page(1)).title).toBe("Area in m² of side √(x+1)");
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {

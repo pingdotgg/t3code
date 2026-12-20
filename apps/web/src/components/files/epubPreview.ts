@@ -280,6 +280,11 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
+const mathGroup = (part: XmlNode[]) => {
+  const value = part.map(navLabelText).join("").trim();
+  return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
+};
+
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
@@ -307,15 +312,11 @@ function navLabelText(node: XmlNode): string {
     if (base && number) return navLabelText(base) + number;
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
-  const group = (part: XmlNode[]) => {
-    const value = part.map(navLabelText).join("").trim();
-    return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
-  };
-  const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
-  const ruled = parseFloat(node.attrs.linethickness ?? "1") !== 0;
-  if (tag === "mfrac" && top && bottom && !extra && ruled)
-    return `${group([top])}/${group([bottom])}`;
-  if (tag === "msqrt") return `√${group(node.children)}`;
+  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
+    const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
+    if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
+  }
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
