@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   parseGitRemoteHost,
   unknownRemoteProvider as unknownHostProvider,
@@ -191,6 +192,25 @@ export const discovery = {
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const { git, process } = yield* SourceControlHost.SourceControlHost;
+  const environment = yield* HostProcess.Environment;
+
+  const onlyOrigin = (cwd: string, url: string) =>
+    process
+      .run({
+        operation: "GitLabSourceControlProvider.createsChangeRequestsIn.remotes",
+        command: "git",
+        args: ["remote", "-v"],
+        cwd,
+      })
+      .pipe(
+        Effect.map(
+          ({ stdout, stdoutTruncated }) =>
+            !stdoutTruncated &&
+            stdout.trim().replaceAll("\r\n", "\n") ===
+              `origin\t${url} (fetch)\norigin\t${url} (push)`,
+        ),
+        Effect.orElseSucceed(() => false),
+      );
 
   const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
     function* ({ cwd }: { readonly cwd: string }) {
@@ -357,8 +377,15 @@ export const make = Effect.gen(function* () {
     // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
     // glab's pick among the checkout's remotes, which prefers upstream over origin.
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, repository }) {
+      function* ({ cwd, repository, context }) {
         if (repository === null) return true;
+        if (
+          !environment.GITLAB_REPO &&
+          context.remoteName === "origin" &&
+          (yield* onlyOrigin(cwd, context.remoteUrl))
+        ) {
+          return true;
+        }
         const readProject = (project: string) =>
           gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
             Effect.flatMap((result) => decodeProject(result.stdout.trim())),

@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
@@ -107,55 +108,63 @@ it.effect("names a fork merge request's source project from real glab list outpu
   }),
 );
 
-// glab resolves `:fullpath` from its own remote preference (upstream before origin), so a fork
-// checked out as origin gets merge requests created in upstream; GitManager must learn that.
-it.effect("reports that a fork as origin does not receive the merge requests glab creates", () =>
+it.effect("checks glab's target only when an override or another remote can change it", () =>
   Effect.gen(function* () {
+    const remoteUrl = "git@gitlab.com:you/repo.git";
+    const environment: NodeJS.ProcessEnv = {};
+    let remotes = `origin\t${remoteUrl} (fetch)\norigin\t${remoteUrl} (push)\n`;
+    const reads: string[] = [];
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(
         GitLabCli.layer.pipe(
           Layer.provideMerge(
             TestSourceControlHost.layer({
               process: {
-                run: (input) =>
-                  Effect.sync(() =>
-                    TestSourceControlHost.processOutput(
-                      input.args[0] === "api" && input.args[1] === "projects/:fullpath"
-                        ? JSON.stringify({
-                            id: 100,
-                            path: "repo",
-                            path_with_namespace: "group/repo",
-                            default_branch: "master",
-                          })
-                        : "",
-                    ),
-                  ),
+                run: ({ command, args }) =>
+                  Effect.sync(() => {
+                    if (command === "git") return TestSourceControlHost.processOutput(remotes);
+                    const path = args[1]!;
+                    reads.push(path);
+                    const upstream = path === "projects/:fullpath";
+                    return TestSourceControlHost.processOutput(
+                      JSON.stringify({
+                        id: upstream ? 100 : 101,
+                        path_with_namespace: upstream ? "group/repo" : "you/repo",
+                      }),
+                    );
+                  }),
               },
             }),
           ),
           Layer.provide(FileSystem.layerNoop({})),
         ),
       ),
+      Effect.provideService(HostProcess.Environment, environment),
     );
-    const createsChangeRequestsIn = provider.createsChangeRequestsIn;
-    // Absent means the remote's own repository receives change requests.
-    const targetsFork =
-      createsChangeRequestsIn === undefined
-        ? true
-        : yield* createsChangeRequestsIn({
-            cwd: "/repo",
-            context: {
-              provider: {
-                kind: SourceControlProviderKind.make("gitlab"),
-                name: "GitLab",
-                baseUrl: "https://gitlab.com",
-              },
-              remoteName: "origin",
-              remoteUrl: "https://gitlab.com/you/repo.git",
-            },
-            repository: "you/repo",
-          });
-    expect(targetsFork).toBe(false);
+    const targetsOrigin = () =>
+      provider.createsChangeRequestsIn!({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitlab"),
+            name: "GitLab",
+            baseUrl: "https://gitlab.com",
+          },
+          remoteName: "origin",
+          remoteUrl,
+        },
+        repository: "you/repo",
+      });
+    expect(yield* targetsOrigin()).toBe(true);
+    expect(reads).toEqual([]);
+    environment.GITLAB_REPO = "group/repo";
+    expect(yield* targetsOrigin()).toBe(false);
+    expect(reads).toEqual(["projects/:fullpath", "projects/you%2Frepo"]);
+    delete environment.GITLAB_REPO;
+    // glab prefers upstream over origin, so adding it must take effect immediately.
+    remotes += "upstream\tgit@gitlab.com:group/repo.git (fetch)\n";
+    expect(yield* targetsOrigin()).toBe(false);
+    expect(reads).toHaveLength(4);
   }),
 );
 
