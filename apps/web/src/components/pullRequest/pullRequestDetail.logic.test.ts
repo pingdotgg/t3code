@@ -478,7 +478,7 @@ describe("pull request timeline", () => {
     expect(titles("gitlab")).toEqual(["Merge request closed", "opened this merge request"]);
   });
 
-  it("keeps source order at equal instants with different UTC offsets", () => {
+  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
     const commit = TIMELINE_SOURCE.commits[0]!;
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -489,7 +489,7 @@ describe("pull request timeline", () => {
         { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
       ],
     });
-    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
+    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
   });
 
   it("groups conversation sections without crossing commits or PR updates", () => {
