@@ -8892,6 +8892,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo, ["commit", "-m", "sparse patterns"]);
         yield* git(repo, ["checkout", "-q", "-b", "previous"]);
         yield* git(repo, ["checkout", "-q", initialBranch]);
+        // Both branch names also name tags from before the sparse configuration.
+        yield* git(repo, ["tag", initialBranch, "HEAD^"]);
+        yield* git(repo, ["tag", "previous", "HEAD^"]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const worktrees = yield* makeTmpDir("git-worktrees-");
         // A project opened at a subdirectory still reads both files from the repository root.

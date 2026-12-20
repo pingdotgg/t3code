@@ -9333,9 +9333,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Git refuses, or resolves to nothing, a name that a branch and a tag share.
   const qualifyBranchName = Effect.fnUntraced(function* (cwd: string, refName: string) {
-    return !refName.startsWith("refs/") && (yield* branchExists(cwd, refName))
-      ? `refs/heads/${refName}`
-      : refName;
+    // Expand the previous checkout before checking for a branch. Even @{-1} can resolve to a tag.
+    const name =
+      refName === "-"
+        ? trimAsciiWhitespace(
+            yield* runGitStdout("GitVcsDriver.previousCheckout", cwd, [
+              "check-ref-format",
+              "--branch",
+              "@{-1}",
+            ]),
+          )
+        : refName;
+    return !name.startsWith("refs/") && (yield* branchExists(cwd, name))
+      ? `refs/heads/${name}`
+      : name;
   });
 
   // `git branch` writes a remote start point's upstream itself and fails outright if the
@@ -9345,9 +9356,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
   ) {
-    // `git branch` does not read a lone - as the previous checkout.
-    const startPoint =
-      input.startPoint === "-" ? "@{-1}" : yield* qualifyBranchName(input.cwd, input.startPoint);
+    const { startPoint } = input;
     yield* executeGitWithStableDiagnostics(
       operation,
       input.cwd,
@@ -9380,7 +9389,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "createBranch",
   )(function* (input) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createBranch", input.cwd, input.startPoint);
-    yield* createBranchAt("GitVcsDriver.createBranch", input, "git branch create failed");
+    const startPoint = yield* qualifyBranchName(input.cwd, input.startPoint);
+    yield* createBranchAt(
+      "GitVcsDriver.createBranch",
+      { ...input, startPoint },
+      "git branch create failed",
+    );
   });
 
   const readBranchBase: GitVcsDriver.GitVcsDriver["Service"]["readBranchBase"] = Effect.fn(
@@ -9397,13 +9411,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.resolveBranchName.resolveRef",
       cwd,
-      [
-        "rev-parse",
-        "--symbolic-full-name",
-        "--verify",
-        "--end-of-options",
-        yield* qualifyBranchName(cwd, refName),
-      ],
+      ["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", refName],
       { allowNonZeroExit: true },
     );
     if (result.exitCode !== 0) {
@@ -9440,7 +9448,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     refName: string,
   ) {
-    const base = yield* resolveBranchBase(cwd, refName);
+    const base = yield* resolveBranchBase(cwd, yield* qualifyBranchName(cwd, refName));
     return base?.branchName ?? null;
   });
 
@@ -9841,10 +9849,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // A new worktree has no files yet, so t3.json and its pattern file come from the ref itself.
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
-    refName: string,
+    ref: string,
   ) {
-    // `git show` does not read a lone - as the previous checkout either.
-    const ref = refName === "-" ? "@{-1}" : refName;
     const projectFile = yield* executeGit(
       "GitVcsDriver.createWorktree.readProjectFile",
       cwd,
@@ -9873,7 +9879,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation: "GitVcsDriver.createWorktree",
         command: "git worktree add",
         cwd,
-        detail: `t3.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
+        detail: `t3.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${ref}.`,
       });
     }
     return patterns.stdout;
@@ -10315,12 +10321,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return basePath;
     });
     const newRefName = input.newRefName;
+    const startPoint = yield* qualifyBranchName(input.cwd, input.refName);
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
     const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
       {
         rawWorktreePath: resolveWorktreePath,
-        sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
+        sparsePatterns: readWorktreeSparsePatterns(input.cwd, startPoint),
         addHelp: newRefName
           ? executeGit(
               "GitVcsDriver.createWorktree.capabilities",
@@ -10358,8 +10365,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [configuredCheckoutWorkers, base] = yield* Effect.all(
       [
         readConfigValue(input.cwd, "checkout.workers"),
-        input.newRefName && input.baseRefName
-          ? resolveBranchBase(input.cwd, input.baseRefName)
+        newRefName && input.baseRefName
+          ? resolveBranchBase(
+              input.cwd,
+              input.baseRefName === input.refName
+                ? startPoint
+                : yield* qualifyBranchName(input.cwd, input.baseRefName),
+            )
           : Effect.succeed(null),
       ],
       { concurrency: "unbounded" },
@@ -10381,7 +10393,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
           yield* createBranchAt(
             "GitVcsDriver.createWorktree.createBranch",
-            { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
+            { cwd: input.cwd, branch: newRefName, startPoint },
             "git branch failed",
           ).pipe(
             Effect.andThen(
