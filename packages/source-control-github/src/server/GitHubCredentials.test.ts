@@ -48,9 +48,14 @@ function harness(
   tokenTimesOut = false,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
+  const timeouts: Array<{
+    readonly args: ReadonlyArray<string>;
+    readonly timeoutMs: number | undefined;
+  }> = [];
   const answer: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
     Effect.sync(() => {
       calls.push(input.args);
+      timeouts.push({ args: input.args, timeoutMs: input.timeoutMs });
       if (input.args[0] === "config") {
         return {
           exitCode: ChildProcessSpawner.ExitCode(0),
@@ -129,7 +134,7 @@ function harness(
       ),
     ),
   );
-  return { layer, calls };
+  return { layer, calls, timeouts };
 }
 
 describe("GitHubCredentials", () => {
@@ -257,6 +262,21 @@ describe("GitHubCredentials", () => {
         expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
           "the active gh account for github.com",
         );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "gives the active-login lookup as long as the token lookup, so a cold gh keeps the name",
+    () => {
+      const { layer, timeouts } = harness();
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const credential = yield* credentials.get("github.com");
+        expect(credential.account).toBe("personal");
+        const timeoutOf = (command: string) =>
+          timeouts.find(({ args }) => args[0] === command)?.timeoutMs;
+        expect(timeoutOf("config")).toBe(timeoutOf("auth"));
       }).pipe(Effect.provide(layer));
     },
   );
