@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { NativeLayoutMetrics } from "../../lib/reserved-regions";
-import { deriveBotSheetLayout } from "./botSheetLayout";
+import {
+  deriveBotSheetLayout,
+  deriveSheetHeaderFadeMetrics,
+  resolveBotFloatingTopInset,
+} from "./botSheetLayout";
 
 const duoFolded: NativeLayoutMetrics = {
   width: 466,
@@ -325,6 +329,39 @@ describe("deriveBotSheetLayout", () => {
       railWidth: 84,
       railTopInset: 140,
       overlayRailInset: 84,
+    });
+  });
+
+  it("derives floating header top inset and fade stops from the measured header height", () => {
+    expect(
+      resolveBotFloatingTopInset({
+        estimatedTopInset: 68,
+        measuredHeaderHeight: null,
+      }),
+    ).toBe(68);
+
+    expect(
+      resolveBotFloatingTopInset({
+        estimatedTopInset: 68,
+        measuredHeaderHeight: 54.1,
+      }),
+    ).toBe(63);
+
+    expect(
+      resolveBotFloatingTopInset({
+        estimatedTopInset: 68,
+        measuredHeaderHeight: 74,
+      }),
+    ).toBe(82);
+
+    expect(
+      deriveSheetHeaderFadeMetrics({
+        headerHeight: 90,
+        topInset: 98,
+      }),
+    ).toEqual({
+      totalHeight: 118,
+      solidStopPercent: 76,
     });
   });
 });
