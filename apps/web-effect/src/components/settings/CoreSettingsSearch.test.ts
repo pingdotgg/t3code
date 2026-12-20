@@ -6,6 +6,7 @@ import {
   isSettingsSearchScopeAvailable,
   SETTINGS_SEARCH_ITEMS,
   searchSettings,
+  settingsSearchShortcut,
   settingsSearchTargetScope,
 } from "./CoreSettingsSearch.ts";
 
@@ -61,4 +62,23 @@ describe("settings search", () => {
       .map((item) => item.id);
     assert.deepStrictEqual(blockedInAllScope, ["worktree-fast-checkout"]);
   });
+});
+
+it("Cmd/Ctrl+F opens the settings search on a non-Latin layout too", () => {
+  const press = (key: string, code: string, mods: { ctrlKey?: boolean; shiftKey?: boolean }) =>
+    settingsSearchShortcut({
+      key,
+      code,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      ...mods,
+    });
+  // A Russian layout's KeyF types "а".
+  assert.strictEqual(press("а", "KeyF", { ctrlKey: true }), "find");
+  assert.strictEqual(press("f", "KeyF", { ctrlKey: true }), "find");
+  assert.strictEqual(press("а", "KeyF", { ctrlKey: true, shiftKey: true }), null);
+  assert.strictEqual(press("а", "KeyF", {}), null);
+  assert.strictEqual(press("/", "Slash", {}), "slash");
 });

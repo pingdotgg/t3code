@@ -1,3 +1,4 @@
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindings";
 import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
@@ -404,3 +405,17 @@ export function searchSettings(
     )
     .map(({ item }) => item);
 }
+
+/**
+ * apps/web's settings search shortcut: Cmd/Ctrl+F, or "/" outside a text field. The physical key
+ * stands in for F on a non-Latin layout, as Select All does.
+ */
+export const settingsSearchShortcut = (event: ShortcutEventLike): "find" | "slash" | null =>
+  resolveEventKeys(event).has("f") &&
+  (event.metaKey || event.ctrlKey) &&
+  !event.altKey &&
+  !event.shiftKey
+    ? "find"
+    : event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey
+      ? "slash"
+      : null;

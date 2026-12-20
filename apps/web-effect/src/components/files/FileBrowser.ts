@@ -1,3 +1,4 @@
+import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -1088,8 +1089,19 @@ export const FileBrowserNoDeps = Html.component({
       .class("flex min-h-0 min-w-0 flex-1 flex-col bg-background")
       .on(
         "keydown",
-        ({ key, meta, ctrl, alt, shift }) =>
-          (meta || ctrl) && !alt && !shift && key.toLowerCase() === "f"
+        ({ key, code, meta, ctrl, alt, shift }) =>
+          (meta || ctrl) &&
+          !alt &&
+          !shift &&
+          // The physical key stands in on a non-Latin layout, as Select All does.
+          resolveEventKeys({
+            key,
+            code,
+            metaKey: meta,
+            ctrlKey: ctrl,
+            shiftKey: shift,
+            altKey: alt,
+          }).has("f")
             ? FileBrowserMessage.PressedFindShortcut()
             : undefined,
         { preventDefault: true },

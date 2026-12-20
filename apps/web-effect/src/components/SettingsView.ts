@@ -67,6 +67,7 @@ import {
   searchSettings,
   settingsNavGroups,
   isSettingsSearchScopeAvailable,
+  settingsSearchShortcut,
   settingsSearchTargetScope,
 } from "./settings/CoreSettingsSearch.ts";
 import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
@@ -552,13 +553,9 @@ const SearchShortcut = Mount.makeStream(
         Effect.sync(() => {
           const onKeyDown = (event: KeyboardEvent) => {
             if (event.defaultPrevented || event.isComposing) return;
-            const find =
-              event.key.toLowerCase() === "f" &&
-              (event.metaKey || event.ctrlKey) &&
-              !event.altKey &&
-              !event.shiftKey;
-            const slash = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
-            if (!find && !slash) return;
+            const shortcut = settingsSearchShortcut(event);
+            if (shortcut === null) return;
+            const slash = shortcut === "slash";
             const target = event.target;
             if (
               target instanceof HTMLElement &&
