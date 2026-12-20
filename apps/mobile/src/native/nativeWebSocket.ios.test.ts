@@ -96,4 +96,28 @@ describe("NativeWebSocket", () => {
       });
     }),
   );
+
+  it.effect(
+    "forwards upgrade headers through connectWithHeaders when the native module supports it",
+    () => {
+      const { native, emit } = setup();
+      const connectWithHeaders = vi.fn(() => 42);
+      const nativeWithHeaders: NativeWebSocket.NativeModule = {
+        ...native,
+        connectWithHeaders,
+      };
+      return Effect.gen(function* () {
+        const ctor = yield* Socket.WebSocketConstructor;
+        const socket = ctor("wss://host.example/ws", {
+          headers: { authorization: "DPoP tok-1", dpop: "proof-1" },
+        });
+        expect(connectWithHeaders).toHaveBeenCalledWith("wss://host.example/ws", [], {
+          authorization: "DPoP tok-1",
+          dpop: "proof-1",
+        });
+        emit("open", { id: 42 });
+        expect(socket.readyState).toBe(NativeWebSocket.Connection.OPEN);
+      }).pipe(Effect.scoped, Effect.provide(NativeWebSocket.layerFromModule(nativeWithHeaders)));
+    },
+  );
 });
