@@ -242,10 +242,10 @@ export function isForkComposerCommand(text: string): boolean {
 }
 
 /**
- * `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. A repeated `/btw` counts
- * once: Claude Code refuses a prompt that opens with `/btw` without calling the model.
+ * `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. A `/btw` repeated on the
+ * same line counts once: Claude Code refuses a prompt that opens with `/btw` without calling the model.
  */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?:\s+\/btw)*(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  const match = /^\/(?:side|btw)(?:[^\S\n]+\/btw)*(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
   return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
