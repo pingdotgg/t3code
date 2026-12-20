@@ -3,9 +3,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
-import { serializeEditorDoc } from "../composer-rich-text-doc";
-import { formatInlineContextReference } from "../lib/composerContextReferences";
-import { captureComposerAttachmentInsertion } from "./composerAttachmentInsertion";
+import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -104,6 +104,9 @@ it.each([
     });
     expect(chips).toBe(chip ? 1 : 0);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
+    expect(editor.state.selection.empty).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
   } finally {
     editor.destroy();
   }

@@ -19,6 +19,7 @@ import {
   renderBootServiceUnit,
 } from "./cloud/bootService.ts";
 import {
+  countExtents,
   databaseBackupBlocker,
   Launcher,
   main,
@@ -1042,6 +1043,102 @@ if (context.update?.status === "pending") {
       }),
   );
 
+  // regression: #59919 a trial still migrating at the prepared deadline was rolled back
+  it.effect("keeps waiting past the prepared deadline while the trial reports migrating", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-migrating-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const databasePath = path.join(root, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      yield* fs.writeFileString(databasePath, "before trial");
+      const childSource = `
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+const updateId = context.update?.id;
+if (context.update?.status === "pending") {
+  process.on("message", (message) => {
+    if (message === "tick") {
+      process.send({ type: "migrating", updateId });
+      process.send("ticked");
+    }
+    if (message === "finish") process.send({ type: "prepared", updateId });
+    if (message.type === "committed") process.send("ready");
+  });
+  process.send("trial");
+} else {
+  process.send("rolled back");
+}
+setInterval(() => {}, 1_000);
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
+      }
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+          update: {
+            id: "slow-migration",
+            fromVersion: "1.0.0",
+            targetVersion: "1.1.0",
+            dbPath: databasePath,
+            status: "pending",
+          },
+        }),
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      let trial: { send: (message: string) => boolean } | undefined;
+      let next = Promise.withResolvers<string>();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          backupSpaceProbe: { readFreeBytes: () => Promise.resolve(1024 ** 4) },
+          readStartFreeBytes: () => Promise.resolve(1024 ** 4),
+          onChildSpawn: (child) => {
+            trial ??= child;
+            child.on("message", (message) => {
+              if (typeof message === "string") next.resolve(message);
+            });
+          },
+        },
+      );
+      const running = launcher.run();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await launcher.stop("SIGTERM");
+          await running;
+        }),
+      );
+      const receive = async () => {
+        const message = await next.promise;
+        next = Promise.withResolvers<string>();
+        return message;
+      };
+      assert.equal(yield* Effect.promise(receive), "trial");
+      for (let round = 0; round < 3; round += 1) {
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20 * 60_000));
+        trial!.send("tick");
+        assert.equal(yield* Effect.promise(receive), "ticked");
+      }
+      trial!.send("finish");
+      assert.equal(yield* Effect.promise(receive), "ready");
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.activeVersion, "1.1.0");
+      assert.equal(state.update?.status, "committed");
+    }),
+  );
+
   it.effect("rolls back invalid trials with the startup environment", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1425,11 +1522,25 @@ if (context.update?.status === "pending") {
           activeVersion: "1.0.0",
         }),
       );
+      // Linux reflinks online, whatever filesystem and kernel run the test: a shim stands in
+      // for the reflink. macOS `cp -c` clones offline.
+      const canClone = (yield* HostProcess.Platform) === "linux";
+      if (canClone) {
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin);
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}\nrequire("node:fs").copyFileSync(...process.argv.slice(-2));\n`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      }
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
-          backupSpaceProbe: { canClone: async () => false },
+          backupSpaceProbe: { canClone: async () => canClone, cloneBlocksReads: async () => false },
         },
       );
       yield* Effect.promise(() =>
@@ -1929,6 +2040,40 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       assert.include(blocker ?? "", "Not enough free disk space");
       assert.include(blocker ?? "", "10.8 GB needed, 8.0 GB free");
       assert.include(blocker ?? "", "The server was not stopped");
+    }),
+  );
+
+  it.effect("refuses updates when btrfs metadata cannot hold a reflinked backup", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-metadata-" });
+      const databasePath = path.join(root, "state.sqlite");
+      yield* writeSparseFile(databasePath, 8 * 1024 ** 3);
+      const check = (
+        metadata: { readonly free: number; readonly needed: number } | undefined,
+        cloneable = true,
+      ) =>
+        Effect.promise(() =>
+          databaseBackupBlocker(root, databasePath, {
+            readFreeBytes: () => Promise.resolve(1024 ** 4),
+            canClone: () => Promise.resolve(cloneable),
+            readCloneMetadataSpace: () => Promise.resolve(metadata),
+          }),
+        );
+
+      const tight = { free: 256 * 1024 ** 2, needed: 512 * 1024 ** 2 };
+      assert.isUndefined(yield* check(undefined));
+      assert.isUndefined(yield* check({ free: 1024 ** 3, needed: 512 * 1024 ** 2 }));
+      assert.isUndefined(yield* check(tight, false));
+      const blocker = yield* check(tight);
+      assert.include(blocker ?? "", "metadata");
+      assert.include(blocker ?? "", "512 MB needed, 256 MB free");
+      assert.include(blocker ?? "", "The server was not stopped");
+      // A missing filefrag must leave the extent count unknown, not guess one per page.
+      assert.isUndefined(
+        yield* Effect.promise(() => countExtents(databasePath, path.join(root, "no-filefrag"))),
+      );
     }),
   );
 });

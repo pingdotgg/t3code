@@ -1,4 +1,4 @@
-import type { Node, RootContent, Root } from "mdast";
+import type { FootnoteDefinition, Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -298,6 +298,35 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
 const nodeText = (node: RootContent): string =>
   "children" in node ? node.children.map(nodeText).join("") : "value" in node ? node.value : "";
 
+// GFM shows the first definition of each referenced footnote. A reference inside a note
+// only counts if that note is shown too. Keep source order for jumps and highlighting.
+function visibleFootnotes(tree: Root) {
+  const notes = new Map<string, { node: FootnoteDefinition; refs: Set<string> }>();
+  const collect = (node: Root | RootContent, refs: Set<string>) => {
+    if (node.type === "footnoteReference") refs.add(node.identifier);
+    else if (node.type === "footnoteDefinition") {
+      const nested = new Set<string>();
+      if (!notes.has(node.identifier)) notes.set(node.identifier, { node, refs: nested });
+      for (const child of node.children) collect(child, nested);
+    } else if (node.type === "table") {
+      for (const row of node.children)
+        for (const cell of row.children.slice(0, node.align?.length || undefined))
+          collect(cell, refs);
+    } else if ("children" in node) for (const child of node.children) collect(child, refs);
+  };
+  const refs = new Set<string>();
+  collect(tree, refs);
+  const visible = new Set<FootnoteDefinition>();
+  // Set iteration visits newly added references once, even when notes refer back to each other.
+  for (const id of refs) {
+    const note = notes.get(id);
+    if (!note) continue;
+    visible.add(note.node);
+    for (const nested of note.refs) refs.add(nested);
+  }
+  return visible;
+}
+
 /**
  * Plain text with one sentence per line, and where each spoken character came from in the
  * markdown. Speech engines read newlines as spaces, so every heading, paragraph, list item, and
@@ -422,8 +451,14 @@ export function readAloudSpeech(
     }
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
-  const block = (node: Root | RootContent) => {
-    if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
+  const block = (node: Root | RootContent, visible = true) => {
+    // A nested definition can be referenced even when its parent note is not.
+    if (node.type === "footnoteDefinition") {
+      const shown = footnotes?.has(node) ?? false;
+      for (const child of node.children) block(child, shown);
+    } else if (!visible) {
+      if ("children" in node) for (const child of node.children) block(child, false);
+    } else if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
     else if (node.type === "table")
       for (const row of node.children) {
         const cells = row.children.slice(0, node.align?.length || undefined);
@@ -444,6 +479,7 @@ export function readAloudSpeech(
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
+  const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named };
 }
@@ -485,7 +521,7 @@ export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
   const ends =
-    /[.!?]["'”’)\]]*\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
   while (ends.test(prefix)) start = ends.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
@@ -540,7 +576,14 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
-const blockEdges = new WeakMap<ReadAloudBlock, ReadAloudPosition["block"]>();
+interface BlockCues {
+  readonly edges: ReadAloudPosition["block"];
+  /** The block's shown text, and how much of it comes before each spoken offset in the block. */
+  readonly shown: string;
+  readonly shownBefore: ReadonlyArray<number>;
+}
+
+const blockCues = new WeakMap<ReadAloudBlock, BlockCues>();
 
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
@@ -563,16 +606,26 @@ export function readAloudPosition(
     for (let index = start; index < end; index++) if (shownAt(index)) result += speech.text[index];
     return result;
   };
+  let cached = blockCues.get(block);
+  // Built once per block so a word's occurrence count does not rebuild the block's prefix.
+  let blockShown = cached?.shown ?? "";
+  let shownBefore = cached?.shownBefore;
+  if (!shownBefore) {
+    const before: number[] = [];
+    for (let index = block.spokenStart; index < block.spokenEnd; index++) {
+      before.push(blockShown.length);
+      if (shownAt(index)) blockShown += speech.text[index];
+    }
+    shownBefore = before;
+  }
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
-    return text
-      ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
-      : undefined;
+    const before = blockShown.slice(0, shownBefore[start - block.spokenStart]);
+    return text ? { text, occurrence: occurrences(before, text) } : undefined;
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  let edges = blockEdges.get(block);
-  if (!edges) {
+  if (!cached) {
     const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
     const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
     const edge = (ordered: typeof words) => {
@@ -583,20 +636,21 @@ export function readAloudPosition(
       }
       return null;
     };
-    edges = {
+    const edges = {
       start: block.sourceStart,
       end: block.sourceEnd,
       first: edge(words),
       last: edge([...words].reverse()),
     };
-    blockEdges.set(block, edges);
+    cached = { edges, shown: blockShown, shownBefore };
+    blockCues.set(block, cached);
   }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
   return {
-    block: edges,
+    block: cached.edges,
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
