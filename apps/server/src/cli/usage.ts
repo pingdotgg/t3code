@@ -244,6 +244,7 @@ const runUsage = Effect.fn("cli.usage")(
                 sinceDay,
                 untilDay,
                 timeZone: "UTC",
+                awaitPricing: true,
               });
               return usageReport(name, summary);
             }).pipe(

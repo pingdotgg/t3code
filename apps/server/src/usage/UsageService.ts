@@ -97,7 +97,8 @@ const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 const RATES_FETCH_TIMEOUT_MS = 10_000;
 // A stalled raw.githubusercontent.com gets this long before the GitHub API is tried alongside it.
 const RATES_FALLBACK_HEDGE_MS = 2_500;
-// After a failed fetch the endpoints are probably still unreachable, so a retry holds callers this long.
+// After a failed fetch the endpoints are probably still unreachable, so a retry holds callers this long,
+// except a read with awaitPricing.
 const RATES_RETRY_WAIT_MS = 2_500;
 
 // mtime slack includes writes just before local midnight on the window's first day.
@@ -651,7 +652,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const ensureRates = Effect.fn("UsageService.ensureRates")(function* (force: boolean) {
+  const ensureRates = Effect.fn("UsageService.ensureRates")(function* (
+    force: boolean,
+    awaitPricing = false,
+  ) {
     yield* loadSavedRates;
     const now = yield* Clock.currentTimeMillis;
     const maxAgeMs = force ? RATES_REFRESH_FLOOR_MS : RATES_TTL_MS;
@@ -687,7 +691,9 @@ export const make = Effect.gen(function* () {
       return;
     }
     // Counted from the fetch's start, so the reads of one refresh do not each wait in turn.
-    yield* Deferred.await(fetch.done).pipe(Effect.timeoutOption(fetch.waitUntilMs - now));
+    yield* awaitPricing
+      ? Deferred.await(fetch.done)
+      : Deferred.await(fetch.done).pipe(Effect.timeoutOption(fetch.waitUntilMs - now));
   });
 
   // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
@@ -696,12 +702,13 @@ export const make = Effect.gen(function* () {
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
     models: ReadonlySet<string>,
+    awaitPricing: boolean,
   ) {
     const unlisted = [...models].filter(
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
-    yield* ensureRates(true);
+    yield* ensureRates(true, awaitPricing);
     const now = yield* Clock.currentTimeMillis;
     // A failed fetch leaves the models unchecked, so a later scan tries again.
     if (ratesFetchedAtMs === null || now - ratesFetchedAtMs >= RATES_REFRESH_FLOOR_MS) return;
@@ -1971,6 +1978,7 @@ export const make = Effect.gen(function* () {
         : Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 - strictTzMarginMs;
 
     const awaitRefresh = input.awaitRefresh === true;
+    const awaitPricing = input.awaitPricing === true;
     const collect = Effect.gen(function* () {
       const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
         Effect.provideContext(readerContext),
@@ -2026,7 +2034,7 @@ export const make = Effect.gen(function* () {
       };
     });
     const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
+      [collect, provisional ? Effect.void : ensureRates(false, awaitPricing)],
       { concurrency: 2 },
     );
 
@@ -2192,11 +2200,11 @@ export const make = Effect.gen(function* () {
       pricingSkipped &&
       filesByDir.some((files) => files.some((file) => file.records.length > 0))
     ) {
-      yield* ensureRates(false);
+      yield* ensureRates(false, awaitPricing);
       pricingSkipped = false;
     }
     // A saved answer prices with saved rates and the full scan after it refetches.
-    if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
+    if (!fromMemory) yield* refreshForUnlistedModels(rateModels, awaitPricing);
 
     // Snapshot rates and pricing metadata together before resolveServiceTiers can yield to a concurrent refresh.
     const scanRates = rates;
@@ -2614,6 +2622,7 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       settings,
       input.awaitRefresh === true,
+      input.awaitPricing === true,
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,

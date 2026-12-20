@@ -150,6 +150,8 @@ export const UsageSummaryInput = Schema.Struct({
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   untilTime: Schema.optional(TrimmedNonEmptyString),
   awaitRefresh: Schema.optional(Schema.Boolean),
+  /** Hold the answer for a pricing fetch in flight; a caller that will not ask again sets this. */
+  awaitPricing: Schema.optional(Schema.Boolean),
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),
   /** Reuse a completed scan covering this window when it finished within this many milliseconds. */

@@ -3285,10 +3285,10 @@ describe("UsageService", () => {
       yield* Effect.promise(() =>
         NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5")),
       );
-      let online = false;
       const requests: string[] = [];
       let primaryStarted = yield* Deferred.make<void>();
       const fallbackStarted = yield* Deferred.make<void>();
+      const releaseFallback = yield* Deferred.make<void>();
       const service = yield* UsageService.make.pipe(
         Effect.provide(
           layerService({
@@ -3297,18 +3297,19 @@ describe("UsageService", () => {
             settings,
             onRatesFetch: (request) => requests.push(request.url),
             ratesResponse: (request) =>
-              online
-                ? Effect.succeed(
-                    Response.json({
-                      "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
-                    }),
+              request.url.startsWith("https://api.github.com/")
+                ? Deferred.succeed(fallbackStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseFallback)),
+                    Effect.as(
+                      Response.json({
+                        "claude-fable-5": {
+                          input_cost_per_token: 1e-5,
+                          output_cost_per_token: 5e-5,
+                        },
+                      }),
+                    ),
                   )
-                : Deferred.succeed(
-                    request.url.startsWith("https://api.github.com/")
-                      ? fallbackStarted
-                      : primaryStarted,
-                    undefined,
-                  ).pipe(Effect.andThen(Effect.never)),
+                : Deferred.succeed(primaryStarted, undefined).pipe(Effect.andThen(Effect.never)),
           }),
         ),
       );
@@ -3335,10 +3336,13 @@ describe("UsageService", () => {
       // The read a Refresh makes next joins that retry and does not wait a second time.
       assert.strictEqual((yield* service.readSummary(WINDOW)).pricing.status, "unavailable");
 
-      // Once the endpoints answer again, the read that starts the next retry is priced.
-      yield* TestClock.adjust("71 seconds");
-      online = true;
-      const priced = yield* service.readSummary(WINDOW);
+      // A one-shot report asks with awaitPricing and is held until that same retry lands.
+      const pricedFiber = yield* service
+        .readSummary({ ...WINDOW, awaitPricing: true })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(releaseFallback, undefined);
+      const priced = yield* Fiber.join(pricedFiber);
       assert.strictEqual(priced.pricing.status, "fresh");
       assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
     }),
