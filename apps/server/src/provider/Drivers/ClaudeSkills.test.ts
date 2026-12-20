@@ -673,6 +673,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           undefined,
         ],
         [
+          "comment-description",
+          "---\nname: comment-description\ndescription: # optional description\nargument-hint: [filename] [format]\n---\n",
+          undefined,
+          undefined,
+        ],
+        [
           "hidden-hint",
           "---\nname: hidden-hint\ndescription: Internal helper\nuser-invocable: false # hide\nargument-hint: [filename] [format]\n---\n",
           "Internal helper",
@@ -689,6 +695,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           "---\nname: multiline-hint\ndescription: |\n  Line one\n  Line two\nargument-hint: [filename] [format]\n---\n",
           "Line one\nLine two",
           undefined,
+        ],
+        [
+          "tagged-hidden",
+          "---\nname: tagged-hidden\ndescription: Internal helper\nuser-invocable: !!bool false\nargument-hint: [filename] [format]\n---\n",
+          "Internal helper",
+          false,
         ],
       ] as const;
       for (const [name, content] of cases) yield* writeSkill(skillsDir, name, content);

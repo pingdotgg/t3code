@@ -24,7 +24,7 @@ export function quoteColonPlainScalars(frontmatter: string): string {
 
 /**
  * Quotes single-line `key: value` values with YAML special characters that Claude Code accepts.
- * Leaves block-scalar headers, balanced quoted strings, and indented lines untouched.
+ * Leaves comments, tags, anchors, aliases, block headers, quotes, and indented lines untouched.
  */
 export function quoteSpecialValues(frontmatter: string): string {
   return frontmatter.replace(
@@ -33,7 +33,7 @@ export function quoteSpecialValues(frontmatter: string): string {
       const trimmed = value.trimEnd();
       const isBlock = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/.test(trimmed);
       const isQuoted = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$/.test(trimmed);
-      if (isBlock || isQuoted) return line;
+      if (isBlock || isQuoted || /^(?:#|(?:!!?\S*|[&*]\S+)(?:\s|$))/.test(trimmed)) return line;
       const commentIndex = trimmed.search(/[ \t]#/);
       const scalar =
         commentIndex === -1 ? trimmed : trimmed.slice(0, commentIndex).replace(/[ \t]+$/, "");
