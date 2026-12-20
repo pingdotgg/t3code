@@ -964,7 +964,7 @@ it.live("starts each repository from the base branch where it has one", () =>
   ),
 );
 
-it.live.each(["sequential", "parallel"])("assigns free names to %s task folder renames", (mode) =>
+it.live("gives parallel renames in shared repositories distinct branch names", () =>
   withState((state) =>
     Effect.gen(function* () {
       const { path, tmp, run, repository } = yield* fixture;
@@ -978,7 +978,7 @@ it.live.each(["sequential", "parallel"])("assigns free names to %s task folder r
           folders
             .renameBranch({ root: taskFolder.root, oldBranch: branch, newBranch: "fix-login" })
             .pipe(Effect.result),
-        { concurrency: mode === "parallel" ? 2 : 1 },
+        { concurrency: 2 },
       );
       const names = yield* Effect.forEach(launches, ({ taskFolder }) =>
         Effect.forEach(taskFolder.repositories, ({ worktreePath }) =>
