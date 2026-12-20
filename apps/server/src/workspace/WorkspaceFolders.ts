@@ -207,6 +207,9 @@ const folderProbes = Effect.gen(function* () {
   const exists = (target: string) =>
     probe(fileSystem.exists(target)).pipe(Effect.orElseSucceed(() => false));
 
+  const stat = (target: string) =>
+    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
+
   // Sandboxes and containment checks work on what a path resolves to, not on a symlink's name.
   const realPath = (target: string) =>
     probe(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => target));
@@ -217,11 +220,10 @@ const folderProbes = Effect.gen(function* () {
     folder: ProjectTrackedFolder,
   ): Effect.fn.Return<WorkspaceFolder> {
     if (yield* exists(path.join(folder.path, ".git"))) return { ...folder, state: "git" };
-    return { ...folder, state: (yield* exists(folder.path)) ? "plain" : "missing" };
+    const state = (yield* stat(folder.path))?.type === "Directory" ? "plain" : "missing";
+    return { ...folder, state };
   });
 
-  const stat = (target: string) =>
-    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
   const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
   // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
   const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
