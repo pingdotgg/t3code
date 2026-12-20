@@ -56,6 +56,7 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
 
 export interface StoryRunner<Key extends string> {
@@ -78,6 +79,7 @@ const run = Effect.fn("Story.run")(function* (
     name,
     defaultModel,
     providers,
+    settings,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -116,6 +118,7 @@ const run = Effect.fn("Story.run")(function* (
           databaseLayer: layerDatabase,
           runEffectWorker: false,
           settings: {
+            ...settings,
             providerInstances: Object.fromEntries(
               adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
             ),

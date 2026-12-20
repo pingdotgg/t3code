@@ -1,5 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { splitTransferredFiles } from "./workspaceFileDrop";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -39,6 +40,16 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
   '[data-context-menu="true"]',
 ].join(",");
+
+/** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
+export const threadFindTakesEscape = (context: {
+  terminalFocus: boolean;
+  previewFocus: boolean;
+  modelPickerOpen: boolean;
+}) => !context.terminalFocus && !context.previewFocus && !context.modelPickerOpen;
+
+/** Layers that dismiss on Escape before it reaches window-level shortcuts. */
+export const ESCAPE_LAYER_SELECTOR = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]`;
 
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
@@ -110,9 +121,9 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
 }
 
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
-  if (event.isComposing) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
+  if (!/^.$/u.test(event.key)) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
@@ -121,9 +132,26 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
-export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
-  if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
-  if (!shouldRedirectInputToComposer(event)) return null;
-  const text = event.clipboardData.getData("text/plain");
-  return text.length > 0 ? text : null;
+export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
+  const read = window.desktopBridge?.takeWslImagePaste;
+  return read &&
+    trusted &&
+    data.files.length === 0 &&
+    data.types.every((type) => type === "text/plain") &&
+    data.getData("text/plain") === ""
+    ? read
+    : undefined;
+}
+
+export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
+  const clipboardData = event.clipboardData;
+  if (!clipboardData) return false;
+  if (!shouldRedirectInputToComposer(event)) return false;
+  if (
+    clipboardData.getData("text/plain").length > 0 ||
+    wslImagePasteReader(clipboardData, event.isTrusted)
+  )
+    return true;
+  const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+  return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }

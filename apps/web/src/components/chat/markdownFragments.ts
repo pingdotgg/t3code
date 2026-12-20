@@ -1,7 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 
-import { hastPlainTextDeep } from "./markdownHast.logic";
-
 export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
 export function decodeMarkdownFragmentId(href: string): string {
@@ -43,10 +41,11 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
     if (localTarget) return localTarget;
   }
 
+  const doc = anchor.ownerDocument;
   return (
-    document.getElementById(sanitizedId) ??
-    document.getElementById(decodedId) ??
-    Array.from(document.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    doc.getElementById(sanitizedId) ??
+    doc.getElementById(decodedId) ??
+    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
     null
   );
 }
@@ -75,6 +74,7 @@ export function handleMarkdownFragmentClick(
 type HeadingHastNode = {
   type?: string;
   tagName?: string;
+  value?: unknown;
   properties?: Record<string, unknown>;
   children?: HeadingHastNode[];
 };
@@ -86,6 +86,19 @@ export function githubHeadingSlug(text: string): string {
     .toLowerCase()
     .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
     .replace(/ /g, "-");
+}
+
+// Math counts as its TeX source, as on GitHub, not as the glyphs its SVG draws.
+function headingText(node: HeadingHastNode): string {
+  if (node.properties?.dataMarkdownMath !== undefined) {
+    return String(node.children?.[0]?.properties?.ariaLabel ?? "");
+  }
+  if (node.type === "text") return String(node.value ?? "");
+  return node.children?.map(headingText).join("") ?? "";
+}
+
+export function markdownHeadingSlug(node: HeadingHastNode): string {
+  return githubHeadingSlug(headingText(node));
 }
 
 /**
@@ -104,7 +117,7 @@ export function rehypeHeadingIds() {
     const nextSuffix = new Map<string, number>();
     const visit = (node: HeadingHastNode) => {
       if (node.type === "element" && node.tagName && /^h[1-6]$/.test(node.tagName)) {
-        const slug = githubHeadingSlug(hastPlainTextDeep(node));
+        const slug = markdownHeadingSlug(node);
         if (node.properties?.id === undefined && slug) {
           let count = nextSuffix.get(slug) ?? 0;
           let id = `${SANITIZED_FRAGMENT_PREFIX}${slug}`;
