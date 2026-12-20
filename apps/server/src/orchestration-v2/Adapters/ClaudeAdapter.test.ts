@@ -3944,6 +3944,67 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #57111 Stop can beat the SDK echo even though the next process resumes the steer.
+  it.effect("only confirms interrupted steers recorded in Claude's resumable history", () =>
+    Effect.gen(function* () {
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({ environment });
+      const turn = yield* h.startTurn("Review the change");
+      const root = h.claude.promptUuid(0);
+      yield* h.claude.emitAndWait(F.assistantText("Reviewing.", { userMessageUuids: [root] }));
+      const recorded = MessageId.make("recorded");
+      const queued = MessageId.make("queued");
+      yield* h.steerTurn(turn, "Include the tests", { messageId: recorded });
+      yield* h.steerTurn(turn, "Check the docs", { messageId: queued });
+      const fs = yield* FileSystem.FileSystem;
+      const steer = h.claude.promptUuid(1);
+      yield* fs.writeFileString(
+        NodePath.join(
+          environment.CLAUDE_CONFIG_DIR,
+          "projects",
+          "-workspace",
+          `${NATIVE_SESSION}.jsonl`,
+        ),
+        [
+          { type: "queue-operation", operation: "enqueue", content: "Include the tests" },
+          {
+            type: "attachment",
+            uuid: "attachment",
+            parentUuid: root,
+            attachment: { type: "queued_command", source_uuid: steer, prompt: "Include the tests" },
+          },
+          {
+            type: "queue-operation",
+            operation: "remove",
+            commandUuid: steer,
+            reason: "absorbed_mid_turn",
+          },
+          {
+            type: "queue-operation",
+            operation: "remove",
+            commandUuid: h.claude.promptUuid(2),
+            reason: "cancelled",
+          },
+        ]
+          .map((entry) => `${encodeJsonString(entry)}\n`)
+          .join(""),
+      );
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      const { message, ...resume } = yield* h.buildTurnInput("");
+      yield* h.runtime.resumeTurn!({ ...resume, messageId: message.messageId });
+      yield* h.finishTurn("Tests included.");
+      const statuses = new Map(
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+      );
+      assert.equal(statuses.get(recorded), "completed");
+      assert.equal(statuses.get(queued), "cancelled");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15708, #54965 Stop must warn about an unread steer, and foreground commands move to background when unread
   it.effect.each([
     {
