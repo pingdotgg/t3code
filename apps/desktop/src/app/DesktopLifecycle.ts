@@ -21,7 +21,6 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
-import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
@@ -46,11 +45,10 @@ export type DesktopLifecycleRuntimeServices =
 
 type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
-  | DesktopUpdates.DesktopUpdates
   | ElectronWindow.ElectronWindow;
 
 /**
- * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopUpdates | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
+ * @effect-expect-leaking DesktopEnvironment | DesktopShutdown | DesktopState | DesktopWindow | ElectronApp | ElectronTheme | ElectronWindow
  */
 export class DesktopLifecycle extends Context.Service<
   DesktopLifecycle,
@@ -63,11 +61,9 @@ export class DesktopLifecycle extends Context.Service<
         readonly reportFailure: Effect.Effect<void>;
       },
     ) => Effect.Effect<void, never, DesktopLifecycleRuntimeServices>;
-    readonly register: Effect.Effect<
-      void,
-      never,
-      Scope.Scope | DesktopLifecycleRegistrationServices
-    >;
+    readonly register: (
+      isInstallActive: Effect.Effect<boolean>,
+    ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
@@ -274,9 +270,8 @@ export const make = DesktopLifecycle.of({
       Effect.asVoid,
     );
   }),
-  register: Effect.gen(function* () {
+  register: Effect.fn("desktop.lifecycle.register")(function* (isInstallActive) {
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    const desktopUpdates = yield* DesktopUpdates.DesktopUpdates;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const electronApp = yield* ElectronApp.ElectronApp;
     const electronTheme = yield* ElectronTheme.ElectronTheme;
@@ -309,9 +304,7 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
-      handleBeforeQuit(event, runEffect, quit, () =>
-        Effect.runSyncWith(context)(desktopUpdates.isInstallActive),
-      );
+      handleBeforeQuit(event, runEffect, quit, () => Effect.runSyncWith(context)(isInstallActive));
     });
     yield* electronApp.on("activate", () => {
       void runEffect(
@@ -377,7 +370,7 @@ export const make = DesktopLifecycle.of({
         process.once("exit", () => stopZygotesBeforeExit(process.pid));
       });
     }
-  }).pipe(Effect.withSpan("desktop.lifecycle.register")),
+  }),
 });
 
 export const layer = Layer.succeed(DesktopLifecycle, make);
