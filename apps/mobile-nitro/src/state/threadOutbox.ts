@@ -20,6 +20,7 @@ import {
   OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -33,7 +34,11 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import { releasePendingUploads, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  completedDraftUploads,
+  releasePendingUploads,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -330,29 +335,31 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
-    const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
+    let sending = chat;
+    const saveUploads = chat.pullRequestReference !== undefined || chat.attachments.length > 1;
+    const uploaded = await uploadAttachmentsForSend(
+      chat.environmentId,
+      chat.attachments,
+      async (index, id) => {
+        if (!readOutbox().includes(sending)) return;
+        const attachment = sending.attachments[index]!;
+        if (attachment.uploadedAttachmentId === id) return;
+        if (!saveUploads && attachment.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) return;
+        const attachments = [...sending.attachments];
+        attachments[index] = { ...attachment, uploadedAttachmentId: id };
+        const pendingAttachmentIds = new Set(sending.pendingAttachmentIds);
+        if (attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) pendingAttachmentIds.add(id);
+        sending = { ...sending, attachments, pendingAttachmentIds: [...pendingAttachmentIds] };
+        // A failed cache write still leaves the server sweep as a fallback.
+        await replaceChat(chat.messageId, () => sending).catch(() => undefined);
+      },
+    );
+    if (!readOutbox().includes(sending)) return;
     if (uploaded._tag === "Failed") {
-      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
-      else await fail(chat, uploaded.message);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(sending);
+      else await fail(sending, uploaded.message);
       return;
     }
-    let sending = chat;
-    if (
-      (chat.pullRequestReference !== undefined || uploaded.pendingAttachmentIds.length > 0) &&
-      uploaded.references.some((ref, i) => ref.id !== chat.attachments[i]?.uploadedAttachmentId)
-    ) {
-      const attachments = chat.attachments.map((attachment, i) => ({
-        ...attachment,
-        uploadedAttachmentId: uploaded.references[i]!.id,
-      }));
-      const pendingAttachmentIds = [
-        ...new Set([...(chat.pendingAttachmentIds ?? []), ...uploaded.pendingAttachmentIds]),
-      ];
-      sending = { ...chat, attachments, pendingAttachmentIds };
-      // A failed cache write still leaves the server sweep as a fallback.
-      await replaceChat(chat.messageId, () => sending).catch(() => undefined);
-    }
-    if (!readOutbox().includes(sending)) return;
     const workspace = await pullRequestWorkspace(sending);
     if (workspace === null || !readOutbox().includes(sending)) return;
     const isWorktree = workspace.workspaceMode === "worktree";
@@ -519,7 +526,22 @@ export async function enqueueNewChat(
 ): Promise<{ readonly queued: boolean } | null> {
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
+  const pendingAttachmentIds = new Set(chat.pendingAttachmentIds);
+  const attachments = chat.attachments.map((attachment) => {
+    const upload = completedDraftUploads.get(attachment);
+    if (upload?.environmentId !== chat.environmentId) return attachment;
+    if (attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+      pendingAttachmentIds.add(upload.id);
+    return { ...attachment, uploadedAttachmentId: upload.id };
+  });
+  await setOutbox([
+    ...readOutbox(),
+    {
+      ...chat,
+      attachments,
+      ...(pendingAttachmentIds.size > 0 ? { pendingAttachmentIds: [...pendingAttachmentIds] } : {}),
+    },
+  ]);
   return { queued };
 }
 

@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
-import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
+import { getMessages } from "gt-react-native";
+import {
+  fileAttachmentTooLargeMessage,
+  verifyPersistedAttachmentUpload,
+} from "@t3tools/client-runtime/state/attachments";
 import { Atom } from "effect/reactivity";
 
 import { uploadComposerAttachment } from "../lib/attachmentUpload";
@@ -23,7 +31,7 @@ import {
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
@@ -270,6 +278,18 @@ function composerAttachmentUploads() {
 /** Every send uploads through here, so it joins the composer's upload of the same attachment. */
 export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.uploadForSend")(
   function* (environmentId: EnvironmentId, attachment: DraftComposerAttachment) {
+    if (attachment.type === "file") {
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+      const limit =
+        config?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+        PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      if (attachment.sizeBytes > limit) {
+        const m = yield* Effect.promise(() => getMessages());
+        return yield* attachmentUploadError(
+          new Error(fileAttachmentTooLargeMessage(attachment.name, limit, m)),
+        );
+      }
+    }
     const uploads = composerAttachmentUploads();
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);

@@ -310,6 +310,12 @@ const uploadRequestsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
+// A new chat can take a finished upload while its environment is offline.
+export const completedDraftUploads = new WeakMap<
+  DraftAttachment,
+  { readonly environmentId: EnvironmentId; readonly id: string }
+>();
+
 let registry: ReturnType<typeof createRegistry> | null = null;
 function createRegistry() {
   const uploads = createAttachmentUploadRegistry<UploadRequest>({
@@ -317,6 +323,10 @@ function createRegistry() {
     environmentId: (request) => request.environmentId,
     concurrencyPerEnvironment: 3,
     upload: uploadAttachment,
+    onUploaded: ({ environmentId, attachment }, id) =>
+      Effect.sync(() => {
+        completedDraftUploads.set(attachment, { environmentId, id });
+      }),
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
   // An upload that is running or done stays held while its environment reconnects, so the
@@ -427,7 +437,9 @@ export function takeDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): () => void {
-  const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
+  const releases = attachments
+    .filter((attachment) => uploads().status(uploadKey(environmentId, attachment.id)) !== undefined)
+    .map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
@@ -472,7 +484,10 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   const queue = uploads();
   const key = uploadKey(request.environmentId, request.attachment.id);
   // An upload that finished earlier can outlive the server's pending-upload sweep.
-  const savedId = request.attachment.uploadedAttachmentId;
+  const completed = completedDraftUploads.get(request.attachment);
+  const savedId =
+    request.attachment.uploadedAttachmentId ??
+    (completed?.environmentId === request.environmentId ? completed.id : undefined);
   if (savedId === undefined && queue.status(key)?.status !== "ready") {
     return yield* queue.upload(request);
   }
@@ -493,6 +508,7 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<UploadRequest["attachment"]>,
+  onUploaded?: (index: number, id: string) => Promise<void>,
 ): Promise<
   | {
       readonly _tag: "Ready";
@@ -518,8 +534,11 @@ export async function uploadAttachmentsForSend(
     };
   }
   return Effect.runPromise(
-    Effect.forEach(attachments, (attachment) =>
+    Effect.forEach(attachments, (attachment, index) =>
       uploadForSend({ environmentId, attachment }).pipe(
+        Effect.tap((id) =>
+          onUploaded ? Effect.promise(() => onUploaded(index, id)) : Effect.void,
+        ),
         Effect.map((id) => attachmentReference(attachment, id)),
       ),
     ).pipe(
