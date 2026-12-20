@@ -5,7 +5,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  type OrchestratorMcpFailure,
+  OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
@@ -19,6 +19,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -38,6 +39,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
@@ -155,6 +157,17 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
 // Older peers returned invalid_request for conflicts that prove the thread already landed.
 const ALREADY_IMPORTED_REFUSAL = /^This handoff was already imported /;
 
+const isLegacyWorkspaceRefusal = (message: string) =>
+  message === "Only the caller that prepared a pending upload can import it." ||
+  message === "The upload was not found. Upload it again." ||
+  message === "The file must be a pending upload from t3_attachment_prepare_upload." ||
+  message === "The No project folder could not be unpacked safely." ||
+  message ===
+    "The destination cannot preserve all file names in this folder. Check for names that differ only by case." ||
+  message.endsWith(
+    " here has commits the handed-off work lacks. Reconcile the branches, then hand off again.",
+  );
+
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
@@ -205,6 +218,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const crypto = yield* Digest.Digest;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
@@ -790,7 +804,7 @@ const make = Effect.gen(function* () {
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
       const group = thread.group;
-      const importThere = group
+      const sendImport = group
         ? importWith({ ...importArgs, group }).pipe(
             Effect.catchIf(
               (error) =>
@@ -799,6 +813,35 @@ const make = Effect.gen(function* () {
             ),
           )
         : importWith(importArgs);
+      // Older importers treated a failed shell lookup as absence. Their workspace
+      // refusals need an independent read of this exact move before releasing the source.
+      const importThere = sendImport.pipe(
+        Effect.catchIf(
+          (failure) =>
+            handoff.confirmingImport === true &&
+            failure.code === "invalid_request" &&
+            isLegacyWorkspaceRefusal(failure.message),
+          (failure) =>
+            Effect.gen(function* () {
+              const id = yield* importedThreadId(crypto, importArgs.source);
+              const read = yield* Effect.result(
+                forwarding.readThread(scope, handoff.environmentId, {
+                  threadId: id,
+                  limit: 1,
+                  runLimit: 1,
+                }),
+              );
+              const missing =
+                read._tag === "Failure" &&
+                read.failure.code === "thread_not_found" &&
+                read.failure.message === `Thread ${id} is no longer available.`;
+              return yield* new OrchestratorMcpFailure({
+                code: missing ? "thread_not_found" : "orchestration_error",
+                message: failure.message,
+              });
+            }),
+        ),
+      );
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
