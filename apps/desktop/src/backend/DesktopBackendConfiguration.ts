@@ -379,15 +379,14 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     allowBuild: input.allowBuild,
     nodeEngineRange: serverPackageJson.engines.node,
   };
-  const failedNodePty = (result: FailedNodePtyResult) =>
+  const failedNodePty = (result: FailedNodePtyResult, timeoutPrefix: string) =>
     ({
       _tag: "Failed",
-      reason: `WSL node-pty unavailable: ${result.reason}`,
+      reason: `${timeoutPrefix}WSL node-pty unavailable: ${result.reason}`,
       fatal: result.fatal,
       ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
     }) as const;
 
-  let stagedFailure: { readonly reason: string; readonly timedOut?: boolean } | undefined;
   const resolveMountedAppRoot = Effect.gen(function* () {
     const serverTree = yield* wslServerTree.ensure;
     if (!serverTree.ok) {
@@ -413,13 +412,10 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     const reason = Result.isFailure(mountedAppRoot)
       ? m(msg("wslpath timed out waiting for WSL to respond."))
       : `wslpath conversion failed for ${serverTree.root}`;
-    return {
-      ok: false,
-      reason: stagedFailure?.timedOut ? `${stagedFailure.reason}\n${reason}` : reason,
-      fatal: false,
-    } as const;
+    return { ok: false, reason, fatal: false } as const;
   });
 
+  let stagedFailure: { readonly reason: string; readonly timedOut?: boolean } | undefined;
   const failedStaged = (failure: { readonly reason: string }) =>
     ({
       _tag: "Failed",
@@ -463,11 +459,12 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     }
   }
 
+  const timeoutPrefix = stagedFailure?.timedOut ? `${stagedFailure.reason}\n` : "";
   const mounted = yield* resolveMountedAppRoot;
   if (!mounted.ok) {
     return stagedFailure && mounted.fatal
       ? failedStaged(stagedFailure)
-      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
+      : ({ _tag: "Failed", reason: timeoutPrefix + mounted.reason, fatal: mounted.fatal } as const);
   }
 
   const nodePtyResult = yield* wslEnv.ensureNodePty(
@@ -479,7 +476,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     // Only substitute a staged failure for a fatal mounted failure; transient /mnt failures must remain retryable.
     return stagedFailure && nodePtyResult.fatal
       ? failedStaged(stagedFailure)
-      : failedNodePty(nodePtyResult);
+      : failedNodePty(nodePtyResult, timeoutPrefix);
   }
 
   return {
