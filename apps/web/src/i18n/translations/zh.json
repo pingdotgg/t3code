@@ -3165,10 +3165,6 @@
   "b194c0c461e28712": ["已向 OpenAI 发送反馈。会话 ID：`", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["无法向 OpenAI 发送反馈。\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "发生错误。",
-  "7c3356f5c9b20257": "<1分钟",
-  "be0b1613de92e6ea": [["count"], " 分钟"],
-  "2623428ac6566efa": [["count"], " 小时"],
-  "0494da6b334ce1dc": [["count"], " 天"],
   "99176868269d7231": "更多",
   "768276567a03861e": "收尾",
   "9d8419ae066f8832": "重新排序",
@@ -22142,5 +22138,120 @@
   "d474542c17ada902": "添加覆盖",
   "8077d6efcae6cf94": "正在加载 issues",
   "cd87cdd348f8dc82": "无法加载 issues",
-  "8d152cc8a5489b5d": "值"
+  "8d152cc8a5489b5d": "值",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前打开"],
+        "minutes": [["count"], " 分钟前打开"],
+        "now": "刚刚打开",
+        "other": [["count"], " 天前打开"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前关闭"],
+        "minutes": [["count"], " 分钟前关闭"],
+        "now": "刚刚关闭",
+        "other": [["count"], " 天前关闭"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前更新"],
+        "minutes": [["count"], " 分钟前更新"],
+        "now": "刚刚更新",
+        "other": [["count"], " 天前更新"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "请求于 ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前提问"],
+        "minutes": [["count"], " 分钟前提问"],
+        "now": "刚刚提问",
+        "other": [["count"], " 天前提问"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前回答"],
+        "minutes": [["count"], " 分钟前回答"],
+        "now": "刚刚回答",
+        "other": [["count"], " 天前回答"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "由你，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "由 ",
+    ["who"],
+    "，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前开始"],
+        "minutes": [["count"], " 分钟前开始"],
+        "now": "刚刚开始",
+        "other": [["count"], " 天前开始"]
+      }
+    ]
+  ]
 }

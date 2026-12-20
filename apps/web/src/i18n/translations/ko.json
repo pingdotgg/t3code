@@ -3285,10 +3285,6 @@
   "b194c0c461e28712": ["OpenAI에 피드백을 보냈습니다.\n\n스레드 ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["OpenAI에 피드백을 보낼 수 없습니다.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "오류가 발생했습니다.",
-  "7c3356f5c9b20257": "<1분",
-  "be0b1613de92e6ea": [["count"], "분"],
-  "2623428ac6566efa": [["count"], "시간"],
-  "0494da6b334ce1dc": [["count"], "일"],
   "99176868269d7231": "더 보기",
   "768276567a03861e": "정리",
   "9d8419ae066f8832": "순서 변경",
@@ -22532,5 +22528,119 @@
   "d474542c17ada902": "재정의 추가",
   "8077d6efcae6cf94": "이슈 목록 불러오는 중",
   "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
-  "8d152cc8a5489b5d": "값"
+  "8d152cc8a5489b5d": "값",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 열림"],
+        "minutes": [["count"], "분 전에 열림"],
+        "now": "방금 열림",
+        "other": [["count"], "일 전에 열림"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 닫힘"],
+        "minutes": [["count"], "분 전에 닫힘"],
+        "now": "방금 닫힘",
+        "other": [["count"], "일 전에 닫힘"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 업데이트됨"],
+        "minutes": [["count"], "분 전에 업데이트됨"],
+        "now": "방금 업데이트됨",
+        "other": [["count"], "일 전에 업데이트됨"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "요청 ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전"],
+        "minutes": [["count"], "분 전"],
+        "now": "방금",
+        "other": [["count"], "일 전"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 질문함"],
+        "minutes": [["count"], "분 전에 질문함"],
+        "now": "방금 질문함",
+        "other": [["count"], "일 전에 질문함"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 답변함"],
+        "minutes": [["count"], "분 전에 답변함"],
+        "now": "방금 답변함",
+        "other": [["count"], "일 전에 답변함"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "나, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전"],
+        "minutes": [["count"], "분 전"],
+        "now": "방금",
+        "other": [["count"], "일 전"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전"],
+        "minutes": [["count"], "분 전"],
+        "now": "방금",
+        "other": [["count"], "일 전"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "시간 전에 시작됨"],
+        "minutes": [["count"], "분 전에 시작됨"],
+        "now": "방금 시작됨",
+        "other": [["count"], "일 전에 시작됨"]
+      }
+    ]
+  ]
 }
