@@ -4,36 +4,32 @@ import { decodeString } from "micromark-util-decode-string";
 import { bareMarkdownLinkDestinationEnd, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
 
-interface DestinationToken {
-  readonly start: { readonly offset: number };
-  readonly end: { readonly offset: number };
-}
-
 interface DestinationCompileContext {
   readonly stack: ReadonlyArray<{ readonly type: string; url?: string }>;
   resume(): string;
-  sliceSerialize(token: DestinationToken): string;
+  sliceSerialize(token: unknown): string;
 }
 
 const windowsDestinationUrl = (authored: string) => decodeString(authored.replaceAll("\\", "\\\\"));
 
-// Link and image destinations micromark may have ended at the `)` of a `\(` in a drive path.
-const groupedDestinations = new WeakMap<object, DestinationToken>();
+// Authored link and image destinations micromark may have ended at the `)` of a drive path's `\(`.
+// The text, not the token, is kept: an insight reparse moves offsets but restores node positions.
+const groupedDestinations = new WeakMap<object, string>();
 
-function keepWindowsPathDestination(this: DestinationCompileContext, token: DestinationToken) {
+function keepWindowsPathDestination(this: DestinationCompileContext, token: unknown) {
   const decoded = this.resume();
   const authored = this.sliceSerialize(token);
   const node = this.stack.at(-1);
   if (!node) return;
   node.url = isWindowsAbsolutePath(authored) ? windowsDestinationUrl(authored) : decoded;
   if (node.type !== "definition" && isWindowsDrivePath(authored) && authored.includes("\\("))
-    groupedDestinations.set(node, token);
+    groupedDestinations.set(node, authored);
 }
 
 /**
  * micromark reads the `\(` in `[a](C:\app\(group)\a.ts)` as an escape, so the link ends at the
  * `)` after `group` and the rest of the path shows as text. Words, the web renderer, and
- * `bareMarkdownLinkDestinationEnd` keep the whole path, so such a link takes the text back.
+ * `bareMarkdownLinkDestinationEnd` keep the whole path, so such a link takes the rest back.
  */
 function joinGroupedDestinations(tree: Root, source: string) {
   const visit = (parent: Nodes) => {
@@ -42,30 +38,48 @@ function joinGroupedDestinations(tree: Root, source: string) {
     for (let index = 0; index < children.length; index++) {
       const node = children[index]!;
       visit(node);
-      const token = groupedDestinations.get(node);
-      const next = children[index + 1];
-      if (!token || (node.type !== "link" && node.type !== "image") || next?.type !== "text")
+      const authored = groupedDestinations.get(node);
+      const position = node.position;
+      if (!authored || (node.type !== "link" && node.type !== "image") || !position?.end.offset)
         continue;
-      // Only a destination without a title, ended by the link's own `)`, can have been cut.
-      const close = token.end.offset;
-      const start = next.position?.start;
-      if (source[token.start.offset - 1] === "<" || node.position?.end.offset !== close + 1)
-        continue;
-      const end = bareMarkdownLinkDestinationEnd(source, token.start.offset);
-      const rest = end === null ? "" : source.slice(close + 1, end + 1);
+      // Only a bare destination without a title, ended by the link's own `)`, can have been cut.
+      const close = position.end.offset - 1;
+      const start = close - authored.length;
+      if (source[close] !== ")" || source.slice(start, close) !== authored) continue;
+      const end = bareMarkdownLinkDestinationEnd(source, start);
+      if (end === null || end <= close || source[end] !== ")") continue;
+      // The rest parsed as the siblings up to the path's own `)`, the last maybe a longer text.
+      let count = 0;
+      let at = close + 1;
+      let next = children[index + 1];
+      while (
+        next?.position?.start.offset === at &&
+        (next.position.end.offset ?? Infinity) <= end + 1
+      ) {
+        at = next.position.end.offset!;
+        next = children[index + 2 + count++];
+      }
+      // Its text is decoded, so the escapes in `\_layout.tsx` or `\[id]` must be decoded to match.
+      const cut = at > end ? "" : decodeString(source.slice(at, end + 1));
       if (
-        end === null ||
-        source[end] !== ")" ||
-        start?.offset !== close + 1 ||
-        !next.value.startsWith(rest)
+        cut &&
+        (next?.type !== "text" || next.position?.start.offset !== at || !next.value.startsWith(cut))
       )
         continue;
-      node.url = windowsDestinationUrl(source.slice(token.start.offset, end));
-      const joined = { line: start.line, column: start.column + rest.length, offset: end + 1 };
-      node.position.end = joined;
-      next.value = next.value.slice(rest.length);
-      if (next.value) next.position!.start = joined;
-      else children.splice(index + 1, 1);
+      node.url = windowsDestinationUrl(source.slice(start, end));
+      // The rest is part of a destination, so it has no line ending.
+      const joined = {
+        line: position.end.line,
+        column: position.end.column + end - close,
+        offset: end + 1,
+      };
+      position.end = joined;
+      children.splice(index + 1, count);
+      if (cut && next?.type === "text") {
+        next.value = next.value.slice(cut.length);
+        if (next.value) next.position!.start = joined;
+        else children.splice(index + 1, 1);
+      }
     }
   };
   visit(tree);
