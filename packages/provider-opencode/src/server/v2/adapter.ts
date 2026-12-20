@@ -4067,15 +4067,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
     ) {
       if (![...state.imageJobs.values()].some((job) => job.status === "running")) return;
-      yield* OpenCode2Client.paginate(
+      // Reads stay outside the event lock so one slow session cannot stall every thread's recovery.
+      const messages = yield* OpenCode2Client.paginate(
         { sessionID: Session.ID.make(state.sessionId), type: "synthetic" as const, limit: 100 },
         client.message.list,
-      ).pipe(
-        Stream.runForEach((message) =>
-          message.type === "synthetic" &&
-          stringField(message.metadata, "source") === "experimental_image_generate"
-            ? imageReport(state, message)
-            : Effect.void,
+      ).pipe(Stream.runCollect);
+      yield* lock.withPermit(
+        Effect.forEach(
+          messages,
+          (message) =>
+            message.type === "synthetic" &&
+            stringField(message.metadata, "source") === "experimental_image_generate"
+              ? imageReport(state, message)
+              : Effect.void,
+          { discard: true },
         ),
       );
       if (
@@ -4084,13 +4089,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       )
         return;
       const jobs = yield* connection.imageJobs(state.sessionId);
-      for (const job of jobs) {
-        if (job.status === "running") continue;
-        yield* imageReport(state, {
-          text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
-          metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
-        });
-      }
+      yield* lock.withPermit(
+        Effect.forEach(
+          jobs.filter((job) => job.status !== "running"),
+          (job) =>
+            imageReport(state, {
+              text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
+              metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
+            }),
+          { discard: true },
+        ),
+      );
     });
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
@@ -4197,9 +4206,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
               yield* recoverScripts(state);
             }
-            yield* lock
-              .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
-              .pipe(Effect.ignore({ log: true }));
+            yield* recoverImages(state).pipe(
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.ignore({ log: true }),
+            );
           }),
         { concurrency: RECOVERY_CONCURRENCY, discard: true },
       ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
@@ -4364,22 +4374,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
             yield* Effect.logWarning("Lost the OpenCode event stream; reconnecting.");
             yield* setStartupPhase("connecting");
-            // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
-            // A defect must still settle the session through failAll instead of leaving reconnect pending.
             const result = yield* reconnect.pipe(
-              Effect.tapCause((cause) =>
-                Effect.logWarning(
-                  "Could not reconnect to the OpenCode event stream; failing the session.",
-                  cause,
-                ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(cause) })),
-              ),
               Effect.exit,
               Effect.ensuring(setStartupPhase(undefined)),
             );
             if (Exit.isFailure(result)) {
-              if (Cause.hasInterruptsOnly(result.cause)) {
-                return yield* Effect.failCause(result.cause as Cause.Cause<never>);
-              }
+              if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+              // Defects settle the session too, so turns never wait on a reconnect that died.
+              // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
+              yield* Effect.logWarning(
+                "Could not reconnect to the OpenCode event stream; failing the session.",
+                result.cause,
+              ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(result.cause) }));
               return yield* lock.withPermit(
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
