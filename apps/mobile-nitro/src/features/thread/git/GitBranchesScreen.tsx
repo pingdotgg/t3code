@@ -99,7 +99,7 @@ export function GitBranchesScreen() {
   );
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const worktreeBaseBranch = baseOverride ?? currentBranch ?? "main";
+  const worktreeBaseBranch = baseOverride ?? currentBranch ?? target?.branch ?? "main";
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
