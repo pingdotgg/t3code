@@ -148,8 +148,8 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
+  useEnvironmentLabel: ((id: EnvironmentId | null) =>
+    id === environmentId ? "Laptop" : null) as never,
 }));
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
 vi.mock(import("./WorkflowRunFeed"), async (original) => ({

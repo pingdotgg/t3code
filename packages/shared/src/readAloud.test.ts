@@ -78,6 +78,8 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "https://github.com/pingdotgg/t3code/pull/35910",
         "https://github.com/pingdotgg/t3code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
         "https://github.com/pingdotgg/t3code/blob/main/apps/web/src/index.css#L4",
+        "https://github.com/o/docs/blob/main/Release%20Notes.md",
+        "https://gitlab.com/o/r/-/blob/main/a%0Ab.md",
         "https://gitlab.com/group/sub/proj/-/merge_requests/7",
         "<https://t3.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
@@ -88,7 +90,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
   const reply = "下载 https://example.com/api/v2。不要安装旧版。";
   expect(readAloudText(reply, true)).toBe(
@@ -273,6 +275,38 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   const plain = readAloudSpeech(markdown, true);
   const tex = plain.text.indexOf("$i$");
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
+});
+
+it("cues a decoded file name by the escapes the bare address shows", () => {
+  const markdown = "See https://github.com/o/docs/blob/main/caf%C3%A9.md for details.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("See café.md in docs for details.");
+  const name = speech.text.indexOf("café.md");
+  expect(readAloudPosition(speech, name, name + "café.md".length)?.word.cue).toEqual({
+    text: "caf%C3%A9.md",
+    occurrence: 0,
+  });
+  // Every word of a name with a space is cued by the whole name, not the branch it repeats.
+  const branch =
+    "See https://github.com/o/docs/blob/main/main%20file.md, then %E6%97%A5%20%E7%89%88.";
+  const words = readAloudSpeech(branch, true);
+  expect(words.text).toBe("See main file.md in docs, then %E6%97%A5%20%E7%89%88.");
+  for (const word of ["main", "file.md"]) {
+    const at = words.text.indexOf(word);
+    expect(readAloudPosition(words, at, at + word.length)?.word.cue).toEqual({
+      text: "main%20file.md",
+      occurrence: 0,
+    });
+  }
+  const japanese = readAloudSpeech(
+    "Open https://github.com/o/docs/blob/main/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88 now.",
+    true,
+  );
+  const last = japanese.text.indexOf("版");
+  expect(readAloudPosition(japanese, last, last + 1)?.word.cue).toEqual({
+    text: "%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88",
+    occurrence: 0,
+  });
 });
 
 it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
@@ -491,6 +525,22 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "هل فشل الاختبار؟نعم كان",
     "المنفذ مشغولا",
   ]);
+  expect(splitReadAloudText("Run the check on example.com now", 25)).toEqual([
+    "Run the check on",
+    "example.com now",
+  ]);
+  expect(splitReadAloudText('He said "Done." Then we left.', 14)).toEqual([
+    "He said",
+    '"Done."',
+    "Then we left.",
+  ]);
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 16)).toEqual([
+    "هل فشل",
+    "الاختبار؟نعم",
+    "كان المنفذ",
+    "مشغولا",
+  ]);
+  expect(splitReadAloudText("よし。次「成功！」次", 8)).toEqual(["よし。", "次「成功！」次"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -518,4 +568,12 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
+});
+
+it("keeps words separate across raw HTML line breaks", () => {
+  const table = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  expect(readAloudText(table, true)).toBe("Step, Result.\nRun tests.\nFix lint, Done.");
+  const shown = "Step\nResult\nRun tests\nFix lint\nDone";
+  expect(readAloudSourceAtShown(table, shown, shown.indexOf("Fix"))).toBe(table.indexOf("Fix"));
+  expect(readAloudText("Alpha<br />Beta", true)).toBe("Alpha.\nBeta.");
 });
