@@ -288,28 +288,37 @@ function resolveAliasConfig(
   resolved.set(filePath, { declared: false, hostname: null, port: null });
 
   let declared = false;
-  // null: inside a block that may or may not match.
-  let active: boolean | null = true;
+  let patterns: ReadonlyArray<string> | null = ["*"];
+  // null: inside a block that may or may not match. undefined: not worked out yet.
+  let active: boolean | null | undefined = true;
+  // Matching a block is the expensive step, so it waits for a line that needs the answer.
+  const blockApplies = () => {
+    if (active === undefined) {
+      active = patterns === null ? null : matchesHostPatterns(alias, patterns);
+    }
+    return active;
+  };
   const values: { hostname: ConfiguredValue; port: ConfiguredValue } = {
     hostname: undefined,
     port: undefined,
   };
   const set = (directive: "hostname" | "port", value: string | null) => {
-    if (values[directive] === undefined) values[directive] = active === null ? null : value;
+    if (values[directive] !== undefined) return;
+    const applies = blockApplies();
+    if (applies !== false) values[directive] = applies === null ? null : value;
   };
 
   for (const entry of files.get(filePath) ?? []) {
     if (entry.kind === "host") {
-      active = entry.patterns === null ? null : matchesHostPatterns(alias, entry.patterns);
-      if (active === true && entry.patterns?.includes(alias)) declared = true;
-    } else if (active === false) {
-      continue;
+      patterns = entry.patterns;
+      active = undefined;
+      if (!declared && patterns?.includes(alias) && blockApplies() === true) declared = true;
     } else if (entry.kind === "set") {
       set(entry.directive, entry.value);
     } else if (entry.paths === null) {
       set("hostname", null);
       set("port", null);
-    } else {
+    } else if (entry.paths.length > 0 && blockApplies() !== false) {
       for (const includedPath of entry.paths) {
         const included = resolveAliasConfig(alias, includedPath, files, resolved);
         declared ||= included.declared;
