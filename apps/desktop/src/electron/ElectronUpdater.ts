@@ -9,7 +9,13 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
-import { AppImageUpdater, autoUpdater, DebUpdater, MacUpdater } from "electron-updater";
+import {
+  AppImageUpdater,
+  autoUpdater,
+  CancellationToken,
+  DebUpdater,
+  MacUpdater,
+} from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -349,7 +355,12 @@ export const make = ElectronUpdater.of({
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
+      try: (signal) => {
+        // Otherwise a cancelled remote request keeps sending progress after a channel switch.
+        const token = new CancellationToken();
+        signal.addEventListener("abort", () => token.cancel(), { once: true });
+        return autoUpdater.downloadUpdate(token);
+      },
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
