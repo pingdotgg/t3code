@@ -333,9 +333,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}
     >
-      <SidebarContent className="overflow-x-hidden">
-        <SidebarGroup>
-          <div className="flex flex-col gap-2">
+      <SidebarContent
+        className="overflow-x-hidden"
+        fixedHeader={
+          <SidebarGroup>
             <div
               className={cn(
                 "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -387,180 +388,171 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 <Kbd>/</Kbd>
               )}
             </div>
-            {isSearching && results.length === 0 ? (
-              <p
-                role="status"
-                className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
-              >
-                <T>No settings found</T>
-              </p>
-            ) : null}
-            {isSearching ? (
-              <SidebarMenu
-                id={hasResults ? "settings-search-results" : undefined}
-                role={hasResults ? "listbox" : undefined}
-                aria-label={hasResults ? gt`Settings search results` : undefined}
-              >
-                {results.map((item, index) => (
-                  <SidebarMenuItem
-                    key={item.id}
-                    role="presentation"
-                    ref={
-                      scrollActiveResult && index === activeResultIndex
-                        ? scrollResultIntoView
-                        : undefined
-                    }
+            {!compactSearchOpen && !isSearching ? (
+              <SidebarMenu className="mb-2 md:hidden">
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    ref={compactSearchButtonRef}
+                    aria-label={gt`Search settings`}
+                    onClick={() => setCompactSearchOpen(true)}
                   >
-                    <SidebarMenuButton
-                      id={`settings-search-result-${item.id}`}
-                      role="option"
-                      aria-selected={index === activeResultIndex}
-                      tabIndex={-1}
-                      size="sm"
-                      isActive={index === activeResultIndex}
-                      className="h-auto min-h-10"
-                      onMouseMove={() => {
-                        setScrollActiveResult(false);
-                        setActiveResultIndex(index);
-                      }}
-                      onPointerEnter={() => preloadSection(item.to)}
-                      onClick={() => handleSearchResultClick(item)}
-                    >
-                      <PickerRowContent
-                        icon={<SettingsSectionIcon to={item.to} />}
-                        title={
-                          <span className="truncate text-sm font-medium text-sidebar-foreground">
-                            {m(item.title)}
-                          </span>
-                        }
-                        description={
-                          <span className="truncate text-2xs text-sidebar-muted-foreground/75">
-                            {m(SETTINGS_SECTION_LABELS[item.to])}
-                          </span>
-                        }
-                      />
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
+                    <SearchIcon />
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
               </SidebarMenu>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
-                  <SidebarMenu className="md:hidden">
+            ) : null}
+          </SidebarGroup>
+        }
+      >
+        <SidebarGroup>
+          {isSearching && results.length === 0 ? (
+            <p
+              role="status"
+              className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+            >
+              <T>No settings found</T>
+            </p>
+          ) : null}
+          {isSearching ? (
+            <SidebarMenu
+              id={hasResults ? "settings-search-results" : undefined}
+              role={hasResults ? "listbox" : undefined}
+              aria-label={hasResults ? gt`Settings search results` : undefined}
+            >
+              {results.map((item, index) => (
+                <SidebarMenuItem
+                  key={item.id}
+                  role="presentation"
+                  ref={
+                    scrollActiveResult && index === activeResultIndex
+                      ? scrollResultIntoView
+                      : undefined
+                  }
+                >
+                  <SidebarMenuButton
+                    id={`settings-search-result-${item.id}`}
+                    role="option"
+                    aria-selected={index === activeResultIndex}
+                    tabIndex={-1}
+                    size="sm"
+                    isActive={index === activeResultIndex}
+                    className="h-auto min-h-10"
+                    onMouseMove={() => {
+                      setScrollActiveResult(false);
+                      setActiveResultIndex(index);
+                    }}
+                    onPointerEnter={() => preloadSection(item.to)}
+                    onClick={() => handleSearchResultClick(item)}
+                  >
+                    <PickerRowContent
+                      icon={<SettingsSectionIcon to={item.to} />}
+                      title={
+                        <span className="truncate text-sm font-medium text-sidebar-foreground">
+                          {m(item.title)}
+                        </span>
+                      }
+                      description={
+                        <span className="truncate text-2xs text-sidebar-muted-foreground/75">
+                          {m(SETTINGS_SECTION_LABELS[item.to])}
+                        </span>
+                      }
+                    />
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          ) : (
+            <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+              {mcpIssues.map(({ environmentId, label, failures }) => {
+                const count = new Set(
+                  failures.map(({ definedBy, projectId, name }) =>
+                    JSON.stringify([definedBy, projectId, name]),
+                  ),
+                ).size;
+                const message = gt`${plural(
+                  { count },
+                  {
+                    one: part`${{ count }} MCP server needs attention`,
+                    other: part`${{ count }} MCP servers need attention`,
+                  },
+                )}`;
+                return (
+                  <SidebarMenu key={environmentId}>
                     <SidebarMenuItem>
                       <SidebarMenuButton
-                        ref={compactSearchButtonRef}
-                        aria-label={gt`Search settings`}
-                        onClick={() => setCompactSearchOpen(true)}
+                        size="lg"
+                        aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
+                        onClick={() => {
+                          setCompactSearchOpen(false);
+                          void navigate({
+                            to: "/settings/tools",
+                            search: { machine: environmentId },
+                            replace: true,
+                          });
+                        }}
                       >
-                        <SearchIcon />
+                        <span className="shrink-0 text-warning">
+                          <CircleAlertIcon className="size-4" />
+                        </span>
+                        <span
+                          className={cn("min-w-0 text-xs", !compactSearchOpen && "max-md:sr-only")}
+                        >
+                          <span className="block whitespace-normal leading-tight">{message}</span>
+                          {mcpIssues.length > 1 ? (
+                            <span className="block truncate text-muted-foreground">{label}</span>
+                          ) : null}
+                        </span>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   </SidebarMenu>
-                )}
-                <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
-                    const message = gt`${plural(
-                      { count },
-                      {
-                        one: part`${{ count }} MCP server needs attention`,
-                        other: part`${{ count }} MCP servers need attention`,
-                      },
-                    )}`;
-                    return (
-                      <SidebarMenu key={environmentId}>
-                        <SidebarMenuItem>
-                          <SidebarMenuButton
-                            size="lg"
-                            aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
-                            onClick={() => {
-                              setCompactSearchOpen(false);
-                              void navigate({
-                                to: "/settings/tools",
-                                search: { machine: environmentId },
-                                replace: true,
-                              });
-                            }}
-                          >
-                            <span className="shrink-0 text-warning">
-                              <CircleAlertIcon className="size-4" />
-                            </span>
-                            <span
-                              className={cn(
-                                "min-w-0 text-xs",
-                                !compactSearchOpen && "max-md:sr-only",
-                              )}
+                );
+              })}
+              {navGroups.map((group, index) => (
+                <div
+                  key={group.heading}
+                  className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
+                >
+                  <h3
+                    id={`settings-nav-group-${index}`}
+                    className={cn(
+                      "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                      group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                    )}
+                  >
+                    {m(group.heading)}
+                  </h3>
+                  {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
+                  <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
+                    <SidebarMenu>
+                      {group.paths.map((to) => {
+                        const Icon = SETTINGS_SECTION_ICONS[to];
+                        const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                        return (
+                          <SidebarMenuItem key={to}>
+                            <SidebarMenuButton
+                              data-settings-section={to}
+                              aria-current={isActive ? "page" : undefined}
+                              isActive={isActive}
+                              onPointerEnter={() => preloadSection(to)}
+                              onFocus={() => preloadSection(to)}
+                              onClick={() => handleSectionClick(to)}
                             >
-                              <span className="block whitespace-normal leading-tight">
-                                {message}
+                              <Icon />
+                              <span
+                                className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}
+                              >
+                                {m(SETTINGS_NAV_LABELS[to])}
                               </span>
-                              {mcpIssues.length > 1 ? (
-                                <span className="block truncate text-muted-foreground">
-                                  {label}
-                                </span>
-                              ) : null}
-                            </span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      </SidebarMenu>
-                    );
-                  })}
-                  {navGroups.map((group, index) => (
-                    <div
-                      key={group.heading}
-                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
-                    >
-                      <h3
-                        id={`settings-nav-group-${index}`}
-                        className={cn(
-                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
-                        )}
-                      >
-                        {m(group.heading)}
-                      </h3>
-                      {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
-                      <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
-                        <SidebarMenu>
-                          {group.paths.map((to) => {
-                            const Icon = SETTINGS_SECTION_ICONS[to];
-                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                            return (
-                              <SidebarMenuItem key={to}>
-                                <SidebarMenuButton
-                                  data-settings-section={to}
-                                  aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
-                                  onPointerEnter={() => preloadSection(to)}
-                                  onFocus={() => preloadSection(to)}
-                                  onClick={() => handleSectionClick(to)}
-                                >
-                                  <Icon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
-                                  >
-                                    {m(SETTINGS_NAV_LABELS[to])}
-                                  </span>
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
-                        </SidebarMenu>
-                      </div>
-                    </div>
-                  ))}
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="max-md:hidden">
