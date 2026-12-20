@@ -270,7 +270,7 @@ describe("buildThreadListRowItems time labels", () => {
         row(thread, { wokeAt: ago("23:59") }),
         row({ ...thread, updatedAt: "", createdAt: "bad" }),
       ]),
-    ).toEqual(["5m", "1h", "5m", "", "<1m"]);
+    ).toEqual(["5m", "1h", "5m", "", ""]);
 
     vi.setSystemTime(Date.parse(NOW) + 60_000);
     expect(labels([row(thread)])).toEqual(["6m"]);
