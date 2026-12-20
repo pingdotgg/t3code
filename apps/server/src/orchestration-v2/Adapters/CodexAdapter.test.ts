@@ -3985,59 +3985,86 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("stops a native retry and its watchdog once Codex records a steer", () =>
-    Effect.gen(function* () {
-      const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "native-capacity-steer",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            controller.emitError({
-              threadId,
-              turnId,
-              willRetry: true,
-              message: "Reconnecting... 1/5",
-              additionalDetails: capacityError.message,
-              codexErrorInfo: "serverOverloaded",
-            }),
-          onTurnInterrupt: ({ threadId, turnId, controller }) =>
-            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
-        },
-      });
-      const turn = yield* thread.startTurn("Continue.");
-      const retry = yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
-      );
-      yield* TestClock.adjust("9 minutes");
-      yield* turn.steer("Try again.", { providerTurnId: retry.turnItem.providerTurnId! });
-      const steer = controller.requests().find((request) => request.method === "turn/steer")!
-        .params as {
-        readonly threadId: string;
-        readonly expectedTurnId: string;
-        readonly clientUserMessageId: string;
-      };
-      yield* controller.emitItem({
-        threadId: steer.threadId,
-        turnId: steer.expectedTurnId,
-        phase: "started",
-        item: {
-          type: "userMessage",
-          id: "recorded-steer",
-          clientId: steer.clientUserMessageId,
-          content: [],
-        },
-      });
-      yield* TestClock.adjust("2 minutes");
-      assert.isEmpty(harness.terminals());
-      const retryRows = harness.turnItems().filter((item) => item.type === "error");
-      assert.equal(retryRows.at(-1)?.status, "interrupted");
-      yield* controller.completeTurn({
-        threadId: steer.threadId,
-        turnId: steer.expectedTurnId,
-        status: "completed",
-      });
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  it.effect.each(["first turn", "turn T3 Code retried"] as const)(
+    "a recorded steer ends Codex's retry wait and its watchdog (%s)",
+    (waitingTurn) =>
+      Effect.gen(function* () {
+        let failuresBeforeWait = waitingTurn === "first turn" ? 0 : 1;
+        const release = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `native-capacity-steer-${waitingTurn}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              failuresBeforeWait-- > 0
+                ? controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error: capacityError,
+                  })
+                : controller
+                    .emitError({
+                      threadId,
+                      turnId,
+                      willRetry: true,
+                      message: "Reconnecting... 1/5",
+                      additionalDetails: capacityError.message,
+                      codexErrorInfo: "serverOverloaded",
+                    })
+                    .pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.andThen(
+                        controller.completeTurn({ threadId, turnId, status: "completed" }),
+                      ),
+                    ),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+            onRequest: (method, params, controller, fallback) => {
+              if (method !== "turn/steer") return fallback();
+              const { threadId, expectedTurnId, clientUserMessageId } = params as {
+                readonly threadId: string;
+                readonly expectedTurnId: string;
+                readonly clientUserMessageId: string;
+              };
+              return controller
+                .emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId: expectedTurnId,
+                  item: {
+                    type: "userMessage",
+                    id: "recorded-steer",
+                    clientId: clientUserMessageId,
+                    content: [],
+                  },
+                })
+                .pipe(Effect.andThen(fallback()));
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Continue.");
+        if (waitingTurn === "turn T3 Code retried") {
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) => event.turnItem.type === "error",
+          );
+          yield* TestClock.adjust("2 seconds");
+        }
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.retry?.maxAttempts === 5,
+        );
+        yield* TestClock.adjust("9 minutes");
+        yield* turn.steer("Try again.");
+        yield* TestClock.adjust("2 minutes");
+        assert.isEmpty(harness.terminals());
+        assert.equal(
+          harness.turnItems().findLast((item) => item.type === "error")?.status,
+          "interrupted",
+        );
+        yield* Deferred.succeed(release, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

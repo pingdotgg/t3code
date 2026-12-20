@@ -2954,7 +2954,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const recorded = recordCodexSteers(context, clientId);
           yield* Effect.forEach(recorded, emitProviderEvent, { discard: true });
-          // Codex abandons its own retry wait for a steer and sends a fresh request.
+          // Codex cancels its retry wait for a steer and sends a fresh request.
           if (recorded.length > 0) {
             yield* closeProviderRetry(context, "interrupted", yield* DateTime.now);
           }
@@ -3186,8 +3186,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
-            // A steer does not end a retry T3 Code runs itself, which carries its context.
-            if (retry === undefined || (status === "interrupted" && retry.context !== undefined)) {
+            if (retry === undefined) {
               return [undefined, current] as const;
             }
             const updated = new Map(current);
