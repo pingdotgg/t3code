@@ -13,7 +13,7 @@ const NativeWebSocket: new (
 
 export const layer = Layer.succeed(Socket.WebSocketConstructor, (url, options) => {
   if (typeof options === "object" && !Array.isArray(options)) {
-    return new NativeWebSocket(url, options.protocols, options);
+    return new NativeWebSocket(url, options.protocols, { headers: options.headers });
   }
   return new WebSocket(url, options);
 });
