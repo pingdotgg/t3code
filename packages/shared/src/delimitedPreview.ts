@@ -62,6 +62,7 @@ export function parseDelimitedPreview(
     else truncated = true;
     cell = "";
   };
+  const boundary = delimiter === "," ? /[",\r\n]/g : delimiter === ";" ? /[";\r\n]/g : /["\t\r\n]/g;
   for (let index = rowStart; index < text.length; index++) {
     const char = text[index];
     if (char === '"') {
@@ -86,8 +87,15 @@ export function parseDelimitedPreview(
         if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= maxCellLength) cell += char;
-    else truncated = true;
+    } else {
+      boundary.lastIndex = index + 1;
+      const next = boundary.exec(text)?.index ?? text.length;
+      // Keep one code unit past the limit so endCell still sees and reports the overflow.
+      if (cell.length <= maxCellLength)
+        cell += text.slice(index, Math.min(next, index + maxCellLength + 1 - cell.length));
+      else truncated = true;
+      index = next - 1;
+    }
   }
   if (rowStart < text.length) {
     endCell();
@@ -111,6 +119,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let quotedDelimiter: "," | ";" | undefined;
   let afterCr = false;
   let first = true;
+  let prefix = "";
 
   function endRecord(): "," | ";" | undefined {
     const content = hasContent;
@@ -127,7 +136,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    if (recordSemicolons !== headerSemicolons) return ",";
+    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    if (recordSemicolons !== headerSemicolons)
+      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -136,6 +147,13 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       if (text.length === 0) return;
       const start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
       first = false;
+      // Calc may quote the entire sep=; line. Wait for its line break across chunks
+      // so an ordinary first field like "sep=;",price doesn't override detection.
+      const remaining = '"sep=;"\n'.length - prefix.length;
+      if (remaining > 0) {
+        prefix += text.slice(start, start + remaining);
+        if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
+      }
       for (let index = start; index < text.length; index++) {
         const char = text[index];
         if (afterCr) {

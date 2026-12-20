@@ -31,7 +31,12 @@ export function createdPullRequestKey(
   }
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
   if (parsed !== undefined) {
-    return { host: parsed.host, repository: parsed.repository, number: parsed.number, url };
+    return {
+      host: parsed.authority ?? parsed.host,
+      repository: parsed.repository,
+      number: parsed.number,
+      url,
+    };
   }
   const kind = identity?.provider;
   const repository = sourceControlDefinitions.repositorySelector(identity);
@@ -77,7 +82,8 @@ export const linkCreatedPullRequest: <E>(input: {
     const project = Option.getOrUndefined(yield* projects.getShell(thread.value.projectId));
     const key = createdPullRequestKey(
       input.result,
-      (yield* identities.resolve(input.cwd)) ?? project?.repositoryIdentity,
+      (yield* identities.resolve(input.cwd).pipe(Effect.orElseSucceed(() => null))) ??
+        project?.repositoryIdentity,
     );
     if (key === null) return;
     const commandId = yield* input.commandId;

@@ -101,13 +101,15 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
 }
 
 // An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
-// Find bars only take Escape from their own chat pane and focus context, as useChatShortcuts
-// does, and the stash drawer only from the targets it handles.
+// Every find bar takes Escape from inside it; the thread find bar also takes it from its own
+// chat pane and focus context, as useChatShortcuts does, and the stash drawer only from the
+// targets it handles.
 function openLayerOutside(
   target: Element,
   own: HTMLElement | null | undefined,
   modelPickerOpen: boolean,
 ) {
+  if (target.closest('[role="search"]')) return true;
   const doc = target.ownerDocument;
   const pane = target.closest("[data-side-chat-pane]");
   const findTakesEscape = threadFindTakesEscape({
