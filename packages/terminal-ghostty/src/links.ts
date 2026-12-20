@@ -135,7 +135,7 @@ const CHKTEX_FILE_PATTERN = new RegExp(
   "u",
 );
 // cpplint names a C or C++ file as given, with the category and confidence at the end, e.g.
-// `bad.cc:1:  Missing space after ,  [whitespace/comma] [3]`. The path runs to the line, spaces included.
+// `bad.cc:1:  Missing space after ,  [whitespace/comma] [3]`. The path may contain spaces.
 const CPPLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: .*  \[[a-z]+\/[\w+]+\] \[[1-5]\]$)`,
   "u",
