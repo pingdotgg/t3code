@@ -924,6 +924,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         ),
     );
 
+    it.effect("mints no pairing code for a session revoked while its request ran", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const caller = yield* serverAuth.issueSession();
+        yield* serverAuth.issuePairingCredential({ label: "live" }, caller.sessionId);
+        yield* serverAuth.revokeSession(caller.sessionId);
+
+        const refused = yield* serverAuth
+          .issuePairingCredential({ label: "revoked" }, caller.sessionId)
+          .pipe(Effect.flip);
+
+        expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+        const links = yield* serverAuth.listPairingLinks();
+        expect(links.map((link) => link.label)).toEqual(["live"]);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("issues no session to an exchange that revoking all others overtook", () =>
       Effect.gen(function* () {
         const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
