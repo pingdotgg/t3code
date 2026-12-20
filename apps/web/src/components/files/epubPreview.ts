@@ -73,6 +73,7 @@ const commonAttrs = [
   "epub:type",
   "hidden",
 ];
+const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
   "align",
   "alt",
@@ -279,6 +280,11 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
+const mathGroup = (part: XmlNode[]) => {
+  const value = part.map(navLabelText).join("").trim();
+  return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
+};
+
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
@@ -294,6 +300,23 @@ function navLabelText(node: XmlNode): string {
   const only = node.children.length === 1 ? node.children[0] : undefined;
   if ((tag === "sup" || tag === "sub") && only?.name === "#text")
     return scriptNumber(tag, only.text) ?? only.text;
+  // A MathML script such as Pandoc's $x^2$ reads the same way.
+  if (tag === "msup" || tag === "msub") {
+    const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
+    // Only a plain number or sign, not a fraction or another script, whose digits would run together.
+    const plain = (child: XmlNode): boolean =>
+      child.name === "#text" ||
+      (/^(?:mn|mo|mi|mrow)$/.test(tagName(child)) && child.children.every(plain));
+    const value = script && !extra && plain(script) ? navLabelText(script).trim() : "";
+    const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
+    if (base && number) return navLabelText(base) + number;
+  }
+  // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
+  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
+    const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
+    if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
+  }
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
@@ -969,7 +992,7 @@ export async function openEpub(archive: JSZip) {
       let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
-        if (commonAttrs.includes(key)) continue;
+        if (node.attrs[key] === undefined || commonAttrSet.has(key)) continue;
         const value =
           key === "type" && tagName(node) === "source"
             ? node.attrs.type?.replace(/^[^;]+/, (mime) => {

@@ -1268,6 +1268,54 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
 );
 
 it.effect.skipIf(windowsHost)(
+  "finds Zed Preview, Nightly, and Dev macOS bundles, preferring stable",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-macos-" });
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const editor = EDITORS.find((editor) => editor.id === "zed")!;
+      const resolve = () =>
+        resolveEditorCommand(editor, { HOME: home, PATH: path.join(home, "empty") }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+        );
+      const install = (bundle: string) =>
+        Effect.gen(function* () {
+          const cli = path.join(home, "Applications", bundle, "Contents/MacOS/cli");
+          yield* fs.makeDirectory(path.dirname(cli), { recursive: true });
+          yield* fs.writeFileString(cli, "#!/bin/sh\n");
+          yield* fs.chmod(cli, 0o755);
+          return cli;
+        });
+
+      const preview = yield* install("Zed Preview.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: preview, baseArgs: [] }));
+
+      const stable = yield* install("Zed.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: stable, baseArgs: [] }));
+
+      yield* fs.remove(preview);
+      yield* fs.remove(stable);
+      const nightly = yield* install("Zed Nightly.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: nightly, baseArgs: [] }));
+
+      yield* fs.remove(nightly);
+      const dev = yield* install("Zed Dev.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: dev, baseArgs: [] }));
+
+      yield* fs.remove(dev);
+      const numbered = yield* install("Zed 2.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: numbered, baseArgs: [] }));
+
+      yield* fs.remove(numbered);
+      assert.deepEqual(yield* resolve(), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
   "discovers the Windows Cursor launcher in WSL without running it",
   () =>
     Effect.gen(function* () {
