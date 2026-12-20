@@ -229,7 +229,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const ticketFallbackOrigins = new Set<string>();
-  const cachedRelayTokens = new Set<string>();
   const usesDirectHeaders = (httpBaseUrl: string) =>
     options.directWebSocketHeaders === true && !ticketFallbackOrigins.has(originKey(httpBaseUrl));
   const tokenOwners = new Map<
@@ -839,13 +838,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {
-      cachedRelayTokens.add(selected.token.accessToken);
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
-        return cachedSocket.success;
+        return {
+          ...cachedSocket.success,
+          httpAuthorization: { ...cachedSocket.success.httpAuthorization, fromCache: true },
+        };
       }
-      cachedRelayTokens.delete(selected.token.accessToken);
       if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
@@ -860,7 +860,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         rejectedAccessToken: selected.token.accessToken,
       });
     }
-    cachedRelayTokens.delete(selected.token.accessToken);
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {
       if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
@@ -923,9 +922,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         auth.directConnection !== undefined || prepared.target._tag !== "RelayConnectionTarget"
           ? "direct"
           : "relay";
-      const wasCached =
-        auth.directConnection === undefined && cachedRelayTokens.has(auth.accessToken);
-      cachedRelayTokens.delete(auth.accessToken);
       const ticket = yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl,
         httpBaseUrl: prepared.httpBaseUrl,
@@ -969,7 +965,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
 
       if (
-        wasCached &&
+        auth.fromCache &&
         ticket.failure._tag !== "ConnectionBlockedError" &&
         (dpopMethod === "relay" || ticket.failure._tag === "EnvironmentAuthInvalidError")
       ) {
