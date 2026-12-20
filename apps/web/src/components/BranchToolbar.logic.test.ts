@@ -15,6 +15,7 @@ import {
   resolveEffectiveEnvMode,
   resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarPrBranch,
+  resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveDefaultWorktreeBaseBranch,
   resolveLocalCheckoutBranchMismatch,
@@ -74,6 +75,22 @@ describe("resolveEnvironmentSelectionAfterBranchChange", () => {
     expect(resolveEnvironmentSelectionAfterBranchChange({ automatic, remoteBase, current })).toBe(
       expected,
     );
+  });
+});
+
+describe("resolveBranchToolbarValue", () => {
+  it.each([
+    ["the checkout's branch", "local", null, "feature", "feature"],
+    ["the new worktree's base, not the checkout's", "worktree", null, null, "main"],
+  ] as const)("shows %s", (_label, envMode, activeWorktreePath, currentGitBranch, expected) => {
+    expect(
+      resolveBranchToolbarValue({
+        envMode,
+        activeWorktreePath,
+        activeThreadBranch: "main",
+        currentGitBranch,
+      }),
+    ).toBe(expected);
   });
 });
 

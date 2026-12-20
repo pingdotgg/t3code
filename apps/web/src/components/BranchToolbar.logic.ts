@@ -239,13 +239,14 @@ export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
+  /** From `resolveCheckoutBranch`: `null` when the checkout has a detached HEAD. */
   currentGitBranch: string | null;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
     return activeThreadBranch ?? currentGitBranch;
   }
-  return currentGitBranch ?? activeThreadBranch;
+  return currentGitBranch;
 }
 
 export interface BranchHold {
