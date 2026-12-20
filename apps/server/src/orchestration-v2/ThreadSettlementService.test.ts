@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -390,6 +391,30 @@ describe("resolveAutoSettlementAt", () => {
         autoSettleOnMerge: false,
       }),
     ).toEqual(shell().createdAt);
+  });
+
+  it("does not settle on merge a thread whose run just failed on a usage limit", () => {
+    const thread = shell({
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      latestUserMessageAt: at(-10 * 60 * 1_000),
+      latestRunId: RunId.make("run-3"),
+      latestRunRequestedAt: at(-10 * 60 * 1_000),
+      latestRunStartedAt: at(-10 * 60 * 1_000),
+      latestRunCompletedAt: at(-1_000),
+    });
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread,
+        pullRequest: {
+          state: "merged",
+          mergedAt: DateTime.formatIso(at(-5 * 60 * 1_000)),
+        },
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      }),
+    ).toBeNull();
   });
 });
 
