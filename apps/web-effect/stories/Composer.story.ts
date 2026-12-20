@@ -16,6 +16,7 @@ import {
   ProjectId,
   AssetAttachmentNotFoundError,
   OrchestrationV2DispatchCommandError,
+  ProviderUploadFeedbackError,
   ServerProvider,
   WS_METHODS,
   ProviderInstanceId,
@@ -91,6 +92,7 @@ import { Toast } from "../src/ui/index.ts";
 import { Toaster, ToasterRelay } from "../src/ui/Toaster.ts";
 import { Confirmations } from "../src/ui/Confirmations.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import { PendingQueuedSends } from "../src/components/composer/pendingQueuedSends.ts";
 import { QUIET_NO_SPEECH_MS } from "../src/components/composer/ComposerVoice.ts";
 import { TrackCitationSource } from "../src/components/composer/ComposerCitations.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
@@ -5039,7 +5041,9 @@ it.effect.each([
   { why: "the provider is gone", props: { provider: ProviderInstanceId.make("gone") } },
 ])("a standalone command sends nothing while $why", ({ props }) =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedComposer, {
+    const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, ...props });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    play.root.setProps({
       ...threadComposerProps,
       ...props,
       request: {
@@ -5690,4 +5694,222 @@ it.effect(
       assert.strictEqual(yield* editorValue, "/fork");
       assert.lengthOf((yield* PlayServers).primary.messages(), 0);
     }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("favorites toggled one after another all land in the saved list", () =>
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    const star = (row: string) =>
+      Locator.inside(HtmlLocator.role("option", { name: row }), Locator.attr("aria-pressed"));
+    const search = HtmlLocator.label("Search models");
+    yield* play.click(star("GPT-5, Codex"));
+    yield* play.type(search, "show");
+    yield* play.click(star("Showcase, Replay (dev)"));
+    yield* play.type(search, "gpt");
+    yield* play.click(star("GPT-5, Codex"));
+    const saved = yield* core.clientSettings.pipe(Stream.runHead);
+    assert.deepStrictEqual(
+      Option.getOrThrow(saved).favorites.map((favorite) => favorite.model),
+      ["showcase"],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a side chat's generated title starts from its message, or names its picture", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side Why this way?"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.drop(surface, { files: [pngFile("shot.png")] });
+    yield* TestClock.adjust("1 second");
+    yield* play.mounted(MountPromptEditor, edited(`/side ${yield* editorValue}`));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    assert.deepStrictEqual(
+      server.messages().map((message) => message.titleSeed),
+      ["Why this way?", "Attached image"],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a side chat its message never reached is dropped, as apps/web", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side Why this way?"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const fork = server.commands.find((command) => command.type === "thread.fork");
+    const dropped = server.commands.find((command) => command.type === "thread.delete");
+    assert.deepStrictEqual(
+      dropped?.type === "thread.delete"
+        ? { threadId: dropped.threadId, onlyIfUnused: dropped.onlyIfUnused }
+        : null,
+      fork?.type === "thread.fork" ? { threadId: fork.targetThreadId, onlyIfUnused: true } : null,
+    );
+    assert.isFalse(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        dispatch: (command) =>
+          command.type === "message.dispatch"
+            ? Effect.fail(
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: "offline",
+                }),
+              )
+            : Effect.void,
+      }),
+    ),
+  ),
+);
+
+it.effect("a /feedback upload that fails keeps its reason for the banner", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/feedback"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.click(
+      HtmlLocator.role("button", { name: "Show details: Could not send feedback to OpenAI" }),
+    );
+    yield* play.expect(Locator.text("Failed to upload feedback for thread thread-1.")).toExist();
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        threads: [
+          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
+        ],
+        setup: (server) =>
+          reject(
+            server.host,
+            WS_METHODS.providerUploadFeedback,
+            new ProviderUploadFeedbackError({ threadId: ThreadId.make("thread-1") }),
+          ),
+      }),
+    ),
+  ),
+);
+
+/** The thread's held and queued rows, as its timeline shows them, by text and whether held. */
+const queuedRows = Effect.map(AtomRegistry.AtomRegistry, (registry) =>
+  registry
+    .get(
+      PendingQueuedSends.family(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      ),
+    )
+    .map((row) => ({ text: row.text, held: row.held === true })),
+);
+
+it.effect(
+  "a message queued behind a turn shows as saving while it dispatches, and a failure rolls it back",
+  () => {
+    const refused = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+      });
+      yield* play.mounted(MountPromptEditor, edited("Then the docs"));
+      // Mod-click on Steer queues the message behind the running turn instead.
+      yield* play.fire(HtmlLocator.role("button", { name: "Steer message" }), "click", {
+        meta: true,
+        ctrl: false,
+      });
+      assert.deepStrictEqual(yield* queuedRows, [{ text: "Then the docs", held: false }]);
+      yield* Deferred.succeed(refused, undefined);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(yield* queuedRows, []);
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          dispatch: (command) =>
+            Deferred.await(refused).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new OrchestrationV2DispatchCommandError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    message: "offline",
+                  }),
+                ),
+              ),
+            ),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "a standalone command shows as sent while it dispatches, and its failure is the thread's",
+  () => {
+    const refused = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      play.root.setProps({
+        ...threadComposerProps,
+        request: {
+          seq: 1,
+          ask: ComposerAsk.SendCommand({
+            text: "/goal clear",
+            failureMessage: "Failed to clear goal.",
+          }),
+        },
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(yield* queuedRows, [{ text: "/goal clear", held: true }]);
+      yield* Deferred.succeed(refused, undefined);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(yield* queuedRows, []);
+      assert.isTrue(play.root.emitted.some((event) => event._tag === "FailedSendCommand"));
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          dispatch: (command) =>
+            Deferred.await(refused).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new OrchestrationV2DispatchCommandError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    message: "offline",
+                  }),
+                ),
+              ),
+            ),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("disconnecting a machine that stayed unreachable hides its threads and goes home", () =>
+  Effect.gen(function* () {
+    const laptop = (yield* PlayServers).byId.get(LAPTOP)!;
+    const router = yield* Router.Router;
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      environmentId: LAPTOP,
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    laptop.host.endpointBehavior().failSocketOpen = true;
+    laptop.host.dropSockets();
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* TestClock.adjust("20 seconds");
+    yield* play.click(HtmlLocator.role("button", { name: "Disconnect server" }));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.strictEqual(router.location().url, "/");
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        saved: [{ environmentId: LAPTOP, label: "Laptop" }],
+      }),
+    ),
+  ),
 );
