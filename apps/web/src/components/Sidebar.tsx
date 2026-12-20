@@ -531,6 +531,7 @@ function routeThreadOnly(
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
+  readonly committedProjectKeys: ReadonlySet<string> | null;
   readonly previewingScope: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -614,11 +615,14 @@ function useSidebarThreads(input: {
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
-  const olderSettledShelf = useOlderSettledShelf({
-    scopes: resolveOlderSettledScopes({
+  const scopesFor = (keys: ReadonlySet<string> | null) =>
+    resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
-      scopedProjectKeys,
-    }),
+      scopedProjectKeys: keys,
+    });
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: scopesFor(scopedProjectKeys),
+    mountedScopes: input.previewingScope ? scopesFor(input.committedProjectKeys) : undefined,
     expanded: settledShelfExpanded,
     visibleCount: input.previewingScope ? 0 : settledVisibleCount,
   });
@@ -1306,7 +1310,7 @@ export default function Sidebar({
     content: sidebarContentRef.current,
     projects: pickerGroups,
     keys: projectScopeKeys,
-    enabled: showThreadList && !dragState && !actionSweep && !renamingThreadKey,
+    enabled: showThreadList && !optimisticDrop && !dragState && !actionSweep && !renamingThreadKey,
     preview: setPreview,
     select: applyProjectScope,
   }));
@@ -1526,6 +1530,7 @@ export default function Sidebar({
     activeKeys,
   } = useSidebarThreads({
     projectScopeKey,
+    committedProjectKeys: revealWidensScope ? null : chosen.scopedProjectKeys,
     previewingScope: preview !== null,
     scopedProjectKeys,
     serverConfigs,
@@ -3732,7 +3737,7 @@ export default function Sidebar({
     routeRowThreadKey,
   ]);
 
-  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef) && !previewing;
   const draftJumpLabelById = showJumpHints
     ? new Map(
         listedDraftIds.flatMap((id) => {

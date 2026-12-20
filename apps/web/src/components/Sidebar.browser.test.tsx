@@ -403,8 +403,10 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-231"));
   await userEvent.keyboard("{Meta>}2{/Meta}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-200"));
-  await swipe(-200, 0);
   await swipe(140, 1);
+  await settled(1);
+  expect(router.state.location.pathname).toBe("/local/thread-200");
+  await swipe(-140, 1);
   await screen.getByRole("combobox", { name: "Projects: web" }).click();
   await userEvent.click(page.getByText("api", { exact: true }).first(), { modifiers: ["Shift"] });
   await userEvent.keyboard("{Escape}");

@@ -16,6 +16,8 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  // A pending scroll must not undo a project choice made after navigation.
+  scopeResolved?: boolean;
 }
 
 function pendingSidebarRouteReveal(
@@ -27,6 +29,7 @@ function pendingSidebarRouteReveal(
   if (reveal.observedKey !== routeKey) {
     reveal.observedKey = routeKey;
     reveal.pendingKey = routeKey;
+    reveal.scopeResolved = false;
     reveal.pendingInPlace = inPlace;
   }
   return reveal.pendingKey;
@@ -123,12 +126,14 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
     input;
   const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
   // Search results replace the thread list; the reveal waits for it to return.
-  const thread = pendingKey === null || isSearching ? undefined : findThread(pendingKey);
+  const thread =
+    pendingKey === null || reveal.scopeResolved || isSearching ? undefined : findThread(pendingKey);
   const widensScope =
     thread !== undefined &&
     scopedProjectKeys !== null &&
     filterVisibleThreadListThreads([thread], { scopedProjectKeys, delegatedUnderParent }).length ===
       0 &&
     filterVisibleThreadListThreads([thread], { delegatedUnderParent }).length === 1;
+  if (thread && !widensScope) reveal.scopeResolved = true;
   return { pendingKey, widensScope };
 }

@@ -23,6 +23,8 @@ const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
  */
 export function useOlderSettledShelf(input: {
   readonly scopes: ReadonlyArray<OlderSettledScope>;
+  /** During a swipe, keep the committed list’s pages mounted until the destination is final. */
+  readonly mountedScopes?: ReadonlyArray<OlderSettledScope> | undefined;
   /** A collapsed shelf mounts no pages, so a reconnect reads none; expanding restores them. */
   readonly expanded: boolean;
   /** Rows the shelf shows; pages are read until it lists that many. */
@@ -31,12 +33,16 @@ export function useOlderSettledShelf(input: {
   const scopes = sortOlderSettledScopes(input.scopes);
   const scopeKey = JSON.stringify(scopes);
   const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
-  const pages = requested.scopeKey === scopeKey && input.expanded ? requested.pages : NO_PAGES;
-  const shelfScopes = scopes.map((scope) => ({
-    scope,
-    pages: pages.get(scope.environmentId) ?? 0,
-  }));
-  const shelfKey = JSON.stringify(shelfScopes);
+  const pagesFor = (key: string) =>
+    requested.scopeKey === key && input.expanded ? requested.pages : NO_PAGES;
+  const pages = pagesFor(scopeKey);
+  const withPages = (items: readonly OlderSettledScope[], counts: typeof pages) =>
+    items.map((scope) => ({ scope, pages: counts.get(scope.environmentId) ?? 0 }));
+  const shelfScopes = withPages(scopes, pages);
+  const mounted = input.mountedScopes && sortOlderSettledScopes(input.mountedScopes);
+  const shelfKey = JSON.stringify(
+    mounted ? withPages(mounted, pagesFor(JSON.stringify(mounted))) : shelfScopes,
+  );
   const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
   useEffect(() => {
