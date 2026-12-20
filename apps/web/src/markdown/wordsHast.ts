@@ -766,7 +766,7 @@ function keepListNumbers(list: Element, source: string, always: boolean) {
   const items = list.children.filter((item) => isElement(item, "li"));
   const written = items.map((item) => writtenNumber(item, source));
   const shorthand =
-    written.every((value) => value === written[0]) ||
+    written.every((value) => value === 1) ||
     written.every((value, index) => index === 0 || value === (written[index - 1] ?? NaN) + 1);
   if (!always && shorthand) return;
   let expected = Number(list.properties.start ?? 1);

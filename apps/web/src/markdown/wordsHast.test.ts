@@ -255,6 +255,8 @@ describe("wordsHast", () => {
     const values = (source: string, options: Partial<WordsHastOptions> = {}) =>
       [...wordsHtml(source, options).matchAll(/<li(?: value="(\d+)")?>/g)].map((m) => m[1]);
     expect(values("8. sınıf tamamlandı.\n\n6. sınıf da bitti.")).toEqual([undefined, "6"]);
+    expect(values("8. sınıf tamamlandı.\n\n8. sınıf da bitti.")).toEqual([undefined, "8"]);
+    expect(values("0. zero\n0. still zero")).toEqual([undefined, "0"]);
     expect(values("1. one\n1. two")).toEqual([undefined, undefined]);
     expect(values("4. four\n5. five")).toEqual([undefined, undefined]);
     expect(values("1. one\n1. two", { extensions: { userMessage: true } })).toEqual([
