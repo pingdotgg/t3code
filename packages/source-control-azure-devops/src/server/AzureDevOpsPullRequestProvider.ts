@@ -454,33 +454,39 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
         const location = pullRequest.location;
-        const iterations =
+        const readIterationsAndChanges =
           location === null
-            ? []
-            : yield* cli
-                .listIterations({ cwd: input.cwd, location, number: input.number })
-                .pipe(Effect.orElseSucceed(() => []));
-        // The trial merge's lastMergeSourceCommit can lag behind a new source push.
-        const headSha = iterations.at(-1)?.headCommit;
-        const changedFiles =
-          location === null
-            ? 0
-            : yield* listLatestChanges({
-                cwd: input.cwd,
-                location,
-                number: input.number,
-                iterations,
-              }).pipe(
-                Effect.map((listed) => listed.changes.length),
-                Effect.orElseSucceed(() => 0),
+            ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
+            : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
+                Effect.orElseSucceed(() => []),
+                Effect.flatMap((iterations) => {
+                  // The trial merge's lastMergeSourceCommit can lag behind a new source push.
+                  const headSha = iterations.at(-1)?.headCommit;
+                  return listLatestChanges({
+                    cwd: input.cwd,
+                    location,
+                    number: input.number,
+                    iterations,
+                  }).pipe(
+                    Effect.map((listed) => ({ headSha, changedFiles: listed.changes.length })),
+                    Effect.orElseSucceed(() => ({ headSha, changedFiles: 0 })),
+                  );
+                }),
               );
-        const checks = yield* readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => []));
-        const labels =
+        const readLabels =
           location === null
-            ? pullRequest.labels
-            : yield* cli
+            ? Effect.succeed(pullRequest.labels)
+            : cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
                 .pipe(Effect.orElseSucceed(() => pullRequest.labels));
+        const [{ headSha, changedFiles }, checks, labels] = yield* Effect.all(
+          [
+            readIterationsAndChanges,
+            readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => [])),
+            readLabels,
+          ],
+          { concurrency: 3 },
+        );
         const detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
           labels,
