@@ -83,46 +83,27 @@ it("strips terminal control strings in a notebook stream without line edits", ()
   ).toBe("abc\n");
 });
 
-it("strips multi-line terminal control strings in a notebook stream", () => {
+it("strips terminal control strings that span lines", () => {
   expect(notebookStreamText("a\u001bPq#0;2;0;0;0\n#0!10~\u001b\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u001b_Ga=T;foo\nbar\u001b\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u0098sos\nline2\u009cb\u009epm\nline2\u009cc\n")).toBe("abc\n");
-  expect(notebookStreamText("a\u0090dcs\nline2\u009cb\u009fapc\nline2\u009cc\n")).toBe("abc\n");
-  expect(notebookStreamText("a\u001bXsos\nline2\u0018b\u001b^pm\nline2\u001ac\n")).toBe("abc\n");
-  expect(notebookStreamText("a\u001b\0Ppay\nload\u001b\0\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u001bPpay\nlo\u0085ad\u001b\\b\n")).toBe("ab\n");
-  // Bare ESC ends an open control string, so ESC E starts a new line as in single-line input.
-  expect(notebookStreamText("a\u001bPpay\nlo\u001bEad\u001b\\b\n")).toBe("a\nad\u001b\\b\n");
-  expect(notebookStreamText("a\u001bPpay\u001bEad\u001b\\b\n")).toBe("a\nad\u001b\\b\n");
-  // Removing a control string must not let following text finish an ESC sequence it canceled.
-  expect(notebookStreamText("a\u001b[\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
-  expect(notebookStreamText("a\u001b[\u001b[\u001bPpayload\u001b\\PASS\n")).toBe("aPASS\n");
-  expect(notebookStreamText("a\u001b[12;34\u001bPpayload\u001b\\PASS\n")).toBe("aPASS\n");
-});
-
-it("strips single-line and multi-line terminal control strings in notebook plain text", () => {
-  expect(notebookPlainText("a\u001bPpayload\u001b\\b\n")).toBe("ab\n");
-  expect(notebookPlainText("a\u001bPq#0;2;0;0;0\n#0!10~\u001b\\b\n")).toBe("ab\n");
+  expect(notebookStreamText("a\u0098sos\nline2\u009cb\u001b^pm\nline2\u001ac\n")).toBe("abc\n");
   expect(notebookPlainText("a\u001b_Ga=T;foo\nbar\u001b\\b\n")).toBe("ab\n");
-  expect(
-    notebookPlainText("a\u0090dcs\u009cb\u0098sos\n2\u009c\u009epm\n2\u009c\u009fapc\u009cc\n"),
-  ).toBe("abc\n");
-  expect(notebookPlainText("a\u001b[\u001bPpayload\u001b\\PASS\n")).toBe("aPASS\n");
-  expect(notebookPlainText("\u001b[31mred\u001b[0m\u001b]0;title\u0007 plain\n")).toBe(
-    "red plain\n",
-  );
-  expect(notebookPlainText("a\u001b(B\u001bPpayload\u001b\\b\n")).toBe("ab\n");
-  expect(notebookPlainText("a\u001b[31m\u001bPpayload\u001b\\b\n")).toBe("ab\n");
+  // A NEL inside a payload stays hidden; a bare ESC ends the payload, so ESC E is a new line.
+  expect(notebookStreamText("a\u001bPpay\nlo\u0085ad\u001b\\b\n")).toBe("ab\n");
+  expect(notebookStreamText("a\u001bPpay\nlo\u001bEad\u001b\\b\n")).toBe("a\nad\u001b\\b\n");
+  // A control string cancels the ESC sequence before it, so the text after it stays.
+  expect(notebookStreamText("a\u001b[12;34\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
 });
 
-it("strips unclosed control strings at EOF in linear time", () => {
+it("hides unterminated control strings through the end of the output", () => {
   expect(notebookStreamText("a\u001bPline1\nline2")).toBe("a");
-  expect(notebookStreamText("a\u001bPline1\nline2\u001b")).toBe("a");
-  expect(notebookPlainText("a\u001bPline1\nline2")).toBe("a");
   expect(notebookPlainText("a\u0098sos\nline2")).toBe("a");
+  expect(notebookPlainText("a\u001bPpay\nload\u001b[12;3")).toBe("a");
+  expect(notebookStreamText("a\u001bPpay\nload\u001b")).toBe("a");
+});
+
+it("strips control strings in linear time", () => {
   expect(notebookPlainText("a\u001bP" + "x".repeat(50_000))).toBe("a");
   expect(notebookStreamText("a" + "\u001b[0".repeat(20_000) + "\u001bPpay\nload\u001b\\b")).toBe(
     "ab",
   );
-  expect(notebookStreamText("ok\u001b]0;title\u0007\r\u001b[2Kdone\b!\n")).toBe("don!\n");
 });

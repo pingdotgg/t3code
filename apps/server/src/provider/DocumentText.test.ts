@@ -742,19 +742,27 @@ describe("DocumentText", () => {
       // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
       const cursorStyle = "\u001b[2 q";
       const outputs = [
-        { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: ["\u001b[2", " qBuild\u001bPq\n#0\u001b\\ passed\n"],
+        },
         // xterm's smacs and rmacs select and restore the character set.
         {
           output_type: "stream",
           name: "stdout",
           text: ["Latency: \u001b(", "042.3\u001b(B ms\n"],
         },
-        { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
+        // A sixel image is a DCS payload that spans lines.
+        {
+          output_type: "display_data",
+          data: { "text/plain": "\u009b2 qReport\u001bPq#0\n#0!10~\u001b\\ ready\n" },
+        },
         {
           output_type: "error",
           ename: "ValueError",
           evalue: "bad value",
-          traceback: [cursorStyle + "Check input"],
+          traceback: [cursorStyle + "Check\u001b_Ga=T;\nfoo\u001b\\ input"],
         },
         { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
       ];
@@ -762,7 +770,7 @@ describe("DocumentText", () => {
         path,
         JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
       );
-      const previous = path + "-v8.txt";
+      const previous = path + "-v9.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =

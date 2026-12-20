@@ -5,8 +5,10 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-export const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(stripControlStrings(stripSavedOsc(text)));
+export const notebookPlainText = (
+  text: string,
+  stripControls: (text: string) => string = terminalOutputPlainText,
+) => stripControls(stripControlStrings(stripSavedOsc(text)));
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
@@ -16,25 +18,30 @@ const CONTROL_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 // NEL and ESC E start a new line, as in live command output; control strings are already stripped.
 const NEXT_LINE = /\u001b\0*E|\u0085/gu;
 
+// True when the ESC sequence starting at `at` is still unfinished at `end`.
+function escapeRunsTo(text: string, at: number, end: number): boolean {
+  let pos = at + 1;
+  while (pos < end && text.charCodeAt(pos) === 0x00) pos += 1;
+  const csi = pos < end && text.charCodeAt(pos) === 0x5b;
+  if (csi) pos += 1;
+  while (pos < end) {
+    const code = text.charCodeAt(pos);
+    if (
+      csi
+        ? code === 0x18 || code === 0x1a || code >= 0x40
+        : (code < 0x20 || code > 0x2f) && code !== 0x00
+    )
+      return false;
+    pos += 1;
+  }
+  return true;
+}
+
 function dropIncompleteEsc(text: string): string {
   let end = text.length;
   for (let at = end - 1; at >= 0 && text[at] !== "\n"; at -= 1) {
     if (text.charCodeAt(at) !== 0x1b) continue;
-    let pos = at + 1;
-    while (pos < end && text.charCodeAt(pos) === 0x00) pos += 1;
-    const csi = pos < end && text.charCodeAt(pos) === 0x5b;
-    if (csi) pos += 1;
-    while (pos < end) {
-      const code = text.charCodeAt(pos);
-      if (
-        csi
-          ? code === 0x18 || code === 0x1a || code >= 0x40
-          : (code < 0x20 || code > 0x2f) && code !== 0x00
-      )
-        break;
-      pos += 1;
-    }
-    if (pos !== end) break;
+    if (!escapeRunsTo(text, at, end)) break;
     end = at;
   }
   return text.slice(0, end);
@@ -52,7 +59,8 @@ function stripControlStrings(text: string): string {
     result += dropIncompleteEsc(text.slice(cursor, match.index));
     CONTROL_STRING_END.lastIndex = CONTROL_STRING_START.lastIndex;
     const end = CONTROL_STRING_END.exec(text);
-    if (!end || (end[0] === "\u001b" && end.index + 1 === text.length)) return result;
+    // A payload cut off by an ESC sequence that never finishes is still unterminated.
+    if (!end || (end[0] === "\u001b" && escapeRunsTo(text, end.index, text.length))) return result;
     cursor = end[0] === "\u001b" ? end.index : end.index + end[0].length;
     CONTROL_STRING_START.lastIndex = cursor;
   }
