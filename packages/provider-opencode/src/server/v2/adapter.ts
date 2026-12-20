@@ -5901,7 +5901,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           // Stop between steer executions retracts pending steers and skips any run they already started.
-          if (!reply.value.interrupted) {
+          if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
             const settledHeldEnd = yield* lock.withPermit(
               Effect.gen(function* () {
                 if (state.active !== turn || turn.heldEnd === undefined) return false;
