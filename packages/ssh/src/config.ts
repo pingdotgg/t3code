@@ -221,7 +221,7 @@ function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
 
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   file: IncludePath,
-  visited: Set<string>,
+  state: { active: Set<string>; visited: Set<string>; cycle: boolean },
   homeDir: string,
   aliases: Set<string>,
   hostNameRules: Array<HostRule>,
@@ -230,16 +230,20 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolvedPath = path.resolve(file.path);
-  if (visited.has(resolvedPath)) {
-    // Read each file once, but never reuse its rules under a different Include context.
+  if (state.active.has(resolvedPath)) {
+    // Stop include cycles without trusting rules from the unfinished frame.
+    state.cycle = true;
     hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
   }
+  const key = `${resolvedPath}\0${inheritedConditions.map((c) => (c ? `[${c.map((p) => `${p.length}:${p}`).join("")}]` : "!")).join("")}`;
+  if (state.visited.has(key)) return;
   const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
   );
   if (kind === undefined || kind === "Directory") return;
-  visited.add(resolvedPath);
+  state.active.add(resolvedPath);
+  state.visited.add(key);
 
   const directory = path.dirname(resolvedPath);
   const raw = yield* fs.readFileString(resolvedPath);
@@ -254,7 +258,9 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
     if (directive === "host") {
       condition = args;
       for (const alias of args ?? []) {
-        if (alias.length > 0 && !hasSshPattern(alias)) aliases.add(alias);
+        if (alias.length === 0 || hasSshPattern(alias)) continue;
+        if (inheritedConditions.every((c) => !c || matchesHostPatterns(alias, c)))
+          aliases.add(alias);
       }
     } else if (directive === "match") {
       condition = null;
@@ -293,7 +299,7 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
         for (const includedPath of includedPaths) {
           yield* collectSshConfigAliasesFromFile(
             includedPath,
-            visited,
+            state,
             homeDir,
             aliases,
             hostNameRules,
@@ -303,6 +309,7 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
       }
     }
   }
+  if (!state.cycle) state.active.delete(resolvedPath);
 });
 
 interface KnownHost {
@@ -390,7 +397,7 @@ export const discoverSshHosts = Effect.fnUntraced(
     const hostNameRules: Array<HostRule> = [];
     yield* collectSshConfigAliasesFromFile(
       { path: path.join(sshDirectory, "config"), type: "Unknown" },
-      new Set<string>(),
+      { active: new Set<string>(), visited: new Set<string>(), cycle: false },
       homeDir,
       configAliases,
       hostNameRules,

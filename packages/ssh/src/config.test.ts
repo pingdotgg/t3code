@@ -149,6 +149,59 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("ignores unreachable Host aliases from conditional Include files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const sshDir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(sshDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        [
+          "Host devbox app-* !app-test",
+          "  Include extra.conf",
+          "Host prod-*",
+          "  Include extra.conf",
+          "",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(sshDir, "extra.conf"),
+        [
+          "Host staging app-test",
+          "  HostName unreachable.example.com",
+          "Host devbox app-1 prod-1",
+          "  HostName %h.example.com",
+          "",
+        ].join("\n"),
+      );
+      assert.deepEqual(yield* discoverSshHosts({ homeDir }), [
+        {
+          alias: "app-1",
+          hostname: "app-1.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+        {
+          alias: "devbox",
+          hostname: "devbox.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+        {
+          alias: "prod-1",
+          hostname: "prod-1.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("parses known_hosts entries without hashed, revoked or unknown-marker hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(
