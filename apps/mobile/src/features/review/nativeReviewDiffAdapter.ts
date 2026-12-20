@@ -1,4 +1,4 @@
-import { cutLineNoteStart, findDiffExcerpt } from "@t3tools/shared/diffCutLines";
+import { cutLineNoteStart, findDiffExcerptInRows } from "@t3tools/shared/diffCutLines";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
@@ -173,6 +173,8 @@ interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
+  /** The whole file, so comment matches are shared with draft relocation. */
+  readonly sourceRows: ReviewRenderableFile["rows"];
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -494,6 +496,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
     fileId: file.id,
     filePath: file.path,
     lines: lineRows,
+    sourceRows: file.rows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -520,7 +523,8 @@ function insertFileComments(
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
     // A refresh can move the quoted lines; follow them before trusting the stored indices.
-    const found = findDiffExcerpt(file.lines, comment.diff, comment.startIndex) ?? comment;
+    const found =
+      findDiffExcerptInRows(file.sourceRows, comment.diff, comment.startIndex).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;

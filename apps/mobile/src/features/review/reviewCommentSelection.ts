@@ -6,7 +6,7 @@ import {
   formatComposerContextReference,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { findDiffExcerpt } from "@t3tools/shared/diffCutLines";
+import { findDiffExcerptInRows } from "@t3tools/shared/diffCutLines";
 
 import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
 import { msg } from "gt-react-native";
@@ -474,9 +474,12 @@ export function relocateDraftReviewComments(
       return record;
     }
     const file = files.find((candidate) => candidate.path === record.filePath);
-    const lines = file?.rows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
-    if (!lines) return record;
-    const found = findDiffExcerpt(lines, record.diff, record.startIndex);
+    if (!file) return record;
+    const { lines, found } = findDiffExcerptInRows<ReviewRenderableLineRow>(
+      file.rows,
+      record.diff,
+      record.startIndex,
+    );
     if (!found) return record;
     const target: ReviewCommentTarget = {
       sectionId: record.sectionId,
