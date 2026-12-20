@@ -153,7 +153,11 @@ export function AttachmentFilePreview(props: {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
-  const kind = filePreviewKind(props);
+  const [audioFailed, setAudioFailed] = useState(false);
+  // M3U lists are text unless this browser streams them as HLS (Safari does).
+  const m3u = props.mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "audio/x-mpegurl";
+  const kind =
+    m3u && (audioFailed || !browserCanPlayAudio(props)) ? "text" : filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
@@ -488,7 +492,11 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+    <AudioPreview
+      src={url}
+      name={props.name}
+      onError={() => (m3u ? setAudioFailed(true) : setError(gt`Unable to load audio.`))}
+    />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video

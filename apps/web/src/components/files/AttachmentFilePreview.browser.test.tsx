@@ -874,6 +874,24 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
 });
 
+it.each<CanPlayTypeResult>(["", "maybe"])(
+  "shows an M3U playlist as text when the browser's HLS answer is %j and it cannot play it",
+  async (answer) => {
+    using _canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue(answer);
+    const file = new File(["#EXTM3U\nsong.mp3\n"], "radio.m3u", { type: "audio/x-mpegurl" });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="radio.m3u"
+        mimeType="audio/x-mpegurl"
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("song.mp3"));
+    expect(screen.container.querySelector("audio")).toBeNull();
+  },
+);
+
 it("copies every indexed line rather than the mounted preview rows", async () => {
   const text = Array.from({ length: 10_000 }, (_, i) => `line-${i}`).join("\n");
   const copyContents = { current: null as (() => Promise<string>) | null };
