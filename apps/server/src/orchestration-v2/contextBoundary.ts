@@ -35,6 +35,8 @@ export function scheduledRunTaskId(
     index = { byRun: new Map(), byMessage: new Map() };
     for (const item of turnItems) {
       if (item.type !== "user_message") continue;
+      // A notification can start the run, leaving a steer as its first user message.
+      if (item.inputIntent !== "turn_start" && item.inputIntent !== "queued_turn") continue;
       if (item.runId !== null) {
         const first = index.byRun.get(item.runId);
         if (first === undefined || item.ordinal < first.ordinal) index.byRun.set(item.runId, item);
