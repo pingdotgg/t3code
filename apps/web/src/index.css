@@ -394,26 +394,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       scale: 1 0.2;
     }
   }
+  /* The caret moves with the whole update. Give every word visible ink on that frame. */
   @keyframes voice-live-word-in {
-    0% {
-      opacity: 0;
-      color: color-mix(in srgb, var(--foreground) 32%, transparent);
-      filter: blur(1.5px);
-    }
-    45% {
-      opacity: 0.94;
-      color: color-mix(in srgb, var(--foreground) 54%, transparent);
-      filter: blur(0);
-    }
-    100% {
-      opacity: 1;
-      color: var(--foreground);
-      filter: none;
-    }
-  }
-  @keyframes voice-live-tentative-in {
     from {
-      opacity: 0;
+      opacity: 0.5;
     }
   }
   @keyframes voice-live-caret-pulse {
@@ -2967,7 +2951,7 @@ code {
 }
 
 .composer-voice-live-word {
-  transition: color 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: color 150ms ease-out;
 }
 
 .composer-voice-live-word[data-voice-word="committed"] {
@@ -2978,12 +2962,8 @@ code {
   color: color-mix(in srgb, var(--foreground) 50%, transparent);
 }
 
-.composer-voice-live-word[data-voice-word="committed"][data-voice-animate="true"] {
-  animation: voice-live-word-in 300ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
-}
-
-.composer-voice-live-word[data-voice-word="tentative"][data-voice-animate="true"] {
-  animation: voice-live-tentative-in 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+.composer-voice-live-word[data-voice-animate="true"] {
+  animation: voice-live-word-in 165ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .composer-voice-live-caret {

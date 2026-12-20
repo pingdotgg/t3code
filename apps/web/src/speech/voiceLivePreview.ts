@@ -39,9 +39,6 @@ export type VoicePreviewBoundary = {
 const WORD_TOKEN_RE =
   /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
 
-const BURST_STAGGER_MS = 36;
-const MAX_BURST_STAGGER_MS = 144;
-
 function tokenizeVoicePreview(preview: SpeechStreamText | null): {
   readonly trimmed: string;
   readonly tokens: ReadonlyArray<WordToken>;
@@ -138,47 +135,39 @@ export class VoicePreviewDomController {
     if (this.leadingSpaceNode.data !== leading) this.leadingSpaceNode.data = leading;
     if (this.trailingSpaceNode.data !== trailing) this.trailingSpaceNode.data = trailing;
 
-    let prefix = 0;
-    const minLen = Math.min(this.rendered.length, nextTokens.length);
-    while (prefix < minLen && this.rendered[prefix]!.word === nextTokens[prefix]!.word) {
-      const existing = this.rendered[prefix]!;
-      const next = nextTokens[prefix]!;
-      if (existing.space !== next.space) {
+    // Streaming corrections can rewrite an earlier word. Keep the visible slots in
+    // place so a correction or promotion doesn't replay the fade on the whole suffix.
+    const retained = Math.min(this.rendered.length, nextTokens.length);
+    for (let index = 0; index < retained; index++) {
+      const existing = this.rendered[index]!;
+      const next = nextTokens[index]!;
+      if (existing.word !== next.word || existing.space !== next.space) {
+        existing.word = next.word;
         existing.space = next.space;
-        existing.el.textContent = `${next.word}${next.space}`;
+        existing.el.textContent = next.word + next.space;
       }
       if (existing.kind !== next.kind) {
         existing.kind = next.kind;
-        // Clear entry animation flag before promoting so color transitions smoothly without re-fading from 0.
-        delete existing.el.dataset.voiceAnimate;
         existing.el.dataset.voiceWord = next.kind;
       }
-      prefix += 1;
     }
 
-    while (this.rendered.length > prefix) {
+    while (this.rendered.length > retained) {
       this.rendered.pop()!.el.remove();
     }
 
-    const addedCount = nextTokens.length - prefix;
-    if (addedCount > 0) {
+    if (nextTokens.length > retained) {
       const ownerDocument = this.element.ownerDocument;
       const fragment = ownerDocument.createDocumentFragment();
-      for (let index = prefix; index < nextTokens.length; index += 1) {
+      for (let index = retained; index < nextTokens.length; index++) {
         const token = nextTokens[index]!;
         const span = ownerDocument.createElement("span");
         span.className = "composer-voice-live-word";
         span.dataset.voiceWord = token.kind;
-        if (animate) {
-          span.dataset.voiceAnimate = "true";
-          if (addedCount > 1) {
-            const delay = Math.min((index - prefix) * BURST_STAGGER_MS, MAX_BURST_STAGGER_MS);
-            if (delay > 0) span.style.animationDelay = `${delay}ms`;
-          }
-        }
-        span.textContent = `${token.word}${token.space}`;
+        if (animate) span.dataset.voiceAnimate = "true";
+        span.textContent = token.word + token.space;
         fragment.appendChild(span);
-        this.rendered.push({ word: token.word, space: token.space, kind: token.kind, el: span });
+        this.rendered.push({ ...token, el: span });
       }
       this.element.insertBefore(fragment, this.caretNode);
     }
