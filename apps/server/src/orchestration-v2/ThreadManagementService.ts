@@ -36,6 +36,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
+  type OrchestrationV2ThreadWatchdog,
   type OrchestrationV2TurnItem,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -154,6 +155,7 @@ function existingThreadIdsForCommand(
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
+    case "delegated_task.remote.watchdog":
       return [command.parentThreadId];
     case "thread.created.record":
       return command.parentThreadId === command.targetThreadId
@@ -222,6 +224,7 @@ export interface ThreadManagementWaitInput {
 
 export interface ThreadManagementWaitResult {
   readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
+  readonly watchdog?: OrchestrationV2ThreadWatchdog | null;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -1272,31 +1275,38 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
-    const readRunsWith = (runIds: ReadonlyArray<RunId> | undefined) =>
+    const readThreadAndRunsWith = (runIds: ReadonlyArray<RunId> | undefined) =>
       getProjectThreadRecords(
         input,
         ["runs"],
         runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
-      ).pipe(Effect.map(({ runs }) => runs));
+      ).pipe(Effect.map(({ thread, runs }) => ({ thread, runs })));
     // Send now cancels a queued run and moves its message into the running turn, which then
     // answers for it.
     let steeredIntoRunId: RunId | undefined;
-    const readRuns = Effect.gen(function* () {
+    const readThreadAndRuns = Effect.gen(function* () {
       if (steeredIntoRunId !== undefined && input.runId !== undefined) {
-        return yield* readRunsWith([input.runId, steeredIntoRunId]);
+        return yield* readThreadAndRunsWith([input.runId, steeredIntoRunId]);
       }
-      const runs = yield* readRunsWith(input.runId === undefined ? undefined : [input.runId]);
-      const requested = runs.find((candidate) => candidate.id === input.runId);
-      if (requested === undefined || requested.status !== "cancelled") return runs;
+      const snapshot = yield* readThreadAndRunsWith(
+        input.runId === undefined ? undefined : [input.runId],
+      );
+      const requested = snapshot.runs.find((candidate) => candidate.id === input.runId);
+      if (requested === undefined || requested.status !== "cancelled") return snapshot;
       const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
         messageIds: [requested.userMessageId],
       });
       const movedTo = messages[0]?.runId;
-      if (movedTo == null || movedTo === requested.id) return runs;
+      if (movedTo == null || movedTo === requested.id) return snapshot;
       steeredIntoRunId = movedTo;
-      return yield* readRunsWith([requested.id, movedTo]);
+      return yield* readThreadAndRunsWith([requested.id, movedTo]);
     });
-    const runs = yield* readRuns;
+    const { thread: initialThread, runs } = yield* readThreadAndRuns;
+    const watchdogAlertKey = (watchdog: OrchestrationV2ThreadWatchdog | null | undefined) =>
+      watchdog == null
+        ? null
+        : `${watchdog.silentSince}:${watchdog.alertedAt ?? ""}:${watchdog.exhausted ? "1" : "0"}`;
+    const initialWatchdogAlertKey = watchdogAlertKey(initialThread.watchdog);
     const selectedRun =
       input.runId === undefined
         ? (latestUnheldRun(runs) ?? undefined)
@@ -1470,10 +1480,14 @@ const make = Effect.gen(function* () {
       }
       return ids.toSorted();
     });
-    const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
-      runs: ReadonlyArray<OrchestrationV2Run>,
-    ) {
-      const current = yield* outcome(runs);
+    const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (snapshot: {
+      readonly thread: { readonly watchdog?: OrchestrationV2ThreadWatchdog | null | undefined };
+      readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    }) {
+      const current = yield* outcome(snapshot.runs);
+      const watchdog = snapshot.thread.watchdog ?? null;
+      const watchdogChanged =
+        untilDelegatedWorkSettled && watchdogAlertKey(watchdog) !== initialWatchdogAlertKey;
       // Only the runs whose work holds this wait open can ask its caller a question.
       const delegated =
         current.settled && untilDelegatedWorkSettled
@@ -1484,13 +1498,30 @@ const make = Effect.gen(function* () {
           delegated?.runs ?? [current.run],
         );
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
-          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+          return {
+            ...current,
+            settled: true,
+            wakeForWatchdog: false,
+            watchdog,
+            resultRun: undefined,
+            pendingQuestionRequestIds,
+          };
         }
       }
-      if (!delegated) return { ...current, resultRun: undefined };
+      if (!delegated) {
+        return {
+          ...current,
+          wakeForWatchdog: !current.settled && watchdogChanged,
+          watchdog,
+          resultRun: undefined,
+        };
+      }
+      const workSettled = delegated.resultRun !== undefined;
       return {
         ...current,
-        settled: delegated.resultRun !== undefined,
+        settled: workSettled,
+        wakeForWatchdog: !workSettled && watchdogChanged,
+        watchdog,
         resultRun: delegated.resultRun,
       };
     });
@@ -1501,9 +1532,12 @@ const make = Effect.gen(function* () {
       ...("pendingQuestionRequestIds" in current
         ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
         : {}),
+      ...(current.watchdog !== null || initialWatchdogAlertKey !== null
+        ? { watchdog: current.watchdog }
+        : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
-    const initial = yield* evaluate(runs);
+    const initial = yield* evaluate({ thread: initialThread, runs });
     if (initial.settled) return settledResult(initial);
 
     // A declined continuation records no event, so its effect settling wakes
@@ -1517,9 +1551,13 @@ const make = Effect.gen(function* () {
             ...(input.questionCursor === undefined ? [] : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
+            // deliveries, a provider thread's background tasks, and watchdog state updates.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "subagent.updated",
+                  "provider-thread.updated",
+                  "thread.metadata-updated",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -1545,8 +1583,8 @@ const make = Effect.gen(function* () {
         ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
         : Stream.empty,
     ).pipe(
-      Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
-      Stream.filter((current) => current.settled),
+      Stream.mapEffect(() => readThreadAndRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.filter((current) => current.settled || current.wakeForWatchdog),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );
@@ -1555,7 +1593,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
+    return settledResult(yield* readThreadAndRuns.pipe(Effect.flatMap(evaluate)));
   });
 
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(

@@ -3,8 +3,10 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  TrimmedNonEmptyString,
   isDelegatedAppThread,
   isProviderNativeSubagentThread,
+  type EnvironmentId,
   type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -26,6 +28,52 @@ import * as DateTime from "effect/DateTime";
 export const WATCHDOG_CHECK_MESSAGE_PREFIX = "message:watchdog-check:";
 export const WATCHDOG_MANUAL_MESSAGE_PREFIX = "message:watchdog-manual:";
 export const WATCHDOG_ALERT_MESSAGE_PREFIX = "message:watchdog-alert:";
+const WATCHDOG_CHECK_SUMMARY_PREFIX = "Watchdog check (";
+const WATCHDOG_MANUAL_SUMMARY = "Manual non-destructive watchdog check requested";
+
+const SUBSTANTIVE_TOOL_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+  "approval_request",
+  "user_input_request",
+  "secret_request",
+  "link_request",
+  "handoff_request",
+  "feedback_request",
+]);
+
+function isWatchdogCheckSummary(summary: string | null | undefined): boolean {
+  if (typeof summary !== "string") return false;
+  return summary === WATCHDOG_MANUAL_SUMMARY || summary.startsWith(WATCHDOG_CHECK_SUMMARY_PREFIX);
+}
+
+/** Deterministic 64-bit FNV-1a hex fingerprint of monitored awaited background tasks. */
+export function monitoredTasksFingerprint(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): typeof TrimmedNonEmptyString.Type {
+  const canonical = tasks
+    .map((task) => ({
+      taskId: task.taskId,
+      kind: task.kind,
+      description: task.description ?? "",
+      command: task.command ?? "",
+    }))
+    .toSorted((left, right) => left.taskId.localeCompare(right.taskId));
+  const serialized = JSON.stringify(canonical);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < serialized.length; index++) {
+    const code = serialized.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + index), 0x85ebca6b);
+  }
+  const hex = `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  return TrimmedNonEmptyString.make(hex);
+}
 
 export const DEFAULT_WATCHDOG_WAKE_THRESHOLDS_MS: ReadonlyArray<number> = [
   10 * 60_000,
@@ -130,15 +178,37 @@ export function watchdogAlertMessageId(
   );
 }
 
+export function watchdogStateKey(
+  watchdog: OrchestrationV2ThreadWatchdog | null | undefined,
+): string {
+  if (watchdog == null) return "none";
+  return `${watchdog.silentSince}:${watchdog.wakeCount}:${watchdog.lastWakeAt ?? ""}:${watchdog.alertedAt ?? ""}:${watchdog.exhausted ? "1" : "0"}:${watchdog.tasksFingerprint ?? ""}`;
+}
+
 export function watchdogStateCommandId(
   threadId: ThreadId,
   watchdog: OrchestrationV2ThreadWatchdog | null,
+  previous?: OrchestrationV2ThreadWatchdog | null,
 ): CommandId {
   if (watchdog === null) {
-    return CommandId.make(`server:watchdog-state:${threadId}:clear`);
+    return CommandId.make(`server:watchdog-state:${threadId}:clear:${watchdogStateKey(previous)}`);
+  }
+  return CommandId.make(`server:watchdog-state:${threadId}:${watchdogStateKey(watchdog)}`);
+}
+
+export function remoteWatchdogStateCommandId(
+  parentThreadId: ThreadId,
+  taskId: NodeId,
+  watchdog: OrchestrationV2ThreadWatchdog | null,
+  previous?: OrchestrationV2ThreadWatchdog | null,
+): CommandId {
+  if (watchdog === null) {
+    return CommandId.make(
+      `server:remote-watchdog:${parentThreadId}:${taskId}:clear:${watchdogStateKey(previous)}`,
+    );
   }
   return CommandId.make(
-    `server:watchdog-state:${threadId}:${watchdog.silentSince}:${watchdog.wakeCount}:${watchdog.lastWakeAt ?? ""}:${watchdog.alertedAt ?? ""}:${watchdog.exhausted ? "1" : "0"}`,
+    `server:remote-watchdog:${parentThreadId}:${taskId}:${watchdogStateKey(watchdog)}`,
   );
 }
 
@@ -155,7 +225,8 @@ export function sameWatchdogState(
     a.wakeCount === b.wakeCount &&
     a.lastWakeAt === b.lastWakeAt &&
     a.alertedAt === b.alertedAt &&
-    a.exhausted === b.exhausted
+    a.exhausted === b.exhausted &&
+    a.tasksFingerprint === b.tasksFingerprint
   );
 }
 
@@ -228,12 +299,35 @@ function latestNonWatchdogProgressMs(input: {
     bump(run.completedAt ?? run.startedAt ?? run.requestedAt);
   }
   for (const message of input.messages) {
-    if (message.role === "user" && isWatchdogCheckMessageId(message.id)) continue;
+    if (message.role === "user") {
+      if (isWatchdogCheckMessageId(message.id)) continue;
+      bump(message.updatedAt);
+      continue;
+    }
+    if (message.runId !== null && watchdogRunIds.has(message.runId)) {
+      continue;
+    }
     bump(message.updatedAt);
   }
   for (const item of input.turnItems) {
-    if (item.type === "user_message" && isWatchdogCheckMessageId(item.messageId)) continue;
-    if (item.type === "system_notice" && item.runId !== null && watchdogRunIds.has(item.runId)) {
+    if (item.type === "user_message" && isWatchdogCheckMessageId(item.messageId)) {
+      continue;
+    }
+    if (
+      item.type === "notification" &&
+      item.source.kind === "system" &&
+      isWatchdogCheckSummary(item.summary)
+    ) {
+      continue;
+    }
+    if (item.runId !== null && watchdogRunIds.has(item.runId)) {
+      if (!SUBSTANTIVE_TOOL_TURN_ITEM_TYPES.has(item.type)) {
+        continue;
+      }
+      bump(item.updatedAt);
+      continue;
+    }
+    if (item.type === "system_notice" || item.type === "error" || item.type === "reasoning") {
       continue;
     }
     bump(item.updatedAt);
@@ -241,38 +335,62 @@ function latestNonWatchdogProgressMs(input: {
   return latest;
 }
 
-export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): WatchdogDecision {
-  const existing = input.thread.watchdog ?? null;
-  const clearOrNoop = (): WatchdogDecision =>
-    existing === null ? { action: "noop" } : { action: "clear" };
-
+export function isThreadEligibleForWatchdog(input: {
+  readonly thread: OrchestrationV2AppThread;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest>;
+}):
+  | { readonly eligible: false }
+  | {
+      readonly eligible: true;
+      readonly monitoredTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+    } {
   if (!isWatchdogMonitoredThread(input.thread)) {
-    return clearOrNoop();
+    return { eligible: false };
   }
   if (input.runtimeRequests.some((request) => request.status === "pending")) {
-    return clearOrNoop();
+    return { eligible: false };
   }
 
   const nonWatchdogRuns = input.runs.filter((run) => !isWatchdogCheckMessageId(run.userMessageId));
   if (nonWatchdogRuns.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) {
-    return clearOrNoop();
+    return { eligible: false };
   }
   const latestNonWatchdogRun = nonWatchdogRuns.toSorted((a, b) => b.ordinal - a.ordinal)[0];
   if (
     latestNonWatchdogRun !== undefined &&
     TERMINAL_STOPPED_RUN_STATUSES.has(latestNonWatchdogRun.status)
   ) {
-    return clearOrNoop();
+    return { eligible: false };
   }
 
   const allPendingTasks = activeProviderTasks(input.thread, input.providerThreads);
   if (backgroundWorkNeedsUserAction(allPendingTasks)) {
-    return clearOrNoop();
+    return { eligible: false };
   }
   const monitoredTasks = monitoredWaitingBackgroundTasks(allPendingTasks);
   if (monitoredTasks.length === 0) {
+    return { eligible: false };
+  }
+  return { eligible: true, monitoredTasks };
+}
+
+export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): WatchdogDecision {
+  const existing = input.thread.watchdog ?? null;
+  const clearOrNoop = (): WatchdogDecision =>
+    existing === null ? { action: "noop" } : { action: "clear" };
+
+  const eligibility = isThreadEligibleForWatchdog(input);
+  if (!eligibility.eligible) {
     return clearOrNoop();
   }
+  const { monitoredTasks } = eligibility;
+  const tasksFingerprint = monitoredTasksFingerprint(monitoredTasks);
+  const tasksChanged =
+    existing !== null &&
+    existing.tasksFingerprint !== undefined &&
+    existing.tasksFingerprint !== tasksFingerprint;
 
   const progressMs = latestNonWatchdogProgressMs(input);
   const storedSilentMs =
@@ -291,6 +409,9 @@ export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): Watchd
       input.nowMs,
       Math.max(progressMs, DateTime.toEpochMillis(input.thread.updatedAt)),
     );
+    wakeCount = 0;
+  } else if (tasksChanged) {
+    silentSinceMs = input.nowMs;
     wakeCount = 0;
   } else if (progressMs > storedSilentMs) {
     silentSinceMs = Math.min(input.nowMs, progressMs);
@@ -328,6 +449,7 @@ export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): Watchd
       lastWakeAt: nowIso,
       ...(alertedAt !== undefined ? { alertedAt } : shouldAlert ? { alertedAt: nowIso } : {}),
       ...(nextExhausted ? { exhausted: true } : {}),
+      tasksFingerprint,
     };
     return {
       action: "wake",
@@ -349,6 +471,7 @@ export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): Watchd
       ...(lastWakeAt !== undefined ? { lastWakeAt } : {}),
       alertedAt: nowIso,
       ...(nextExhausted ? { exhausted: true } : {}),
+      tasksFingerprint,
     };
     return {
       action: "alert",
@@ -364,6 +487,7 @@ export function evaluateWatchdogDecision(input: WatchdogEvaluationInput): Watchd
     ...(lastWakeAt !== undefined ? { lastWakeAt } : {}),
     ...(alertedAt !== undefined ? { alertedAt } : {}),
     ...(exhausted === true || nextExhausted ? { exhausted: true } : {}),
+    tasksFingerprint,
   };
   return sameWatchdogState(existing, nextState)
     ? { action: "noop" }
@@ -421,6 +545,7 @@ export function buildWatchdogCheckMessage(input: {
 export function buildCoordinatorSilentAlertMessage(input: {
   readonly taskId: NodeId | null;
   readonly childThreadId: ThreadId;
+  readonly remoteEnvironmentId?: EnvironmentId | null;
   readonly childTitle: string;
   readonly silentMinutes: number;
   readonly wakeCount: number;
@@ -429,12 +554,16 @@ export function buildCoordinatorSilentAlertMessage(input: {
   const taskRef = input.taskId ? `Delegated task ${input.taskId}` : "Delegated worker";
   const label = input.childTitle.trim() || input.childThreadId;
   const taskSummary = summarizeMonitoredTasks(input.tasks);
+  const readTarget =
+    input.remoteEnvironmentId != null
+      ? `environmentId ${input.remoteEnvironmentId}, threadId ${input.childThreadId}`
+      : `threadId ${input.childThreadId}`;
   return {
     summary: `Worker "${label}" may be stuck (silent ${input.silentMinutes}m)`,
     text: [
-      `[Non-terminal watchdog alert] ${taskRef} ("${label}", threadId ${input.childThreadId}) has been waiting silently for about ${input.silentMinutes}m on ${taskSummary} with no new progress after ${input.wakeCount} automatic check wake(s).`,
+      `[Non-terminal watchdog alert] ${taskRef} ("${label}", ${readTarget}) has been waiting silently for about ${input.silentMinutes}m on ${taskSummary} with no new progress after ${input.wakeCount} automatic check wake(s).`,
       "No background process was killed and the task remains running.",
-      `Inspect the child thread with t3_thread_read (threadId ${input.childThreadId}) or send a follow-up check if needed.`,
+      `Inspect the child thread with t3_thread_read (${readTarget}) or send a follow-up check if needed.`,
     ].join("\n"),
   };
 }
@@ -454,9 +583,20 @@ export function eventCanAffectWatchdog(event: OrchestrationV2DomainEvent): boole
     case "message.updated":
       return !(event.payload.role === "user" && isWatchdogCheckMessageId(event.payload.id));
     case "turn-item.updated":
-      return !(
-        event.payload.type === "user_message" && isWatchdogCheckMessageId(event.payload.messageId)
-      );
+      if (
+        event.payload.type === "user_message" &&
+        isWatchdogCheckMessageId(event.payload.messageId)
+      ) {
+        return false;
+      }
+      if (
+        event.payload.type === "notification" &&
+        event.payload.source.kind === "system" &&
+        isWatchdogCheckSummary(event.payload.summary)
+      ) {
+        return false;
+      }
+      return SUBSTANTIVE_TOOL_TURN_ITEM_TYPES.has(event.payload.type);
     default:
       return false;
   }

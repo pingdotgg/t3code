@@ -43,6 +43,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2ThreadWatchdog,
   OrchestrationV2FileOperation,
   OrchestrationV2IsolationFallback,
   OrchestrationV2IsolationFallbackCandidate,
@@ -713,6 +714,7 @@ export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInp
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  watchdog: Schema.optional(Schema.NullOr(OrchestrationV2ThreadWatchdog)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,

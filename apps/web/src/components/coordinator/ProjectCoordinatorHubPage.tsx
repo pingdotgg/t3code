@@ -319,7 +319,7 @@ export function ProjectCoordinatorHubPage(props: {
   const creatingCoordinator = useCreatingCoordinator(projectGroup?.projectKey);
   const [attachingThreadKey, setAttachingThreadKey] = useState<string | null>(null);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
-  const [wakingCardId, setWakingCardId] = useState<string | null>(null);
+  const [wakingCardIds, setWakingCardIds] = useState<ReadonlySet<string>>(() => new Set());
   const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
     null,
   );
@@ -774,7 +774,7 @@ export function ProjectCoordinatorHubPage(props: {
   };
 
   const handleWakeCheckWorker = async (card: CoordinatorWorkerCardModel) => {
-    if (!card.threadRef || wakingCardId !== null) return;
+    if (!card.threadRef || wakingCardIds.has(card.id)) return;
     if (card.isRemote && card.remoteConnectionState !== "connected") {
       toastManager.add({
         type: "error",
@@ -789,12 +789,21 @@ export function ProjectCoordinatorHubPage(props: {
       });
       return;
     }
-    setWakingCardId(card.id);
+    setWakingCardIds((previous) => {
+      const next = new Set(previous);
+      next.add(card.id);
+      return next;
+    });
     const result = await wakeCheckCommand({
       environmentId: card.threadRef.environmentId,
       input: { threadId: card.threadRef.threadId },
     });
-    setWakingCardId(null);
+    setWakingCardIds((previous) => {
+      if (!previous.has(card.id)) return previous;
+      const next = new Set(previous);
+      next.delete(card.id);
+      return next;
+    });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -1629,7 +1638,7 @@ export function ProjectCoordinatorHubPage(props: {
                 operableEnvironmentIds={operableEnvironmentIds}
                 wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
                 stoppingCardId={stoppingCardId}
-                wakingCardId={wakingCardId}
+                wakingCardIds={wakingCardIds}
                 canOperate={canOperate}
                 parentPanel={hubParentPanel}
                 onRunShellCommand={coordinatorTerminal.onRunShellCommand}
@@ -1683,7 +1692,7 @@ export function ProjectCoordinatorHubPage(props: {
               operableEnvironmentIds={operableEnvironmentIds}
               wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
               stoppingCardId={stoppingCardId}
-              wakingCardId={wakingCardId}
+              wakingCardIds={wakingCardIds}
               canOperate={canOperate}
               parentPanel={hubParentPanel}
               onRunShellCommand={coordinatorTerminal.onRunShellCommand}

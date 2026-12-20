@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isSubagentShellActive } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentDetailPreview } from "@t3tools/client-runtime/state/subagent-display";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mSource, msg } from "gt-react";
 import {
   isOrchestrationV2WorkActive,
@@ -634,6 +635,17 @@ export function resolveShellAttention(
   return null;
 }
 
+function threadHasActiveWork(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks" | "remoteWorking">,
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    thread.remoteWorking === true ||
+    (thread.runtime?.status !== "failed" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+  );
+}
+
 export function resolveShellWatchdogAlert(
   shell: Pick<EnvironmentThreadShell | OrchestrationV2ThreadShell, "watchdog"> | null | undefined,
   active: boolean,
@@ -892,9 +904,7 @@ export function deriveProjectWorkerCards(input: {
       const shellLive =
         childShell !== null &&
         (!remoteState.isRemote || remoteState.connectionState === "connected");
-      const shellActive = shellLive
-        ? threadRuntimeIsActive(childShell.runtime) || childShell.remoteWorking === true
-        : false;
+      const shellActive = shellLive ? threadHasActiveWork(childShell) : false;
       const active = shellActive || isReopened || isOrchestrationV2WorkActive(subagent.status);
       const status = isReopened
         ? "running"
@@ -904,7 +914,16 @@ export function deriveProjectWorkerCards(input: {
             ? (childShell?.latestRun?.status ?? subagent.status)
             : subagent.status;
       const attentionKind = shellLive ? resolveShellAttention(childShell) : null;
-      const watchdogAlert = resolveShellWatchdogAlert(childShell, active);
+      const watchdogSource = shellLive
+        ? childShell.watchdog != null
+          ? childShell
+          : subagent.watchdog != null
+            ? subagent
+            : null
+        : subagent.watchdog != null
+          ? subagent
+          : childShell;
+      const watchdogAlert = resolveShellWatchdogAlert(watchdogSource, active);
       const column = classifyWorkerKanbanColumn({ status, active, attentionKind });
       const title =
         childShell?.title.trim() ||
@@ -979,7 +998,11 @@ export function deriveProjectWorkerCards(input: {
       delegatedThreadKeys.add(key);
       if (cardsById.has(key)) continue;
       const shell = input.allThreadShellByKey.get(key) ?? null;
-      const active = shell ? threadRuntimeIsActive(shell.runtime) : isSubagentShellActive(rawShell);
+      const active = shell
+        ? threadHasActiveWork(shell)
+        : isSubagentShellActive(rawShell) ||
+          (rawShell.status !== "failed" &&
+            backgroundWorkHoldsCompletion(rawShell.pendingBackgroundTasks ?? []));
       const status = shell?.runtime?.status ?? rawShell.activityRunStatus ?? rawShell.status;
       const attentionKind = resolveShellAttention(shell);
       const watchdogAlert = resolveShellWatchdogAlert(shell ?? rawShell, active);
@@ -1040,9 +1063,7 @@ export function deriveProjectWorkerCards(input: {
         childShell: thread,
       });
       const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
-      const active = shellLive
-        ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
-        : false;
+      const active = shellLive ? threadHasActiveWork(thread) : false;
       const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
       const attentionKind = shellLive ? resolveShellAttention(thread) : null;
       const watchdogAlert = resolveShellWatchdogAlert(thread, active);
@@ -1102,9 +1123,7 @@ export function deriveProjectWorkerCards(input: {
       childShell: thread,
     });
     const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
-    const active = shellLive
-      ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
-      : false;
+    const active = shellLive ? threadHasActiveWork(thread) : false;
     const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
     const attentionKind = shellLive ? resolveShellAttention(thread) : null;
     const watchdogAlert = resolveShellWatchdogAlert(thread, active);

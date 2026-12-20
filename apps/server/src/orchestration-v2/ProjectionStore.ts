@@ -6904,11 +6904,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             UNION
             SELECT thread_id
             FROM orchestration_v2_projection_threads
+              INDEXED BY orchestration_v2_projection_threads_watchdog_idx
             WHERE deleted_at IS NULL
               AND archived_at IS NULL
-              AND CASE WHEN json_valid(payload_json)
-                THEN json_type(payload_json, '$.watchdog') = 'object'
-                ELSE 0 END
+              AND CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.watchdog') END = 'object'
           )
           ORDER BY thread_id ASC
         `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));

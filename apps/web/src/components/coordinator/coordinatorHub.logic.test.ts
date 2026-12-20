@@ -8,7 +8,11 @@ import {
   ThreadId,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
+import {
+  presentThreadShell,
+  type EnvironmentThreadShell,
+  type ThreadStructure,
+} from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -1812,36 +1816,181 @@ describe("Coordinator Hub terminal target & capability resolution", () => {
 });
 
 describe("watchdog alert derivation", () => {
-  it("surfaces alerted watchdog state on active worker cards and clears once settled", () => {
+  it("surfaces alerted watchdog state on real parkAtIdle awaited-task shells across all worker card paths", () => {
     const silentSince = "2026-12-20T10:00:00.000Z";
     const alertedAt = "2026-12-20T11:00:00.000Z";
-    const activeShell = makeShell({
-      id: "worker-stuck",
-      title: "Stuck worker",
-      runtime: {
-        status: "waiting",
-        activeRunId: null,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: null,
-        lastError: null,
-        updatedAt: silentSince,
-      },
-      watchdog: {
-        silentSince: silentSince as never,
-        wakeCount: 3 as never,
-        alertedAt: alertedAt as never,
-        exhausted: true,
-        lastWakeAt: alertedAt as never,
-      },
+    const createdAt = DateTime.makeUnsafe(silentSince);
+    const coordinator = makeShell({
+      id: "coord-1",
+      title: "[Coordinator] Demo",
     });
-    expect(resolveShellWatchdogAlert(activeShell, true)).toEqual({
+    const watchdog = {
+      silentSince: silentSince as never,
+      wakeCount: 3 as never,
+      alertedAt: alertedAt as never,
+      exhausted: true,
+      lastWakeAt: alertedAt as never,
+    };
+    const makeRawWaitingShell = (id: string, envId: EnvironmentId, remote = false) => ({
+      id: ThreadId.make(id),
+      projectId: PROJ,
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      title: `Worker ${id}`,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.3-astra",
+      },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      lineage: remote
+        ? {
+            rootThreadId: ThreadId.make(id),
+            parentThreadId: null,
+            relationshipToParent: null,
+          }
+        : {
+            rootThreadId: coordinator.id,
+            parentThreadId: coordinator.id,
+            relationshipToParent: "subagent" as const,
+          },
+      forkedFrom: null,
+      ...(remote
+        ? {
+            delegatedFrom: {
+              environmentId: ENV,
+              threadId: coordinator.id,
+              title: coordinator.title,
+            },
+          }
+        : {}),
+      activeProviderThreadId: null,
+      latestRunId: RunId.make(`run-${id}`),
+      latestRunRequestedAt: createdAt,
+      latestRunStartedAt: createdAt,
+      latestRunCompletedAt: createdAt,
+      activeRunId: null,
+      status: "completed" as const,
+      pendingRuntimeRequest: null,
+      latestVisibleMessage: null,
+      latestUserMessageAt: createdAt,
+      hasActionableProposedPlan: false,
+      pendingBackgroundTasks: [
+        {
+          taskId: `bg-${id}`,
+          kind: "command" as const,
+          description: "pnpm test:e2e",
+          awaited: true as const,
+        },
+      ],
+      providerInstanceHistory: [],
+      itemCount: 1 as never,
+      visibleItemCount: 1 as never,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      watchdog,
+      deletedAt: null,
+      _envId: envId,
+    });
+
+    const rawDescendant = makeRawWaitingShell("worker-desc", ENV);
+    const presentedDescendant = presentThreadShell(ENV, rawDescendant);
+    // Real presentThreadShell parks awaited-task threads at runtime.status === "idle".
+    expect(presentedDescendant.runtime?.status).toBe("idle");
+
+    const REMOTE_ENV = EnvironmentId.make("env-remote");
+    const rawRemote = makeRawWaitingShell("worker-remote", REMOTE_ENV, true);
+    const presentedRemote = presentThreadShell(REMOTE_ENV, rawRemote);
+    expect(presentedRemote.runtime?.status).toBe("idle");
+
+    const rawProjectWorker = makeRawWaitingShell("worker-proj", ENV);
+    const presentedProjectWorker = presentThreadShell(ENV, rawProjectWorker);
+    expect(presentedProjectWorker.runtime?.status).toBe("idle");
+
+    const remoteSyncedSubagent: OrchestrationV2Subagent = {
+      id: NodeId.make("task-remote-sync"),
+      threadId: coordinator.id,
+      runId: RunId.make("run-coord"),
+      parentNodeId: NodeId.make("node-coord"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerThreadId: null,
+      childThreadId: null,
+      remoteChild: {
+        environmentId: REMOTE_ENV,
+        threadId: ThreadId.make("worker-remote-noshell"),
+        label: "GCP-DevBox",
+        title: "Remote NoShell Worker",
+      },
+      nativeTaskRef: null,
+      prompt: "Build firmware",
+      title: "Remote NoShell Worker",
+      model: "gpt-6.3-astra",
+      status: "running",
+      watchdog,
+      result: null,
+      startedAt: createdAt,
+      completedAt: null,
+      updatedAt: createdAt,
+    };
+
+    const allThreadShellByKey = new Map<string, EnvironmentThreadShell>([
+      [`${ENV}:${presentedDescendant.id}`, presentedDescendant],
+      [`${REMOTE_ENV}:${presentedRemote.id}`, presentedRemote],
+    ]);
+
+    const cards = deriveProjectWorkerCards({
+      scope: "project",
+      coordinatorThread: coordinator,
+      coordinatorProjection: {
+        thread: coordinator,
+        runs: [],
+        nodes: [],
+        subagents: [remoteSyncedSubagent],
+        runtimeRequests: [],
+        plans: [],
+        checkpoints: [],
+      } as unknown as ThreadStructure,
+      descendantSubagents: [rawDescendant],
+      projectThreads: [coordinator, presentedProjectWorker],
+      allThreadShellByKey,
+      hostEnvironmentId: ENV,
+      ownEnvironmentsById: new Map([
+        [ENV, { label: "Local", connected: true }],
+        [REMOTE_ENV, { label: "GCP-DevBox", connected: true }],
+      ]),
+    });
+
+    const expectedAlert = {
       silentSince,
       alertedAt,
       wakeCount: 3,
       exhausted: true,
       lastWakeAt: alertedAt,
-    });
-    expect(resolveShellWatchdogAlert(activeShell, false)).toBeNull();
+    };
+
+    for (const id of [
+      `${ENV}:worker-desc`,
+      `${REMOTE_ENV}:worker-remote`,
+      `${ENV}:worker-proj`,
+      `${REMOTE_ENV}:worker-remote-noshell`,
+    ]) {
+      const card = cards.find((candidate) => candidate.id === id);
+      expect(card, `card ${id}`).toBeDefined();
+      expect(card?.active, `card ${id} active`).toBe(true);
+      expect(card?.column, `card ${id} column`).toBe("running");
+      expect(card?.watchdogAlert, `card ${id} watchdogAlert`).toEqual(expectedAlert);
+    }
+
+    expect(resolveShellWatchdogAlert(presentedDescendant, false)).toBeNull();
     expect(
       resolveShellWatchdogAlert(
         makeShell({

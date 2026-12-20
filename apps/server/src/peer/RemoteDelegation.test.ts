@@ -6,11 +6,14 @@ import {
   type AuthMcpClientAccess,
   CommandId,
   EventId,
+  IsoDateTime,
   MessageId,
   type ModelSelection,
   NodeId,
+  NonNegativeInt,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadWatchdog,
   type OrchestrationV2TurnItem,
   type OrchestratorMcpThreadReadInput,
   ProjectId,
@@ -58,6 +61,7 @@ import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.test
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { isWatchdogAlertMessageId } from "../orchestration-v2/WaitingThreadWatchdog.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -161,6 +165,8 @@ interface BoxThread {
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
   /** Once set, the box's thread calls go to this real orchestration. */
   readonly real: Ref.Ref<ThreadManagement.ThreadManagementService["Service"] | null>;
+  /** Optional queued watchdog payloads returned early by mocked waitForThread. */
+  readonly watchdogPayloads: Ref.Ref<ReadonlyArray<OrchestrationV2ThreadWatchdog | null>>;
 }
 
 const makeBoxThread = Effect.gen(function* () {
@@ -200,6 +206,7 @@ const makeBoxThread = Effect.gen(function* () {
     queuedStarted: yield* Deferred.make<void>(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
+    watchdogPayloads: yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadWatchdog | null>>([]),
   } satisfies BoxThread;
 });
 
@@ -380,6 +387,17 @@ const boxToolkitLayer = (
             projectId: boxProject,
             threadId: input.threadId,
           });
+        }
+        const queuedWatchdog = yield* Ref.modify(thread.watchdogPayloads, (items) =>
+          items.length === 0 ? [undefined, items] : [items[0], items.slice(1)],
+        );
+        if (queuedWatchdog !== undefined) {
+          return {
+            threadId: input.threadId,
+            run: runOf("completed", input.runId ?? runId),
+            timedOut: true,
+            watchdog: queuedWatchdog,
+          };
         }
         // The queued run's own task stays open while the follow-up ahead of it settles.
         if (input.runId === boxQueuedRunId) {
@@ -3006,6 +3024,77 @@ it.effect(
         yield* Deferred.succeed(thread.finished, undefined);
         yield* Queue.offer(retries.retry, undefined);
         expect(yield* taskResult(a, firstPayload.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "syncs remote watchdog state onto the local task and dispatches a deduplicated non-terminal alert to the parent Coordinator",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const alertedWatchdog: OrchestrationV2ThreadWatchdog = {
+          silentSince: IsoDateTime.make("2026-12-20T10:00:00.000Z"),
+          wakeCount: NonNegativeInt.make(3),
+          lastWakeAt: IsoDateTime.make("2026-12-20T11:00:00.000Z"),
+          alertedAt: IsoDateTime.make("2026-12-20T11:00:00.000Z"),
+          exhausted: true,
+        };
+        // Emit the same alerted watchdog twice to prove deduplication on the parent Coordinator.
+        yield* Ref.set(thread.watchdogPayloads, [alertedWatchdog, alertedWatchdog]);
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(db, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const delegated = yield* a.call("delegate_task", {
+          task: "Run long build on remote box.",
+          mode: "async",
+          target: { environmentId: box.environmentId },
+          clientRequestId: "remote-watchdog-alert",
+        });
+        expect(delegated.isError, JSON.stringify(delegated.content)).toBe(false);
+        const payload = delegated.structuredContent as { taskId: NodeId };
+
+        // Wait until the follower processes both watchdog polls and reaches the blocking wait.
+        yield* Effect.repeat(
+          a.threads.getThreadRecords(parentThreadId, ["subagents", "messages"]),
+          {
+            until: ({ subagents, messages }) =>
+              subagents.some(
+                (s) =>
+                  s.id === payload.taskId && s.watchdog?.alertedAt === alertedWatchdog.alertedAt,
+              ) && messages.some((m) => isWatchdogAlertMessageId(m.id)),
+          },
+        );
+
+        const { subagents, messages } = yield* a.threads.getThreadRecords(parentThreadId, [
+          "subagents",
+          "messages",
+        ]);
+        const remoteTask = subagents.find((s) => s.id === payload.taskId);
+        expect(remoteTask?.status).toBe("running");
+        expect(remoteTask?.result).toBeNull();
+        expect(remoteTask?.watchdog).toEqual(alertedWatchdog);
+
+        const alerts = messages.filter((m) => isWatchdogAlertMessageId(m.id));
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]?.text).toContain("Non-terminal watchdog alert");
+        expect(alerts[0]?.text).toContain(box.environmentId);
+        expect(alerts[0]?.notification?.source.kind).toBe("system");
+        expect(alerts[0]?.notification?.outcome).toBe("updated");
+
+        // Completing the remote task afterward clears synced watchdog state and settles normally.
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, payload.taskId)).toMatchObject({ status: "completed" });
+        const afterDone = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+        expect(afterDone.subagents.find((s) => s.id === payload.taskId)?.watchdog).toBeUndefined();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

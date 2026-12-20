@@ -149,6 +149,7 @@ describe("V2 preview upgrade", () => {
         [168, "CoordinatorRollover"],
         [169, "ProjectContextDeliveries"],
         [170, "WorktreeRepositories"],
+        [171, "ProjectionThreadsWatchdogIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

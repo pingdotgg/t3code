@@ -11,7 +11,6 @@ import {
   type OrchestrationV2WakeCheckThreadResult,
   type ThreadId,
 } from "@t3tools/contracts";
-import { monitoredWaitingBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,6 +31,8 @@ import {
   DEFAULT_WAITING_THREAD_WATCHDOG_CONFIG,
   evaluateWatchdogDecision,
   eventCanAffectWatchdog,
+  isThreadEligibleForWatchdog,
+  monitoredTasksFingerprint,
   WATCHDOG_MANUAL_MESSAGE_PREFIX,
   watchdogAlertCommandId,
   watchdogAlertMessageId,
@@ -68,10 +69,14 @@ const make = Effect.gen(function* () {
   const threadLocks = yield* KeyedLock.make<ThreadId>();
 
   const persistWatchdogState = Effect.fn("WaitingThreadWatchdogService.persistWatchdogState")(
-    function* (threadId: ThreadId, watchdog: OrchestrationV2ThreadWatchdog | null) {
+    function* (
+      threadId: ThreadId,
+      watchdog: OrchestrationV2ThreadWatchdog | null,
+      previous?: OrchestrationV2ThreadWatchdog | null,
+    ) {
       yield* engine.dispatch({
         type: "thread.watchdog.set",
-        commandId: watchdogStateCommandId(threadId, watchdog),
+        commandId: watchdogStateCommandId(threadId, watchdog, previous),
         threadId,
         watchdog,
       });
@@ -164,14 +169,15 @@ const make = Effect.gen(function* () {
         config,
       });
 
+      const existingWatchdog = records.thread.watchdog ?? null;
       switch (decision.action) {
         case "noop":
           return;
         case "clear":
-          yield* persistWatchdogState(threadId, null);
+          yield* persistWatchdogState(threadId, null, existingWatchdog);
           return;
         case "track":
-          yield* persistWatchdogState(threadId, decision.nextState);
+          yield* persistWatchdogState(threadId, decision.nextState, existingWatchdog);
           return;
         case "wake": {
           const prompt = buildWatchdogCheckMessage({
@@ -216,9 +222,17 @@ const make = Effect.gen(function* () {
               silentMinutes: decision.silentMinutes,
               wakeCount: decision.nextState.wakeCount,
               tasks: decision.tasks,
-            });
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("waiting thread watchdog parent notification failed", {
+                  threadId,
+                  parentThreadId: records.thread.lineage.parentThreadId,
+                  cause,
+                }),
+              ),
+            );
           }
-          yield* persistWatchdogState(threadId, decision.nextState);
+          yield* persistWatchdogState(threadId, decision.nextState, existingWatchdog);
           return;
         }
         case "alert": {
@@ -231,9 +245,17 @@ const make = Effect.gen(function* () {
               silentMinutes: decision.silentMinutes,
               wakeCount: decision.nextState.wakeCount,
               tasks: decision.tasks,
-            });
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("waiting thread watchdog parent notification failed", {
+                  threadId,
+                  parentThreadId: records.thread.lineage.parentThreadId,
+                  cause,
+                }),
+              ),
+            );
           }
-          yield* persistWatchdogState(threadId, decision.nextState);
+          yield* persistWatchdogState(threadId, decision.nextState, existingWatchdog);
           return;
         }
       }
@@ -280,7 +302,7 @@ const make = Effect.gen(function* () {
       input.threadId,
       Effect.gen(function* () {
         const records = yield* projections
-          .getThreadRecords(input.threadId, ["providerThreads"])
+          .getThreadRecords(input.threadId, ["runs", "providerThreads", "runtimeRequests"])
           .pipe(
             Effect.catchTags({
               ProjectionStoreThreadNotFoundError: () =>
@@ -306,15 +328,26 @@ const make = Effect.gen(function* () {
             reason: "archived_or_deleted",
           });
         }
-        const scopedProviderThreads =
-          records.thread.activeProviderThreadId === null
-            ? records.providerThreads
-            : records.providerThreads.filter(
-                (candidate) => candidate.id === records.thread.activeProviderThreadId,
-              );
-        const monitoredTasks = monitoredWaitingBackgroundTasks(
-          scopedProviderThreads.flatMap((pt) => pt.pendingBackgroundTasks ?? []),
-        );
+        if (records.thread.settledOverride === "settled" || records.thread.settledAt !== null) {
+          return yield* new OrchestrationV2WakeCheckThreadError({
+            threadId: input.threadId,
+            reason: "settled",
+          });
+        }
+        const eligibility = isThreadEligibleForWatchdog({
+          thread: records.thread,
+          runs: records.runs,
+          providerThreads: records.providerThreads,
+          runtimeRequests: records.runtimeRequests,
+        });
+        if (!eligibility.eligible) {
+          return yield* new OrchestrationV2WakeCheckThreadError({
+            threadId: input.threadId,
+            reason: "not_waiting",
+          });
+        }
+        const { monitoredTasks } = eligibility;
+        const tasksFingerprint = monitoredTasksFingerprint(monitoredTasks);
         const now = yield* DateTime.now;
         const nowIso = IsoDateTime.make(DateTime.formatIso(now));
         const uuid = yield* random.uuidV4();
@@ -353,20 +386,21 @@ const make = Effect.gen(function* () {
             ),
           );
 
-        if (records.thread.watchdog != null) {
-          const updated: OrchestrationV2ThreadWatchdog = {
-            ...records.thread.watchdog,
-            lastWakeAt: nowIso,
-          };
-          yield* persistWatchdogState(input.threadId, updated).pipe(Effect.ignore);
-        } else if (monitoredTasks.length > 0) {
-          const initial: OrchestrationV2ThreadWatchdog = {
-            silentSince: IsoDateTime.make(DateTime.formatIso(records.thread.updatedAt)),
-            wakeCount: NonNegativeInt.make(0),
-            lastWakeAt: nowIso,
-          };
-          yield* persistWatchdogState(input.threadId, initial).pipe(Effect.ignore);
-        }
+        const existingWatchdog = records.thread.watchdog ?? null;
+        const updated: OrchestrationV2ThreadWatchdog =
+          existingWatchdog !== null
+            ? {
+                ...existingWatchdog,
+                lastWakeAt: nowIso,
+                tasksFingerprint: existingWatchdog.tasksFingerprint ?? tasksFingerprint,
+              }
+            : {
+                silentSince: IsoDateTime.make(DateTime.formatIso(records.thread.updatedAt)),
+                wakeCount: NonNegativeInt.make(0),
+                lastWakeAt: nowIso,
+                tasksFingerprint,
+              };
+        yield* persistWatchdogState(input.threadId, updated, existingWatchdog).pipe(Effect.ignore);
 
         return {
           threadId: input.threadId,

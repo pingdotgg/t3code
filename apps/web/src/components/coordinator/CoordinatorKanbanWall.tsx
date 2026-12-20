@@ -331,7 +331,7 @@ export interface CoordinatorKanbanWallProps {
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly wakeCheckEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly stoppingCardId: string | null;
-  readonly wakingCardId: string | null;
+  readonly wakingCardIds: ReadonlySet<string>;
   readonly canOperate: boolean;
   readonly parentPanel: SideChatParentPanel | null;
   readonly onRunShellCommand: (sourceRef: ScopedThreadRef, command: string) => void;
@@ -1084,7 +1084,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                                   activeWorkerKey === scopedThreadKey(card.threadRef)
                                 }
                                 stopping={props.stoppingCardId === card.id}
-                                waking={props.wakingCardId === card.id}
+                                waking={props.wakingCardIds.has(card.id)}
                                 canOperate={cardCanOperate}
                                 canWakeCheck={cardCanWakeCheck}
                                 remoteOriginLabel={cardRemoteOrigin?.environmentLabel ?? null}

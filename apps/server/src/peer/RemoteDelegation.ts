@@ -17,6 +17,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadWatchdog,
   type PeerLinkError,
   type ProjectId,
   type ProviderInstanceId,
@@ -50,6 +51,13 @@ import {
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  buildCoordinatorSilentAlertMessage,
+  remoteWatchdogStateCommandId,
+  sameWatchdogState,
+  watchdogAlertCommandId,
+  watchdogAlertMessageId,
+} from "../orchestration-v2/WaitingThreadWatchdog.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
@@ -1062,6 +1070,104 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const syncRemoteWatchdog = Effect.fn("RemoteDelegation.syncRemoteWatchdog")(function* (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    alertedSilentSince: Set<string>,
+    remoteWatchdog: OrchestrationV2ThreadWatchdog | null | undefined,
+  ) {
+    if (remoteWatchdog === undefined) return;
+    const { thread, task } = yield* readTask(parentThreadId, taskId);
+    const remote = task?.remoteChild;
+    if (remote === undefined || task?.result !== null) return;
+    const currentWatchdog = task.watchdog ?? null;
+    if (!sameWatchdogState(currentWatchdog, remoteWatchdog)) {
+      yield* threads
+        .dispatch({
+          type: "delegated_task.remote.watchdog",
+          commandId: remoteWatchdogStateCommandId(
+            parentThreadId,
+            taskId,
+            remoteWatchdog,
+            currentWatchdog,
+          ),
+          parentThreadId,
+          taskId,
+          watchdog: remoteWatchdog,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("remote-delegation.watchdog-sync-failed", {
+              parentThreadId,
+              taskId,
+              cause,
+            }),
+          ),
+        );
+    }
+    if (remoteWatchdog === null || remoteWatchdog.alertedAt === undefined) {
+      return;
+    }
+    if (alertedSilentSince.has(remoteWatchdog.silentSince)) {
+      return;
+    }
+    if (thread.archivedAt !== null || thread.deletedAt !== null) {
+      alertedSilentSince.add(remoteWatchdog.silentSince);
+      return;
+    }
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const silentSinceMs = Date.parse(remoteWatchdog.silentSince);
+    const silentMinutes = Number.isFinite(silentSinceMs)
+      ? Math.max(1, Math.floor(Math.max(0, nowMs - silentSinceMs) / 60_000))
+      : 60;
+    const alert = buildCoordinatorSilentAlertMessage({
+      taskId,
+      childThreadId: remote.threadId,
+      remoteEnvironmentId: remote.environmentId,
+      childTitle: task.title ?? remote.title ?? remote.threadId,
+      silentMinutes,
+      wakeCount: remoteWatchdog.wakeCount,
+      tasks: [],
+    });
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: watchdogAlertCommandId(
+          parentThreadId,
+          remote.threadId,
+          remoteWatchdog.silentSince,
+        ),
+        threadId: parentThreadId,
+        messageId: watchdogAlertMessageId(
+          parentThreadId,
+          remote.threadId,
+          remoteWatchdog.silentSince,
+        ),
+        text: alert.text,
+        notification: {
+          source: { kind: "system" },
+          outcome: "updated",
+          summary: alert.summary,
+          detail: alert.text,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("remote-delegation.watchdog-alert-failed", {
+            parentThreadId,
+            taskId,
+            remoteThreadId: remote.threadId,
+            cause,
+          }),
+        ),
+      );
+    alertedSilentSince.add(remoteWatchdog.silentSince);
+  });
+
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
    * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
@@ -1075,10 +1181,11 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<void> =>
     Effect.suspend(() => {
       let defects = 0;
+      const alertedWatchdogSilentSince = new Set<string>();
       const noDefect = Effect.sync(() => {
         defects = 0;
       });
-      return followOnce(parentThreadId, taskId, questions).pipe(
+      return followOnce(parentThreadId, taskId, questions, alertedWatchdogSilentSince).pipe(
         Effect.tap(noDefect),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
@@ -1133,6 +1240,7 @@ const make = Effect.gen(function* () {
     parentThreadId: ThreadId,
     taskId: NodeId,
     questions: Set<RuntimeRequestId>,
+    alertedWatchdogSilentSince: Set<string>,
   ) {
     const sequence = yield* threads.getThreadEventSequence(parentThreadId);
     const { thread, task } = yield* readTask(parentThreadId, taskId);
@@ -1216,6 +1324,14 @@ const make = Effect.gen(function* () {
     if ("endedHere" in waited) return false;
     if (waited.pendingQuestionRequestIds !== undefined) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
+    }
+    if (waited.watchdog !== undefined) {
+      yield* syncRemoteWatchdog(
+        parentThreadId,
+        taskId,
+        alertedWatchdogSilentSince,
+        waited.watchdog,
+      );
     }
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
       if (pending && waited.status !== "queued") {

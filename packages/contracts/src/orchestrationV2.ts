@@ -608,6 +608,8 @@ export const OrchestrationV2ThreadWatchdog = Schema.Struct({
   alertedAt: Schema.optional(IsoDateTime),
   /** True once automatic check wakes stopped at the cap without progress. */
   exhausted: Schema.optional(Schema.Boolean),
+  /** Deterministic fingerprint of monitored awaited background tasks for detecting list changes. */
+  tasksFingerprint: Schema.optional(TrimmedNonEmptyString),
 });
 export type OrchestrationV2ThreadWatchdog = typeof OrchestrationV2ThreadWatchdog.Type;
 
@@ -1248,6 +1250,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
    */
   parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
+  watchdog: Schema.optional(Schema.NullOr(OrchestrationV2ThreadWatchdog)),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4382,6 +4385,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
   }),
+  /** Synchronizes remote worker watchdog state onto the local parent's subagent record. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.watchdog"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    watchdog: Schema.NullOr(OrchestrationV2ThreadWatchdog),
+  }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback.fail"),
     commandId: CommandId,
@@ -5153,7 +5164,9 @@ export class OrchestrationV2WakeCheckThreadError extends Schema.TaggedError<Orch
   "OrchestrationV2WakeCheckThreadError",
   {
     threadId: ThreadId,
-    reason: Schema.optional(Schema.Literals(["not_found", "archived_or_deleted"])),
+    reason: Schema.optional(
+      Schema.Literals(["not_found", "archived_or_deleted", "settled", "not_waiting"]),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -5163,6 +5176,10 @@ export class OrchestrationV2WakeCheckThreadError extends Schema.TaggedError<Orch
         return "Thread not found.";
       case "archived_or_deleted":
         return "Cannot wake an archived or deleted thread.";
+      case "settled":
+        return "Cannot wake a settled thread.";
+      case "not_waiting":
+        return "Thread is not waiting on monitored background work.";
       default:
         return "Failed to send wake check to the thread.";
     }

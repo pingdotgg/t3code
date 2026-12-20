@@ -840,6 +840,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
+    case "delegated_task.remote.watchdog":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
@@ -12286,8 +12287,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const now = yield* DateTime.now;
+    const { watchdog: _clearedWatchdog, ...taskWithoutWatchdog } = task;
     const updatedTask: OrchestrationV2Subagent = {
-      ...task,
+      ...taskWithoutWatchdog,
       remoteChild,
       status: command.status,
       result: command.result,
@@ -13029,6 +13031,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchRemoteDelegatedTaskWatchdog = Effect.fn(
+    "orchestrationV2.dispatch.remoteDelegatedTaskWatchdog",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "delegated_task.remote.watchdog" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const parentProjection = yield* projectionStore
+      .getThreadRecords(command.parentThreadId, ["subagents"], {
+        subagentIds: [command.taskId],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+        ),
+      );
+    const task = parentProjection.subagents.find(
+      (candidate) =>
+        candidate.id === command.taskId &&
+        candidate.origin === "app_owned" &&
+        candidate.remoteChild !== undefined &&
+        candidate.result === null,
+    );
+    if (task === undefined) {
+      return;
+    }
+    const current = task.watchdog ?? null;
+    const next = command.watchdog;
+    const unchanged =
+      current === next ||
+      (current !== null &&
+        next !== null &&
+        current.silentSince === next.silentSince &&
+        current.wakeCount === next.wakeCount &&
+        current.lastWakeAt === next.lastWakeAt &&
+        current.alertedAt === next.alertedAt &&
+        current.exhausted === next.exhausted &&
+        current.tasksFingerprint === next.tasksFingerprint);
+    if (unchanged) {
+      return;
+    }
+    const now = yield* DateTime.now;
+    const { watchdog: _previous, ...withoutWatchdog } = task;
+    const nextTask: OrchestrationV2Subagent =
+      next === null ? withoutWatchdog : { ...withoutWatchdog, watchdog: next };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "subagent.updated",
+      threadId: command.parentThreadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: task.driver,
+      occurredAt: now,
+      payload: nextTask,
+    });
+  });
+
   const dispatchThreadWatchdogSet = Effect.fn("orchestrationV2.dispatch.threadWatchdogSet")(
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.watchdog.set" }>,
@@ -13045,7 +13108,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           current.wakeCount === next.wakeCount &&
           current.lastWakeAt === next.lastWakeAt &&
           current.alertedAt === next.alertedAt &&
-          current.exhausted === next.exhausted);
+          current.exhausted === next.exhausted &&
+          current.tasksFingerprint === next.tasksFingerprint);
       if (unchanged) {
         return;
       }
@@ -19052,6 +19116,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "delegated_task.remote.stop":
         yield* dispatchRemoteDelegatedTaskStop(command, events);
         break;
+      case "delegated_task.remote.watchdog":
+        yield* dispatchRemoteDelegatedTaskWatchdog(command, events);
+        break;
       case "delegated_task.wake-policy":
         updateDelegatedCompletionOnlyRunId = yield* dispatchDelegatedTaskWakePolicy(
           command,
@@ -19234,6 +19301,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           command.type === "thread.watchdog.set" ||
+          command.type === "delegated_task.remote.watchdog" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
