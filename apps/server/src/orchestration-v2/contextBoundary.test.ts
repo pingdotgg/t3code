@@ -142,7 +142,8 @@ describe("providerThreadsRetiredByCompaction", () => {
   const makeProviderThread = (
     id: string,
     provider: ProviderInstanceId,
-    lastRunOrdinal: number,
+    lastRunOrdinal: number | null,
+    nativeThreadRef: OrchestrationV2ProviderThread["nativeThreadRef"] = null,
   ): OrchestrationV2ProviderThread => ({
     id: ProviderThreadId.make(id),
     driver: ProviderDriverKind.make(provider === codexInstance ? "codex" : "claudeAgent"),
@@ -150,10 +151,10 @@ describe("providerThreadsRetiredByCompaction", () => {
     providerSessionId: null,
     appThreadId: threadId,
     ownerNodeId: null,
-    nativeThreadRef: null,
+    nativeThreadRef,
     nativeConversationHeadRef: null,
     status: "idle",
-    firstRunOrdinal: 1,
+    firstRunOrdinal: lastRunOrdinal === null ? null : 1,
     lastRunOrdinal,
     handoffIds: [],
     forkedFrom: null,
@@ -208,5 +209,43 @@ describe("providerThreadsRetiredByCompaction", () => {
       [compaction("compact-2", 2, "pt-claude")],
     );
     assert.deepEqual([...scheduled], []);
+  });
+
+  const importedRef = {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "native-imported",
+    strength: "strong",
+  } as const;
+
+  it("retires imported, forked, or turn-0-rewound roots while leaving pending reservations", () => {
+    const imported = makeProviderThread("pt-imported", codexInstance, null, importedRef);
+    const pending = makeProviderThread("pt-pending", codexInstance, null);
+    const active = makeProviderThread("pt-active", instanceId, 1);
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread,
+        providerThreads: [imported, pending, active],
+        runs: [run(1, "completed")],
+        turnItems: [],
+      },
+      [compaction("compact-1", 1, "pt-active")],
+    );
+    assert.deepEqual([...retired], [imported.id]);
+  });
+
+  it("keeps imported or forked roots when the compaction was rolled back or in a scheduled fresh run", () => {
+    const retired = providerThreadsRetiredByCompaction(
+      {
+        thread,
+        providerThreads: [
+          makeProviderThread("pt-imported", codexInstance, null, importedRef),
+          makeProviderThread("pt-active", instanceId, 2),
+        ],
+        runs: [run(1, "rolled_back"), run(2, "completed", true)],
+        turnItems: [prompt(2, "run-2", "message-2", "task-build")],
+      },
+      [compaction("compact-1", 1, "pt-active"), compaction("compact-2", 2, "pt-active")],
+    );
+    assert.deepEqual([...retired], []);
   });
 });
