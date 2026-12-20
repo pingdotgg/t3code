@@ -159,13 +159,14 @@ function renumberFollowingItems(
       // siblings as its own children. A selected child still moves with the lifted item.
       const shift = lineStart < lifted.selectedEnd ? lifted.shift : 0;
       if (width + shift < lifted.contentColumn) padding ??= "";
-      const parent = parents.at(-1);
-      if (!parent) continue;
+      if (!parents.length) continue;
       const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+      const parentIndex = parents.findLastIndex((parent) => indent.startsWith(parent.from));
+      const parent = parents[parentIndex];
       // The editor nests a line under the item whose indent it starts with, so a child takes
       // its parent's new indent as a prefix, and a line that was not nested that way stays put.
-      const nested = indent.startsWith(parent.from);
-      let moved = nested
+      if (parent) parents.length = parentIndex + 1;
+      let moved = parent
         ? parent.indent + " ".repeat(width + parent.shift - indentWidth(parent.indent))
         : indent;
       // An item whose tab kept it beside a narrower one would now start with that item's
@@ -179,7 +180,7 @@ function renumberFollowingItems(
       copiedUntil = lineStart + indent.length;
       const child = parseListMarker(line);
       if (child) open.push({ from: indent, to: moved });
-      if (child && nested) {
+      if (child && parent) {
         const after = parseListMarker(moved + line.slice(indent.length))!;
         parents.push({
           column: child.contentColumn,
@@ -193,7 +194,6 @@ function renumberFollowingItems(
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
 
-    open.length = 0;
     const current = parsed.marker;
     const numberEnd = lineStart + current.indent.length + current.numberText.length;
     // A selected sibling is lifted next. It takes no padding, so its own children stay put,
@@ -202,16 +202,20 @@ function renumberFollowingItems(
     if (selected && !lifted.continues) break;
     // Markdown reads an item short of the content column above it as a sibling, not a child.
     padding ??= selected ? "" : " ".repeat(Math.max(0, lifted.contentColumn - baseWidth));
-    const indent = current.indent + padding;
+    // Padding must not carry the item into a line above it that it was never nested under.
+    const padded = current.indent + padding;
+    const indent = open.some((item) => padded.startsWith(item.to)) ? current.indent : padded;
+    open.length = 0;
     const replacement = current.numberText.startsWith("0")
       ? String(expected).padStart(current.numberText.length, "0")
       : String(expected);
-    if (padding || replacement !== current.numberText) {
+    if (indent !== current.indent || replacement !== current.numberText) {
       parts.push(value.slice(copiedUntil, lineStart), indent, replacement);
       copiedUntil = numberEnd;
       // Lines nested short of the item's content column keep their distance from its indent.
       const from = current.indent;
-      if (padding) parents.push({ column: baseWidth + 1, shift: padding.length, from, indent });
+      if (indent !== from)
+        parents.push({ column: baseWidth + 1, shift: padding.length, from, indent });
       if (padding || replacement.length !== current.numberText.length) {
         const after = parseListMarker(indent + replacement + value.slice(numberEnd, lineEnd))!;
         const shift = after.contentColumn - parsed.contentColumn;

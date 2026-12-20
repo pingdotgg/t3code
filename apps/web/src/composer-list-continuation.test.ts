@@ -165,6 +165,12 @@ describe("composer list indentation", () => {
       "b",
       "9. a\n10. b\n    1. c\n       - d\n       - e",
     ],
+    // One column wider, e reaches d's content column but still lacks d's indent.
+    [
+      "9. a\n   1. b\n   2. c\n      - d\n   \t    - e",
+      "b",
+      "9. a\n10. b\n    1. c\n       - d\n       - e",
+    ],
     // A selected sibling is lifted too and leaves its unselected child in place.
     ["- a\n  1. b\n  2. c\n     - d\n  3. e", "b\n  2. c", "- a\n1. b\n2. c\n     - d\n   1. e"],
   ])("restarts and aligns the items Shift+Tab on %j leaves under %j", (value, lifted, expected) => {
