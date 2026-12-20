@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import { ScheduledTaskSchedule, ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {
@@ -31,3 +32,56 @@ it.each(["literal", "{{body.bad", "{{unknown.field}}"])(
     ).toThrow();
   },
 );
+
+describe("WebhookFilterPath", () => {
+  it.each([
+    "body",
+    "headers",
+    "query",
+    "body.action",
+    "headers.x-event",
+    "body.items[].name",
+    "body.a_b.c-d",
+    "body.[]",
+    "body.[].id",
+    "body.matrix[].[]",
+    "body. a",
+  ])("accepts valid filter path %s", (path) => {
+    expect(decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] })).toEqual({
+      type: "webhook",
+      filters: [{ path, op: "exists" }],
+    });
+  });
+
+  it.each([
+    "body.",
+    "body..",
+    "body..action",
+    "body.action.",
+    "headers.",
+    "query.",
+    "body. ",
+    "body.a. .b",
+    ".body",
+    "..body",
+    "body. .action",
+    "unknown.action",
+  ])("rejects invalid filter path %s on save", (path) => {
+    expect(() =>
+      decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] }),
+    ).toThrow();
+  });
+
+  it.each(["body.", "body..action", "body.action.", "headers.", "query."])(
+    "keeps legacy filter path %s readable",
+    (path) => {
+      expect(
+        decodeSchedule({ type: "webhook", signature: null, filters: [{ path, op: "exists" }] }),
+      ).toEqual({
+        type: "webhook",
+        signature: null,
+        filters: [{ path, op: "exists" }],
+      });
+    },
+  );
+});
