@@ -4008,12 +4008,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const items = new Map(
-        [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs]),
+        [...all(packageXml, "item")].map((item) => [item.attrs.id?.trim(), item.attrs]),
       );
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
-        let source = items.get(item.attrs.idref);
+        let source = items.get(item.attrs.idref?.trim());
         const seen = new Set<string>();
         let isTextDocument = false;
         while (source) {
@@ -4025,7 +4025,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             break;
           }
           seen.add(source.fallback);
-          source = items.get(source.fallback);
+          source = items.get(source.fallback.trim());
         }
         const href = source?.href?.trim();
         if (!href) {
