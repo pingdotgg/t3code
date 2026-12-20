@@ -2854,6 +2854,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const changesProviderThread = (
+    thread: OrchestrationV2AppThread,
+    next: OrchestrationV2ProviderThread,
+  ) =>
+    next.id !== thread.activeProviderThreadId ||
+    next.providerInstanceId !== thread.modelSelection.instanceId;
+
   // The request id survives completion. Check the effect under the command lock, including retries.
   const pendingRollback = Effect.fn("Orchestrator.pendingRollback")(function* (
     thread: OrchestrationV2AppThread,
@@ -2946,27 +2953,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
-      if (
-        queuedRun.freshContext ||
-        queuedRun.providerInstanceId !== projection.thread.providerInstanceId
-      ) {
-        const rollback = yield* pendingRollback(projection.thread);
-        if (rollback !== undefined) {
-          // A rewind needs this lock to commit. Recheck the queue outside this dispatch once it settles.
-          yield* threadReactions.run(
-            threadId,
-            effectOutbox.awaitSettled(rollback.id).pipe(
-              Effect.andThen((): Effect.Effect<void, unknown> =>
-                threadDispatch.withLock(threadId, startNextQueuedRun(threadId)),
-              ),
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to resume queue after rewind", { threadId, cause }),
-              ),
-            ),
-          );
-          return;
-        }
-      }
       // A limited provider would fail and consume every waiting message.
       if (
         usageLimitHoldsQueue(
@@ -3169,6 +3155,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
         updatedAt: now,
       };
+      const rollback = changesProviderThread(projection.thread, queuedProviderThread)
+        ? yield* pendingRollback(projection.thread)
+        : undefined;
+      if (rollback !== undefined) {
+        // Wait outside the lock the rewind needs. Even if the wait fails, starting rechecks the outbox.
+        yield* threadReactions.run(
+          threadId,
+          effectOutbox.awaitSettled(rollback.id).pipe(
+            Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 3 }),
+            Effect.ignore({ log: "Warn" }),
+            Effect.andThen((): Effect.Effect<void, unknown> =>
+              threadDispatch.withLock(threadId, startNextQueuedRun(threadId, options)),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to resume queue after rewind", { threadId, cause }),
+            ),
+          ),
+        );
+        return;
+      }
       const selectionChanged = !modelSelectionsEqual(
         projection.thread.modelSelection,
         queuedRun.modelSelection,
@@ -9717,8 +9723,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
-    if (isProviderSwitch || freshContext)
-      yield* ensureProviderCanChange(command, projection.thread);
     // Account overlays share native history. Selection commands may already
     // have updated the app thread, so classify against the native thread's owner.
     const providerSwitchPlan = isProviderSwitch
@@ -9847,6 +9851,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
               updatedAt: now,
             };
+      if (changesProviderThread(projection.thread, providerThread)) {
+        yield* ensureProviderCanChange(command, projection.thread);
+      }
       const checkpointScope =
         dispatchMode.type === "defer_start"
           ? null
@@ -10360,6 +10367,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionId,
             updatedAt: now,
           };
+    if (changesProviderThread(projection.thread, ensuredProviderThread)) {
+      yield* ensureProviderCanChange(command, projection.thread);
+    }
     const portableForkItems =
       !requiresPortableFork || sourceProjection === null || sourceRun === null
         ? []
