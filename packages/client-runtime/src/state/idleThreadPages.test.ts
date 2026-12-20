@@ -11,6 +11,8 @@ function thread(
   state: "working" | "idle",
   options: {
     readonly run?: string;
+    readonly status?: "running" | "waiting";
+    readonly hasPendingApprovals?: boolean;
     readonly settled?: boolean;
     readonly snoozedUntil?: string;
   } = {},
@@ -21,14 +23,14 @@ function thread(
     id: ThreadId.make(id),
     environmentId,
     hasActionableProposedPlan: false,
-    hasPendingApprovals: false,
+    hasPendingApprovals: options.hasPendingApprovals ?? false,
     hasPendingUserInput: false,
     interactionMode: "default" as const,
     settledOverride: options.settled ? ("settled" as const) : null,
     snoozedUntil: options.snoozedUntil ?? null,
     latestRun: {
       runId,
-      status: working ? ("running" as const) : ("completed" as const),
+      status: options.status ?? (working ? ("running" as const) : ("completed" as const)),
       requestedAt: null,
       startedAt: null,
       completedAt: working ? null : "2026-06-01T00:30:00.000Z",
@@ -101,5 +103,20 @@ describe("threadsThatWentIdle", () => {
       now,
     );
     expect(ids(second)).toEqual(["listed"]);
+  });
+
+  it("returns a paused thread once its run finishes between updates", () => {
+    const paused = threadsThatWentIdle(
+      new Map(),
+      [thread("a", "working", { hasPendingApprovals: true })],
+      now,
+    );
+    const stillPaused = threadsThatWentIdle(
+      paused.seen,
+      [thread("a", "working", { hasPendingApprovals: true, status: "waiting" })],
+      now,
+    );
+    expect(ids(stillPaused)).toEqual([]);
+    expect(ids(threadsThatWentIdle(stillPaused.seen, [thread("a", "idle")], now))).toEqual(["a"]);
   });
 });
