@@ -263,7 +263,8 @@ function buildMessageSearch(
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
 const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
-const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)/gm;
+// Agents put fences in list items, so a fence may follow list markers and their indent.
+const FENCE_LINE = /^(?:[ \t]*(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*[ \t]*(`{3,}|~{3,})([^\n]*)/gm;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.

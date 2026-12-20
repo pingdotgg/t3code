@@ -1180,6 +1180,10 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "``` **a** b",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("~~~\n**a**", 0), "**a**");
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("- ```py\n  print('**a**')\n  ```\n\n**b**", 0),
+      "- py print('**a**') b",
+    );
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);
