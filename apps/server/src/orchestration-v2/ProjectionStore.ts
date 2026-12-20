@@ -10019,7 +10019,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       }
 
-      const indexItem = (row: TimelineWindowBaseRow): TimelineIndexItem => {
+      return rows.map((row): TimelineIndexItem => {
         const meta = metaByRowId.get(row.rowid);
         const attempt =
           options.includePersistentOutput && row.run_id !== null && row.node_id !== null
@@ -10045,8 +10045,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(meta?.created_by == null ? {} : { createdBy: meta.created_by }),
           ...(meta?.message_id == null ? {} : { messageId: MessageId.make(meta.message_id) }),
         };
-      };
-      return rows.map(indexItem);
+      });
     });
 
     const readTimelineIndex: (
