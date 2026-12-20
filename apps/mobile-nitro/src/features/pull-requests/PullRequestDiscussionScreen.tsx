@@ -204,7 +204,7 @@ export function PullRequestDiscussionScreen() {
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
             <Text fontSize={11} color={theme.secondary}>
-              {formatCompactRelativeTime(comment.createdAt, nowMs, m)}
+              {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
             </Text>
           </View>
           <ForgeMarkdown text={comment.body} />

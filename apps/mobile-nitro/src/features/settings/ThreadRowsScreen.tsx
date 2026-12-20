@@ -432,8 +432,8 @@ export function ThreadRowsScreen() {
                     hasQueuedMessages: false,
                     timeLabel: formatCompactRelativeTime(
                       resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                      previewNow,
                       m,
+                      previewNow,
                     ),
                     context: {
                       project: sample.project,

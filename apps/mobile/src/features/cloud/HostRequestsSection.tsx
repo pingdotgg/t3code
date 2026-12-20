@@ -90,7 +90,7 @@ export function HostRequestsSection() {
               </Text>
             ) : null}
             <Text className="text-sm text-clerk-foreground-muted">
-              {gt`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, now, m) }}`}
+              {gt`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, m, now) }}`}
             </Text>
             {code ? (
               <>

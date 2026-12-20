@@ -392,7 +392,7 @@ function IssueCommentCard(props: {
           </Text>
         ) : null}
         <Text className="text-2xs text-foreground-tertiary">
-          {formatCompactRelativeTime(comment.createdAt, undefined, messages)}
+          {formatCompactRelativeTime(comment.createdAt, messages)}
         </Text>
       </View>
       <PullRequestMarkdown markdown={comment.body} />
@@ -474,7 +474,7 @@ function IssueEventRow({
         )}
       </Text>
       <Text className="text-2xs text-foreground-tertiary">
-        {formatCompactRelativeTime(event.createdAt, undefined, messages)}
+        {formatCompactRelativeTime(event.createdAt, messages)}
       </Text>
     </View>
   );

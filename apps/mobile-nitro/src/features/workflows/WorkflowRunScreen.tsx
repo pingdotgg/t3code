@@ -109,7 +109,7 @@ function QuestionCard(props: {
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {m(msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, undefined, m) }}`)}
+            {m(msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, m) }}`)}
           </Text>
         </View>
       )}
@@ -333,7 +333,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             layout={{ flexShrink: 1 }}
           >
             {m(
-              msg`${{ workflow: run.workflow }} · started ${{ time: formatRelativeTimeLabel(run.startedAt, undefined, m) }}`,
+              msg`${{ workflow: run.workflow }} · started ${{ time: formatRelativeTimeLabel(run.startedAt, m) }}`,
             )}
           </Text>
         </View>

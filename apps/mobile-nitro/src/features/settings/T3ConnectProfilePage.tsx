@@ -178,7 +178,7 @@ function HostRequestRows() {
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
               {muted(
                 "age",
-                m(msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, now, m) }}`),
+                m(msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, m, now) }}`),
               )}
               {code ? (
                 <>

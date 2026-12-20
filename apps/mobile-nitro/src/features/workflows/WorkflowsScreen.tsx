@@ -170,7 +170,7 @@ function RunRow(props: {
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {formatCompactRelativeTime(run.updatedAt, undefined, m)}
+            {formatCompactRelativeTime(run.updatedAt, m)}
           </Text>
         </View>
       </Pressable>

@@ -2158,8 +2158,7 @@ function ImportRowMeta({
   readonly lastActiveAt: string | null;
 }) {
   const messages = useMessages();
-  const age =
-    lastActiveAt === null ? "" : formatCompactRelativeTime(lastActiveAt, undefined, messages);
+  const age = lastActiveAt === null ? "" : formatCompactRelativeTime(lastActiveAt, messages);
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
       {AgentSessionSource.literals.map((source) => (

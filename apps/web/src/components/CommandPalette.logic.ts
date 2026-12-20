@@ -543,7 +543,6 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
-          undefined,
           resolve,
         ),
         icon: input.icon,

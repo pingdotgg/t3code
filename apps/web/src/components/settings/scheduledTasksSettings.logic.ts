@@ -434,7 +434,7 @@ export function scheduledRelativeLabel(
   if (!value) return resolve(msg("Not scheduled"));
   const diffMs = new Date(value).getTime() - nowMs;
   if (diffMs <= 0) {
-    return formatRelativeTimeLabel(value, nowMs, resolve) || resolve(msg("Not scheduled"));
+    return formatRelativeTimeLabel(value, resolve, nowMs) || resolve(msg("Not scheduled"));
   }
   const minutes = Math.ceil(diffMs / 60_000);
   if (minutes < 2) return resolve(msg("in under a minute"));

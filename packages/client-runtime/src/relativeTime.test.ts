@@ -1,3 +1,4 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatCompactRelativeTime, msUntilRelativeTimeChange } from "./relativeTime.ts";
@@ -12,8 +13,8 @@ describe("relative time", () => {
     [86_399_999, "23h", "1d"],
   ] as const)("updates at the next boundary after %i ms", (elapsed, before, after) => {
     const nowMs = timestamp + elapsed;
-    expect(formatCompactRelativeTime(at, nowMs)).toBe(before);
+    expect(formatCompactRelativeTime(at, mSource, nowMs)).toBe(before);
     expect(msUntilRelativeTimeChange(at, nowMs)).toBe(1);
-    expect(formatCompactRelativeTime(at, nowMs + 1)).toBe(after);
+    expect(formatCompactRelativeTime(at, mSource, nowMs + 1)).toBe(after);
   });
 });

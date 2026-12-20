@@ -245,7 +245,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-            {m(msg`Updated ${{ time: formatRelativeTimeLabel(pr.updatedAt, props.nowMs, m) }}`)}
+            {m(msg`Updated ${{ time: formatRelativeTimeLabel(pr.updatedAt, m, props.nowMs) }}`)}
           </Text>
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>

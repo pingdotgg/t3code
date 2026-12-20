@@ -146,7 +146,7 @@ function TimelineComment({
           </Text>
         </View>
         <Text className="text-2xs text-foreground-tertiary">
-          {formatCompactRelativeTime(comment.createdAt, undefined, messages)}
+          {formatCompactRelativeTime(comment.createdAt, messages)}
         </Text>
       </View>
       {comment.path ? (
@@ -233,7 +233,7 @@ export function pullRequestTimelineRows(
             </Text>
             {thread.comments[0] ? (
               <Text className="text-2xs text-foreground-tertiary">
-                {formatCompactRelativeTime(thread.comments[0].createdAt, undefined, resolve)}
+                {formatCompactRelativeTime(thread.comments[0].createdAt, resolve)}
               </Text>
             ) : null}
           </View>

@@ -148,7 +148,7 @@ function useRunNowMs(live: boolean): number {
 
 export function RelativeLabel({ value }: { readonly value: string }) {
   const m = useMessages();
-  return formatRelativeTimeLabel(value, useNowMs(), m);
+  return formatRelativeTimeLabel(value, m, useNowMs());
 }
 
 const CHIP_TONES = [

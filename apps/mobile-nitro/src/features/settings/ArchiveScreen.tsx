@@ -241,7 +241,7 @@ function ArchivedThreadRow(props: {
       iconColor={theme.iconMuted}
       title={thread.title}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
-      detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, props.nowMs, m)}
+      detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
       onPress={() => void openThreadActions(thread)}
     />
   );

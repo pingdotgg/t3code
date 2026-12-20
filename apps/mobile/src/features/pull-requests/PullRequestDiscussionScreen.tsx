@@ -268,7 +268,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {formatCompactRelativeTime(comment.createdAt, undefined, messages)}
+                    {formatCompactRelativeTime(comment.createdAt, messages)}
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

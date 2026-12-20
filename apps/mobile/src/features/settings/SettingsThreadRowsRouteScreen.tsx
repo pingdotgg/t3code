@@ -123,8 +123,8 @@ function useSampleChipContent(): ThreadRowItemContent {
     subagents: 2,
     timeLabel: formatCompactRelativeTime(
       new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
-      SAMPLE_NOW,
       m,
+      SAMPLE_NOW,
     ),
     metrics,
     tone: {
@@ -384,8 +384,8 @@ export function SettingsThreadRowsRouteScreen() {
                   wokeAt={sample.wokeAt}
                   timeLabel={formatCompactRelativeTime(
                     resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
                     m,
+                    previewNow,
                   )}
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}

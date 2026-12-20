@@ -93,7 +93,7 @@ export function T3ConnectHostRequests() {
                   ) : null}
                   <p>
                     <T>
-                      Requested <Var>{formatRelativeTimeLabel(request.createdAt, now, m)}</Var>
+                      Requested <Var>{formatRelativeTimeLabel(request.createdAt, m, now)}</Var>
                     </T>
                   </p>
                 </div>

@@ -222,8 +222,8 @@ function Identity(props: Rows["identity"]) {
         </Text>
         <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {detail.closedAt
-            ? m(msg`Closed ${{ time: formatRelativeTimeLabel(detail.closedAt, nowMs, m) }}`)
-            : m(msg`Opened ${{ time: formatRelativeTimeLabel(detail.createdAt, nowMs, m) }}`)}
+            ? m(msg`Closed ${{ time: formatRelativeTimeLabel(detail.closedAt, m, nowMs) }}`)
+            : m(msg`Opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, nowMs) }}`)}
         </Text>
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
@@ -593,7 +593,7 @@ function CommentRow(props: Rows["comment"]) {
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.tertiary}>
-            {formatCompactRelativeTime(comment.createdAt, props.nowMs, m)}
+            {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
@@ -661,7 +661,7 @@ function EventRow(props: Rows["event"]) {
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
       <Text fontSize={11} color={theme.tertiary}>
-        {formatCompactRelativeTime(event.createdAt, props.nowMs, m)}
+        {formatCompactRelativeTime(event.createdAt, m, props.nowMs)}
       </Text>
     </View>
   );

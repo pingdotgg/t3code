@@ -1579,7 +1579,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : formatRelativeTimeLabel(value, nowMs, m)}
+      {value === null ? null : formatRelativeTimeLabel(value, m, nowMs)}
     </span>
   );
 }

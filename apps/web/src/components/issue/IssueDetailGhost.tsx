@@ -58,13 +58,13 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
             <PullRequestActorLabel actor={seed.author} />
             <span>
               <T>
-                opened <Var>{formatRelativeTimeLabel(seed.createdAt, undefined, messages)}</Var>
+                opened <Var>{formatRelativeTimeLabel(seed.createdAt, messages)}</Var>
               </T>
             </span>
             {seed.closedAt ? (
               <span>
                 <T>
-                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, undefined, messages)}</Var>
+                  closed <Var>{formatRelativeTimeLabel(seed.closedAt, messages)}</Var>
                 </T>
               </span>
             ) : null}

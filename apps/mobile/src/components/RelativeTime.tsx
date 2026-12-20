@@ -24,6 +24,6 @@ export function RelativeTime(props: { timestamp: string; phrase?: boolean }) {
     return () => clearTimeout(timer);
   };
   const format = props.phrase ? formatRelativeTimeLabel : formatCompactRelativeTime;
-  const getSnapshot = () => format(props.timestamp, Date.now(), messages);
+  const getSnapshot = () => format(props.timestamp, messages);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

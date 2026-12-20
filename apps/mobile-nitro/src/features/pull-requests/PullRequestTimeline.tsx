@@ -270,7 +270,7 @@ function EventHeader(props: {
         </Text>
       </View>
       <Text fontSize={11} color={theme.tertiary}>
-        {formatCompactRelativeTime(props.date, props.nowMs, m)}
+        {formatCompactRelativeTime(props.date, m, props.nowMs)}
       </Text>
     </View>
   );

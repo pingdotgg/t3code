@@ -253,11 +253,11 @@ export function BeatCard(props: {
       {answer === null || answeredAt === null ? null : (
         <Text fontSize={12} color={theme.muted}>
           {isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg`by you, ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`)
+            ? m(msg`by you, ${{ time: formatRelativeTimeLabel(answeredAt, m) }}`)
             : answer.answeredBy === null
-              ? m(msg`answered ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`)
+              ? m(msg`answered ${{ time: formatRelativeTimeLabel(answeredAt, m) }}`)
               : m(
-                  msg`by ${{ who: answer.answeredBy }}, ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`,
+                  msg`by ${{ who: answer.answeredBy }}, ${{ time: formatRelativeTimeLabel(answeredAt, m) }}`,
                 )}
         </Text>
       )}

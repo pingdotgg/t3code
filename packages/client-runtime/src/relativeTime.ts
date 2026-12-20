@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- relative labels default to the wall clock.
-import { mSource, msg, type M } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 
 /** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
 export type RelativeTimeParts = { value: string; suffix: string | null; label: string };
@@ -77,7 +77,7 @@ function phraseLabel({ unit, count }: ElapsedUnit, resolve: M): string {
   }
 }
 
-export function formatRelativeElapsed(elapsedMs: number, resolve: M = mSource): RelativeTimeParts {
+export function formatRelativeElapsed(elapsedMs: number, resolve: M): RelativeTimeParts {
   const elapsed = elapsedUnit(elapsedMs);
   const label = phraseLabel(elapsed, resolve);
   if (elapsed.unit === "now") return { value: label, suffix: null, label };
@@ -91,23 +91,23 @@ export function formatRelativeElapsed(elapsedMs: number, resolve: M = mSource): 
 /** A standalone phrase: "just now", "5m ago", "3h ago", "2d ago"; "" for an unparseable date. */
 export function formatRelativeTimeLabel(
   isoDate: string,
+  resolve: M,
   nowMs: number = Date.now(),
-  resolve: M = mSource,
 ): string {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? "" : phraseLabel(elapsedUnit(elapsedMs), resolve);
 }
 
 /** A row's compact label: "now", "5m", "3h", "2d". */
-export function formatCompactRelativeElapsed(elapsedMs: number, resolve: M = mSource): string {
+export function formatCompactRelativeElapsed(elapsedMs: number, resolve: M): string {
   return compactValue(elapsedUnit(elapsedMs), resolve);
 }
 
 /** A row's compact label: "now", "5m", "3h", "2d"; "" for an unparseable date. */
 export function formatCompactRelativeTime(
   isoDate: string,
+  resolve: M,
   nowMs: number = Date.now(),
-  resolve: M = mSource,
 ): string {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);

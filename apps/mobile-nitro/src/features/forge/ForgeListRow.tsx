@@ -263,7 +263,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           </View>
           {props.meta}
           <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {formatCompactRelativeTime(props.updatedAt, props.nowMs, m)}
+            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text
