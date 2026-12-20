@@ -80,6 +80,20 @@ describe("parseNewThreadLink", () => {
     }
   });
 
+  it("reads GitHub owners that contain an underscore", () => {
+    const repository = parseNewThreadLink("?prompt=x&repo=mona_acme/tool");
+    expect(repository.ok && repository.value).toMatchObject({
+      repository: { owner: "mona_acme", name: "tool" },
+    });
+    const pullRequest = parseNewThreadLink("?pr=mona_acme/tool%2342");
+    expect(pullRequest.ok && pullRequest.value).toMatchObject({
+      pullRequest: { owner: "mona_acme", name: "tool", number: 42 },
+    });
+    for (const owner of ["_foo", "foo_", "a".repeat(40)]) {
+      expect(parseNewThreadLink(`?prompt=x&repo=${owner}/tool`).ok, owner).toBe(false);
+    }
+  });
+
   it("refuses links it cannot open safely", () => {
     expect(parseNewThreadLink("?repo=a/b").ok).toBe(false);
     expect(parseNewThreadLink("?prompt=%E2%80%8B").ok).toBe(false);

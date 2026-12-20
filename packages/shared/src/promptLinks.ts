@@ -68,7 +68,7 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
   return { text: trimMessageText(text), hiddenCharacters };
 }
 
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 function repositoryOf(owner: string, name: string): PromptLinkRepository | null {
