@@ -1,9 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
-  summarizeBotTokenUsage,
+  mergeBotTokenUsages,
   tokenTotal,
-  type BotTokenUsageRunningEntry,
+  type BotMachineTokenUsageRunningEntry,
 } from "@t3tools/client-runtime/state/bot-token-usage";
 import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { useNavigate } from "@tanstack/react-router";
@@ -13,30 +13,29 @@ import { closeBotPane } from "../../botPane";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useShowBotWorkTab } from "../BotWorkSidebar";
 import { WorkingDuration } from "../sidebar/SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useShowBotWorkTab } from "../BotWorkSidebar";
 import { OWN_WORK_FILL, SOURCE_COLORS, botTokenUsageItemTitle } from "./botTokenUsagePresentation";
 import { useBotTokenUsage } from "./useBotTokenUsage";
 
 const MAX_CHIPS = 3;
 
 /**
- * The last 24 hours of the bot room under its conversation: what the user asked for beside what the
- * bot did on its own, and the work running now with the counts it has reported so far.
+ * The last 24 hours of the bot room under its conversation, aggregated across connected paired
+ * machines: what the user asked for beside what the bot did on its own, and running turns.
  */
 export function BotTokenStrip({ target }: { readonly target: BotTarget }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const showTab = useShowBotWorkTab();
-  const { supported, view } = useBotTokenUsage(target, "24h", { poll: true });
-  const usage = view.data;
-  if (!supported || usage === null) return null;
-  const summary = summarizeBotTokenUsage(usage);
-  const { asked, own, costUsd } = summary.live;
+  const { supported, sources } = useBotTokenUsage(target, "24h", { poll: true });
+  const merged = mergeBotTokenUsages(sources, "all");
+  if (!supported || merged === null) return null;
+  const { asked, own, costUsd } = merged.live;
   const total = asked + own;
-  const chips = summary.running.slice(0, MAX_CHIPS);
-  const hiddenChips = summary.running.length - chips.length;
+  const chips = merged.running.slice(0, MAX_CHIPS);
+  const hiddenChips = merged.running.length - chips.length;
   return (
     <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-3 py-1 text-2xs text-muted-foreground">
       <SharedTooltipTrigger
@@ -86,9 +85,9 @@ export function BotTokenStrip({ target }: { readonly target: BotTarget }) {
         >
           {chips.map((entry) => (
             <RunningChip
-              key={`${entry.item.key}:${entry.threadId}:${entry.startedAt}`}
+              key={`${entry.item.machineKey}:${entry.threadId}:${entry.startedAt}`}
               entry={entry}
-              target={target}
+              showMachine={merged.multiMachine}
             />
           ))}
           {hiddenChips > 0 ? (
@@ -105,16 +104,17 @@ const CHIP_CLASS =
 
 function RunningChip({
   entry,
-  target,
+  showMachine,
 }: {
-  readonly entry: BotTokenUsageRunningEntry;
-  readonly target: BotTarget;
+  readonly entry: BotMachineTokenUsageRunningEntry;
+  readonly showMachine: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const navigate = useNavigate();
   const title = botTokenUsageItemTitle(entry.item, m);
+  const labelTitle = showMachine ? `${title} · ${entry.machineLabel}` : title;
   const content = (
     <>
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
@@ -125,14 +125,14 @@ function RunningChip({
         </span>
       )}
       <span className="shrink-0 whitespace-nowrap">
-        <WorkingDuration environmentId={target.environmentId} startedAt={entry.startedAt} />
+        <WorkingDuration environmentId={entry.environmentId} startedAt={entry.startedAt} />
       </span>
     </>
   );
   const detail =
     entry.contextTokens === null
-      ? title
-      : gt`${{ title }}, context ${{ tokens: formatTokens(entry.contextTokens, locale) }}`;
+      ? labelTitle
+      : gt`${{ title: labelTitle }}, context ${{ tokens: formatTokens(entry.contextTokens, locale) }}`;
   if (entry.item.source !== "delegation" || entry.item.threadId === null) {
     return (
       <SharedTooltipTrigger label={detail} side="top" render={<span className={CHIP_CLASS} />}>
@@ -153,7 +153,7 @@ function RunningChip({
             closeBotPane();
             void navigate({
               to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(scopeThreadRef(target.environmentId, threadId)),
+              params: buildThreadRouteParams(scopeThreadRef(entry.environmentId, threadId)),
             });
           }}
         />
