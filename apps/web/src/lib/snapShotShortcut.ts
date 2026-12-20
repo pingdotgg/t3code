@@ -31,6 +31,30 @@ const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
   backslash: "\\",
   bracketleft: "[",
   bracketright: "]",
+  exclam: "!",
+  at: "@",
+  numbersign: "#",
+  dollar: "$",
+  percent: "%",
+  asciicircum: "^",
+  ampersand: "&",
+  asterisk: "*",
+  parenleft: "(",
+  parenright: ")",
+  underscore: "_",
+  colon: ":",
+  quotedbl: '"',
+  braceleft: "{",
+  braceright: "}",
+  bar: "|",
+  less: "<",
+  greater: ">",
+  question: "?",
+  asciitilde: "~",
+  pgup: "pageup",
+  pgdown: "pagedown",
+  del: "delete",
+  ins: "insert",
   print: "printscreen",
 };
 
@@ -48,7 +72,7 @@ export function parseDesktopSnapShotShortcut(label: string): KeybindingShortcut 
   const key = DESKTOP_KEY_ALIASES[shortcut.key] ?? shortcut.key;
   if (
     key !== " " &&
-    !/^[^\s<>]$/u.test(key) &&
+    !/^\S$/u.test(key) &&
     !/^(?:f(?:[1-9]|1\d|2[0-4])|enter|tab|escape|backspace|delete|insert|home|end|pageup|pagedown|arrow(?:left|right|up|down)|pause|printscreen)$/i.test(
       key,
     )
