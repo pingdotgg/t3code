@@ -16,7 +16,7 @@ import {
 import {
   arrayMove,
   SortableContext,
-  rectSortingStrategy,
+  horizontalListSortingStrategy,
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import {
@@ -29,14 +29,13 @@ import {
   ChevronDownIcon,
   EyeOffIcon,
   MonitorIcon,
-  PinIcon,
 } from "lucide-react";
 import { useGT } from "gt-react";
 import type { ComponentProps, ReactNode } from "react";
-import { memo, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useAtomValue } from "@effect/atom-react";
 import { hasMcpFailuresAtom } from "../../state/presentation";
@@ -56,7 +55,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { issueEnvironment } from "../../state/issues";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { SidebarShortcut, type SidebarShortcutIndicator } from "./SidebarShortcut";
-import { useSidebarPreferences } from "./sidebarPreferences";
+import { computeVisibleSidebarShortcutCount, useSidebarPreferences } from "./sidebarPreferences";
 import { useNavigateToMainApp } from "./mainAppLocation";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { NavigationHistoryControls } from "../NavigationHistoryControls";
@@ -305,8 +304,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const t = useUiTranslation();
   const gt = useGT();
   const privacyModeEnabled = usePrivacyModeEnabled();
-  // The active privacy button disappears when the mode turns off; keep focus on the menu trigger.
+  const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  const footerRowRef = useRef<HTMLDivElement>(null);
+  const trailingRef = useRef<HTMLDivElement>(null);
+  // The active privacy button disappears when the mode turns off; keep focus inside the footer.
   const shortcutsMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const [shortcutRowMetrics, setShortcutRowMetrics] = useState<{
+    readonly availableWidth: number;
+    readonly slotWidth: number;
+    readonly gap: number;
+  } | null>(null);
   const [preferences, setPreferences] = useSidebarPreferences();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -457,134 +464,163 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     current: archivedActive,
     onClick: () => onToggleArchived?.(),
   });
-  const pinnedShortcuts = preferences.shortcuts.flatMap(
-    (id) => shortcuts.find((item) => item.id === id) ?? [],
-  );
+  const orderedShortcuts = [
+    ...preferences.shortcuts.flatMap((id) => shortcuts.find((item) => item.id === id) ?? []),
+    ...shortcuts.filter((item) => !preferences.shortcuts.includes(item.id)),
+  ];
   const shortcutLabel = (id: string | number) =>
     shortcuts.find((item) => item.id === id)?.label ?? "";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures footer row and trailing controls via ResizeObserver/MutationObserver to overflow excess shortcuts into the menu
+  useEffect(() => {
+    const row = footerRowRef.current;
+    const trailing = trailingRef.current;
+    if (!row || !trailing) return;
+    const measure = () => {
+      const rowWidth = row.clientWidth;
+      if (rowWidth <= 0) return;
+      const rootFontSize =
+        Number.parseFloat(getComputedStyle(row.ownerDocument.documentElement).fontSize) ||
+        interfaceFontSize;
+      const slotWidth = Math.ceil(rootFontSize * 2);
+      const gap = Math.ceil(rootFontSize * 0.25);
+      let trailingWidth = 0;
+      let trailingCount = 0;
+      for (const child of Array.from(trailing.children)) {
+        if (!(child instanceof HTMLElement)) continue;
+        const rectWidth = child.getBoundingClientRect().width;
+        if (rectWidth <= 0) continue;
+        // Reserve only the collapsed slot for an expanding update capsule so it fills leftover space.
+        const reserved = child.hasAttribute("data-sidebar-update-capsule")
+          ? slotWidth
+          : Math.ceil(rectWidth);
+        trailingWidth += reserved;
+        trailingCount += 1;
+      }
+      const trailingGap = trailingCount > 0 ? trailingCount * gap : 0;
+      const availableWidth = Math.max(0, Math.floor(rowWidth - trailingWidth - trailingGap));
+      setShortcutRowMetrics((current) =>
+        current !== null &&
+        current.availableWidth === availableWidth &&
+        current.slotWidth === slotWidth &&
+        current.gap === gap
+          ? current
+          : { availableWidth, slotWidth, gap },
+      );
+    };
+    measure();
+    const stopResize = observeResize(row, measure);
+    const observer = new MutationObserver(measure);
+    observer.observe(trailing, { childList: true });
+    return () => {
+      stopResize();
+      observer.disconnect();
+    };
+  }, [interfaceFontSize]);
+
+  const visibleCount =
+    shortcutRowMetrics === null
+      ? orderedShortcuts.length
+      : computeVisibleSidebarShortcutCount({
+          totalCount: orderedShortcuts.length,
+          availableWidth: shortcutRowMetrics.availableWidth,
+          slotWidth: shortcutRowMetrics.slotWidth,
+          gap: shortcutRowMetrics.gap,
+        });
+  const visibleShortcuts = orderedShortcuts.slice(0, visibleCount);
+  const overflowShortcuts = orderedShortcuts.slice(visibleCount);
+
   return (
-    <div className="flex min-w-0 items-center gap-1 @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        accessibility={{
-          screenReaderInstructions: {
-            draggable: t(
-              "Press Space to reorder, arrow keys to move, Space to save, or Escape to cancel. Press Enter to open.",
-            ),
-          },
-          announcements: {
-            onDragStart: ({ active }) =>
-              t("Reordering {shortcut}", { shortcut: shortcutLabel(active.id) }),
-            onDragOver: ({ active, over }) =>
-              over
-                ? t("Move {shortcut} to position {position}", {
-                    shortcut: shortcutLabel(active.id),
-                    position: pinnedShortcuts.findIndex((item) => item.id === over.id) + 1,
-                  })
-                : undefined,
-            onDragEnd: () => t("Shortcut order saved"),
-            onDragCancel: () => t("Reordering cancelled"),
-          },
-        }}
-        onDragEnd={({ active, over }) => {
-          if (!over || active.id === over.id) return;
-          setPreferences((current) => {
-            const from = current.shortcuts.findIndex((id) => id === active.id);
-            const to = current.shortcuts.findIndex((id) => id === over.id);
-            return from < 0 || to < 0
-              ? current
-              : {
-                  ...current,
-                  shortcuts: arrayMove([...current.shortcuts], from, to),
-                };
-          });
-        }}
-      >
-        <SortableContext
-          items={pinnedShortcuts.map((item) => item.id)}
-          strategy={rectSortingStrategy}
-        >
-          <SidebarMenu
-            aria-label={t("Sidebar shortcuts")}
-            className="w-auto min-w-0 flex-auto flex-row flex-wrap items-center"
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      accessibility={{
+        screenReaderInstructions: {
+          draggable: t(
+            "Press Space to reorder, arrow keys to move, Space to save, or Escape to cancel. Press Enter to open.",
+          ),
+        },
+        announcements: {
+          onDragStart: ({ active }) =>
+            t("Reordering {shortcut}", { shortcut: shortcutLabel(active.id) }),
+          onDragOver: ({ active, over }) =>
+            over
+              ? t("Move {shortcut} to position {position}", {
+                  shortcut: shortcutLabel(active.id),
+                  position: visibleShortcuts.findIndex((item) => item.id === over.id) + 1,
+                })
+              : undefined,
+          onDragEnd: () => t("Shortcut order saved"),
+          onDragCancel: () => t("Reordering cancelled"),
+        },
+      }}
+      onDragEnd={({ active, over }) => {
+        if (!over || active.id === over.id) return;
+        setPreferences((current) => {
+          const orderedIds = [
+            ...current.shortcuts,
+            ...shortcuts.map((item) => item.id).filter((id) => !current.shortcuts.includes(id)),
+          ];
+          const from = orderedIds.findIndex((id) => id === active.id);
+          const to = orderedIds.findIndex((id) => id === over.id);
+          return from < 0 || to < 0
+            ? current
+            : {
+                ...current,
+                shortcuts: arrayMove(orderedIds, from, to),
+              };
+        });
+      }}
+    >
+      <div ref={footerRowRef} className="flex min-w-0 items-center gap-1">
+        {visibleShortcuts.length > 0 ? (
+          <SortableContext
+            items={visibleShortcuts.map((item) => item.id)}
+            strategy={horizontalListSortingStrategy}
           >
-            {pinnedShortcuts.map((item) => (
-              <SidebarShortcut
-                key={item.id}
-                id={item.id}
-                label={item.label}
-                current={item.current}
-                indicator={item.indicator}
-                onClick={item.onClick}
-                onIntent={item.onIntent}
-              >
-                {item.icon}
-              </SidebarShortcut>
-            ))}
-          </SidebarMenu>
-        </SortableContext>
-      </DndContext>
-      <SidebarUpdatePill placement="footer" />
-      <SidebarHostPressureWarning />
-      {privacyModeEnabled ? (
-        <SharedTooltipTrigger
-          label={t("Turn off privacy mode")}
-          render={
-            <SidebarMenuButton
-              aria-label={t("Turn off privacy mode")}
-              aria-pressed
-              isActive
-              onClick={() => {
-                setPrivacyModeEnabled(false);
-                // The icon unmounts with the mode; avoid dropping keyboard focus to the body.
-                shortcutsMenuButtonRef.current?.focus();
-              }}
-              size="icon"
-            />
-          }
-        >
-          <EyeOffIcon />
-        </SharedTooltipTrigger>
-      ) : null}
-      <Menu>
-        <SharedTooltipTrigger
-          label={gt`More sidebar shortcuts`}
-          render={
-            <MenuTrigger
+            <SidebarMenu
+              aria-label={t("Sidebar shortcuts")}
+              className="w-auto min-w-0 shrink-0 flex-row flex-nowrap items-center"
+            >
+              {visibleShortcuts.map((item) => (
+                <SidebarShortcut
+                  key={item.id}
+                  id={item.id}
+                  label={item.label}
+                  current={item.current}
+                  indicator={item.indicator}
+                  onClick={item.onClick}
+                  onIntent={item.onIntent}
+                >
+                  {item.icon}
+                </SidebarShortcut>
+              ))}
+            </SidebarMenu>
+          </SortableContext>
+        ) : null}
+        {overflowShortcuts.length > 0 ? (
+          <Menu>
+            <SharedTooltipTrigger
+              label={gt`More sidebar shortcuts`}
               render={
-                <SidebarMenuButton
-                  aria-label={gt`More sidebar shortcuts`}
-                  ref={shortcutsMenuButtonRef}
-                  size="icon"
+                <MenuTrigger
+                  render={
+                    <SidebarMenuButton
+                      aria-label={gt`More sidebar shortcuts`}
+                      ref={shortcutsMenuButtonRef}
+                      size="icon"
+                    />
+                  }
                 />
               }
-            />
-          }
-        >
-          <EllipsisIcon />
-        </SharedTooltipTrigger>
-        <MenuPopup align="end" side="top">
-          {shortcuts.map((item) => {
-            const pinned = preferences.shortcuts.includes(item.id);
-            const pinLabel = pinned
-              ? gt`Unpin ${{ name: item.label }}`
-              : gt`Pin ${{ name: item.label }}`;
-            return (
-              <div key={item.id} className="flex items-center gap-1">
+            >
+              <EllipsisIcon />
+            </SharedTooltipTrigger>
+            <MenuPopup align="end" side="top">
+              {overflowShortcuts.map((item) => (
                 <MenuItem
-                  className="min-w-0 flex-1"
+                  key={item.id}
                   aria-current={item.id === "archived" && item.current ? "true" : undefined}
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowRight") return;
-                    const pinBtn =
-                      event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
-                        "[data-sidebar-shortcut-pin]",
-                      );
-                    if (!pinBtn) return;
-                    event.preventDefault();
-                    pinBtn.focus();
-                  }}
                   onClick={item.onClick}
                 >
                   {item.icon}
@@ -603,50 +639,44 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                     <CheckIcon aria-hidden className="ms-auto shrink-0" />
                   ) : null}
                 </MenuItem>
-                <SharedTooltipTrigger
-                  label={pinLabel}
-                  render={
-                    <Button
-                      aria-label={pinLabel}
-                      aria-pressed={pinned}
-                      data-sidebar-shortcut-pin=""
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      onKeyDown={(event) => {
-                        if (event.key !== "ArrowLeft") return;
-                        const rowItem =
-                          event.currentTarget.parentElement?.querySelector<HTMLElement>(
-                            '[role="menuitem"]',
-                          );
-                        if (!rowItem) return;
-                        event.preventDefault();
-                        rowItem.focus();
-                      }}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setPreferences((current) => ({
-                          ...current,
-                          shortcuts: current.shortcuts.includes(item.id)
-                            ? current.shortcuts.filter((id) => id !== item.id)
-                            : [...current.shortcuts, item.id],
-                        }));
-                      }}
-                    />
-                  }
-                >
-                  <PinIcon
-                    aria-hidden
-                    className={
-                      pinned ? "text-primary opacity-100" : "text-muted-foreground opacity-45"
-                    }
-                  />
-                </SharedTooltipTrigger>
-              </div>
-            );
-          })}
-        </MenuPopup>
-      </Menu>
-    </div>
+              ))}
+            </MenuPopup>
+          </Menu>
+        ) : null}
+        <div
+          ref={trailingRef}
+          className="ms-auto flex min-w-0 flex-1 items-center justify-end gap-1 empty:hidden"
+        >
+          <SidebarUpdatePill placement="footer" />
+          <SidebarHostPressureWarning />
+          {privacyModeEnabled ? (
+            <SharedTooltipTrigger
+              label={t("Turn off privacy mode")}
+              render={
+                <SidebarMenuButton
+                  aria-label={t("Turn off privacy mode")}
+                  aria-pressed
+                  isActive
+                  onClick={() => {
+                    setPrivacyModeEnabled(false);
+                    // The icon unmounts with the mode; avoid dropping keyboard focus to the body.
+                    const fallbackTarget =
+                      shortcutsMenuButtonRef.current ??
+                      footerRowRef.current?.querySelector<HTMLButtonElement>(
+                        '[data-sidebar="menu-button"]:not([aria-pressed="true"])',
+                      );
+                    fallbackTarget?.focus();
+                  }}
+                  size="icon"
+                />
+              }
+            >
+              <EyeOffIcon />
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
+      </div>
+    </DndContext>
   );
 });
 

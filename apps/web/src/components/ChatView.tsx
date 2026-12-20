@@ -410,6 +410,7 @@ import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
+  PanelShortcutsFloatingDock,
   RightPanelMaximizeControl,
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
@@ -4374,9 +4375,8 @@ export default function ChatView(props: ChatViewProps) {
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
   } satisfies PanelLayoutControlsProps;
-  // The chat header owns the pinned tools, thread-details toggle, and split-panel toggle in normal
-  // flow so the split toggle stays anchored beside thread details; the fixed overlay only appears
-  // while the split is open (for maximize, plus a fallback split toggle when maximized hides chat).
+  // Pinned panel shortcuts float in the right-edge capsule on wide chat columns; the header keeps
+  // thread details, split toggle, and a narrow-width overflow menu fallback.
   const chatHeaderPanelControls = (
     <PanelLayoutControls {...panelToggleControlProps} showTerminalControl={false} />
   );
@@ -4467,7 +4467,7 @@ export default function ChatView(props: ChatViewProps) {
       {!rightPanelControlsInPanel && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "@container/chat-column flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
@@ -4604,6 +4604,12 @@ export default function ChatView(props: ChatViewProps) {
             onDrop={workspaceFileDropHandlers.onDrop}
           >
             <ThreadFind onClose={focusComposerStable} />
+            {!embedded && !botPage ? (
+              <PanelShortcutsFloatingDock
+                shortcuts={panelToggleControlProps.shortcuts}
+                inlineDetailsPanelOpen={inlineDetailsPanelOpen}
+              />
+            ) : null}
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
