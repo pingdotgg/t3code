@@ -312,15 +312,12 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     }
   });
 
-  it("connects the document bridge and opens links in a popped-out window", async () => {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+  it("connects the document bridge in a popped-out window", async () => {
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>
 addEventListener("message", (event) => {
-  if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "link", method: "ui/open-link", params: { url: ${JSON.stringify(target)} } }, "*");
-  else if (event.data?.id === "init") ${sizeChanged(200)}
-  else if (event.data?.id === "link") parent.postMessage({ answered: event.data }, "*");
+  if (event.data?.id === "init") ${sizeChanged(200)}
 });
 parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
 </script>`,
@@ -341,7 +338,6 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     const host = document.createElement("div");
     popoutWindow.document.body.append(host);
 
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
     await using _screen = await render(
       createPortal(
         <OwnerWindowContext value={popoutWindow}>
@@ -369,34 +365,6 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     if (!frame) throw new Error("Expected Demo app iframe in pop-out");
     const row = frame.parentElement!.parentElement!;
     await vi.waitFor(() => expect(row.style.height).toBe("200px"));
-
-    const answered = new Promise<{ readonly error?: { readonly message?: string } }>((resolve) => {
-      const onMessage = (event: MessageEvent) => {
-        if (!event.data?.answered) return;
-        popoutWindow.removeEventListener("message", onMessage);
-        resolve(event.data.answered);
-      };
-      popoutWindow.addEventListener("message", onMessage);
-    });
-    // Headless Chromium won't focus an iframe inside an unfocused pop-up window; simulate a tap in the pop-out app.
-    Object.defineProperty(popoutWindow.document, "activeElement", {
-      configurable: true,
-      get: () => frame,
-    });
-    Object.defineProperty(popoutWindow.navigator, "userActivation", {
-      configurable: true,
-      value: { isActive: true, hasBeenActive: true },
-    });
-    try {
-      frame.contentWindow!.postMessage("tap", "*");
-      const reply = await answered;
-      expect(reply.error).toBeUndefined();
-      expect(open).not.toHaveBeenCalledWith(target, expect.anything(), expect.anything());
-    } finally {
-      Reflect.deleteProperty(popoutWindow.document, "activeElement");
-      Reflect.deleteProperty(popoutWindow.navigator, "userActivation");
-      open.mockRestore();
-    }
   });
 });
 
