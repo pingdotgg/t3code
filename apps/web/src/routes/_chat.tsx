@@ -10,12 +10,8 @@ import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
-  const { authGateState } = Route.useRouteContext();
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
-  if (authGateState.status === "unconfirmed") {
-    return <SidebarInset className="h-dvh" />;
-  }
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -38,8 +34,7 @@ export const Route = createFileRoute("/_chat")({
   beforeLoad: async ({ context, location }) => {
     if (
       context.authGateState.status !== "authenticated" &&
-      context.authGateState.status !== "hosted-static" &&
-      context.authGateState.status !== "unconfirmed"
+      context.authGateState.status !== "hosted-static"
     ) {
       throw redirect({ to: "/pair", replace: true });
     }

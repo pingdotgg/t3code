@@ -354,20 +354,9 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
-function CommandPaletteHotkeyMount() {
+export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
-  return null;
-}
-
-export function CommandPalette({
-  children,
-  enabled = true,
-}: {
-  children: ReactNode;
-  enabled?: boolean;
-}) {
   const state = useCommandPaletteStore();
-  const isOpen = enabled && state.open;
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
@@ -376,10 +365,9 @@ export function CommandPalette({
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
-      {enabled ? <CommandPaletteHotkeyMount /> : null}
       <ThreadContextDragGhost />
       <CommandDialog
-        open={isOpen}
+        open={state.open}
         onOpenChange={(open, eventDetails) => {
           // Held Escape emits repeat keydowns; only a fresh press should step back or close.
           if (!open && eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
@@ -403,7 +391,7 @@ export function CommandPalette({
           setOpen(open);
         }}
       >
-        <div className="contents" inert={isOpen}>
+        <div className="contents" inert={state.open}>
           {children}
         </div>
         <CommandPaletteDialog

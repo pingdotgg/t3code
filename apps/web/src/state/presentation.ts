@@ -19,7 +19,7 @@ import {
   providersByEnvironmentIgnoringCheckedAtAtom,
   serverEnvironment,
 } from "./server";
-import { displayCatalogValueAtom, expectsPrimaryEnvironment } from "./shell";
+import { expectsPrimaryEnvironment } from "./shell";
 
 const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -32,7 +32,7 @@ const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>
 );
 
 export const environmentPresentations = createEnvironmentPresentationAtoms({
-  catalogValueAtom: displayCatalogValueAtom,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
   stateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: presentationConfigAtom,
 });

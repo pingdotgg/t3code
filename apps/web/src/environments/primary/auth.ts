@@ -316,7 +316,7 @@ function waitForBootstrapRetry(delayMs: number): Promise<void> {
   });
 }
 
-export function isTransientBootstrapError(error: unknown): boolean {
+function isTransientBootstrapError(error: unknown): boolean {
   if (isPrimaryEnvironmentRequestError(error)) {
     return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status) || isTransportError(error.cause);
   }
@@ -377,10 +377,6 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
-export function peekAuthenticatedServerAuthGateState(): boolean {
-  return resolvedAuthenticatedGateState?.status === "authenticated";
-}
-
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
@@ -418,8 +414,8 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   bootstrapPromise = nextPromise;
   return nextPromise
     .then((result) => {
-      if (bootstrapPromise === nextPromise) {
-        resolvedAuthenticatedGateState = result.status === "authenticated" ? result : null;
+      if (bootstrapPromise === nextPromise && result.status === "authenticated") {
+        resolvedAuthenticatedGateState = result;
       }
       return result;
     })

@@ -30,7 +30,7 @@ import {
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
-  EnvironmentId,
+  type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -41,7 +41,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
@@ -53,7 +52,6 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
-import { isElectron } from "../env";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -726,52 +724,6 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
       ([, cached]) => cached.expiresAtEpochMs !== undefined && nowEpochMs < cached.expiresAtEpochMs,
     ),
   );
-}
-
-const REMEMBERED_PRIMARY_KEY = "t3code:primary-environment:v1";
-const decodeRememberedPrimary = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ signature: Schema.String, environmentId: EnvironmentId, label: Schema.String }),
-  ),
-);
-const primaryTargetSignature = (target: PrimaryEnvironmentTarget["target"]) =>
-  `primary|${target.httpBaseUrl}|${target.wsBaseUrl}`;
-
-export function readRememberedPrimaryForCurrentOrigin() {
-  if (isElectron || typeof window === "undefined") return null;
-  try {
-    const resolved = readPrimaryEnvironmentTarget();
-    const raw = resolved ? window.localStorage.getItem(REMEMBERED_PRIMARY_KEY) : null;
-    if (!resolved || raw === null) return null;
-    const parsed = Option.getOrNull(decodeRememberedPrimary(raw));
-    return parsed?.signature === primaryTargetSignature(resolved.target)
-      ? { ...parsed, target: resolved.target }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-export function rememberPrimaryEnvironment(value: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-}): void {
-  if (isElectron || typeof window === "undefined") return;
-  try {
-    const resolved = readPrimaryEnvironmentTarget();
-    if (!resolved) return;
-    window.localStorage.setItem(
-      REMEMBERED_PRIMARY_KEY,
-      JSON.stringify({ signature: primaryTargetSignature(resolved.target), ...value }),
-    );
-  } catch {}
-}
-
-export function clearRememberedPrimaryEnvironment(): void {
-  if (isElectron || typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(REMEMBERED_PRIMARY_KEY);
-  } catch {}
 }
 
 const layerPlatformConnectionSource = Layer.effect(
