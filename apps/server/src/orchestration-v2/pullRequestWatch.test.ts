@@ -466,6 +466,31 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(done.changes, [{ kind: "checks-passed", count: 2, required: false }]);
   });
 
+  it("reports a cancelled check as neither a failure nor a pass", () => {
+    const running = evaluatePullRequestWatch(
+      watch({ headSha: "aaaaaaaaaa" }),
+      detail({ checks: [check("build", "pending"), check("GitHub", "cancelled")] }),
+      [],
+    );
+    assert.deepStrictEqual(running.changes, []);
+    assert.deepStrictEqual(running.next.failedChecks, []);
+
+    const settled = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("build", "success"), check("GitHub", "cancelled")] }),
+      [],
+    );
+    assert.deepStrictEqual(settled.changes, []);
+    assert.equal(settled.next.passed, false);
+
+    const rerun = evaluatePullRequestWatch(
+      settled.next,
+      detail({ checks: [check("build", "success"), check("GitHub", "success")] }),
+      [],
+    );
+    assert.deepStrictEqual(rerun.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+  });
+
   it("reports each failure at once, even while another check never finishes", () => {
     const bot = check("CodeRabbit", "pending");
     const first = detail({ checks: [check("lint", "failure"), check("test", "pending"), bot] });

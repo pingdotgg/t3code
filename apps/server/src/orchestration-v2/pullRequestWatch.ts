@@ -35,8 +35,9 @@ export interface PullRequestWatchReport {
   readonly exhausted: boolean;
 }
 
-const isFailedCheck = (check: PullRequestCheck) =>
-  check.status === "failure" || check.status === "cancelled";
+const isFailedCheck = (check: PullRequestCheck) => check.status === "failure";
+// A cancelled check did not fail, so it is no failure news, and did not pass, so it holds the pass.
+const holdsPass = (check: PullRequestCheck) => isFailedCheck(check) || check.status === "cancelled";
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
@@ -145,7 +146,7 @@ export function evaluatePullRequestWatch(
   const gate = required.length > 0 ? required : checks;
   const passedNow =
     awaitingApproval.length === 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) => check.status !== "pending" && !holdsPass(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -162,7 +163,7 @@ export function evaluatePullRequestWatch(
             .map((check) => check.name)
         : [];
     const settled =
-      failed.length === 0 &&
+      !checks.some(holdsPass) &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
     owedChecks = owed;
