@@ -10,6 +10,7 @@ import {
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { ComposerMarkdownSourceExtension } from "@t3tools/client-runtime/composer-editor/markdown-source";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -147,6 +148,43 @@ it.each<{
     expect(editor.state.selection.empty).toBe(true);
     editor.view.dispatch(editor.state.tr.insertText("x"));
     expect(serializeEditorDoc(editor.state.doc).value).toBe(afterType ?? `${prompt}x`);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("keeps bold text bold after pasting an image inside its shown Markdown source", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**bold**` as source; place it after the opening `**`.
+    editor.commands.setTextSelection(6);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **${ref} xbold**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual(["composer-context-reference", " xbold"]);
   } finally {
     editor.destroy();
   }
