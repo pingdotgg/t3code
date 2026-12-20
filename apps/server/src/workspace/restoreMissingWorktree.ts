@@ -432,7 +432,7 @@ type RestoreError =
   | TaskFolders.TaskFolderCheckoutBlockedError;
 
 interface RestoreWorktreeOptions {
-  readonly projectCommands?: TaskFolders.ProjectCommandsNow;
+  readonly projectCommands?: TaskFolders.ProjectCommandsNow | undefined;
 }
 
 export class ThreadWorktreeRestore extends Context.Service<
@@ -633,51 +633,48 @@ export const layerThreadWorktreeRestore = Layer.effect(
         type Step =
           | { readonly done: true; readonly value: A | undefined }
           | { readonly done: false };
+        const awaitActive = (active: ActiveSetup): Effect.Effect<Step, E, R> =>
+          Effect.gen(function* () {
+            const exit = yield* Deferred.await(active.done);
+            if (Exit.isSuccess(exit)) {
+              return exit.value
+                ? { done: true, value: yield* options.onAwaitedSetupCompleted }
+                : { done: false };
+            }
+            if (Cause.hasInterruptsOnly(exit.cause)) {
+              return { done: false };
+            }
+            return yield* Effect.fail(options.mapAwaitedFailure(Cause.squash(exit.cause)));
+          });
         while (true) {
           const permitted = yield* options.claimSetup;
           const activeExisting = permitted ? setupRunning.get(key) : undefined;
+          if (activeExisting !== undefined) {
+            const awaited = yield* awaitActive(activeExisting);
+            if (awaited.done) return awaited.value;
+            continue;
+          }
           const result = yield* Effect.acquireUseRelease(
-            activeExisting !== undefined
-              ? Effect.succeed({
-                  status: "running" as const,
-                  awaitDone: Deferred.await(activeExisting.done),
-                })
-              : withWorkspaceLease(
-                  key,
-                  Effect.gen(function* () {
-                    yield* restoreLeased(thread, options);
-                    if (!permitted) return { status: "unclaimed" as const };
-                    const existing = setupRunning.get(key);
-                    if (existing !== undefined) {
-                      return {
-                        status: "running" as const,
-                        awaitDone: Deferred.await(existing.done),
-                      };
-                    }
-                    const active: ActiveSetup = { done: Deferred.makeUnsafe(), completed: false };
-                    setupRunning.set(key, active);
-                    return { status: "claimed" as const, active };
-                  }),
-                ),
-            (acquired): Effect.Effect<Step, RestoreError | E, R> =>
+            withWorkspaceLease(
+              key,
               Effect.gen(function* () {
-                if (acquired.status === "unclaimed") {
-                  return { done: true, value: undefined };
+                yield* restoreLeased(thread, options);
+                if (!permitted) return { status: "unclaimed" as const };
+                const existing = setupRunning.get(key);
+                if (existing !== undefined) {
+                  return { status: "running" as const, active: existing };
                 }
-                if (acquired.status === "claimed") {
-                  return { done: true, value: yield* options.setup };
-                }
-                const exit = yield* acquired.awaitDone;
-                if (Exit.isSuccess(exit)) {
-                  return exit.value
-                    ? { done: true, value: yield* options.onAwaitedSetupCompleted }
-                    : { done: false };
-                }
-                if (Cause.hasInterruptsOnly(exit.cause)) {
-                  return { done: false };
-                }
-                return yield* Effect.fail(options.mapAwaitedFailure(Cause.squash(exit.cause)));
+                const active: ActiveSetup = { done: Deferred.makeUnsafe(), completed: false };
+                setupRunning.set(key, active);
+                return { status: "claimed" as const, active };
               }),
+            ),
+            (acquired): Effect.Effect<Step, RestoreError | E, R> =>
+              acquired.status === "unclaimed"
+                ? Effect.succeed({ done: true, value: undefined })
+                : acquired.status === "claimed"
+                  ? Effect.map(options.setup, (value) => ({ done: true, value }))
+                  : awaitActive(acquired.active),
             (acquired, exit) =>
               acquired.status !== "claimed"
                 ? Effect.void
