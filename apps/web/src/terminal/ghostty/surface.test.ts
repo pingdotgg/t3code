@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/terminal";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 
+import { extractTerminalLinks } from "../../terminal-links";
 import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "./core";
 import {
   advanceTerminalSelectionClickSequence,
@@ -29,6 +30,10 @@ vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
 vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
   default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
 }));
+vi.mock("../../terminal-links", async (importOriginal) => {
+  const links = await importOriginal<typeof import("../../terminal-links")>();
+  return { ...links, extractTerminalLinks: vi.fn(links.extractTerminalLinks) };
+});
 
 describe("GhosttyTerminalSurface visibility", () => {
   const surfaces = new Set<GhosttyTerminalSurface>();
@@ -1059,6 +1064,40 @@ describe("GhosttyTerminalSurface visibility", () => {
     lookup.mockClear();
     harness.pointer("pointermove", 21, 0);
     expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  // The harness grid is 20 columns of 8px by 6 rows of 16px inside 4px of padding.
+  const hoverCell = (harness: ReturnType<typeof createHarness>, column: number, row = 0) =>
+    harness.pointer("pointermove", 9 + column * 8, 0, {}, 0, 9 + row * 16);
+
+  it("parses a hovered line's links once across pointer moves and unrelated repaints", async () => {
+    const hovers: (string | null)[] = [];
+    const harness = createHarness();
+    const surface = await harness.create({ onLinkHover: (text) => hovers.push(text) });
+    surface.write("see src/main.ts ok\r\nprogress 0");
+    harness.flushFrame();
+    vi.mocked(extractTerminalLinks).mockClear();
+    for (let column = 4; column <= 14; column += 1) hoverCell(harness, column);
+    expect(harness.canvas.style.cursor).toBe("pointer");
+    for (let tick = 1; tick <= 5; tick += 1) {
+      surface.write(`\r\x1b[2Kprogress ${tick}`);
+      harness.flushFrame();
+    }
+    expect(
+      vi.mocked(extractTerminalLinks).mock.calls.length,
+      "link scans while hovering unchanged text",
+    ).toBe(1);
+
+    // A stationary pointer follows a change to the next wrapped row.
+    surface.resetAndWrite("x https://example.com/a");
+    harness.flushFrame();
+    hoverCell(harness, 5);
+    vi.advanceTimersByTime(250);
+    expect(hovers.at(-1)).toBe("https://example.com/a");
+    surface.write("\x1b[2;3Hb");
+    harness.flushFrame();
+    vi.advanceTimersByTime(250);
+    expect(hovers.at(-1)).toBe("https://example.com/b");
   });
 
   it("scrolls a visible scrollbar even when the terminal program tracks the mouse", async () => {
