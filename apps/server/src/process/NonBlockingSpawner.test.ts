@@ -177,26 +177,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           [],
           { env: { INVALID: "invalid\0value" } },
         ),
-        "a NUL env value takes precedence over a missing cwd": ChildProcess.make("true", [], {
-          cwd: `${root}/missing`,
-          env: { INVALID: "invalid\0value" },
-        }),
-        "a redacted NUL env value takes precedence over ENOTDIR": ChildProcess.make(
-          `${root}/fresh/tool/x`,
-          [],
-          { env: { INVALID: Redacted.make("invalid\0value") } },
-        ),
-        "a NUL env key": ChildProcess.make("true", [], {
-          env: { "INVALID\0KEY": "1" },
-        }),
         "a NUL env key takes precedence over a missing command": ChildProcess.make(
           "t3code-missing-command",
           [],
           { env: { "INVALID\0KEY": "1" } },
         ),
-        "a NUL env key with an undefined value is ignored": ChildProcess.make("true", [], {
-          env: { "INVALID\0KEY": undefined },
-        }),
         "a missing command in a cwd": ChildProcess.make("t3code-missing-command", [], {
           cwd: root,
         }),

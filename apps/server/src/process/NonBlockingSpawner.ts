@@ -195,16 +195,12 @@ const findExecutable = Effect.fnUntraced(function* (
 const hasNul = (value: string | Redacted.Redacted<string>) =>
   (Redacted.isRedacted(value) ? Redacted.value(value) : value).includes("\0");
 
-const hasEnvNul = (env: ChildProcess.CommandOptions["env"]) => {
-  if (env === undefined) return false;
-  for (const key in env) {
-    if (!Object.hasOwn(env, key)) continue;
-    const value = env[key];
-    // Effect deletes undefined env entries before Node validates keys or values.
-    if (value !== undefined && (key.includes("\0") || hasNul(value))) return true;
-  }
-  return false;
-};
+// Effect deletes undefined env entries before Node validates keys or values.
+const hasEnvNul = (env: ChildProcess.CommandOptions["env"]) =>
+  env !== undefined &&
+  Object.entries(env).some(
+    ([key, value]) => value !== undefined && (key.includes("\0") || hasNul(value)),
+  );
 
 const make = Effect.gen(function* () {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
