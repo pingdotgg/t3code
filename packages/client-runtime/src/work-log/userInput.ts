@@ -12,6 +12,10 @@ export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefi
   return item?.type === "user_input_request" ? item.questions : undefined;
 }
 
+export function noneSelectedLabel(resolve: MFunctionType = mFallback) {
+  return resolve(msg("None selected"));
+}
+
 export function getQuestionAnswerHistory(
   answer: UserInputAttachmentAnswerPayload,
   questions: ReturnType<typeof userInputRequestQuestions>,
@@ -20,7 +24,7 @@ export function getQuestionAnswerHistory(
   const entries = questionAnswerEntries(answer, questions).map((entry) => ({
     id: entry.id,
     question: entry.question,
-    text: entry.noneSelected ? resolve(msg("None selected")) : entry.text,
+    text: entry.noneSelected ? noneSelectedLabel(resolve) : entry.text,
     attachments: entry.attachments,
   }));
   const preview =

@@ -324,6 +324,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
+        noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
       }),
     ),
   );
@@ -408,7 +409,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme } = input;
+      const { threadId, theme, noneSelectedLabel } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
       const active = yield* sql<{ cwd: string | null; sequence: number }>`
@@ -440,6 +441,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: input.query,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -454,6 +456,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence)
@@ -579,8 +582,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             claudeResumeCompactionAge(item.questionAnswer) !== null
           )
             continue;
+          // The web card shows its translated label for an empty optional choice, which older
+          // clients do not send.
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
-            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+            (entry) =>
+              [
+                entry.question,
+                entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
+              ].filter((text): text is string => Boolean(text)),
           );
           answeredCards.set(payload.position, {
             ...documentFor(decoded, 0),
