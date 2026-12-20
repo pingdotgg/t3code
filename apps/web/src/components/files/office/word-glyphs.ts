@@ -94,13 +94,15 @@ function missing(primitive: DisplayPrimitive | undefined): primitive is GlyphRun
 
 /**
  * The engine sets zero-width joiners and variation selectors apart from the emoji or conjunct they belong to, and an
- * emoji half after a joiner too when a bundled face has it, as with ♀ and ♂. They join whatever their face.
+ * emoji half after a joiner too when a bundled face has it, as with ♀, ♂, ↔ and ↕ (with or without the joiner in
+ * the same run). They join whatever their face.
  */
 function joins(previous: GlyphRunPrimitive, next: DisplayPrimitive): next is GlyphRunPrimitive {
   return (
     next.kind === "glyphRun" &&
     !next.rtl &&
     (/^[\u200D\uFE0E\uFE0F]+$/u.test(next.text) ||
+      /^\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text) ||
       (previous.text.endsWith("\u200D") &&
         /^\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text)))
   );
