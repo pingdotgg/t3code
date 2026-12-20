@@ -165,7 +165,6 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
-const DIRECT_HANDSHAKE_PROBE_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
@@ -931,7 +930,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           bearerToken: auth.token,
           clientMetadata: presentation.metadata,
           connectionMethod,
-          timeoutMs: DIRECT_HANDSHAKE_PROBE_TIMEOUT_MS,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
         if (Result.isSuccess(ticket)) return ticketFallback(ticket.success);
         return yield* authBlockOrTransport(
@@ -950,7 +948,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         createProof: createWsProof,
         clientMetadata: presentation.metadata,
         connectionMethod: dpopMethod,
-        timeoutMs: DIRECT_HANDSHAKE_PROBE_TIMEOUT_MS,
+        // Only a cached relay token can be pointing at a retired tunnel; it gets a fresh one below.
+        ...(auth.fromCache && dpopMethod === "relay"
+          ? { timeoutMs: CACHED_ENDPOINT_SOCKET_TIMEOUT_MS }
+          : {}),
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
       if (Result.isSuccess(ticket)) return ticketFallback(ticket.success);
 

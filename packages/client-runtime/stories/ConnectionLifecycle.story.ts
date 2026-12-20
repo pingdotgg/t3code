@@ -1107,4 +1107,55 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect(
+    "waits for a slow fallback ticket on a direct DPoP host that drops upgrade headers",
+    () => {
+      const direct = Story.Host.define("env-direct-dpop-slow-ticket", {
+        label: "Slow Ticket Box",
+        httpBaseUrl: "https://slow-ticket.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "direct-dpop-slow-ticket-fallback",
+        connection: { directWebSocketHeaders: true },
+        hosts: [direct],
+      })(
+        Auth.seedDirectDpop(direct, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
+        Story.do("reject header upgrades and answer the ticket after 4 seconds", (state) => {
+          const host = state.host(direct);
+          host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
+          host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
+            Effect.sleep("4 seconds").pipe(
+              Effect.map(() => {
+                host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
+                host.setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+                return Response.json({
+                  ticket: "slow-ws-ticket",
+                  expiresAt: "2027-01-01T00:00:00.000Z",
+                });
+              }),
+            ),
+          );
+        }),
+        Story.Client.registerBearer(direct),
+        ...Array.from({ length: 5 }, () => Story.advance("1 second")),
+        Story.Client.awaitConnected(direct, { minGeneration: 1 }),
+        Story.do("verify the fallback socket used the ticket", (state) => {
+          const socket = state.host(direct).sockets.at(-1)!;
+          expect(socket.url).toContain("wsTicket=slow-ws-ticket");
+          expect(socket.headers).toBeUndefined();
+        }),
+        Story.Host.dropSockets(direct, { code: 1012 }),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(direct, { minGeneration: 2 }),
+        Story.do("verify the reconnect went straight to a ticket", (state) => {
+          const sockets = state.host(direct).sockets;
+          expect(sockets.filter((socket) => socket.headers !== undefined)).toHaveLength(1);
+          expect(sockets.at(-1)!.url).toContain("wsTicket=");
+        }),
+      );
+    },
+  );
 });
