@@ -112,6 +112,10 @@ export function pullRequestCompletionKey(
   return `${trigger.sigil}${trigger.query.slice(0, end)}`;
 }
 
+function canonicalReferenceQuery(query: string): string {
+  return /^\d+$/u.test(query) ? query.replace(/^0+(?=\d)/u, "") : query;
+}
+
 /**
  * The search to send for `trigger` given a debounced key. Until a key for this sigil settles, the
  * host is asked for its unsearched list, which narrows locally, so a burst of typing sends one query.
@@ -120,9 +124,10 @@ export function debouncedPullRequestCompletionSearch(
   trigger: Pick<PullRequestComposerTrigger, "sigil">,
   debouncedKey: string | null,
 ): string | undefined {
-  return debouncedKey?.startsWith(trigger.sigil)
-    ? debouncedKey.slice(trigger.sigil.length) || undefined
-    : undefined;
+  if (!debouncedKey?.startsWith(trigger.sigil)) return undefined;
+  const query = debouncedKey.slice(trigger.sigil.length);
+  if (!query) return undefined;
+  return trigger.sigil === "@" ? query : canonicalReferenceQuery(query);
 }
 
 /** Search folding plus final sigma "ς", which lowercases apart from "σ". */
@@ -164,11 +169,12 @@ export function narrowPullRequestReferences<
   limit: number,
 ): A[] {
   const needle = foldPullRequestCompletionSearch(trigger.query);
+  const numberNeedle = canonicalReferenceQuery(needle);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
-        (String(candidate.number).startsWith(needle) ||
+        (String(candidate.number).startsWith(numberNeedle) ||
           foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);
