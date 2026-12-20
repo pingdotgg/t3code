@@ -284,6 +284,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const gate = yield* Semaphore.make(1);
   const refreshLock = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
+  // Only the detached root falls outside future removals. Never sweep another server's trees.
+  let pendingRootRemoval: Effect.Effect<void, PlatformError> | undefined;
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   const state = yield* SubscriptionRef.make<ProviderInstallState>({
     driver: DRIVER,
@@ -435,6 +437,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
   // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
   const holdsManagedRuntime = Effect.gen(function* () {
+    if (pendingRootRemoval) return true;
     if (yield* hasSymlinkedManagedRoot) return true;
     if (!(yield* fs.exists(managedDirectory))) return false;
     const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
@@ -531,19 +534,21 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ensureLockHeld: LockGuard,
   ) {
     const detached = path.join(path.dirname(directory), `.remove-${yield* random.uuidV4()}`);
+    const removeDetached = fs
+      .remove(detached, { recursive: true, force: true })
+      .pipe(retryWhileWindowsHoldsHandles);
     const restoreForRetry = Effect.gen(function* () {
+      if (directory === managedDirectory) pendingRootRemoval = removeDetached;
       if ((yield* fs.exists(directory)) || (yield* isSymlink(directory))) return;
       yield* ensureLockHeld;
       yield* fs.rename(detached, directory);
+      if (directory === managedDirectory) pendingRootRemoval = undefined;
     });
     yield* ensureLockHeld.pipe(
       Effect.andThen(fs.rename(directory, detached)),
       retryWhileWindowsHoldsHandles,
       Effect.andThen(
-        fs.remove(detached, { recursive: true, force: true }).pipe(
-          retryWhileWindowsHoldsHandles,
-          Effect.onError(() => restoreForRetry.pipe(Effect.ignore)),
-        ),
+        removeDetached.pipe(Effect.onError(() => restoreForRetry.pipe(Effect.ignore))),
       ),
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
@@ -1879,6 +1884,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "remove",
               "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
             );
+          }
+          if (pendingRootRemoval) {
+            yield* pendingRootRemoval;
+            pendingRootRemoval = undefined;
           }
           if ((yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory))) {
             const homeDirectory = yield* HostProcess.HomeDirectory;
