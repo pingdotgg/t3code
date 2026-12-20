@@ -2872,7 +2872,17 @@ const make = Effect.gen(function* () {
       WHERE task.child_thread_id IS NOT NULL
         AND parent.deleted_at IS NULL
         AND (
-          task.status IN ('idle', 'pending', 'running', 'waiting')
+          (
+            task.status IN ('idle', 'pending', 'running', 'waiting')
+            -- A native task that went idle with a completion time (and is not parked) has reported back.
+            AND NOT (
+              task.origin = 'provider_native'
+              AND task.status = 'idle'
+              AND task.completed_at IS NOT NULL
+              AND (CASE WHEN json_valid(task.payload_json)
+                THEN COALESCE(json_extract(task.payload_json, '$.parked'), 0) ELSE 1 END) = 0
+            )
+          )
           OR (
             task.origin = 'app_owned'
             AND task.completion_delivery_state IS NOT NULL
@@ -2931,7 +2941,7 @@ const make = Effect.gen(function* () {
           pathKey(parent.worktreePath) === pathKey(thread.worktreePath);
         if (!sharedWithParent && (yield* fs.exists(thread.worktreePath))) continue;
       }
-      // The orchestrator rechecks eligibility, pins, active work, children, and DB blockers
+      // The orchestrator rechecks eligibility, pins, worktree, active work, children, and DB blockers
       // atomically under its deletion and thread locks before committing `thread.deleted`.
       const cutoff = DateTime.makeUnsafe(now - days * DAY_MS);
       selfDeletedSubagents.add(thread.id);

@@ -4090,6 +4090,9 @@ describe("settled subagent history cleanup", () => {
             },
           });
           const activeTaskChild = subagentShell("sub-active-task", "parent-1");
+          const nativeIdleDoneSub = subagentShell("sub-native-idle-done", "parent-1");
+          const nativeIdleOpenSub = subagentShell("sub-native-idle-open", "parent-1");
+          const nativeIdleParkedSub = subagentShell("sub-native-idle-parked", "parent-1");
           const outboxChild = subagentShell("sub-outbox", "parent-1");
           const scheduledBoundSub = subagentShell("sub-scheduled", "parent-1");
           const scheduledOutcomeSub = subagentShell("sub-scheduled-outcome", "parent-1");
@@ -4107,6 +4110,9 @@ describe("settled subagent history cleanup", () => {
             forkSource,
             liveFork,
             activeTaskChild,
+            nativeIdleDoneSub,
+            nativeIdleOpenSub,
+            nativeIdleParkedSub,
             outboxChild,
             scheduledBoundSub,
             scheduledOutcomeSub,
@@ -4137,24 +4143,61 @@ describe("settled subagent history cleanup", () => {
               payload_json: JSON.stringify(thread),
             })}`;
           }
-          yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
-            subagent_id: "task-active",
-            thread_id: "parent-1",
-            run_id: null,
-            parent_node_id: "node-parent-1",
-            provider: "codex",
-            driver: "codex",
-            provider_instance_id: "codex",
-            provider_thread_id: null,
-            child_thread_id: "sub-active-task",
-            origin: "app_owned",
-            status: "running",
-            started_at: ts,
-            completed_at: null,
-            updated_at: ts,
-            completion_delivery_state: "pending",
-            payload_json: JSON.stringify({ origin: "app_owned", status: "running" }),
-          })}`;
+          for (const row of [
+            {
+              subagent_id: "task-active",
+              child_thread_id: "sub-active-task",
+              origin: "app_owned",
+              status: "running",
+              completed_at: null,
+              completion_delivery_state: "pending",
+              payload_json: JSON.stringify({ origin: "app_owned", status: "running" }),
+            },
+            {
+              subagent_id: "task-native-idle-done",
+              child_thread_id: "sub-native-idle-done",
+              origin: "provider_native",
+              status: "idle",
+              completed_at: ts,
+              completion_delivery_state: null,
+              payload_json: JSON.stringify({ origin: "provider_native", status: "idle" }),
+            },
+            {
+              subagent_id: "task-native-idle-open",
+              child_thread_id: "sub-native-idle-open",
+              origin: "provider_native",
+              status: "idle",
+              completed_at: null,
+              completion_delivery_state: null,
+              payload_json: JSON.stringify({ origin: "provider_native", status: "idle" }),
+            },
+            {
+              subagent_id: "task-native-idle-parked",
+              child_thread_id: "sub-native-idle-parked",
+              origin: "provider_native",
+              status: "idle",
+              completed_at: ts,
+              completion_delivery_state: null,
+              payload_json: JSON.stringify({
+                origin: "provider_native",
+                status: "idle",
+                parked: true,
+              }),
+            },
+          ]) {
+            yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+              ...row,
+              thread_id: "parent-1",
+              run_id: null,
+              parent_node_id: "node-parent-1",
+              provider: "codex",
+              driver: "codex",
+              provider_instance_id: "codex",
+              provider_thread_id: null,
+              started_at: ts,
+              updated_at: ts,
+            })}`;
+          }
           yield* sql`INSERT INTO orchestration_v2_effect_outbox ${sql.insert({
             effect_id: "eff-pending",
             command_id: "cmd-1",
@@ -4191,6 +4234,34 @@ describe("settled subagent history cleanup", () => {
             run_count: 0,
           })}`;
 
+          const blockers = yield* Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            return {
+              nativeIdleDone: yield* store.hasSettledSubagentRetentionBlockers(
+                ThreadId.make("sub-native-idle-done"),
+              ),
+              nativeIdleOpen: yield* store.hasSettledSubagentRetentionBlockers(
+                ThreadId.make("sub-native-idle-open"),
+              ),
+              nativeIdleParked: yield* store.hasSettledSubagentRetentionBlockers(
+                ThreadId.make("sub-native-idle-parked"),
+              ),
+              scheduled: yield* store.hasSettledSubagentRetentionBlockers(
+                ThreadId.make("sub-scheduled"),
+              ),
+              scheduledOutcome: yield* store.hasSettledSubagentRetentionBlockers(
+                ThreadId.make("sub-scheduled-outcome"),
+              ),
+            };
+          }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer))));
+          expect(blockers).toEqual({
+            nativeIdleDone: false,
+            nativeIdleOpen: true,
+            nativeIdleParked: true,
+            scheduled: true,
+            scheduledOutcome: true,
+          });
+
           const report = yield* fixture.service.runNow;
           const deleteCommands = fixture.dispatchedCommands.filter(
             (
@@ -4201,6 +4272,7 @@ describe("settled subagent history cleanup", () => {
           expect(deleteCommands.map((cmd) => cmd.threadId)).toEqual([
             ThreadId.make("sub-leaf"),
             ThreadId.make("sub-mid"),
+            ThreadId.make("sub-native-idle-done"),
           ]);
           expect(
             deleteCommands.every(
@@ -4211,8 +4283,8 @@ describe("settled subagent history cleanup", () => {
           ).toBe(true);
           expect(report.settledSubagents).toEqual({
             outcome: "removed",
-            reason: "Removed 2 settled subagent threads",
-            threads: 2,
+            reason: "Removed 3 settled subagent threads",
+            threads: 3,
           });
           expect(report.counts.removed).toBe(1);
         }).pipe(Effect.provide(Sqlite.layerMemory)),

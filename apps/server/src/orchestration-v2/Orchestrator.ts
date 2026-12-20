@@ -103,6 +103,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -18760,7 +18761,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         // Checked under the deletion and thread locks: resuming, pinning, unsettled activity,
-        // spawning a child, forking, or binding a scheduled task since the sweep looked keeps it.
+        // spawning a child, forking, binding a worktree, or binding a scheduled task since the
+        // sweep looked keeps it.
         if (command.onlyIfSettledSubagentBefore !== undefined) {
           if (cascadeIds.length > 0) {
             return { events: [], effects: [] };
@@ -18781,14 +18783,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               settings,
               DateTime.toEpochMillis(command.onlyIfSettledSubagentBefore),
               QUEUED_TURN_START_GRACE_MS,
-            ) ||
-            (yield* projectionStore
+            )
+          ) {
+            return { events: [], effects: [] };
+          }
+          if (
+            shell.worktreePath !== null &&
+            !resolveWorktreeCleanup(settings, shell.projectId).worktreeOnDelete
+          ) {
+            const parent =
+              shell.lineage.parentThreadId === null
+                ? null
+                : yield* projectionStore
+                    .getThreadShell(shell.lineage.parentThreadId)
+                    .pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+                      ),
+                    );
+            const pathKey = (target: string) => {
+              const resolved = path.resolve(target);
+              return path.sep === "\\" ? resolved.toLowerCase() : resolved;
+            };
+            const sharedWithParent =
+              parent !== null &&
+              parent.deletedAt === null &&
+              parent.worktreePath !== null &&
+              pathKey(parent.worktreePath) === pathKey(shell.worktreePath);
+            if (
+              !sharedWithParent &&
+              (yield* fileSystem.exists(shell.worktreePath).pipe(Effect.orElseSucceed(() => true)))
+            ) {
+              return { events: [], effects: [] };
+            }
+          }
+          if (
+            yield* projectionStore
               .hasSettledSubagentRetentionBlockers(command.threadId)
               .pipe(
                 Effect.mapError(
                   (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
                 ),
-              ))
+              )
           ) {
             return { events: [], effects: [] };
           }

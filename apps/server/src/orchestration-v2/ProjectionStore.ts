@@ -9489,7 +9489,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE task.child_thread_id = ${threadId}
               AND parent.deleted_at IS NULL
               AND (
-                task.status IN ('idle', 'pending', 'running', 'waiting')
+                (
+                  task.status IN ('idle', 'pending', 'running', 'waiting')
+                  -- A native task that went idle with a completion time (and is not parked) has reported back.
+                  AND NOT (
+                    task.origin = 'provider_native'
+                    AND task.status = 'idle'
+                    AND task.completed_at IS NOT NULL
+                    AND (CASE WHEN json_valid(task.payload_json)
+                      THEN COALESCE(json_extract(task.payload_json, '$.parked'), 0) ELSE 1 END) = 0
+                  )
+                )
                 OR (
                   task.origin = 'app_owned'
                   AND task.completion_delivery_state IS NOT NULL
