@@ -6586,6 +6586,21 @@
   "5f92fd5ae0997594": "Przeczytaj transfery wątków",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
   "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "c1f8e5d35004e174": "Przenieś workspace wątku",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Przeniesiono workspace wątku",
+        "declined": "Odrzucono przenoszenie workspace wątku",
+        "failed": "Nie udało się przenieść workspace wątku",
+        "inProgress": "Przenoszenie workspace wątku",
+        "other": "Przenoszenie workspace wątku",
+        "stopped": "Zatrzymano przenoszenie workspace wątku"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi workspace",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",

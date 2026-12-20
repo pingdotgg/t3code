@@ -757,6 +757,47 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   );
 });
 
+// Its agent works in the new folder from its next turn, which can widen what a narrower agent writes.
+it.effect("only a full-access caller may move a thread's workspace", () => {
+  const otherThreadId = ThreadId.make("other-project-thread");
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const move = (access: "auto" | "full-access") =>
+      server
+        .callTool({
+          name: "t3_thread_move_workspace",
+          arguments: {
+            threadId: otherThreadId,
+            target: { type: "project", projectId: "missing-project" },
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope(access)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    expect(declaredFailure(yield* move("auto"))).toMatchObject({ code: "capability_denied" });
+    expect(declaredFailure(yield* move("full-access"))).toMatchObject({
+      code: "invalid_request",
+      message: "The destination project is unavailable.",
+    });
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          {
+            ...McpToolAccessTestkit.liveThreadShell(otherThreadId, {
+              runtimeMode: "auto",
+              activeRunId: null,
+            }),
+            projectId: ProjectId.make("other-project"),
+          },
+        ],
+      }),
+    ),
+  );
+});
+
 it.effect("hides act-as-caller tools from a client caller", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

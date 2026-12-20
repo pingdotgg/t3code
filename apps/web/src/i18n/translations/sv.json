@@ -5844,6 +5844,21 @@
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
   "aabc7679b1936396": "Uppdatera T3-trådens metadata",
+  "c1f8e5d35004e174": "Flytta en tråds arbetsyta",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Flyttade en tråds arbetsyta",
+        "declined": "Avböjde att flytta en tråds arbetsyta",
+        "failed": "Kunde inte flytta en tråds arbetsyta",
+        "inProgress": "Flyttar en tråds arbetsyta",
+        "other": "Flyttar en tråds arbetsyta",
+        "stopped": "Slutade flytta en tråds arbetsyta"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",

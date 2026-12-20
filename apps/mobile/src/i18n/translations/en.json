@@ -10239,6 +10239,21 @@
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
   "aabc7679b1936396": "Update T3 thread metadata",
+  "c1f8e5d35004e174": "Move a thread's workspace",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Moved a thread's workspace",
+        "declined": "Declined to move a thread's workspace",
+        "failed": "Failed to move a thread's workspace",
+        "inProgress": "Moving a thread's workspace",
+        "other": "Moving a thread's workspace",
+        "stopped": "Stopped moving a thread's workspace"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",

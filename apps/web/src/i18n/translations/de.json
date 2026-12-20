@@ -5934,6 +5934,21 @@
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
   "aabc7679b1936396": "Metadaten des T3-Threads aktualisieren",
+  "c1f8e5d35004e174": "Arbeitsbereich eines Threads verschieben",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Arbeitsbereich eines Threads verschoben",
+        "declined": "Verschieben des Arbeitsbereichs eines Threads abgelehnt",
+        "failed": "Arbeitsbereich eines Threads konnte nicht verschoben werden",
+        "inProgress": "Arbeitsbereich eines Threads wird verschoben",
+        "other": "Arbeitsbereich eines Threads wird verschoben",
+        "stopped": "Verschieben des Arbeitsbereichs eines Threads abgebrochen"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
