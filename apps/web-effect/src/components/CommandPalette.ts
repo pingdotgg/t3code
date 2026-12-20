@@ -2339,6 +2339,7 @@ function PaletteRow(
           inlineDescription !== null &&
             h.span
               .class("min-w-0 max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+              .attr("dir", textDirection(inlineDescription))
               .children(inlineDescription),
           hasDescription && item.context !== undefined
             ? h.span
