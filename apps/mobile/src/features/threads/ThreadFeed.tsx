@@ -5455,7 +5455,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
-        return WORK_GROUP_TOGGLE_HEIGHT;
+        // The messages-only view draws it as a taller pill, which the list measures.
+        return bubbleMaxWidth === undefined ? WORK_GROUP_TOGGLE_HEIGHT : undefined;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
