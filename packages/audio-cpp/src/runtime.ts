@@ -1,5 +1,5 @@
 /** A release of github.com/pingdotgg/audio.cpp, whose `T3 release` workflow builds these libraries. */
-export const AUDIO_CPP_VERSION = "t3-2026.11.30";
+export const AUDIO_CPP_VERSION = "t3-2026.12.19";
 
 export type AudioCppRuntime = {
   readonly filename: string;
@@ -39,45 +39,45 @@ const runtime = (
 const RUNTIMES: Readonly<Record<string, AudioCppRuntime>> = {
   "darwin-arm64": runtime(
     "macos-arm64-metal.tar.gz",
-    16_899_419,
-    "0951913d94916b74bae1d192bfd1a5abf88cff6bf28eec00fd20116c1e26ae08",
+    18_911_249,
+    "37d9ae87c67f36c4953d1cd61ad9c0d75b9ef2c978c25a30303fb82a891c42a0",
     "libs/libaudiocpp.0.1.0.dylib",
     "metal",
   ),
   "darwin-x64": runtime(
     "macos-x64-cpu.tar.gz",
-    18_015_764,
-    "90a2ce0cbd12fc5beeaf418a020b6a7aa97165f780c4052484b10a139c0f43f3",
+    20_226_509,
+    "5fe651ea41a827906f181dad289c32455d5c1abf5f6292c62aa0503efa573be3",
     "libs/libaudiocpp.0.1.0.dylib",
     "cpu",
   ),
   "linux-x64": runtime(
     "linux-x64-vulkan.tar.gz",
-    49_079_881,
-    "9d692b5b190dc7da6cb7fbc01bbe9dea1c874e288751a91d392aebb11e3d109a",
+    53_106_969,
+    "f8d7a4c78de278fa972f20e9056ed42f5195620c138c7e347cc058024913d1ab",
     "libs/libaudiocpp.so.0.1.0",
     "vulkan",
     "2.28",
   ),
   "linux-arm64": runtime(
     "linux-arm64-vulkan.tar.gz",
-    42_474_999,
-    "0abd626817ef0bfed1496f27d0544053427e9168dc531d1d6a6813112fafa12c",
+    45_222_107,
+    "6915591a52fdad26d7cb1facb307100fce97343d9bac8bff3ec729920437914e",
     "libs/libaudiocpp.so.0.1.0",
     "vulkan",
     "2.28",
   ),
   "win32-arm64": runtime(
     "windows-arm64-vulkan.zip",
-    36_353_028,
-    "45786c59126358fa3d7539f27857585dde5d6ba1f94339e77e6742abe9a83c1e",
+    38_443_868,
+    "8b5513118c5dadb9d2658f15b4c3ad80fdb45b328d75bf1531c24ef84292d806",
     "libs/audiocpp.dll",
     "vulkan",
   ),
   "win32-x64": runtime(
     "windows-x64-vulkan.zip",
-    36_031_915,
-    "c6f7e023d869d4d353bb7f42b7086ceda778ed5259adb1caccb723aa03a293ff",
+    37_791_062,
+    "be5414ebb5bf90f7739191e06f5f2464783eec9a624d4afb9622a6e9dcf6e9b8",
     "libs/audiocpp.dll",
     "vulkan",
   ),
@@ -88,7 +88,7 @@ export const AUDIO_CPP_ESPEAK_DATA = {
   filename: `audio-${AUDIO_CPP_VERSION}-espeak-ng-data.bin`,
   url: `https://github.com/pingdotgg/audio.cpp/releases/download/${AUDIO_CPP_VERSION}/audio-${AUDIO_CPP_VERSION}-espeak-ng-data.bin`,
   size: 18_383_744,
-  sha256: "aff34e02fb5c437fe6d8c08ca20b1b1ee2899c40f575e7869681f4244c9fa135",
+  sha256: "8cefee629855d41581b709e660a88692aa989403dbc8b94fb6a6d9ae1d5dafa8",
 };
 
 export const audioCppRuntime = (platform: string, architecture: string) =>

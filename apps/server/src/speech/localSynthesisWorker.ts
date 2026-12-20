@@ -35,6 +35,7 @@ const entry = `
     return path;
   };
   let model;
+  let loadOnCpu;
   let aligner;
   let lame;
   const loadKoffi = () => {
@@ -69,7 +70,9 @@ const entry = `
         const lamePath = packageJson("@breezystack/lamejs");
         const lameEntry = join(dirname(lamePath), JSON.parse(readFileSync(lamePath, "utf8")).module);
         lame = await import(pathToFileURL(lameEntry).href);
-        model = bindAudioCpp(koffi, message.libraryPath).loadSpeechModel(message.modelPath, {
+        const library = bindAudioCpp(koffi, message.libraryPath);
+        loadOnCpu = () => library.loadSpeechModel(message.modelPath, { backend: "cpu", threads: message.threads });
+        model = library.loadSpeechModel(message.modelPath, {
           backend: message.backend, threads: message.threads,
         });
         reply({ ok: true, backend: model.backend, languages: model.languages });
@@ -98,7 +101,7 @@ const entry = `
         const { lines, ...options } = request;
         const pending = lines.map(({ text, start, end }) => ({ text, span: { start, end } }));
         while (pending.length && !cancelled) {
-          const { text, span: line } = pending.shift();
+          const { text, span: line, retried } = pending.shift();
           span = line;
           let spoke = false;
           let stream;
@@ -116,6 +119,17 @@ const entry = `
           } catch (error) {
             // A line already partly heard cannot be said again without repeating it.
             if (spoke) throw error;
+            // Kitten 2's quantized Vulkan sampler can fail on just one sentence. Retry it
+            // once with fresh sampling state, switching off Vulkan for subsequent lines too.
+            if (!retried && String(error).includes("Kitten TTS 2 sampler has no finite logits")) {
+              if (model.backend === "vulkan") {
+                const previous = model;
+                model = loadOnCpu();
+                previous.dispose();
+              }
+              pending.unshift({ text, span: line, retried: true });
+              continue;
+            }
             // Supertonic refuses a character outside its vocabulary, naming it; drop and retry.
             const unknown = /no entry for codepoint (\\d+)/.exec(String(error));
             const skipped = unknown && text.replaceAll(String.fromCodePoint(Number(unknown[1])), " ");
