@@ -348,3 +348,37 @@ it("keeps backslashes in drive paths in mobile Markdown prose", () => {
     { type: "paragraph", children: [{ type: "text", value: `${path} Then *this*.` }] },
   ]);
 });
+
+it("separates interrupting non-1 ordered lists for native md4c rendering", async () => {
+  const markdown = [
+    "**7 Quick Wins**",
+    "4. First",
+    "5. Second",
+    "",
+    "> **Quoted**",
+    "> 4. Inside quote",
+    "",
+    "The conference happened in",
+    "2026. That was a great year.",
+    "",
+    "```md",
+    "**Fence**",
+    "4. Literal",
+    "```",
+  ].join("\n");
+
+  const normalized = markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+  expect(normalized).toContain("**7 Quick Wins**\n\n4. First\n5. Second");
+  expect(normalized).toContain("> **Quoted**\n>\n> 4. Inside quote");
+  expect(normalized).toContain("The conference happened in\n2026. That was a great year.");
+  expect(normalized).toContain("```md\n**Fence**\n4. Literal\n```");
+
+  const native = await parseMarkdown(normalized);
+  expect(native.children?.map((node) => node.type)).toEqual([
+    "Paragraph",
+    "OrderedList",
+    "Blockquote",
+    "Paragraph",
+    "CodeBlock",
+  ]);
+});

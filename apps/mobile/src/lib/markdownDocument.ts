@@ -3,9 +3,14 @@ import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
+import { remarkOrderedListInterruption } from "@t3tools/shared/markdownOrderedLists";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkOrderedListInterruption)
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 interface MarkdownEdit {
@@ -297,6 +302,7 @@ function transformNativeMarkdown(
   tableBreaks: boolean,
 ): string {
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
+  const breakOrderedLists = tableBreaks && mayHaveNonOneOrderedListUnderText(markdown);
   let linkFiles = false;
   if (fileLink) {
     for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
@@ -306,7 +312,7 @@ function transformNativeMarkdown(
       }
     }
   }
-  if (!linkFiles && !breakTables) return markdown;
+  if (!linkFiles && !breakTables && !breakOrderedLists) return markdown;
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
@@ -351,6 +357,27 @@ function transformNativeMarkdown(
             end: lineStart + header.length,
             content: `${markers.trimEnd()}${ending}${markers}`,
           });
+        } else if (
+          breakOrderedLists &&
+          child.type === "list" &&
+          child.ordered === true &&
+          previous?.type === "paragraph" &&
+          start?.offset !== undefined &&
+          previous.position?.end.line === start.line - 1 &&
+          (child.start !== 1 || /^0+1[.)]/.test(markdown.slice(start.offset)))
+        ) {
+          let lineStart = start.offset;
+          while (lineStart > 0 && !/[\r\n]/.test(markdown[lineStart - 1]!)) lineStart -= 1;
+          const ending =
+            lineStart >= 2 && markdown[lineStart - 2] === "\r" && markdown[lineStart - 1] === "\n"
+              ? "\r\n"
+              : (markdown[lineStart - 1] ?? "\n");
+          const [, prefix = ""] = /^([ \t>]*)/.exec(markdown.slice(lineStart)) ?? [];
+          edits.push({
+            start: lineStart,
+            end: lineStart,
+            content: `${prefix.replace(/[ \t]+$/, "")}${ending}`,
+          });
         }
         visit(child);
       });
@@ -360,6 +387,12 @@ function transformNativeMarkdown(
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
   return applyMarkdownEdits(markdown, edits);
+}
+
+function mayHaveNonOneOrderedListUnderText(markdown: string): boolean {
+  return /(?:^|\r\n|\r|\n)[ \t>]*\S[^\r\n]*(?:\r\n|\r|\n)[ \t>]*(?:0\d*|[2-9]\d*|1\d+)[.)][ \t]+\S/.test(
+    markdown,
+  );
 }
 
 // A delimiter row such as `|---|:--:|`, possibly inside a blockquote or list item.

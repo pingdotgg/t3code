@@ -344,6 +344,62 @@ describe("ChatMarkdown inline code selection", () => {
   });
 });
 
+describe("ChatMarkdown ordered list interruption", () => {
+  it("renders non-1 ordered lists with preserved start numbering and list gutter", async () => {
+    setup();
+    const markdown = [
+      "**Top 3 Must-Wins**",
+      "1. First win",
+      "2. Second win",
+      "3. Third win",
+      "",
+      "**7 Quick Wins**",
+      "4. Fourth win",
+      "5. Fifth win",
+      "6. Sixth win",
+      "7. Seventh win",
+      "8. Eighth win",
+      "9. Ninth win",
+      "10. Tenth win",
+      "",
+      "**Next**",
+      "2. Single continuation",
+      "",
+      "The conference happened in",
+      "2026. That was a great year.",
+      "",
+      "```md",
+      "**Code Block**",
+      "4. Literal inside fence",
+      "```",
+    ].join("\n");
+
+    await using screen = await renderText(markdown);
+    const { container } = screen;
+    const lists = [...container.querySelectorAll<HTMLOListElement>("ol")];
+    expect(lists).toHaveLength(3);
+
+    expect(lists[0]!.getAttribute("start")).toBeNull();
+    expect(lists[0]!.querySelectorAll("li")).toHaveLength(3);
+
+    expect(lists[1]!.getAttribute("start")).toBe("4");
+    expect(lists[1]!.start).toBe(4);
+    expect(lists[1]!.querySelectorAll("li")).toHaveLength(7);
+    expect(lists[1]!.style.getPropertyValue("--list-gutter")).toBe("4ch");
+    expect(getComputedStyle(lists[1]!).listStyleType).toBe("decimal");
+
+    expect(lists[2]!.getAttribute("start")).toBe("2");
+    expect(lists[2]!.querySelectorAll("li")).toHaveLength(1);
+    expect(lists[2]!.querySelector("li")?.textContent).toBe("Single continuation");
+
+    const paragraphs = [...container.querySelectorAll("p")].map((p) => p.textContent?.trim());
+    expect(paragraphs).toContain("7 Quick Wins");
+    expect(paragraphs).toContain("Next");
+    expect(paragraphs).toContain("The conference happened in\n2026. That was a great year.");
+    expect(container.querySelector("pre code")?.textContent).toContain("4. Literal inside fence");
+  });
+});
+
 describe("ChatMarkdown Windows file links", () => {
   const environmentId = EnvironmentId.make("env-windows");
   const renderWindows = (text: string, parseRawHtml: boolean) =>

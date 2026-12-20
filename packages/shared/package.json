@@ -455,6 +455,10 @@
       "types": "./src/markdownListIndentation.ts",
       "import": "./src/markdownListIndentation.ts"
     },
+    "./markdownOrderedLists": {
+      "types": "./src/markdownOrderedLists.ts",
+      "import": "./src/markdownOrderedLists.ts"
+    },
     "./proposedPlanText": {
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"

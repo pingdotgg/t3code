@@ -10,6 +10,7 @@ import { remarkCodexDirectives } from "@t3tools/shared/codexMarkdownDirectives";
 import { remarkGithubAlerts } from "@t3tools/shared/markdownGithubAlerts";
 import { createIncrementalMarkdownPlugin } from "./markdown-incremental";
 import { remarkNormalizeListItemIndentation } from "@t3tools/shared/markdownListIndentation";
+import { remarkOrderedListInterruption } from "@t3tools/shared/markdownOrderedLists";
 
 function render(source: string, incremental?: Plugin<[], Root>, parsedSources?: string[]) {
   let tree: Root | undefined;
@@ -31,6 +32,7 @@ function render(source: string, incremental?: Plugin<[], Root>, parsedSources?: 
         observeParsing,
         capture,
         remarkGfm,
+        remarkOrderedListInterruption,
         remarkGithubAlerts,
         remarkNormalizeListItemIndentation,
         remarkCodexDirectives,
@@ -73,6 +75,7 @@ describe("incremental Markdown parsing", () => {
     "\n\n\tcode\n\nmore",
     "text <https://example.com> *bold*",
     "> [!NOTE]\n> alert\n\n- [ ] task",
+    "**7 Quick Wins**\n4. First\n5. Second",
     "\uFEFFtext after a byte-order mark",
   ])("preserves the parse tree, positions, and HTML while streaming %j", (tail) => {
     const source = prefix + tail;
