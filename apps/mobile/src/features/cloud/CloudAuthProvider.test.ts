@@ -20,10 +20,14 @@ vi.mock("@clerk/expo", () => ({
 }));
 
 const secureItems = new Map<string, string>();
+const secureWrites: Array<() => void> = [];
 vi.mock("expo-secure-store", () => ({
   getItem: (key: string) => secureItems.get(key) ?? null,
   getItemAsync: async (key: string) => secureItems.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => void secureItems.set(key, value),
+  setItemAsync: async (key: string, value: string) => {
+    secureItems.set(key, value);
+    for (const notify of secureWrites.splice(0)) notify();
+  },
   deleteItemAsync: async (key: string) => void secureItems.delete(key),
 }));
 
@@ -145,19 +149,18 @@ describe("cloudAccountService", () => {
 
       const { clerk, emit } = fakeClerk();
       Object.assign(clerk, { session: { getToken: async () => "account-2-token" } });
+      // Activation saves account 2 after it sets that account's session.
+      const saved = new Promise<void>((resolve) => secureWrites.push(resolve));
       using _detach = { [Symbol.dispose]: service.cloudAccountService.attach(clerk) };
       emit("account-2");
 
       // Account 1's environments never get account 2's Clerk token.
       expect(yield* restored!.readClerkToken()).toBeNull();
-      yield* Effect.promise(() =>
-        vi.waitFor(() => {
-          expect(registry.appAtomRegistry.get(relay.managedRelaySessionAtom)?.accountId).toBe(
-            "account-2",
-          );
-          expect(secureItems.get("t3code.cloud.relay-account")).toBe("account-2");
-        }),
+      yield* Effect.promise(() => saved);
+      expect(registry.appAtomRegistry.get(relay.managedRelaySessionAtom)?.accountId).toBe(
+        "account-2",
       );
+      expect(secureItems.get("t3code.cloud.relay-account")).toBe("account-2");
     }),
   );
 });
