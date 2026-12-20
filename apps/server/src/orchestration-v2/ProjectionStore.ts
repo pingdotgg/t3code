@@ -1013,10 +1013,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
-  readonly hasRolledBackItems: (
+  readonly getRecoveryHistoryState: (
     threadId: ThreadId,
     itemIds: ReadonlyArray<TurnItemId>,
-  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  ) => Effect.Effect<"intact" | "held" | "rolled_back", ProjectionStoreV2Error>;
   /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
@@ -7948,18 +7948,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return items;
     });
 
-    const hasRolledBackItems: ProjectionStoreV2Shape["hasRolledBackItems"] = Effect.fn(
-      "ProjectionStore.hasRolledBackItems",
+    const getRecoveryHistoryState: ProjectionStoreV2Shape["getRecoveryHistoryState"] = Effect.fn(
+      "ProjectionStore.getRecoveryHistoryState",
     )(
       function* (threadId, itemIds) {
-        const rows = yield* sql`
-          SELECT 1 FROM json_each(${encodeIdList(itemIds)}) AS wanted
+        const rows = yield* sql<{ state: "held" | "rolled_back" | null }>`
+          SELECT CASE
+            WHEN item.type = 'user_message'
+              AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
+              AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn' THEN 'held'
+            WHEN run.status = 'rolled_back' THEN 'rolled_back'
+          END AS state
+          FROM json_each(${encodeIdList(itemIds)}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = wanted.value
           CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-          WHERE +item.thread_id = ${threadId} AND run.status = 'rolled_back'
-          LIMIT 1
+          WHERE +item.thread_id = ${threadId} AND run.status IN ('rolled_back', 'queued', 'starting', 'cancelled')
         `;
-        return rows.length > 0;
+        return rows.some((row) => row.state === "rolled_back")
+          ? "rolled_back"
+          : rows.some((row) => row.state === "held")
+            ? "held"
+            : "intact";
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
@@ -14008,7 +14017,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
-      hasRolledBackItems: readOnReader(hasRolledBackItems),
+      getRecoveryHistoryState: readOnReader(getRecoveryHistoryState),
       sumTurnStartHistory: readOnReader(sumTurnStartHistory),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
       getNodeErrorItems: readOnReader(getNodeErrorItems),

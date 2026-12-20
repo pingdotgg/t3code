@@ -1061,6 +1061,7 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
+      let heldHistory = false;
       let firstHandoff =
         switchHandoff !== undefined &&
         (switchHandoff.delivery === undefined || switchHandoff.delivery.status === "pending") &&
@@ -1080,25 +1081,21 @@ export const layer: Layer.Layer<
             handoff.toProviderThreadId !== providerThread.id ||
             handoff.fromProviderThreadIds.length !== 1 ||
             handoff.fromProviderThreadIds[0] !== providerThread.id ||
-            handoff.coveredRunOrdinals.from < contextBoundary
-          )
-            continue;
-          const rolledBack = new Set(
-            projection.runs
-              .filter((source) => source.status === "rolled_back")
-              .map((source) => source.id),
-          );
-          if (
-            !rolledBack.has(handoff.targetRunId) ||
-            handoff.history.messages.some(
-              (item) => item.runId !== null && rolledBack.has(item.runId),
+            handoff.coveredRunOrdinals.from < contextBoundary ||
+            !projection.runs.some(
+              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
             )
           )
             continue;
           // A promoted prompt keeps the cancelled queue entry's ID but belongs to the steered run.
-          const omitted = handoff.history.omittedItemIds;
-          if (omitted?.length && (yield* projectionStore.hasRolledBackItems(threadId, omitted)))
-            continue;
+          const state = yield* projectionStore.getRecoveryHistoryState(threadId, [
+            ...handoff.history.messages.map((item) => item.itemId),
+            ...(handoff.history.omittedItemIds ?? []),
+          ]);
+          if (state === "rolled_back") continue;
+          heldHistory =
+            state === "held" ||
+            handoff.history.messages.some((item) => item.runStatus === "queued");
           firstHandoff = handoff;
           break;
         }
@@ -1864,7 +1861,6 @@ export const layer: Layer.Layer<
         });
         return undefined;
       });
-      let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
@@ -2267,7 +2263,7 @@ export const layer: Layer.Layer<
           : Effect.succeed(projection.runs),
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
-        function* () {
+        function* (before = run.ordinal) {
           const history = yield* projectionStore.getTurnStartHistory(input.threadId);
           const runs = yield* handoffRuns;
           const boundary = contextBoundaryOrdinal({ runs, turnItems: history });
@@ -2277,7 +2273,7 @@ export const layer: Layer.Layer<
           // `to >= from` when no kept run exists.
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= boundary &&
-            source.ordinal < run.ordinal &&
+            source.ordinal < before &&
             source.status !== "rolled_back";
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
@@ -2294,7 +2290,10 @@ export const layer: Layer.Layer<
                 )
               : []),
             ...historyWithPromptReference(
-              history.filter((item) =>
+              ContextHandoffService.visibleConversationItems(
+                { runs, attempts: projection.attempts },
+                history,
+              ).filter((item) =>
                 item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
               ),
             ),
@@ -2325,6 +2324,25 @@ export const layer: Layer.Layer<
           return { handoff, transferId, createdAt };
         },
       );
+      // Older summaries can include a held prompt even in their omitted IDs and coverage.
+      const heldIndex =
+        heldHistory && deferredRewoundHandoff !== undefined
+          ? handoffs.indexOf(deferredRewoundHandoff)
+          : -1;
+      if (heldIndex >= 0) {
+        const prior = handoffs[heldIndex]!;
+        const clean = yield* prepareRecoveryHandoff(
+          Math.min(run.ordinal, prior.coveredRunOrdinals.to + 1),
+        );
+        if (clean === undefined) handoffs.splice(heldIndex, 1);
+        else
+          handoffs[heldIndex] = {
+            ...prior,
+            history: clean.handoff.history,
+            summaryText: clean.handoff.summaryText,
+          };
+      }
+      let effectiveHandoffs = handoffs;
       const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
       const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff | undefined) => {
         if (handoff === undefined || handoff === rewoundHandoff) return effectiveHandoffs;
@@ -3205,21 +3223,26 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
-      if (rewoundHandoff !== undefined) {
+      const moveHandoff = Effect.fnUntraced(function* (handoff: OrchestrationV2ContextHandoff) {
+        const moved: OrchestrationV2DomainEvent[] = [];
         const prior = yield* projectionStore.getTurnItem({
           threadId,
           itemId: idAllocator.derive.runSignalTurnItem({
-            runId: rewoundHandoff.targetRunId,
-            signal: `context-handoff:${rewoundHandoff.id}`,
+            runId: handoff.targetRunId,
+            signal:
+              handoff.id === switchHandoff?.id
+                ? `context-handoff:${handoff.id}`
+                : "resume-fallback-handoff",
           }),
         });
-        if (prior?.type === "handoff") {
+        if (prior?.type === "handoff" && prior.contextHandoffId === handoff.id) {
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
           const items: OrchestrationV2TurnItem[] = [
             {
               ...prior,
+              summary: handoff.summaryText,
               runId,
               nodeId: rootNode.id,
               providerThreadId: providerThread.id,
@@ -3240,7 +3263,7 @@ export const layer: Layer.Layer<
             items.push(userItem);
           }
           for (const item of items) {
-            events.push({
+            moved.push({
               id: yield* idAllocator.allocate.event({ threadId }),
               type: "turn-item.updated",
               threadId,
@@ -3251,6 +3274,10 @@ export const layer: Layer.Layer<
             });
           }
         }
+        return moved;
+      });
+      if (rewoundHandoff !== undefined && rewoundHandoff === switchHandoff) {
+        events.push(...(yield* moveHandoff(rewoundHandoff)));
       }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
@@ -3281,6 +3308,11 @@ export const layer: Layer.Layer<
               occurredAt: updatedAt,
               payload: { ...handoff, updatedAt },
             },
+            ...(handoff.id === deferredRewoundHandoff?.id &&
+            handoff.id !== switchHandoff?.id &&
+            (handoff.delivery?.status === "inline" || handoff.delivery?.status === "injected")
+              ? yield* moveHandoff(handoff)
+              : []),
           ],
         });
       });
