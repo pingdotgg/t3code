@@ -48,6 +48,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -66,6 +67,7 @@ import {
 import {
   memo,
   Fragment,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -640,7 +642,7 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
       sortableDisabled || !canOperateThread
@@ -648,6 +650,22 @@ export function SortableThreadRow(
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+  const groupParent = rowProps.groupParent;
+  const groupDragOffset =
+    groupParent !== undefined && isDragging && !contextDrag ? (transform?.y ?? 0) : null;
+  // The lifted parent row moves its children in the same frame, as a group heading does.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted parent's offset to its member rows while dragging
+  useLayoutEffect(() => {
+    if (groupParent === undefined) return;
+    for (
+      let row = node.current?.nextElementSibling;
+      row instanceof HTMLElement && groupParent.memberKeys.has(row.dataset.threadItem ?? "");
+      row = row.nextElementSibling
+    ) {
+      if (groupDragOffset === null) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
+      else row.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${groupDragOffset}px`);
+    }
+  }, [groupDragOffset, groupParent, node]);
   // dnd-kit memoizes each field but not the bag, so the memoized row would
   // rerender on every shell update without this.
   const bag = {
@@ -893,6 +911,18 @@ type SidebarThreadRowProps = {
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
+  /** A group's parent thread: renders the collapse control and the parent row without a rail. */
+  groupParent?:
+    | {
+        readonly outlineId: string;
+        readonly collapsed: boolean;
+        readonly childCount: number;
+        readonly partial: boolean;
+        /** The group's visible member rows, so the lifted parent carries them along. */
+        readonly memberKeys: ReadonlySet<string>;
+        readonly onToggle: () => void;
+      }
+    | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1875,6 +1905,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const groupParent = props.groupParent;
+    const isGroupParent = groupParent !== undefined;
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
@@ -1910,20 +1942,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
+          (props.dragInGroup ?? outline) && !isGroupParent && "ps-5",
           outline && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
             props.groupTint &&
             props.dragInGroup == null &&
             cn(
-              "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
-              props.lastInGroup && "before:rounded-b-md",
+              "isolate before:absolute before:inset-x-0 before:bottom-0 before:-z-10",
+              isGroupParent ? "before:top-0" : "before:-top-px",
+              isGroupParent
+                ? cn(
+                    "before:rounded-t-md",
+                    (groupParent.collapsed || groupParent.childCount === 0) &&
+                      "before:rounded-b-md",
+                  )
+                : props.lastInGroup && "before:rounded-b-md",
               projectIconTintClassName(props.groupTint),
             ),
         )}
       >
-        {outline && props.dragInGroup !== false ? (
+        {outline && !isGroupParent && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
           <span
@@ -1999,6 +2038,34 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
+            {groupParent !== undefined ? (
+              <button
+                type="button"
+                data-sidebar-row={groupParent.outlineId}
+                aria-expanded={!groupParent.collapsed}
+                aria-label={
+                  groupParent.collapsed
+                    ? gt`Expand ${{ name: thread.title }}`
+                    : gt`Collapse ${{ name: thread.title }}`
+                }
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  groupParent.onToggle();
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                className="-ms-2.5 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                    groupParent.collapsed && "-rotate-90",
+                  )}
+                />
+              </button>
+            ) : null}
             {outline ? projectFavicon : null}
             {draftIndicator}
             {title}
@@ -2009,6 +2076,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             ) : multiline ? (
               titleLineItems
+            ) : null}
+            {groupParent?.collapsed ? (
+              <span className="shrink-0 text-xs font-normal text-secondary-label tabular-nums">
+                {groupParent.childCount}
+                {groupParent.partial ? "+" : null}
+              </span>
             ) : null}
             {pinIndicator}
             {hostPressureIcon}

@@ -236,6 +236,7 @@ export function createSidebarSortingStrategy(input: {
       // A heading whose last listed member is leaving has no row after the drop.
       const emptied =
         item.kind === "group" &&
+        item.anchorKey === undefined &&
         active.kind === "thread" &&
         active.group === item.group &&
         active.section === item.section &&

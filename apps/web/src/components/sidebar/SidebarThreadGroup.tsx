@@ -74,10 +74,12 @@ import {
 } from "../ui/menu";
 
 type Thread = EnvironmentThreadShell;
-interface Outline {
+export interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
   readonly members: readonly Thread[];
+  /** The oldest member: the thread that spawned or forked the rest, when that section lists it. */
+  readonly anchor: Thread | null;
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
   readonly section: SidebarSection;
@@ -155,17 +157,51 @@ function sidebarOutlines(
     if (thread.group?.icon && !groupIcons.has(thread.group.id))
       groupIcons.set(thread.group.id, thread.group.icon);
   }
+  const candidateThreads = new Map<string, Thread>();
+  for (const thread of loadedThreads) {
+    candidateThreads.set(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), thread);
+  }
+  for (const [, threads] of sections) {
+    for (const thread of threads) {
+      candidateThreads.set(
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        thread,
+      );
+    }
+  }
+  const groupAnchors = new Map<string, { readonly key: string; readonly createdAtMs: number }>();
+  for (const [key, thread] of candidateThreads) {
+    const groupId = thread.group?.id;
+    if (groupId === undefined || thread.archivedAt !== null) continue;
+    const parsedCreatedAt = Date.parse(thread.createdAt);
+    const createdAtMs = Number.isNaN(parsedCreatedAt) ? Number.POSITIVE_INFINITY : parsedCreatedAt;
+    const current = groupAnchors.get(groupId);
+    const isEarlierAnchor =
+      current === undefined ||
+      createdAtMs < current.createdAtMs ||
+      (createdAtMs === current.createdAtMs && key < current.key);
+    if (isEarlierAnchor) groupAnchors.set(groupId, { key, createdAtMs });
+  }
   for (const [section, threads] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
+      const anchorKey = groupAnchors.get(groupId)?.key;
+      const anchor =
+        anchorKey === undefined
+          ? null
+          : (members.find(
+              (member) =>
+                scopedThreadKey(scopeThreadRef(member.environmentId, member.id)) === anchorKey,
+            ) ?? null);
       const outline = {
         id,
         group: icon ? { ...group, icon } : group,
         section,
         members,
+        anchor,
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),

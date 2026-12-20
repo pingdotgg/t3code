@@ -265,6 +265,7 @@ import {
   outlineSection,
   SidebarThreadGroup,
   useSidebarOutlines,
+  type Outline,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -2473,34 +2474,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
       section: SidebarSection,
-    ): SidebarListItem[] =>
-      list.flatMap((thread): SidebarListItem[] => {
+    ): SidebarListItem[] => {
+      const rows: SidebarListItem[] = [];
+      const listedGroups = new Set<string>();
+      for (const thread of list) {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
-        if (!outline) return [{ kind: "thread", key, section }];
+        if (!outline) {
+          rows.push({ kind: "thread", key, section });
+          continue;
+        }
         const group = outline.group.id;
-        return [
-          ...(outline.members[0] === thread
-            ? [
-                {
-                  kind: "group" as const,
-                  key: outline.id,
-                  section,
-                  group,
-                  ...(outline.collapsed ? { collapsed: true as const } : {}),
-                },
-              ]
-            : []),
-          {
-            kind: "thread",
-            key,
+        const anchorKey =
+          outline.anchor === null
+            ? null
+            : scopedThreadKey(scopeThreadRef(outline.anchor.environmentId, outline.anchor.id));
+        const emitsHeading =
+          anchorKey === null ? outline.members[0] === thread : !listedGroups.has(outline.id);
+        if (emitsHeading) {
+          listedGroups.add(outline.id);
+          rows.push({
+            kind: "group",
+            key: outline.id,
             section,
             group,
-            // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
-          },
-        ];
-      });
+            ...(anchorKey === null ? {} : { anchorKey }),
+            ...(outline.collapsed ? { collapsed: true } : {}),
+          });
+        }
+        if (anchorKey !== null && key === anchorKey) continue;
+        rows.push({
+          kind: "thread",
+          key,
+          section,
+          group,
+          // A collapsed group keeps the open thread's row, so the user can see where they are.
+          ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+        });
+      }
+      return rows;
+    };
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
@@ -4070,13 +4083,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      anchoredGroup?: {
+                        readonly outline: Outline;
+                        readonly onToggle: () => void;
+                      },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
-                      const outline = outlines.get(threadKey);
+                      const outline =
+                        anchoredGroup === undefined
+                          ? outlines.get(threadKey)
+                          : anchoredGroup.outline;
                       const rowVariant = outline
                         ? "outline"
                         : folderRow
@@ -4086,22 +4106,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : isCard
                             ? "card"
                             : "slim";
+                      const rowId =
+                        anchoredGroup === undefined ? threadKey : anchoredGroup.outline.id;
                       return (
                         <MemoSortableThreadRow
-                          key={threadKey}
-                          sortableId={threadKey}
+                          key={rowId}
+                          sortableId={rowId}
                           contextDrag={isContextDrag}
                           sortableDisabled={
-                            renamingThreadKey === threadKey ||
-                            !draggableThreadKeys.has(threadKey) ||
-                            optimisticDrop !== null
+                            anchoredGroup !== undefined
+                              ? renamingThreadKey === threadKey ||
+                                (section !== "pinned" && section !== "active") ||
+                                optimisticDrop !== null
+                              : renamingThreadKey === threadKey ||
+                                !draggableThreadKeys.has(threadKey) ||
+                                optimisticDrop !== null
                           }
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
-                          followsGroupDrag={outline !== undefined && outline === draggedOutline}
+                          followsGroupDrag={
+                            anchoredGroup === undefined &&
+                            outline !== undefined &&
+                            outline === draggedOutline
+                          }
                           dragInGroup={
                             dragState?.activeKey === threadKey && !isContextDrag
                               ? dragState.targetSection !== "settled" &&
@@ -4111,6 +4141,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           activeGroup={outline?.active}
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
+                          }
+                          groupParent={
+                            anchoredGroup === undefined
+                              ? undefined
+                              : {
+                                  outlineId: anchoredGroup.outline.id,
+                                  collapsed: anchoredGroup.outline.collapsed,
+                                  childCount: Math.max(anchoredGroup.outline.members.length - 1, 0),
+                                  partial: anchoredGroup.outline.partial,
+                                  memberKeys: new Set(
+                                    anchoredGroup.outline.members.map((member) =>
+                                      scopedThreadKey(
+                                        scopeThreadRef(member.environmentId, member.id),
+                                      ),
+                                    ),
+                                  ),
+                                  onToggle: anchoredGroup.onToggle,
+                                }
                           }
                           layout={rowLayout}
                           section={section}
@@ -4216,6 +4264,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
+                        if (outline.anchor !== null) {
+                          items.push(
+                            renderThreadRow(outline.anchor, item.section, undefined, {
+                              outline,
+                              onToggle: () => toggleGroup(outline.section, outline.group.id),
+                            }),
+                          );
+                          continue;
+                        }
                         const pinTargets = groupPinTargets(outline);
                         items.push(
                           <SidebarThreadGroup

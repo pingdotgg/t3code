@@ -235,12 +235,14 @@ export type SidebarListItem =
       readonly hidden?: true;
     }
   | {
-      /** A thread group's heading. Its members follow it. */
+      /** A thread group's heading, or the parent row of a thread group when `anchorKey` is set. */
       readonly kind: "group";
       readonly key: string;
       readonly section: SidebarSection;
       readonly group: string;
       readonly collapsed?: true;
+      /** The parent thread's key when this row renders the parent in place of a named heading. */
+      readonly anchorKey?: string;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
@@ -351,7 +353,11 @@ export function resolveSidebarDropTarget(
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
     if (item.kind === "thread")
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
-    else if (currentSection === section) listsGroup = true;
+    else if (item.kind === "group") {
+      if (item.anchorKey !== undefined)
+        (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.anchorKey);
+      if (currentSection === section) listsGroup = true;
+    }
   }
   const before = moved[at - 1];
   const after = moved[at + block.length];
@@ -395,28 +401,49 @@ export function resolveSidebarDropTarget(
     // In Active, a unit is bounded only by units of its own kind.
     if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
     if (loose(item)) return item.key;
+    if (item.kind === "group") {
+      if (item.anchorKey !== undefined) return item.anchorKey;
+      const first = moved[index + 1];
+      return inGroup(first, item.group) ? sidebarListItemId(first!) : lead(index + step, step);
+    }
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
-    if (item.kind === "group") first += 1;
+    const leader = moved[first - 1];
+    if (leader?.kind === "group" && leader.group === item.group && leader.anchorKey !== undefined)
+      return leader.anchorKey;
     const member = moved[first];
     // A heading that lost its only member to this drag has no unit.
     return inGroup(member, item.group!) ? sidebarListItemId(member!) : lead(index + step, step);
   };
   const joins = active.kind === "thread" && group !== null;
   const next = items[activeIndex + 1];
+  const precedingGroup = items[activeIndex - 1];
   const heir =
     active.kind === "thread" &&
     active.group !== undefined &&
-    items[activeIndex - 1]?.kind === "group" &&
+    precedingGroup?.kind === "group" &&
+    precedingGroup.anchorKey === undefined &&
     inGroup(next, active.group) &&
     !(group === active.group && before?.kind === "group")
       ? sidebarListItemId(next!)
       : undefined;
   let top = at;
   if (joins) while (inGroup(moved[top - 1], group)) top -= 1;
+  const groupLeader = moved[top - 1];
+  const above =
+    joins && group !== null
+      ? [
+          ...(groupLeader?.kind === "group" &&
+          groupLeader.group === group &&
+          groupLeader.anchorKey !== undefined
+            ? [groupLeader.anchorKey]
+            : []),
+          ...moved.slice(top, at).map(sidebarListItemId),
+        ]
+      : undefined;
   return {
     ...(heir === undefined ? {} : { heir }),
-    ...(joins ? { above: moved.slice(top, at).map(sidebarListItemId) } : {}),
+    ...(above === undefined ? {} : { above }),
     ...(at === activeIndex && group === own ? { stays: true as const } : {}),
     section,
     pinnedOrder,
