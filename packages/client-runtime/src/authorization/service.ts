@@ -105,6 +105,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     readonly recoverDirectWebSocketHandshake: (input: {
       readonly prepared: PreparedConnection;
       readonly transportError: ConnectionAttemptError;
+      readonly allowRenewal: boolean;
     }) => Effect.Effect<
       {
         readonly connection: AuthorizedRemoteEnvironment;
@@ -894,6 +895,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     Effect.fn("clientRuntime.connection.remote.recoverDirectWebSocketHandshake")(function* ({
       prepared,
       transportError,
+      allowRenewal,
     }) {
       const auth = prepared.httpAuthorization;
       if (auth === undefined || auth === null) {
@@ -953,6 +955,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (auth.directConnection !== undefined) {
         // A token refused before its local expiry (e.g. after a clock jump) renews once.
         if (
+          allowRenewal &&
           ticket.failure._tag === "EnvironmentAuthInvalidError" &&
           ticket.failure.reason === "invalid_credential" &&
           ticket.failure.credentialFailureReason !== "session_revoked" &&
@@ -982,6 +985,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
 
       if (
+        allowRenewal &&
         auth.fromCache &&
         ticket.failure._tag !== "ConnectionBlockedError" &&
         (dpopMethod === "relay" || ticket.failure._tag === "EnvironmentAuthInvalidError")

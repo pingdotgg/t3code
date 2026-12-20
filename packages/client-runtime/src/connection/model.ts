@@ -90,6 +90,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "session_revoked",
   "missing_credential",
   "dpop_proof_rejected",
+  "websocket_upgrade",
   "not_linked",
   "relay_error",
   "tunnel_pending",
