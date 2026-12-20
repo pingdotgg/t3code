@@ -72,13 +72,14 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("finds threads by a key with an uppercase non-ASCII letter in either case", () =>
+it.effect("finds threads by a non-ASCII key in any letter case", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ÄB-1" };
     const fixtures = [
       { id: "lowercase", day: 1, key: "äb-1" },
-      { id: "umlaut", day: 2, key: "ÄB-1" },
+      { id: "mixed", day: 2, key: "Äb-1" },
+      { id: "umlaut", day: 3, key: "ÄB-1" },
     ];
     for (const fixture of fixtures) {
       const payload = yield* encodePayload({ issues: [{ ...issue, key: fixture.key }] });
@@ -94,10 +95,13 @@ it.effect("finds threads by a key with an uppercase non-ASCII letter in either c
       `;
     }
 
-    const result = yield* listLinkedIssueThreads({
-      ...issue,
-      tracker: IssueTrackerKind.make("linear"),
-    });
-    expect(result.threads.map((thread) => thread.id)).toEqual(["umlaut", "lowercase"]);
+    for (const key of ["ÄB-1", "äb-1", "äB-1"]) {
+      const result = yield* listLinkedIssueThreads({
+        ...issue,
+        key,
+        tracker: IssueTrackerKind.make("linear"),
+      });
+      expect(result.threads.map((thread) => thread.id)).toEqual(["umlaut", "mixed", "lowercase"]);
+    }
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
