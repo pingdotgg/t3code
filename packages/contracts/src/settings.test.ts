@@ -697,6 +697,23 @@ describe("resolveProjectProviderInstanceEnabled", () => {
     };
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
   });
+
+  it.each(["grok", "fx", "kiro", "muse"])(
+    "keeps retired %s driver disabled even when a project override enables it",
+    (driver) => {
+      const retiredId = ProviderInstanceId.make(driver);
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [retiredId]: { driver: ProviderDriverKind.make(driver), enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [retiredId]: { enabled: true } } },
+        },
+      };
+      expect(resolveProjectProviderInstanceEnabled(settings, projectId, retiredId)).toBe(false);
+    },
+  );
 });
 
 describe("requiredScopesForProjectMutation", () => {
