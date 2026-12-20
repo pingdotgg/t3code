@@ -115,16 +115,21 @@ export function useReviewSections(input: {
   const folders = projectFolders.data?.folders ?? null;
   const threadIsRepo = threadStatus.data?.isRepo ?? true;
   const [last, setLast] = useState({ scope, taskFolder, folders, threadIsRepo });
+  const previous = last.scope === scope ? last : null;
+  // Git status and the folder listing can arrive independently, including with no tracked folders.
+  const nextIsRepo = threadStatus.data?.isRepo ?? previous?.threadIsRepo ?? true;
+  const hasListing = task.data !== null || projectFolders.data !== null;
+  const nextTaskFolder = hasListing ? taskFolder : (previous?.taskFolder ?? null);
+  const nextFolders = hasListing ? folders : (previous?.folders ?? null);
   if (
-    last.scope !== scope ||
-    ((task.data !== null || projectFolders.data !== null) &&
-      (taskFolder !== last.taskFolder ||
-        folders !== last.folders ||
-        threadIsRepo !== last.threadIsRepo))
+    previous === null ||
+    nextTaskFolder !== last.taskFolder ||
+    nextFolders !== last.folders ||
+    nextIsRepo !== last.threadIsRepo
   ) {
-    setLast({ scope, taskFolder, folders, threadIsRepo });
+    setLast({ scope, taskFolder: nextTaskFolder, folders: nextFolders, threadIsRepo: nextIsRepo });
   }
-  const retain = !enabled && last.scope === scope && (canReadFiles || fileAccess.isPending);
+  const retain = !enabled && previous !== null && (canReadFiles || fileAccess.isPending);
   const gitRepository = reviewGitRepository({
     projection: canReadFiles ? selectedThread?.projection : undefined,
     threadCwd: selectedThreadCwd,
