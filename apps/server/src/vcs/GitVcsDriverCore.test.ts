@@ -10384,6 +10384,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("uses the fetched commit when a local branch shadows the remote-tracking name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(remote);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["branch", "origin/topic"]);
+        yield* git(remote, ["checkout", "-b", "topic"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        for (const message of ["first commit", "updated head"]) {
+          yield* git(remote, ["commit", "--allow-empty", "-m", message]);
+          yield* driver.fetchRemoteBranch({
+            cwd,
+            remoteName: "origin",
+            remoteBranch: "topic",
+            localBranch: "review",
+          });
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "review"]),
+            yield* git(remote, ["rev-parse", "HEAD"]),
+          );
+        }
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "--symbolic-full-name", "review@{upstream}"]),
+          "refs/remotes/origin/topic",
+        );
+      }),
+    );
+
     it.effect("fetches the selected worktree base for Changes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

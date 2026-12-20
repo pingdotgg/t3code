@@ -393,8 +393,7 @@ export function relocateDraftReviewComments(
       return record;
     }
     const file = files.find((candidate) => candidate.path === record.filePath);
-    const lines = file?.rows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
-    const relocated = lines && relocateReviewComment(record, lines);
+    const relocated = file && relocateReviewComment(record, file.rows);
     if (!relocated) return record;
     moved.set(record.contextId, relocated);
     return relocated;
