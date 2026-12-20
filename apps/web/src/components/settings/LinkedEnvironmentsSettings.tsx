@@ -41,7 +41,7 @@ import {
   useLinkThroughRoutes,
 } from "~/state/peerLinks";
 import { useEnvironments } from "~/state/environments";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "~/state/query";
 import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
@@ -366,6 +366,17 @@ export function LinkEnvironmentDialog({
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  // Naming a machine lets the server move its link. A typed address may name it only for a
+  // new link, once the same list used by the machine picker confirms there is none to replace.
+  const links = useEnvironmentQueryData(
+    open && needsAddress && machine !== null
+      ? peerLinkEnvironment.list({ environmentId, input: {} })
+      : null,
+  );
+  const expected =
+    machine !== null && (!needsAddress || (links !== null && !machine.linked))
+      ? machine
+      : prefilledExpected;
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -501,16 +512,12 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses, or the machine the
-                // dialog opened for at its address, name a machine.
-                ...(machine !== null && !needsAddress
-                  ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
-                  : prefilledExpected !== null
-                    ? {
-                        expectedEnvironmentId: prefilledExpected.environmentId,
-                        expectedLabel: prefilledExpected.label,
-                      }
-                    : {}),
+                ...(expected === null
+                  ? {}
+                  : {
+                      expectedEnvironmentId: expected.environmentId,
+                      expectedLabel: expected.label,
+                    }),
                 pairingCode: code,
                 access,
               },
