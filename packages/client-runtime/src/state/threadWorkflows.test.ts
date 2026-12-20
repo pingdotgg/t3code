@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
+import { BOT_ANSWERS_MARKER, BOT_DELETED_TODOS_MARKER } from "./botWork.ts";
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
@@ -220,11 +221,15 @@ describe("thread workflows", () => {
         { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
         { id: "fresh", status: "queued", userMessageId: "b", ordinal: 2, freshContext: true },
         { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
+        { id: "answers", status: "queued", userMessageId: "d", ordinal: 4 },
+        { id: "deleted-todos", status: "queued", userMessageId: "e", ordinal: 5 },
       ],
       messages: [
         { id: "a", text: "A" },
         { id: "b", text: "B" },
         { id: "c", text: "C" },
+        { id: "d", text: `${BOT_ANSWERS_MARKER}\n{"answers":[]}` },
+        { id: "e", text: `${BOT_DELETED_TODOS_MARKER}\n{"deleted":[]}` },
       ],
       providerThreads: [],
       providerTurns: [],
@@ -235,6 +240,8 @@ describe("thread workflows", () => {
       ["plain", false],
       ["fresh", true],
       ["result", true],
+      ["answers", true],
+      ["deleted-todos", true],
     ]);
   });
 

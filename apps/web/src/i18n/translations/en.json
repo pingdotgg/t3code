@@ -10768,6 +10768,19 @@
   "79977d0c5da9592a": ["Cancelled: ", ["reason"]],
   "8add4081e25298b3": "Answered",
   "3c759bd460fcd593": ["Answer: ", ["answer"]],
+  "9198f59bd6ac1462": "Delete",
+  "d5e712feec1f55de": ["Delete “", ["title"], "” and its sub-to-dos?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sub-to-do under it will also be deleted."],
+        "other": [["count"], " sub-to-dos under it will also be deleted."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Could not delete to-do",
   "04abeda4a56d909d": "Other repositories...",
   "320889a026aa8c2a": ["Adding a worktree of ", ["name"], "..."],
   "e89974d6fdbe5552": "Remove from this thread",

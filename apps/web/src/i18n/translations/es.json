@@ -10925,6 +10925,19 @@
   "79977d0c5da9592a": ["Cancelada: ", ["reason"]],
   "8add4081e25298b3": "Respondida",
   "3c759bd460fcd593": ["Respuesta: ", ["answer"]],
+  "9198f59bd6ac1462": "Eliminar",
+  "d5e712feec1f55de": ["¿Eliminar «", ["title"], "» y sus subtareas?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["También se eliminará ", ["count"], " subtarea debajo."],
+        "other": ["También se eliminarán ", ["count"], " subtareas debajo."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "No se pudo eliminar la tarea",
   "04abeda4a56d909d": "Otros repositorios...",
   "320889a026aa8c2a": ["Añadiendo un worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Quitar de este hilo",

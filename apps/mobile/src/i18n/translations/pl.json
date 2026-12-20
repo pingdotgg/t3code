@@ -13938,6 +13938,20 @@
   "c92b6506debbe40f": ["Uśpione, pozostało ", ["time"]],
   "26eefc67379c4b39": "Dokończone",
   "a94e98bb5f6ae323": "Obudzone z uśpienia",
+  "b3f3e50ee53cad55": "Nie udało się usunąć zadania",
+  "d5e712feec1f55de": ["Usunąć „", ["title"], "” i jego podzadania?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " podzadanie pod nim również zostanie usunięte."],
+        "few": [["count"], " podzadania pod nim również zostaną usunięte."],
+        "many": [["count"], " podzadań pod nim również zostanie usuniętych."],
+        "other": [["count"], " podzadań pod nim również zostanie usuniętych."]
+      }
+    ]
+  ],
   "4a837115df4980bb": "Budzenie...",
   "6f1c7414253a4eeb": "Cofanie dokończenia...",
   "172c38e93cdcebc6": "Odrzucanie...",
@@ -15892,6 +15906,7 @@
   "5d00c8c1b5dcd9e8": ["Otwarte poniżej: ", ["open"], " z ", ["total"]],
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
   "9af1bc483925f286": ["Zwiń ", ["name"]],
+  "9198f59bd6ac1462": "Usuń",
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
   "7f7d1bafd540ad32": "Kodowanie",
   "1834303e11bbbebd": ["Pytania · ", ["count"]],

@@ -8,7 +8,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { isBotAnswersMessage } from "./botWork.ts";
+import { isBotHookMessage } from "./botWork.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
@@ -231,11 +231,11 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      // The bot's prompt hook records answers only from a turn of their own (botAnswersTurnInput).
+      // The bot's prompt hook handles UI messages only from a turn of their own.
       startsOwnTurn:
         run.freshContext === true ||
         run.outputSchema !== undefined ||
-        isBotAnswersMessage(message?.text),
+        isBotHookMessage(message?.text),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
