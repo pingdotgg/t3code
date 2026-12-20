@@ -511,4 +511,25 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     ),
   );
+
+  it.effect.each([
+    ["ERROR: HTTP 401", "Codex's sign-in was rejected (401 Unauthorized)."],
+    ["ERROR: Unauthorized", "Codex's sign-in was rejected (401 Unauthorized)."],
+    ["ERROR: Forbidden", "Codex's account was refused access (403 Forbidden)."],
+  ] as const)('names a Codex refusal reported as "%s"', ([failStderr, detail]) =>
+    withFakeCodexEnv(
+      { output: JSON.stringify({ branch: "unused" }), failStderr },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateBranchName({
+              cwd: process.cwd(),
+              message: "start the game",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toContain(detail);
+        }),
+    ),
+  );
 });

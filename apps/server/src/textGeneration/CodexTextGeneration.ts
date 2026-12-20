@@ -92,9 +92,9 @@ const codexThreadSourceArgs = (
     : [];
 };
 
-const CODEX_AUTH_FAILURE = /\b401 Unauthorized\b|\b(?:sign|log) in again\b/iu;
-const CODEX_ACCESS_FAILURE = /\b403 Forbidden\b/iu;
-const CODEX_LIMIT_FAILURE = /\bquota\b|\busage limit\b/iu;
+const CODEX_AUTH_FAILURE = /\b(?:401|unauthori[sz]ed|(?:sign|log) in again)\b/iu;
+const CODEX_ACCESS_FAILURE = /\b(?:403|forbidden)\b/iu;
+const CODEX_LIMIT_FAILURE = /\b(?:quota|usage limit)\b/iu;
 
 // Codex's stderr also carries its session banner and the echoed prompt; only its final error
 // line is read, and only to pick a fixed message. The refusal messages keep the markers
