@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
@@ -24,6 +24,7 @@ import {
   useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -243,7 +244,6 @@ export function AssistantCitationChip({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [pencil, setPencil] = useState<{
     source: AssistantCitationSourceAnchor | null;
-    viewport: HTMLElement;
     contextElement: HTMLButtonElement;
     getBoundingClientRect: () => DOMRect;
   }>();
@@ -252,7 +252,6 @@ export function AssistantCitationChip({
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
-  const pencilViewport = pencil?.viewport;
   const source = pencil ? pencil.source : sourceAnchor;
   const activeSourceAnchor = pencil ? undefined : sourceAnchor;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
@@ -287,9 +286,8 @@ export function AssistantCitationChip({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
-    if (!commentOpen) return;
     const trigger = triggerRef.current;
-    if (!trigger) return;
+    if (!commentOpen || !trigger) return;
     const composer = trigger.closest("[data-composer-rich-text]");
     const fallback = {
       contextElement: trigger,
@@ -303,26 +301,26 @@ export function AssistantCitationChip({
     if (!source) {
       const reconnect = () => {
         const anchor = findAssistantCitationSourceAnchor(view.document, citation);
-        if (anchor) setPencil({ ...fallback, source: anchor, viewport: anchor.viewport });
+        if (anchor) setPencil({ ...fallback, source: anchor });
       };
       reconnect();
-      const viewport =
-        pencilViewport ??
-        trigger.closest("[data-chat-canvas]")?.querySelector("[data-assistant-citation-viewport]");
+      const viewport = view.document.querySelector(
+        `[data-thread-find-key="${CSS.escape(scopedThreadKey(citation))}"]`,
+      );
       if (!viewport) return;
       const observer = new MutationObserver(reconnect);
       observer.observe(viewport, { childList: true, subtree: true });
       return () => observer.disconnect();
     }
-    const { viewport, range } = source;
+    const { viewport, range, source: message } = source;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor: source,
       citation,
-      onUnavailable: () => setPencil({ ...fallback, viewport, source: null }),
+      onUnavailable: () => setPencil({ ...fallback, source: null }),
     });
     // Base UI tracks the pencil's scroll parents. The quote moves independently in the timeline.
     let previous = range.getBoundingClientRect();
-    const onScroll = () => {
+    const updatePosition = () => {
       if (source === sourceAnchor) {
         const rect = resolveCommentAnchorRect(source);
         const bounds = viewport.getBoundingClientRect();
@@ -338,17 +336,18 @@ export function AssistantCitationChip({
         popup && rect.top < bottom && rect.bottom > bottom - popup.height;
       const reposition = overlaps(previous) || overlaps(quote);
       previous = quote;
-      setPencil((current) =>
-        current && !reposition ? current : { ...fallback, source, viewport },
-      );
+      setPencil((current) => (current && !reposition ? current : { ...fallback, source }));
     };
-    onScroll();
-    viewport.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    const content = message.closest(".legend-list-content-container");
+    const stopResize = observeResize(content ? [message, content] : message, updatePosition);
+    updatePosition();
+    viewport.addEventListener("scroll", updatePosition, { capture: true, passive: true });
     return () => {
-      viewport.removeEventListener("scroll", onScroll, { capture: true });
+      viewport.removeEventListener("scroll", updatePosition, { capture: true });
+      stopResize();
       stopObserving();
     };
-  }, [citation, commentOpen, pencilViewport, source, sourceAnchor, view]);
+  }, [citation, commentOpen, source, sourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
         // Cite can sit in the margin outside the clipped text column.
