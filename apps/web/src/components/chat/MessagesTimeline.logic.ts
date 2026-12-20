@@ -203,6 +203,9 @@ export function workEntryDisplayLabel(
   const providerRetry =
     entry.projectedItem?.item.type === "error" && entry.projectedItem.item.retry !== undefined;
   const item = entry.structuredPayload;
+  if (item?.type === "approval_request" && item.title && item.title === item.appName) {
+    return item.title;
+  }
   const title =
     item?.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)

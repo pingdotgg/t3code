@@ -469,7 +469,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
-  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const approvalName = item?.type === "approval_request" && item.appName === previewText;
+  const wrapLabel = expanded && (labelOnly || approvalName || (opensFileName && labelCutOff));
   const selectableLabel = wrapLabel || opensFileName;
   const commandNotice =
     !wrapLabel && item?.type === "notification" && item.summary === previewText

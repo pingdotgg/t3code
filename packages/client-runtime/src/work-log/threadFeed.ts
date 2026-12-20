@@ -353,6 +353,10 @@ export function workEntryRowLabel(
   resolve: M = mSource,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  const item = entry.structuredPayload;
+  if (item?.type === "approval_request" && item.title && item.title === item.appName) {
+    return compactWorkEntryText(item.title);
+  }
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
