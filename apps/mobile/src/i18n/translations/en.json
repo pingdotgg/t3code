@@ -12722,6 +12722,7 @@
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "195408eb265c7db4": "Close files",
+  "6558b328eca25773": "Customize thread tools",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Pause audio",
@@ -14311,5 +14312,8 @@
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
   "636808c4de1bd3f3": "Lineage and activity",
+  "5fc711215778be83": "Thread tools",
+  "3afad4a04eb0472d": "The first tools stay visible when space is limited. Hidden tools are always in More. Saved on this device.",
+  "9f772c51137f6e60": "Reset thread tools",
   "8199deb7ae65312b": "Parent thread"
 }

@@ -134,6 +134,7 @@ const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
+  readonly visibleThreadTools?: readonly string[];
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -266,6 +267,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
+    visibleThreadTools?: readonly string[];
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
@@ -338,6 +340,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(
       (tab): tab is string => typeof tab === "string",
+    );
+  }
+
+  if (Array.isArray(parsed.visibleThreadTools)) {
+    preferences.visibleThreadTools = parsed.visibleThreadTools.filter(
+      (tool): tool is string => typeof tool === "string",
     );
   }
 

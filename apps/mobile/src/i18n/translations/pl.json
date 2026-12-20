@@ -13972,6 +13972,7 @@
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "195408eb265c7db4": "Zamknij pliki",
+  "6558b328eca25773": "Dostosuj narzędzia wątku",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Wstrzymaj audio",
@@ -15664,5 +15665,8 @@
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
   "636808c4de1bd3f3": "Pochodzenie i aktywność",
+  "5fc711215778be83": "Narzędzia wątku",
+  "3afad4a04eb0472d": "Gdy brakuje miejsca, pierwsze narzędzia pozostają widoczne. Ukryte narzędzia są zawsze dostępne w menu Więcej. Ustawienie jest zapisane na tym urządzeniu.",
+  "9f772c51137f6e60": "Przywróć domyślne narzędzia wątku",
   "8199deb7ae65312b": "Wątek nadrzędny"
 }

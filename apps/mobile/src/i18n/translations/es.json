@@ -12934,6 +12934,7 @@
   "a87c05459518cd4a": "Aún hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
   "7fa8a4d836b4d075": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "195408eb265c7db4": "Cerrar archivos",
+  "6558b328eca25773": "Personalizar herramientas del hilo",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Pausar audio",
@@ -14548,5 +14549,8 @@
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
   "636808c4de1bd3f3": "Linaje y actividad",
+  "5fc711215778be83": "Herramientas del hilo",
+  "3afad4a04eb0472d": "Si falta espacio, se muestran las primeras herramientas. Las ocultas siempre están en Más. Se guarda en este dispositivo.",
+  "9f772c51137f6e60": "Restablecer herramientas del hilo",
   "8199deb7ae65312b": "Hilo padre"
 }

@@ -109,14 +109,16 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
-  it("persists tab order locally and retains it when another preference changes", async () => {
+  it("keeps tab and thread tool preferences when another preference changes", async () => {
     const navigationTabOrder = ["usage", "threads", "pullRequests"];
     const hiddenNavigationTabs = ["issues", "home"];
-    await savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
+    const visibleThreadTools = ["lineage", "terminal"];
+    await savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs, visibleThreadTools });
     await savePreferencesPatch({ baseFontSize: 19 });
     await expect(loadPreferences()).resolves.toEqual({
       navigationTabOrder,
       hiddenNavigationTabs,
+      visibleThreadTools,
       baseFontSize: 19,
     });
   });

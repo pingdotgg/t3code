@@ -24,6 +24,14 @@ import {
   useNavigationTabOrder,
   useEnabledNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
+import { isDuoDevice } from "../../lib/device-type";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import {
+  THREAD_TOOLS,
+  threadToolOrder,
+  visibleThreadTools,
+  type ThreadTool,
+} from "../threads/thread-tools";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { resolveWorkspaceTabOrder } from "../layout/workspace/workspace-tabs-state";
@@ -31,6 +39,7 @@ import { resolveWorkspaceTabOrder } from "../layout/workspace/workspace-tabs-sta
 export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
+  const duo = isDuoDevice(useDeviceType());
   const insets = useSafeAreaInsets();
   const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -50,6 +59,7 @@ export function SettingsNavigationRouteScreen() {
         contentContainerClassName="gap-4 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
+        {duo ? <ThreadToolSettings /> : null}
         <Text className="px-2 text-sm text-foreground-muted">
           {customizable
             ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
@@ -147,5 +157,82 @@ export function SettingsNavigationRouteScreen() {
         />
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+function ThreadToolSettings() {
+  const gt = useGT();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const save = useAtomCommand(saveMobilePreferences);
+  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const visible = visibleThreadTools(
+    AsyncResult.isSuccess(preferences) ? preferences.value.visibleThreadTools : undefined,
+  );
+  const labels = {
+    lineage: gt`Lineage and activity`,
+    git: gt`Git controls`,
+    files: gt`Files`,
+    terminal: gt`Terminal`,
+  };
+  const icons = {
+    lineage: "robot",
+    git: "point.topleft.down.curvedto.point.bottomright.up",
+    files: "folder",
+    terminal: "terminal",
+  } as const;
+  const update = (tool: ThreadTool, direction: number) => {
+    void save({
+      transform: (current) => {
+        const tools = visibleThreadTools(current.visibleThreadTools);
+        const index = tools.indexOf(tool);
+        const next = tools.filter((id) => id !== tool);
+        if (index < 0) next.push(tool);
+        else if (direction) next.splice(index + direction, 0, tool);
+        return { visibleThreadTools: next };
+      },
+    });
+  };
+  return (
+    <>
+      <SettingsSection
+        title={gt`Thread tools`}
+        footer={gt`The first tools stay visible when space is limited. Hidden tools are always in More. Saved on this device.`}
+      >
+        {threadToolOrder(visible).map((tool, index) => {
+          const tab = labels[tool];
+          const shown = visible.includes(tool);
+          return (
+            <View key={tool} className="flex-row items-center gap-2 px-4 py-2">
+              <SymbolView name={icons[tool]} size={22} tintColorClassName="accent-icon" />
+              <Text className="flex-1">{tab}</Text>
+              <IconButton
+                icon={shown ? "eye" : "eye.slash"}
+                accessibilityLabel={shown ? gt`Hide ${{ tab }}` : gt`Show ${{ tab }}`}
+                disabled={!ready}
+                onPress={() => update(tool, 0)}
+              />
+              <IconButton
+                icon="arrow.up"
+                accessibilityLabel={gt`Move ${{ tab }} up`}
+                disabled={!ready || !shown || index === 0}
+                onPress={() => update(tool, -1)}
+              />
+              <IconButton
+                icon="arrow.down"
+                accessibilityLabel={gt`Move ${{ tab }} down`}
+                disabled={!ready || !shown || index === visible.length - 1}
+                onPress={() => update(tool, 1)}
+              />
+            </View>
+          );
+        })}
+      </SettingsSection>
+      <Button
+        label={gt`Reset thread tools`}
+        tone="text"
+        disabled={!ready}
+        onPress={() => void save({ visibleThreadTools: THREAD_TOOLS })}
+      />
+    </>
   );
 }

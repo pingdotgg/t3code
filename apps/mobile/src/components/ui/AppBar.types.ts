@@ -15,7 +15,7 @@ export interface AppBarAction {
   readonly destructive?: boolean;
   /** Android: scales the toolbar glyph, for one that overshoots its neighbours' bounds. */
   readonly iconScale?: number;
-  /** Android: always in the overflow menu, never a toolbar button. */
+  /** Always in the overflow menu on Android and the Duo rail. */
   readonly overflowOnly?: boolean;
   /** iOS: false shares one glass capsule with neighbouring items. Defaults to true. */
   readonly separateBackground?: boolean;
@@ -42,7 +42,10 @@ export type AppBarMenuItem =
       readonly items: ReadonlyArray<AppBarMenuItem>;
     };
 
+export type AppBarTool = AppBarAction | AppBarMenu;
+
 export interface AppBarMenu {
+  readonly overflowOnly?: boolean;
   readonly title: string;
   readonly icon: AppSymbolName;
   readonly status?: string;
@@ -89,6 +92,8 @@ export interface AppBarProps {
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;
   readonly actions?: ReadonlyArray<AppBarAction>;
+  /** In display order, starting immediately below Back. */
+  readonly verticalTools?: readonly AppBarTool[];
   /**
    * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow
    * menu, or shows it as a button in a bottom sheet, where the sheet owns the pull.

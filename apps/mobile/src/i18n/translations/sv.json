@@ -12821,6 +12821,7 @@
   "a87c05459518cd4a": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller ta bort det först.",
   "7fa8a4d836b4d075": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "195408eb265c7db4": "Stäng filer",
+  "6558b328eca25773": "Anpassa trådverktyg",
   "895fa5806e9d7771": ["Ljud · ", ["size"]],
   "b25c8e5689b78802": "Ljud",
   "86fd51626c947328": "Pausa ljudet",
@@ -14397,5 +14398,8 @@
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
   "636808c4de1bd3f3": "Härkomst och aktivitet",
+  "5fc711215778be83": "Trådverktyg",
+  "3afad4a04eb0472d": "När utrymmet är begränsat visas de första verktygen. Dolda verktyg finns alltid under Mer. Sparas på den här enheten.",
+  "9f772c51137f6e60": "Återställ trådverktyg",
   "8199deb7ae65312b": "Överordnad tråd"
 }

@@ -12978,6 +12978,7 @@
   "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "7fa8a4d836b4d075": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
   "195408eb265c7db4": "Dateien schließen",
+  "6558b328eca25773": "Thread-Werkzeuge anpassen",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
   "86fd51626c947328": "Audio pausieren",
@@ -14585,5 +14586,8 @@
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
   "636808c4de1bd3f3": "Herkunft und Aktivität",
+  "5fc711215778be83": "Thread-Werkzeuge",
+  "3afad4a04eb0472d": "Bei wenig Platz bleiben die ersten Werkzeuge sichtbar. Ausgeblendete Werkzeuge findest du immer unter „Mehr“. Auf diesem Gerät gespeichert.",
+  "9f772c51137f6e60": "Thread-Werkzeuge zurücksetzen",
   "8199deb7ae65312b": "Übergeordneter Thread"
 }

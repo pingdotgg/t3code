@@ -11,12 +11,14 @@ import type {
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
+import { CompactThreadTools } from "./CompactThreadTools";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
-import { verticalBarTrailingSlots } from "../../lib/reserved-regions";
+import { verticalBarLayout } from "../../lib/reserved-regions";
 import { useWorkspaceTabBarCount } from "../../features/layout/workspace/navigation-tabs";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
@@ -27,7 +29,7 @@ import {
   NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED,
 } from "../../features/layout/native-mail-search-toolbar";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
+import type { AppBarMenuItem, AppBarProps, AppBarTool } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
@@ -142,34 +144,37 @@ export function AppBar(props: AppBarProps) {
   const nativeBack =
     splitBack === null && !listBeside && !props.guardBack && navigation?.canGoBack() === true;
   const leadingButtons = [nativeBack || rootBack, splitBack, sidebarToggle].filter(Boolean).length;
-  const barSlots = verticalBarTrailingSlots(nativeMetrics, leadingButtons, workspaceTabs);
-  const tools = (props.actions?.length ?? 0) + trailingMenus.length;
-  // Without a vertical bar (or before its metrics arrive) the Duo keeps one shared menu.
-  const keep =
-    !duoBar || tools <= Math.max(1, barSlots ?? 1) ? tools : Math.max(0, (barSlots ?? 1) - 1);
-  const actions = (props.actions ?? []).slice(0, keep);
-  const keptMenus = trailingMenus.slice(0, keep - actions.length);
-  const overflow = [
-    ...(props.actions ?? []).slice(actions.length).map((action) => ({
-      id: action.accessibilityLabel,
-      title: action.accessibilityLabel,
-      icon: iosIcon(action.icon),
-      subtitle: action.subtitle,
-      disabled: action.disabled || action.loading,
-      selected: action.selected,
-      destructive: action.destructive,
-      onPress: action.onPress,
-    })),
-    ...trailingMenus.slice(keptMenus.length).map((menu) => ({
-      id: menu.title,
-      title: menu.title,
-      icon: iosIcon(menu.icon),
-      items: menu.items,
-    })),
-  ];
-  const visibleMenus: ReadonlyArray<AppBarMenu> = overflow.length
-    ? [...keptMenus, { title: gt`More actions`, icon: "ellipsis", items: overflow }]
-    : keptMenus;
+  const keyboard = useKeyboardState((state) => state.isVisible);
+  const bar = duoBar ? verticalBarLayout(nativeMetrics, leadingButtons, workspaceTabs) : null;
+  const vertical = bar && props.verticalTools;
+  const tools = vertical ?? [...(props.actions ?? []), ...trailingMenus];
+  const compact =
+    vertical && !keyboard && !layout.usesSplitView && tools.length >= 3 ? bar?.compact : null;
+  const capacity = compact ? 3 : duoBar ? Math.max(1, bar?.slots ?? 1) : tools.length;
+  const eligible = vertical ? tools.filter((tool) => !tool.overflowOnly) : tools;
+  const keep = tools.length > capacity || eligible.length < tools.length ? capacity - 1 : capacity;
+  const visible = eligible.slice(0, keep);
+  const overflow = tools
+    .filter((tool) => !visible.includes(tool))
+    .map((tool): AppBarMenuItem =>
+      "items" in tool
+        ? { id: tool.title, title: tool.title, icon: iosIcon(tool.icon), items: tool.items }
+        : {
+            id: tool.accessibilityLabel,
+            title: tool.accessibilityLabel,
+            icon: iosIcon(tool.icon),
+            subtitle: tool.subtitle,
+            disabled: tool.disabled || tool.loading,
+            selected: tool.selected,
+            destructive: tool.destructive,
+            onPress: tool.onPress,
+          },
+    );
+  const buttons: AppBarTool[] = overflow.length
+    ? [...visible, { title: gt`More actions`, icon: "ellipsis", items: overflow }]
+    : visible;
+  // UIKit consumes trailing items from the bottom of the vertical bar up.
+  const nativeButtons = vertical ? [...buttons].reverse() : buttons;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
@@ -179,12 +184,12 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
   const { title, subtitle } =
-    props.titleMenu?.items.length && !(duoBar && tools > 1)
+    props.titleMenu?.items.length && !(duoBar && tools.length > 1)
       ? iosThreadMenuTitle(
           props.title,
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
-          actions.length + visibleMenus.length,
+          buttons.length,
         )
       : props;
   return (
@@ -289,14 +294,14 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {actions.length ||
-      visibleMenus.length ||
-      props.trailing ||
-      props.confirm ||
-      closeInspector ? (
+      {compact && buttons.length === 3 ? (
+        <CompactThreadTools tools={buttons} placement={compact} />
+      ) : nativeButtons.length || props.trailing || props.confirm || closeInspector ? (
         <Toolbar placement="right">
-          {actions.map(({ loading, ...action }) =>
-            loading ? (
+          {nativeButtons.map((tool) => {
+            if ("items" in tool) return createNativeHeaderMenu(tool);
+            const { loading, ...action } = tool;
+            return loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>
                 <View
                   accessibilityLabel={action.accessibilityLabel}
@@ -312,9 +317,8 @@ export function AppBar(props: AppBarProps) {
                 icon={iosIcon(action.icon)}
                 separateBackground={action.separateBackground ?? true}
               />
-            ),
-          )}
-          {visibleMenus.map(createNativeHeaderMenu)}
+            );
+          })}
           {props.trailing}
           {props.confirm?.loading ? (
             <Toolbar.Custom>

@@ -3,7 +3,7 @@ import {
   deriveBottomControlInsets,
   deriveContentSideInsets,
   deriveSharedTopBand,
-  verticalBarTrailingSlots,
+  verticalBarLayout,
   type NativeLayoutMetrics,
 } from "./reserved-regions";
 import { deriveLayout, deriveWorkspacePaneLayout } from "./layout";
@@ -132,19 +132,22 @@ describe("vertical bar room", () => {
   };
 
   it("fits the four buttons the simulator draws clear of the tabs", () => {
-    expect(verticalBarTrailingSlots(folded, 1, 4)).toBe(4);
-    expect(verticalBarTrailingSlots(folded, 1, 5)).toBe(3);
+    expect(verticalBarLayout(folded, 1, 4)?.slots).toBe(4);
+    expect(verticalBarLayout(folded, 1, 5)?.slots).toBe(3);
   });
 
   it("loses room to a Live Activity growing the status block", () => {
     const live = {
       ...folded,
-      reservedRegions: [{ kind: "occlusion" as const, x: 382, y: 0, width: 84, height: 200 }],
+      reservedRegions: [{ kind: "occlusion" as const, x: 382, y: 0, width: 84, height: 250 }],
     };
-    expect(verticalBarTrailingSlots(live, 1, 4)).toBe(3);
+    expect(verticalBarLayout(live, 1, 4)).toEqual({
+      slots: 2,
+      compact: { top: 303, edge: "right", inset: 84 },
+    });
   });
 
   it("has no answer without a vertical bar", () => {
-    expect(verticalBarTrailingSlots({ ...folded, verticalBarEdge: "none" }, 1, 4)).toBeNull();
+    expect(verticalBarLayout({ ...folded, verticalBarEdge: "none" }, 1, 4)).toBeNull();
   });
 });

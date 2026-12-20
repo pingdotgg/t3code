@@ -99,11 +99,11 @@ const BAR_BUTTON = { size: 38, pitch: 52, groupGap: 8, belowStatus: 5 };
 const BAR_TAB = { size: 58, pitch: 50, aboveInset: 2, clearance: 8 };
 
 /**
- * How many trailing buttons fit in the vertical bar between the screen's leading buttons and the
+ * Room for trailing buttons in the vertical bar between the screen's leading buttons and the
  * workspace tab bar. UIKit never overflows that bar: extra buttons slide under the tabs. Null
  * where there is no vertical bar.
  */
-export function verticalBarTrailingSlots(
+export function verticalBarLayout(
   metrics: NativeLayoutMetrics | null,
   leadingButtons: number,
   tabs: number,
@@ -132,5 +132,16 @@ export function verticalBarTrailingSlots(
     Math.max(0, tabs - 1) * BAR_TAB.pitch -
     BAR_TAB.clearance;
   const room = tabsTop - firstTop;
-  return room < BAR_BUTTON.size ? 0 : Math.floor((room - BAR_BUTTON.size) / BAR_BUTTON.pitch) + 1;
+  const slots =
+    room < BAR_BUTTON.size ? 0 : Math.floor((room - BAR_BUTTON.size) / BAR_BUTTON.pitch) + 1;
+  // UIKit centers Back 24pt below the status block. Leave 5pt after its 48pt glass.
+  const top = statusBottom + 48 + BAR_BUTTON.belowStatus;
+  const compact =
+    metrics.horizontalSizeClass === "compact" &&
+    leadingButtons === 1 &&
+    slots === 2 &&
+    tabsTop - top >= 3 * 44
+      ? { top, edge: metrics.verticalBarEdge, inset: metrics.safeArea[metrics.verticalBarEdge] }
+      : null;
+  return { slots, compact };
 }

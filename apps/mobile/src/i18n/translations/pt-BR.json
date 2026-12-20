@@ -12929,6 +12929,7 @@
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "7fa8a4d836b4d075": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
   "195408eb265c7db4": "Fechar arquivos",
+  "6558b328eca25773": "Personalizar ferramentas da conversa",
   "895fa5806e9d7771": ["Áudio · ", ["size"]],
   "b25c8e5689b78802": "Áudio",
   "86fd51626c947328": "Pausar áudio",
@@ -14532,5 +14533,8 @@
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
   "636808c4de1bd3f3": "Linhagem e atividade",
+  "5fc711215778be83": "Ferramentas da conversa",
+  "3afad4a04eb0472d": "Quando há pouco espaço, as primeiras ferramentas continuam visíveis. As ocultas ficam sempre em Mais. Salvo neste dispositivo.",
+  "9f772c51137f6e60": "Redefinir ferramentas da conversa",
   "8199deb7ae65312b": "Thread pai"
 }

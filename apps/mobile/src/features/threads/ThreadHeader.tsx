@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation, StackActions } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -13,6 +14,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { threadToolOrder, visibleThreadTools } from "./thread-tools";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -27,7 +30,12 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarTool,
+} from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -57,6 +65,8 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
+  const preferences = useAtomValue(mobilePreferencesAtom);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -159,26 +169,40 @@ export function ThreadHeader(props: {
       },
     });
   }
-  // The Duo's vertical bar has room for the thread's lineage beside its branch and PRs, as
-  // desktop's thread details show them; a horizontal bar shares one menu.
-  const menus = (
-    verticalBar
-      ? [
-          gitMenu,
-          props.activityMenu && {
-            ...props.activityMenu,
-            title: gt`Lineage and activity`,
-            icon: "arrow.triangle.branch",
-          },
-          terminalMenu,
-        ]
-      : [
-          gitMenu && props.activityMenu
-            ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-            : (gitMenu ?? props.activityMenu),
-          terminalMenu,
-        ]
-  ).filter((menu): menu is AppBarMenu => menu != null);
+  const menus = [
+    gitMenu && props.activityMenu
+      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
+      : (gitMenu ?? props.activityMenu),
+    terminalMenu,
+  ].filter((menu): menu is AppBarMenu => menu != null);
+
+  let verticalTools: AppBarTool[] | undefined;
+  if (verticalBar) {
+    titleMenu.push({
+      id: "thread-tools",
+      title: gt`Customize thread tools`,
+      icon: "slider.horizontal.3",
+      onPress: () => navigation.dispatch(StackActions.push("SettingsNavigation")),
+    });
+    const visible = visibleThreadTools(
+      AsyncResult.isSuccess(preferences) ? preferences.value.visibleThreadTools : undefined,
+    );
+    const available = {
+      lineage: props.activityMenu && {
+        ...props.activityMenu,
+        title: gt`Lineage and activity`,
+        icon: "robot" as const,
+      },
+      git: gitMenu,
+      files: actions.find((action) => !action.overflowOnly),
+      terminal: terminalMenu,
+    };
+    verticalTools = threadToolOrder(visible).flatMap((id): AppBarTool[] => {
+      const tool = available[id];
+      return tool ? [{ ...tool, overflowOnly: !visible.includes(id) }] : [];
+    });
+    verticalTools.push(...actions.filter((action) => action.overflowOnly));
+  }
 
   const bar = (
     <AppBar
@@ -198,6 +222,7 @@ export function ThreadHeader(props: {
       }
       actions={actions}
       menus={menus}
+      verticalTools={verticalTools}
       hideBottomBorder
     />
   );
