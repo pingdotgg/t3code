@@ -91,6 +91,27 @@ const codexThreadSourceArgs = (
     ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
     : [];
 };
+
+const CODEX_AUTH_FAILURE = /\b401 Unauthorized\b|\b(?:sign|log) in again\b/iu;
+const MAX_FAILURE_DETAIL_LENGTH = 300;
+
+// Codex's stderr also carries its session banner and the echoed prompt; keep only its final error.
+const codexFailureDetail = (stderr: string, stdout: string, exitCode: number) => {
+  const lines = (stderr.trim() || stdout.trim()).split("\n");
+  const errorLine = lines.findLast((line) => line.startsWith("ERROR: "));
+  const detail = (errorLine?.slice("ERROR: ".length) ?? lines.at(-1) ?? "").trim();
+  if (detail.length === 0) return `Codex CLI command failed with code ${exitCode}.`;
+  if (CODEX_AUTH_FAILURE.test(detail)) {
+    return "Codex's sign-in was rejected (401 Unauthorized). Sign in again in Settings → Providers → Codex.";
+  }
+  const chars = Array.from(detail);
+  return `Codex CLI command failed: ${
+    chars.length > MAX_FAILURE_DETAIL_LENGTH
+      ? `${chars.slice(0, MAX_FAILURE_DETAIL_LENGTH - 1).join("")}…`
+      : detail
+  }`;
+};
+
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
@@ -426,15 +447,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
 
       if (exitCode !== 0) {
-        const stderrDetail = stderr.trim();
-        const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
-          detail:
-            detail.length > 0
-              ? `Codex CLI command failed: ${detail}`
-              : `Codex CLI command failed with code ${exitCode}.`,
+          detail: codexFailureDetail(stderr, stdout, exitCode),
         });
       }
     });
