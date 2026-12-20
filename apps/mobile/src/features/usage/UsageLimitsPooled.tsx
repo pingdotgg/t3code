@@ -307,21 +307,29 @@ function PoolWindowRow({
     >
       {pool.columns.map((member, index) => {
         // Columns stay aligned across limits, so an account without this limit says so.
-        if (!member.window)
+        // Padding and border sit on an inner view: Yoga would widen a flex-1 column by them.
+        if (!member.window) {
+          const zeroCap = pool.kind === "monthly" && member.account.limits.zeroSpendCap;
+          const name = accountName(member.account, m);
           return (
             <View
               key={member.account.key}
-              className={
-                wide
-                  ? "h-9 min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-border px-1"
-                  : "h-7 min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-border px-1"
+              accessible
+              accessibilityLabel={
+                zeroCap
+                  ? gt`Segment ${{ index: index + 1 }}, ${{ account: name }}, $0 cap`
+                  : gt`Segment ${{ index: index + 1 }}, ${{ account: name }}, not reported`
               }
+              className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
             >
-              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                {gt`Not reported`}
-              </Text>
+              <View className="absolute inset-0 items-center justify-center rounded-md border border-dashed border-border px-1">
+                <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                  {zeroCap ? gt`$0 cap` : gt`Not reported`}
+                </Text>
+              </View>
             </View>
           );
+        }
         const { account, window } = member;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);

@@ -4084,6 +4084,7 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "b6ce3d3b43671157": "Konto",
+  "6bbf019322d4310a": "0-$-Limit",
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "0feee62454e0bc13": [
@@ -13349,6 +13350,8 @@
     " % des Zeitfensters übrig"
   ],
   "94cdb67e3a37baf6": "Kontodetails anzeigen",
+  "03d0f6d123e0338e": ["Segment ", ["index"], ", ", ["account"], ", 0-$-Limit"],
+  "115fec73d5809e9c": ["Segment ", ["index"], ", ", ["account"], ", nicht gemeldet"],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],

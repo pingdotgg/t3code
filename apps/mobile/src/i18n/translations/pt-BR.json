@@ -4101,6 +4101,7 @@
   "552e139c0166cffe": "No ritmo",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "b6ce3d3b43671157": "Conta",
+  "6bbf019322d4310a": "Limite de $0",
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "0feee62454e0bc13": [
@@ -13303,6 +13304,8 @@
     "% da janela restante"
   ],
   "94cdb67e3a37baf6": "Mostrar detalhes da conta",
+  "03d0f6d123e0338e": ["Segmento ", ["index"], ", ", ["account"], ", limite de $0"],
+  "115fec73d5809e9c": ["Segmento ", ["index"], ", ", ["account"], ", não informado"],
   "4dc2eff55b627972": [
     "Segmento ",
     ["index"],

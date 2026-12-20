@@ -4040,6 +4040,7 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
+  "6bbf019322d4310a": "$0 cap",
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
   "0feee62454e0bc13": [["labels"], " could not refresh limits. Showing the last known values."],
@@ -13086,6 +13087,8 @@
     "% of the window left"
   ],
   "94cdb67e3a37baf6": "Show account details",
+  "03d0f6d123e0338e": ["Segment ", ["index"], ", ", ["account"], ", $0 cap"],
+  "115fec73d5809e9c": ["Segment ", ["index"], ", ", ["account"], ", not reported"],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],

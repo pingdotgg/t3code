@@ -4125,6 +4125,7 @@
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
   "b6ce3d3b43671157": "Compte",
+  "6bbf019322d4310a": "Plafond de 0 $",
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "0feee62454e0bc13": [
@@ -13352,6 +13353,8 @@
     " % de la fenêtre restant"
   ],
   "94cdb67e3a37baf6": "Afficher les détails du compte",
+  "03d0f6d123e0338e": ["Segment ", ["index"], ", ", ["account"], ", plafond de 0 $"],
+  "115fec73d5809e9c": ["Segment ", ["index"], ", ", ["account"], ", non signalé"],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],

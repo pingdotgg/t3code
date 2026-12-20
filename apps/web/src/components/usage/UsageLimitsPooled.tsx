@@ -628,7 +628,7 @@ function PoolBar({
             >
               <AccountName
                 account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
+                className="sr-only min-w-0 truncate @2xl/pool:not-sr-only @2xl/pool:inline-flex"
               />
               <span className="min-w-0 truncate">
                 {pool.kind === "monthly" && member.account.limits.zeroSpendCap
