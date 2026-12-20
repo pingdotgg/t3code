@@ -9,10 +9,13 @@ vi.mock("../../state/queries", () => ({
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: vi.fn(),
+  composerContextImportsAtom: undefined,
+  setComposerContextImporting: vi.fn(),
   setComposerDraftContext: vi.fn(),
   useComposerDraftSelection: vi.fn(),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),

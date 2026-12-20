@@ -1,5 +1,6 @@
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextId,
   type OrchestrationMessageContext,
   ReviewCommentContextRecord,
   type ScopedThreadRef,
@@ -17,7 +18,8 @@ import {
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { randomUUID } from "../platform/native.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** A review comment waiting in the thread's draft: its chip and the record the chip names. */
@@ -26,16 +28,127 @@ export interface PendingReviewComment {
   readonly record: ReviewCommentContextRecord;
 }
 
+const COMMENTS_FILE = "review-comments.json";
+const EMPTY: ReadonlyArray<PendingReviewComment> = [];
+
+const ReviewCommentsDocument = Schema.Struct({
+  version: Schema.Literal(1),
+  comments: Schema.Record(Schema.String, Schema.Array(ReviewCommentContextRecord)),
+});
+const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewCommentsDocument));
+const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(ReviewCommentsDocument));
+
+const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, ref.threadId]);
+const belongsToEnvironment = (key: string, environmentId: string) =>
+  key.startsWith(`[${JSON.stringify(environmentId)},`);
+
+const stateAtom = Atom.make<Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:review-comments"),
+);
+
 const pendingFamily = Atom.family((key: string) =>
-  Atom.make<ReadonlyArray<PendingReviewComment>>([]).pipe(
-    Atom.keepAlive,
+  Atom.map(stateAtom, (byThread) => byThread[key] ?? EMPTY).pipe(
     Atom.withLabel(`nitro:review-comments:${key}`),
   ),
 );
 
+let loading: Promise<void> | undefined;
+let loaded = false;
+const clearedBeforeLoad = new Set<string>();
+const inFlight = new Map<string, { count: number }>();
+let writes: Promise<void> = Promise.resolve();
+
+function mergePendingComments(
+  saved: ReadonlyArray<PendingReviewComment>,
+  current: ReadonlyArray<PendingReviewComment>,
+): ReadonlyArray<PendingReviewComment> {
+  if (saved.length === 0) return current;
+  if (current.length === 0) return saved;
+  const merged = [...saved];
+  for (const item of current) {
+    const duplicate = saved.some(
+      ({ record }) =>
+        record.contextId === item.record.contextId ||
+        (item.record.pullRequest !== undefined &&
+          record.pullRequest?.url === item.record.pullRequest.url &&
+          record.filePath === item.record.filePath),
+    );
+    if (!duplicate) merged.push(item);
+  }
+  return merged;
+}
+
+function load(): Promise<void> {
+  loading ??= Promise.resolve()
+    .then(() => t3Platform().readCacheFile(COMMENTS_FILE))
+    .catch(() => undefined)
+    .then((raw) => {
+      const document = raw === undefined ? undefined : decodeDocument(raw);
+      const current = appAtomRegistry.get(stateAtom);
+      const next: Record<string, ReadonlyArray<PendingReviewComment>> = { ...current };
+      let changed = false;
+      if (document?._tag === "Some") {
+        for (const [key, records] of Object.entries(document.value.comments)) {
+          if (clearedBeforeLoad.has(key) || records.length === 0) continue;
+          const saved = records.map((record) => ({
+            reference: formatComposerContextReference(record),
+            record,
+          }));
+          next[key] = mergePendingComments(saved, current[key] ?? EMPTY);
+          changed = true;
+        }
+      }
+      loaded = true;
+      clearedBeforeLoad.clear();
+      if (changed) appAtomRegistry.set(stateAtom, next);
+    });
+  return loading;
+}
+
+function save(): Promise<void> {
+  // After the read, so a save never drops comments the file holds.
+  writes = writes
+    .then(load)
+    .then(() => {
+      const comments = Object.fromEntries(
+        Object.entries(appAtomRegistry.get(stateAtom)).flatMap(([key, items]) =>
+          items.length === 0 ? [] : [[key, items.map((item) => item.record)] as const],
+        ),
+      );
+      return t3Platform().writeCacheFile(COMMENTS_FILE, encodeDocument({ version: 1, comments }));
+    })
+    // A failed write leaves the comments in memory; the next edit writes again.
+    .catch(() => undefined);
+  return writes;
+}
+
+function readPending(key: string): ReadonlyArray<PendingReviewComment> {
+  return appAtomRegistry.get(stateAtom)[key] ?? EMPTY;
+}
+
+function setPending(key: string, next: ReadonlyArray<PendingReviewComment>): void {
+  void load();
+  const current = appAtomRegistry.get(stateAtom);
+  if (next.length === 0) {
+    if (!(key in current)) return;
+    const { [key]: _removed, ...rest } = current;
+    appAtomRegistry.set(stateAtom, rest);
+  } else {
+    appAtomRegistry.set(stateAtom, { ...current, [key]: next });
+  }
+  void save();
+}
+
+/** Resolves once saved review comments have been read into memory. */
+export function waitForReviewCommentsLoaded(): Promise<void> {
+  return load();
+}
+
 /** The review comments the thread's next message carries, as apps/mobile adds them to its draft. */
 export function pendingReviewCommentsAtom(ref: ScopedThreadRef) {
-  return pendingFamily(JSON.stringify([ref.environmentId, ref.threadId]));
+  void load();
+  return pendingFamily(threadKey(ref));
 }
 
 const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
@@ -46,9 +159,11 @@ export function addReviewComment(
   target: ReviewCommentTarget,
   comment: string,
 ): boolean {
-  const atom = pendingReviewCommentsAtom(ref);
-  const current = appAtomRegistry.get(atom);
-  if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  const key = threadKey(ref);
+  const current = readPending(key);
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   const baseRecord = buildReviewCommentContextRecord(target, comment);
   if (!isReviewCommentContextRecord(baseRecord)) return false;
   const { text, context } = reidentifyComposerContext(
@@ -58,7 +173,7 @@ export function addReviewComment(
   );
   const record = context.records[0];
   if (!record || !isReviewCommentContextRecord(record)) return false;
-  appAtomRegistry.set(atom, [...current, { reference: text.trim(), record }]);
+  setPending(key, [...current, { reference: text.trim(), record }]);
   return true;
 }
 
@@ -67,19 +182,18 @@ export function addPullRequestContext(
   ref: ScopedThreadRef,
   record: ReviewCommentContextRecord,
 ): boolean {
-  const atom = pendingReviewCommentsAtom(ref);
-  const current = appAtomRegistry.get(atom);
+  const key = threadKey(ref);
+  const current = readPending(key);
   const attached = current.some(
     ({ record: existing }) =>
       existing.pullRequest?.url === record.pullRequest?.url &&
       existing.filePath === record.filePath,
   );
   if (attached) return true;
-  if (current.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  appAtomRegistry.set(atom, [
-    ...current,
-    { reference: formatComposerContextReference(record), record },
-  ]);
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
+  setPending(key, [...current, { reference: formatComposerContextReference(record), record }]);
   return true;
 }
 
@@ -89,8 +203,8 @@ export function relocateReviewComments(
   sectionId: string,
   files: ReadonlyArray<{ readonly path: string; readonly lines: ReadonlyArray<ReviewCommentLine> }>,
 ): void {
-  const atom = pendingReviewCommentsAtom(ref);
-  const current = appAtomRegistry.get(atom);
+  const key = threadKey(ref);
+  const current = readPending(key);
   let moved = false;
   const next = current.map((comment) => {
     if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
@@ -102,26 +216,66 @@ export function relocateReviewComments(
     moved = true;
     return { reference: formatComposerContextReference(record), record };
   });
-  if (moved) appAtomRegistry.set(atom, next);
+  if (moved) setPending(key, next);
 }
 
 export function removeReviewComment(ref: ScopedThreadRef, contextId: string): void {
-  const atom = pendingReviewCommentsAtom(ref);
-  appAtomRegistry.set(
-    atom,
-    appAtomRegistry.get(atom).filter((comment) => comment.record.contextId !== contextId),
-  );
+  const key = threadKey(ref);
+  const current = readPending(key);
+  const next = current.filter((comment) => comment.record.contextId !== contextId);
+  if (next.length === current.length) return;
+  setPending(key, next);
+}
+
+export function clearReviewComments(ref: ScopedThreadRef): void {
+  const key = threadKey(ref);
+  inFlight.delete(key);
+  if (!loaded) {
+    clearedBeforeLoad.add(key);
+    void save();
+  }
+  setPending(key, EMPTY);
 }
 
 /**
  * Takes the pending comments for a send: the text with their chips after it, and their records.
+ * When `contextIds` is given, only those captured comments are taken and newer ones stay pending.
  * `restore` puts them back when the send fails.
  */
-export function takeReviewComments(ref: ScopedThreadRef, text: string) {
-  const atom = pendingReviewCommentsAtom(ref);
-  const comments = appAtomRegistry.get(atom);
-  if (comments.length === 0) return { text, context: undefined, restore: () => {} };
-  appAtomRegistry.set(atom, []);
+export function takeReviewComments(
+  ref: ScopedThreadRef,
+  text: string,
+  contextIds?: ReadonlySet<ComposerContextId>,
+  otherRecordCount = 0,
+) {
+  const key = threadKey(ref);
+  const current = readPending(key);
+  // Loading the saved draft can uncover more accepted comments than one message can hold.
+  const available = COMPOSER_CONTEXT_MAX_RECORDS - otherRecordCount;
+  const comments: PendingReviewComment[] = [];
+  const remaining: PendingReviewComment[] = [];
+  for (const item of current) {
+    if (comments.length < available && (!contextIds || contextIds.has(item.record.contextId))) {
+      comments.push(item);
+    } else {
+      remaining.push(item);
+    }
+  }
+  if (comments.length === 0) {
+    return { text, context: undefined, restore: () => {}, commit: () => {} };
+  }
+  const reservation = inFlight.get(key) ?? { count: 0 };
+  reservation.count += comments.length;
+  inFlight.set(key, reservation);
+  let settled = false;
+  const finish = () => {
+    if (settled || inFlight.get(key) !== reservation) return false;
+    settled = true;
+    reservation.count -= comments.length;
+    if (reservation.count === 0) inFlight.delete(key);
+    return true;
+  };
+  setPending(key, remaining);
   const context: OrchestrationMessageContext = {
     version: 1,
     records: comments.map((comment) => comment.record),
@@ -131,6 +285,32 @@ export function takeReviewComments(ref: ScopedThreadRef, text: string) {
       .filter((part) => part.length > 0)
       .join("\n\n"),
     context,
-    restore: () => appAtomRegistry.set(atom, [...comments, ...appAtomRegistry.get(atom)]),
+    restore: () => {
+      if (!finish()) return;
+      const merged = [...comments, ...readPending(key)];
+      const byId = new Map(merged.map((item) => [item.record.contextId, item]));
+      setPending(key, [...byId.values()]);
+    },
+    commit: finish,
   };
 }
+
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  for (const key of inFlight.keys()) {
+    if (belongsToEnvironment(key, environmentId)) inFlight.delete(key);
+  }
+  const current = appAtomRegistry.get(stateAtom);
+  const next: Record<string, ReadonlyArray<PendingReviewComment>> = {};
+  let changed = false;
+  for (const [key, comments] of Object.entries(current)) {
+    if (belongsToEnvironment(key, environmentId)) {
+      changed = true;
+      continue;
+    }
+    next[key] = comments;
+  }
+  if (!changed) return;
+  appAtomRegistry.set(stateAtom, next);
+  await save();
+});

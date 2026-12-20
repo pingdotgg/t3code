@@ -40,6 +40,7 @@ describe("parseIgnoreFile", () => {
     expect(decide("link-?", "link-ø")).toBeUndefined();
     expect(decide("link-??", "link-ø")).toBe("ignored");
     expect(decide("link-ø", "link-ø")).toBe("ignored");
+    expect(decide("/link-ø*", "link-ø.txt")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "!bang")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "#hash")).toBe("ignored");
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();
@@ -49,11 +50,37 @@ describe("parseIgnoreFile", () => {
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
+  it("matches Git's ASCII named classes inside bracket expressions", () => {
+    expect(decide("run-[[:digit:]].log", "out/run-7.log")).toBe("ignored");
+    expect(decide("run-[[:digit:]].log", "out/run-٧.log")).toBeUndefined();
+    expect(decide("[[:digit:]A-Z_].log", "F.log")).toBe("ignored");
+    expect(decide("[[:digit:]A-Z_].log", "f.log")).toBeUndefined();
+    expect(decide("[![:xdigit:]].log", "b.log")).toBeUndefined();
+  });
+
+  it("matches literal and extension rules at segment boundaries in non-ASCII paths", () => {
+    expect(decide("*.log", "docs/線性代數/café.log")).toBe("ignored");
+    expect(decide("/*.log", "sub/app.log")).toBeUndefined();
+    expect(decide("**/a/b", "x/a/b")).toBe("ignored");
+    expect(decide("**/a/b", "xa/b")).toBeUndefined();
+    expect(decide("notes.md", "docs/線性代數/notes.md")).toBe("ignored");
+    expect(decide("notes.md", "docs/線性代數notes.md")).toBeUndefined();
+    expect(decide("*.log\n*keep*\n!sub/keep.log", "sub/keep.log")).toBe("included");
+    expect(decide("*.log\n*keep*\n!sub/keep.log", "sub/keep.ts")).toBe("ignored");
+  });
+
   it("matches adversarial patterns in linear time", () => {
     // A backtracking regex takes seconds to reject this pair; the vitest timeout catches that.
     const pattern = `${"a*".repeat(20)}b\n`;
     expect(decide(pattern, `${"a".repeat(200)}c`)).toBeUndefined();
     expect(decide(pattern.repeat(50), `${"a".repeat(1_000)}c`)).toBeUndefined();
     expect(decide(pattern, `${"a".repeat(200)}b`)).toBe("ignored");
+  });
+
+  it("matches patterns with more states than the shared pool holds", () => {
+    const pattern = `${"a*".repeat(2_100)}b`;
+    expect(decide(pattern, `${"a".repeat(2_100)}b`)).toBe("ignored");
+    expect(decide(pattern, `${"a".repeat(2_099)}b`)).toBeUndefined();
+    expect(decide("a*b", "aab")).toBe("ignored");
   });
 });

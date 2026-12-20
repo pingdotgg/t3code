@@ -407,10 +407,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         : Effect.succeed(member.id);
     };
 
-    const viewerId: Effect.Effect<string | null> = linear.viewer().pipe(
-      Effect.map((data) => data.viewer.id),
-      Effect.orElseSucceed(() => null),
-    );
+    const viewerId = linear.viewer().pipe(Effect.map((data) => data.viewer.id));
 
     const api: StandaloneIssueTrackerApi = {
       kind: LinearApi.KIND,
@@ -531,7 +528,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           after: input.cursor,
         });
         const viewer = page.nodes.some((comment) => comment.reactions.length > 0)
-          ? yield* viewerId
+          ? yield* viewerId.pipe(Effect.orElseSucceed(() => null))
           : null;
         return {
           comments: page.nodes.map((comment) => toComment(comment, viewer)),
@@ -602,12 +599,13 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           yield* linear.createReaction({ ...target, emoji });
           return;
         }
-        const viewer = yield* viewerId;
-        const { reactions } = subject;
-        const own = reactions.find(
+        const matching = subject.reactions.filter(
           (reaction) =>
-            CONTENT_BY_EMOJI.get(reaction.emoji) === input.content && reaction.user?.id === viewer,
+            reaction.user !== null && CONTENT_BY_EMOJI.get(reaction.emoji) === input.content,
         );
+        if (matching.length === 0) return;
+        const viewer = yield* viewerId;
+        const own = matching.find((reaction) => reaction.user?.id === viewer);
         if (own !== undefined) yield* linear.deleteReaction(own.id);
       }),
 
