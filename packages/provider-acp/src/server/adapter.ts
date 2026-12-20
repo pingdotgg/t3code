@@ -2101,6 +2101,7 @@ interface ActiveAcpTurn {
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
+  readonly itemReplyEpochs: Map<string, number>;
   readonly outgoingPrompt?: ReadonlyArray<EffectAcpSchema.ContentBlock> | undefined;
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
@@ -2197,6 +2198,7 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  replyEpoch: number;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -4041,6 +4043,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (existing !== undefined) return existing;
             const ordinal = context.input.providerTurnOrdinal * 100 + context.itemOrdinals.size + 1;
             context.itemOrdinals.set(nativeItemId, ordinal);
+            context.itemReplyEpochs.set(nativeItemId, context.replyEpoch);
             return ordinal;
           });
 
@@ -7949,6 +7952,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
+                context.replyEpoch += 1;
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
@@ -11427,22 +11431,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const agentMovedPastTool = (context: ActiveAcpTurn, tool: AcpToolCallState) => {
           const toolPrefix = `${context.nativeThreadId}:tool:`;
-          const ordinal = context.itemOrdinals.get(`${toolPrefix}${tool.toolCallId}`);
+          const toolItemId = `${toolPrefix}${tool.toolCallId}`;
+          const ordinal = context.itemOrdinals.get(toolItemId);
           if (ordinal === undefined) return false;
-          const laterPrefixes = [
-            toolPrefix,
+          const toolReplyEpoch = context.itemReplyEpochs.get(toolItemId) ?? 0;
+          const stepTextPrefixes = [
             `${context.nativeTurnId}:assistant:`,
             `${context.nativeTurnId}:reasoning:`,
           ];
-          // A subagent launch keys its row by the native task id, not a tool prefix.
-          return context.itemOrdinals
-            .entries()
-            .some(
-              ([nativeItemId, later]) =>
-                later > ordinal &&
-                (context.launchedSubagentIds.has(nativeItemId) ||
-                  laterPrefixes.some((prefix) => nativeItemId.startsWith(prefix))),
-            );
+          // Parallel tools or subagents in the same reply do not prove the agent moved past the
+          // command; only later assistant/reasoning output or a tool/subagent in a later reply does.
+          return context.itemOrdinals.entries().some(([nativeItemId, later]) => {
+            if (later <= ordinal) return false;
+            if (stepTextPrefixes.some((prefix) => nativeItemId.startsWith(prefix))) return true;
+            if (
+              !nativeItemId.startsWith(toolPrefix) &&
+              !context.launchedSubagentIds.has(nativeItemId)
+            ) {
+              return false;
+            }
+            return (context.itemReplyEpochs.get(nativeItemId) ?? 0) > toolReplyEpoch;
+          });
         };
 
         const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
@@ -12331,6 +12340,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               startedAt,
               completed,
               itemOrdinals: new Map(),
+              itemReplyEpochs: new Map(),
               outgoingPrompt:
                 (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
                   ? promptParts?.prompt
@@ -12392,6 +12402,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              replyEpoch: 0,
               nativePromptId: undefined,
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,

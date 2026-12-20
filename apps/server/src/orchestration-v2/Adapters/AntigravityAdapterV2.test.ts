@@ -2601,10 +2601,18 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           rawInput: { CommandLine: "npm run build" },
           status: "in_progress",
         });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_read",
+          kind: "read",
+          title: "Read package.json",
+          rawInput: { path: "package.json" },
+          status: "completed",
+        });
         yield* TestClock.adjust("46 minutes");
         assert.isUndefined(
           terminal.pollUnsafe(),
-          "with nothing after it, the agent may still be blocked on the later command",
+          "with only a parallel read after it, the agent may still be blocked on the later command",
         );
         yield* reply;
         yield* TestClock.adjust("29 minutes");
