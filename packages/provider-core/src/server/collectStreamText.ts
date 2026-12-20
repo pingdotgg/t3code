@@ -67,35 +67,16 @@ export const collectUint8StreamChunks = <E>(input: CollectUint8StreamInput<E>) =
   );
 };
 
-// On capped streams, trim only a well-formed incomplete trailing UTF-8 prefix so valid
-// multi-byte characters are not split into U+FFFD while corrupt trailing bytes still fail.
-const trimTrailingIncompleteUtf8 = (bytes: Uint8Array): Uint8Array => {
-  const len = bytes.byteLength;
-  let start = len - 1;
-  while (start >= 0 && len - start <= 3 && (bytes[start]! & 0xc0) === 0x80) {
-    start -= 1;
+// A byte cap can cut the last character; drop that valid incomplete tail, but still flag corrupt bytes.
+const decodeTruncatedUtf8 = (
+  bytes: Uint8Array,
+): Pick<CollectedUint8StreamText, "text" | "invalidUtf8"> => {
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    return { text: decoder.decode(bytes, { stream: true }), invalidUtf8: false };
+  } catch {
+    return decodeUtf8(bytes);
   }
-  if (start < 0) return bytes;
-
-  const lead = bytes[start]!;
-  let expected = 0;
-  if (lead >= 0xc2 && lead <= 0xdf) expected = 2;
-  else if (lead >= 0xe0 && lead <= 0xef) expected = 3;
-  else if (lead >= 0xf0 && lead <= 0xf4) expected = 4;
-  else return bytes;
-
-  const trailing = len - start;
-  if (trailing >= expected) return bytes;
-
-  if (trailing >= 2) {
-    const second = bytes[start + 1]!;
-    if (lead === 0xe0 && second < 0xa0) return bytes;
-    if (lead === 0xed && second > 0x9f) return bytes;
-    if (lead === 0xf0 && second < 0x90) return bytes;
-    if (lead === 0xf4 && second > 0x8f) return bytes;
-  }
-
-  return bytes.subarray(0, start);
 };
 
 export const collectUint8StreamText = <E>(
@@ -104,7 +85,7 @@ export const collectUint8StreamText = <E>(
   collectUint8StreamChunks(input).pipe(
     Effect.map(({ chunks, bytes, truncated }) => {
       const collected = Buffer.concat(chunks, bytes);
-      const decoded = decodeUtf8(truncated ? trimTrailingIncompleteUtf8(collected) : collected);
+      const decoded = truncated ? decodeTruncatedUtf8(collected) : decodeUtf8(collected);
       const marker = input.truncatedMarker ?? "";
       return {
         text: truncated ? decoded.text + marker : decoded.text,
