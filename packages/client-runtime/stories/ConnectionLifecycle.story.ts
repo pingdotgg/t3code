@@ -546,6 +546,47 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   });
 
   it.effect(
+    "stays parked in blocked when a host refuses credentials after trying a silent tailnet route",
+    () => {
+      const peer = Story.Host.define("env-tailnet-host-refused", {
+        label: "Tailnet and refusing direct",
+        httpBaseUrl: "http://100.101.102.98:3773",
+        aliasOrigins: ["http://192.168.1.98:3773"],
+      });
+      let requestsAtBlocked = 0;
+      return Story.make({ name: "tailnet-host-refused-parks", hosts: [peer] })(
+        Story.Host.setHttpSilent(peer, true, "http://100.101.102.98:3773"),
+        Story.Client.registerBearer(peer),
+        Story.Client.registerBearer(peer, {
+          httpBaseUrl: "http://192.168.1.98:3773",
+          connectionId: "bearer:lan-refused",
+        }),
+        Story.advance("4 seconds"),
+        Story.Client.awaitConnected(peer),
+        Auth.setHostFault(peer, {
+          wsTicket: {
+            status: 401,
+            credentialFailureReason: "invalid_credential",
+            traceId: "trace-tailnet-host-refused",
+          },
+        }),
+        Story.Host.dropSockets(peer, { code: 1012 }),
+        ...Array.from({ length: 6 }, () => Story.advance("5 seconds")),
+        Story.Client.expectPhase(peer, "blocked"),
+        Story.do("record request count once blocked", (state) => {
+          requestsAtBlocked = state.host(peer).httpRequests.length;
+          expect(requestsAtBlocked).toBeGreaterThan(0);
+        }),
+        ...Array.from({ length: 60 }, () => Story.advance("5 seconds")),
+        Story.Client.expectPhase(peer, "blocked"),
+        Story.do("verify no periodic wakeups while blocked", (state) => {
+          expect(state.host(peer).httpRequests.length).toBe(requestsAtBlocked);
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "blocks publish-only relay alone but backs off transiently alongside silent LAN",
     () => {
       const publishOnly = Story.Host.define("env-publish-only", {

@@ -2022,9 +2022,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         let eligible = false;
         for (const route of usableRoutes(yield* Ref.get(currentEntry))) {
           const id = connectionRouteId(route.target);
+          if (!skipped.has(id)) continue;
           const until = resting.get(id);
-          if (skipped.has(id) && until === undefined) eligible = true;
-          if (until !== undefined && (wakesAt === undefined || until < wakesAt)) wakesAt = until;
+          if (until === undefined) eligible = true;
+          else if (wakesAt === undefined || until < wakesAt) wakesAt = until;
         }
         if (eligible) continue;
         // A resting route was left out, so the refusal may not be the whole story once it wakes.
