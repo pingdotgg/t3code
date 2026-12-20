@@ -649,6 +649,25 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my app/bad.c:2:  [5] (buffer) gets:", "my app/bad.c:2"],
+    ["/tmp/my app/bad.c:2:  [2] (buffer) char:", "/tmp/my app/bad.c:2"],
+  ])("opens the spaced source path of the flawfinder hit %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    [" my app/bad.c:2:  [5] (buffer) gets:", "app/bad.c:2", 4],
+    ["my app/bad.c:2: [5] (buffer) gets:", "app/bad.c:2", 3],
+    ["Examining my app/bad.c", "app/bad.c", 13],
+  ])("keeps only the part after the space of the non-flawfinder line %j", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["bad.v:3: syntax error", "bad.v:3"],
     ["top.sv:2: error: Could not find variable ``x'' in ``top''", "top.sv:2"],
   ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
