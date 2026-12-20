@@ -76,9 +76,11 @@ export const WSL_RUNTIME_PRUNE_SCRIPT = [
   // Older coreutils can fall back to copying and deleting on EXDEV. Use rename directly there.
   "    if mv --no-copy --version >/dev/null 2>&1; then",
   '      mv -T --no-copy -- "$candidate" "$stale"',
+  "    elif LC_ALL=C rename --version 2>/dev/null | grep -q '^rename from util-linux '; then",
+  '      rename -- "$candidate" "$stale" "$candidate"',
   "    else",
   `      perl -e 'rename $ARGV[0], $ARGV[1] or die $!' -- "$candidate" "$stale"`,
-  '    fi || { rmdir -- "$stale"; exit 0; }',
+  '    fi || { rmdir -- "$stale"; exit 1; }',
   '    rm -rf -- "$stale"',
   '  ) 9>> "$candidate_lock"',
   "done",
