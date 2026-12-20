@@ -1016,17 +1016,27 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
   }),
 );
 
-it.effect("--wait stops when the queue holds the run after the wait began", () =>
+it.effect("--wait stops on a hold only once no running turn can release it", () =>
   Effect.gen(function* () {
-    const { tools } = scriptedTools({
-      t3_thread_wait: [
-        { threadId, runId, status: "queued", timedOut: true },
-        { threadId, runId, status: "queued", timedOut: true, queueHeld: true },
-      ],
-      t3_thread_read: [{ thread: { pendingRequestCount: 0 } }],
+    const held = { threadId, runId, status: "queued", timedOut: true, queueHeld: true };
+    const busy = { thread: { pendingRequestCount: 0, activeRunId: "run-active" } };
+    const idle = { thread: { pendingRequestCount: 0, activeRunId: null } };
+
+    const released = scriptedTools({
+      t3_thread_wait: [held, held, { threadId, runId, status: "completed", timedOut: false }],
+      t3_thread_read: [busy, idle],
+    });
+    assert.deepStrictEqual(yield* waitForRun(released.tools, threadId, runId), {
+      type: "ended",
+      runId,
+      status: "completed",
     });
 
-    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), { type: "held" });
+    const stuck = scriptedTools({
+      t3_thread_wait: [held, held],
+      t3_thread_read: [idle, idle],
+    });
+    assert.deepStrictEqual(yield* waitForRun(stuck.tools, threadId, runId), { type: "held" });
   }),
 );
 
@@ -1184,6 +1194,13 @@ it.effect(
           name: "read by the running run",
           views: [{ items: [before, steer(1, runningRun, "completed"), answer(2, runningRun)] }],
           waited: [runningRun],
+          polls: true,
+        },
+        {
+          name: "shown as completed by a provider without receipts, then requeued",
+          views: [{ items: [before, steer(1, runningRun, "completed")] }, startedRequeue],
+          waited: [runningRun, requeued],
+          polls: true,
         },
         {
           name: "read by the running run, off the newest page",
@@ -1210,9 +1227,16 @@ it.effect(
         },
         {
           name: "requeued into a held queue",
-          views: [{ items: [before], runs: [requeuedRun("queued", { queueHeld: true })] }],
-          waited: [runningRun],
-          fails: { tag: "ThreadSteerNotDeliveredError", message: "Resume or cancel" },
+          views: [
+            {
+              items: [before, item(1, { runId: runningRun, type: "error", text: "Login expired" })],
+              runs: [requeuedRun("queued", { queueHeld: true })],
+            },
+          ],
+          waited: [runningRun, requeued, requeued],
+          runStatus: { [runningRun]: "failed" },
+          stillQueued: requeued,
+          fails: { tag: "ThreadSteerNotDeliveredError", message: "Login expired" },
         },
         {
           name: "requeued, then held while the CLI waits on it",
@@ -1220,7 +1244,7 @@ it.effect(
             queuedRequeue,
             { items: [before], runs: [requeuedRun("queued", { queueHeld: true })] },
           ],
-          waited: [runningRun, requeued],
+          waited: [runningRun, requeued, requeued],
           stillQueued: requeued,
           json: true,
           fails: {
@@ -1245,6 +1269,7 @@ it.effect(
             },
           ],
           waited: [runningRun, otherRun],
+          polls: true,
         },
         {
           name: "requeued and cancelled while queued",
@@ -1306,7 +1331,7 @@ it.effect(
                     items: (newest ?? view.items).filter((entry) => entry.position > after),
                     nextPosition: null,
                     hasMore: false,
-                    earlierPosition: newest === undefined ? null : 0,
+                    ...(newest === undefined ? {} : { earlierPosition: 0 }),
                   },
                 }).pipe(Effect.tap(() => Deferred.succeed(firstRead, undefined)));
               }
