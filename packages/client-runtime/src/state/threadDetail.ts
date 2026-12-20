@@ -23,6 +23,8 @@ import {
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
   deriveUsageLimitNoticeRows,
+  INTERRUPTIBLE_RUN_STATUSES,
+  presentedLatestRun,
   presentRunStop,
   withoutUsageLimitNoticeRows,
   type RunStopPresentation,
@@ -720,10 +722,14 @@ export function createConfirmedBackgroundTasksAtom(
       const state = get(stateAtom(ref));
       if (state.status === "live" && !state.resuming && Option.isSome(state.data)) {
         const projection = state.data.value;
-        const active = resolveActiveThreadRun(projection);
-        if (active && active.id !== shell.source.activeRunId) return null;
+        // A waiting turn can still own background work, but has no activeRunId.
+        for (const run of projection.runs) {
+          if (run.status === "waiting" && run.id !== shell.source.latestRunId) return null;
+          if (INTERRUPTIBLE_RUN_STATUSES.has(run.status) && run.id !== shell.source.activeRunId)
+            return null;
+        }
         if (state.sequence > snapshot.snapshotSequence) {
-          const latest = projection.runs.at(-1);
+          const latest = presentedLatestRun(projection);
           if (latest && latest.id !== shell.source.latestRunId) return null;
           // Replacing a watch does not start a run, but Stop cancels every current watch.
           for (const { url, watch } of projection.thread.pullRequests ?? []) {
