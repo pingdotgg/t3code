@@ -3172,6 +3172,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
+  "dc6f407ba5e69d41": "Modell i minnet",
+  "64b7380f4187297c": "Taligenkänningen är upptagen.",
+  "0f9626425493a0bf": "Ingen taligenkänningsmodell är inläst.",
+  "7a04546cd84a02fd": "Modellen läses in igen nästa gång du transkriberar.",
+  "4e571ddcd370f1fc": "Frigör nu",
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "7fd64dbb5d3ef423": "Molnleverantör",

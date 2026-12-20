@@ -1,11 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  unloadEnvironmentSpeechModel,
 } from "@t3tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
@@ -29,6 +30,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
+import { SettingsSection } from "./components/SettingsSection";
 import {
   runSpeech,
   voiceConnectionAtom,
@@ -119,6 +121,13 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
       if (!ready) return;
       void run(gt`Could not cancel the download`, () =>
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
+      );
+    },
+    refreshStatus,
+    unload: () => {
+      if (!ready) return;
+      void run(gt`Could not unload the model`, () =>
+        runSpeech(unloadEnvironmentSpeechModel(connection)),
       );
     },
   };
@@ -347,6 +356,45 @@ export function LocalModelChoice(props: {
         if (props.selected || !active) open();
       }}
     />
+  );
+}
+
+/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
+export function ModelMemorySection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const voice = useVoiceModels(props.environmentId, props.label);
+  const focused = useIsFocused();
+  const { status, refreshStatus } = voice;
+  const disabled = !voice.canManage || voice.busy || voice.downloading;
+  const loadState = status?.supported ? status.modelLoadState : undefined;
+  const tracked = status?.supported === true && status.modelLoadState !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
+  useEffect(() => {
+    if (!tracked || disabled || !focused) return;
+    const timer = setInterval(refreshStatus, 1_000);
+    return () => clearInterval(timer);
+  }, [tracked, disabled, focused, refreshStatus]);
+  if (!voice.connection || !tracked) return null;
+  return (
+    <SettingsSection title={gt`Model memory`}>
+      <ListActionRow
+        icon="brain"
+        label={gt`Unload now`}
+        description={
+          loadState === "busy"
+            ? gt`The speech engine is busy.`
+            : loadState === "unloaded"
+              ? gt`No speech model is loaded.`
+              : gt`The model reloads the next time you transcribe.`
+        }
+        loading={voice.busy}
+        disabled={disabled || loadState !== "loaded"}
+        onPress={voice.unload}
+      />
+    </SettingsSection>
   );
 }
 

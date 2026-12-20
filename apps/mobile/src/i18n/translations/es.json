@@ -3198,6 +3198,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Seleccionado",
+  "eeb001ea5e6cefc8": "No se pudo liberar el modelo",
+  "dc6f407ba5e69d41": "Modelo en memoria",
+  "64b7380f4187297c": "El motor de reconocimiento de voz está ocupado.",
+  "0f9626425493a0bf": "No hay ningún modelo de voz cargado.",
+  "7a04546cd84a02fd": "El modelo se volverá a cargar en la próxima transcripción.",
+  "4e571ddcd370f1fc": "Liberar ahora",
   "de8c535b20542f32": "Olvidar",
   "c067130b3f0daf9d": ["Olvidar ", ["title"]],
   "7fd64dbb5d3ef423": "Proveedor en la nube",

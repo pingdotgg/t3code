@@ -42,6 +42,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import {
   preferencesAtom,
@@ -64,6 +65,7 @@ import {
   removeVoiceModel,
   selectVoiceModel,
   setCloudVoiceKey,
+  unloadVoiceModel,
   voiceBenchmarksAtom,
   voiceConnectionAtom,
   voiceGrantAtom,
@@ -274,6 +276,71 @@ function LocalModelMethodRow(props: {
         if (props.selected || !active) props.onOpenModels();
       }}
     />
+  );
+}
+
+/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
+function ModelMemorySection(props: { readonly environmentId: EnvironmentId }) {
+  const m = useMessages();
+  const focused = useIsFocused();
+  const connection = useAtomValue(voiceConnectionAtom(props.environmentId));
+  const statusAtom = voiceStatusAtom(props.environmentId);
+  const status = AsyncResult.getOrElse(useAtomValue(statusAtom), () => null);
+  const refreshStatus = useAtomRefresh(statusAtom);
+  const models =
+    AsyncResult.getOrElse(useAtomValue(voiceModelsAtom(props.environmentId)), () => null)?.models ??
+    [];
+  const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const [busy, setBusy] = useState(false);
+  const disabled = !canManage || busy || models.some(isDownloading);
+  const loadState = status?.supported ? status.modelLoadState : undefined;
+  const tracked = status?.supported === true && status.modelLoadState !== undefined;
+
+  // The environment changes model memory on its own (idle unload, dictation), so poll while shown.
+  useEffect(() => {
+    if (!tracked || disabled || !focused) return;
+    const timer = setInterval(refreshStatus, 1_000);
+    return () => clearInterval(timer);
+  }, [tracked, disabled, focused, refreshStatus]);
+
+  if (connection === null || !tracked) return null;
+
+  const unload = async () => {
+    if (disabled) return;
+    setBusy(true);
+    const result = await runAtomCommand(appAtomRegistry, unloadVoiceModel, connection);
+    setBusy(false);
+    if (result._tag === "Failure") {
+      const failure = squashAtomCommandFailure(result);
+      alert(
+        m(msg("Could not unload the model")),
+        failure instanceof Error
+          ? (errorDisplayMessage(failure) ?? failure.message)
+          : String(failure),
+      );
+    }
+    refreshStatus();
+  };
+
+  return (
+    <GroupedSection
+      title={m(msg("Model memory"))}
+      footer={
+        loadState === "busy"
+          ? m(msg("The speech engine is busy."))
+          : loadState === "unloaded"
+            ? m(msg("No speech model is loaded."))
+            : m(msg("The model reloads the next time you transcribe."))
+      }
+    >
+      <ActionRow
+        icon="brain"
+        title={m(msg("Unload now"))}
+        busy={busy}
+        disabled={disabled || loadState !== "loaded"}
+        onPress={() => void unload()}
+      />
+    </GroupedSection>
   );
 }
 
@@ -610,6 +677,7 @@ function EnvironmentMethodSections(props: {
           onOpenModels={props.onOpenModels}
         />
       </GroupedSection>
+      <ModelMemorySection environmentId={props.environmentId} />
       {props.cloudCapable ? (
         <GroupedSection title={m(msg("Cloud provider"))}>
           <GroupedRow
