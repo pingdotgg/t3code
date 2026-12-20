@@ -2493,17 +2493,31 @@ const make = Effect.gen(function* () {
     return { waiting, kept };
   });
 
-  // A re-import takes the same lock before reviving its thread and reusing its storage.
-  const withOwnerLocks = <A, E, R>(owners: Iterable<ThreadId>, effect: Effect.Effect<A, E, R>) =>
-    [...new Set(owners)]
-      .sort()
-      .reduceRight((locked, id) => threadCommands.withLock(id, locked), effect);
+  type Owner = { threadId: ThreadId; parentThreadId: ThreadId | null };
+  // Re-import takes the same thread lock. Follow-up commands lock parents before children.
+  const withOwnerLocks = <A, E, R>(owners: Owner[], effect: Effect.Effect<A, E, R>) => {
+    const pending = new Map(owners.map((owner) => [owner.threadId, owner]));
+    const ordered: ThreadId[] = [];
+    for (const id of [...pending.keys()].sort()) {
+      const chain: ThreadId[] = [];
+      let owner = pending.get(id);
+      while (owner) {
+        pending.delete(owner.threadId);
+        chain.push(owner.threadId);
+        owner = owner.parentThreadId === null ? undefined : pending.get(owner.parentThreadId);
+      }
+      ordered.push(...chain.reverse());
+    }
+    return ordered.reduceRight((locked, id) => threadCommands.withLock(id, locked), effect);
+  };
 
   // A deleted thread's base provider log is never rotated, so only its tombstone marks it as expired.
   const deletedThreadProviderLogs = Effect.fn("StorageCleanup.deletedThreadProviderLogs")(
     function* (logsRoot: string) {
-      const rows = yield* sql<{ threadId: ThreadId; deleted: number }>`
-        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted
+      const rows = yield* sql<Owner & { deleted: number }>`
+        SELECT thread_id AS "threadId", deleted_at IS NOT NULL AS deleted,
+          CASE WHEN deleted_at IS NOT NULL AND json_valid(payload_json)
+            THEN json_extract(payload_json, '$.lineage.parentThreadId') END AS "parentThreadId"
         FROM orchestration_v2_projection_threads
       `.pipe(NodeSqliteClient.readOnly);
       const relative = (threadId: string) =>
@@ -2511,10 +2525,8 @@ const make = Effect.gen(function* () {
       // Thread ids that normalize to the same file name keep it while any of them is live.
       const live = new Set(rows.filter((row) => !row.deleted).map((row) => relative(row.threadId)));
       return Map.groupBy(
-        rows
-          .filter((row) => row.deleted && !live.has(relative(row.threadId)))
-          .map((row) => row.threadId),
-        relative,
+        rows.filter((row) => row.deleted && !live.has(relative(row.threadId))),
+        (row) => relative(row.threadId),
       );
     },
   );
@@ -2529,7 +2541,7 @@ const make = Effect.gen(function* () {
     if (days === null || !(yield* fs.exists(root))) return removed;
     const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : undefined;
     const expiredLogs: string[] = [];
-    const logOwners = new Set<ThreadId>();
+    const logOwners = new Map<ThreadId, Owner>();
     // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
@@ -2566,7 +2578,7 @@ const make = Effect.gen(function* () {
         } else if (stat.type === "File" && eligibleFile && expired(stat)) {
           if (owners) {
             expiredLogs.push(target);
-            for (const owner of owners) logOwners.add(owner);
+            for (const owner of owners) logOwners.set(owner.threadId, owner);
           } else if (!(yield* remove(target, stat))) return;
         }
       }
@@ -2574,13 +2586,13 @@ const make = Effect.gen(function* () {
     yield* visit(realRoot);
     if (expiredLogs.length > 0) {
       yield* withOwnerLocks(
-        logOwners,
+        [...logOwners.values()],
         Effect.gen(function* () {
           const current = yield* deletedThreadProviderLogs(root);
           for (const target of expiredLogs) {
             // Leave newly colliding owners for the next sweep unless we locked them all.
             const owners = current.get(path.relative(realRoot, target));
-            if (!owners?.every((id) => logOwners.has(id))) continue;
+            if (!owners?.every((owner) => logOwners.has(owner.threadId))) continue;
             const stat = yield* fs
               .lstat(target)
               .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
@@ -2604,6 +2616,7 @@ const make = Effect.gen(function* () {
     // that ancestry, including deleted intermediate forks and archived children.
     const candidates = sql<{
       threadId: ThreadId;
+      parentThreadId: ThreadId | null;
       deletedAt: string;
       worktreePath: string | null;
       workspaceRoot: string | null;
@@ -2626,6 +2639,7 @@ const make = Effect.gen(function* () {
         WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
       )
       SELECT t.thread_id AS "threadId", t.deleted_at AS "deletedAt",
+        json_extract(t.payload_json, '$.lineage.parentThreadId') AS "parentThreadId",
         json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
         p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
         json_extract(s.payload_json, '$.cwd') AS cwd,
@@ -2658,8 +2672,8 @@ const make = Effect.gen(function* () {
     // listing of the repository holding its refs has been cleaned. Git answers from an enclosing
     // repository when a nested one is gone, so that repository must be the checkout rooted at
     // the scope's cwd or, for a thread worktree that no longer exists, at the project's.
-    const ownerByPrefix = new Map<string, ThreadId>();
-    const ownerByScope = new Map<string, ThreadId>();
+    const ownerByPrefix = new Map<string, Owner>();
+    const ownerByScope = new Map<string, Owner>();
     const scopeIdByPrefix = new Map<string, string>();
     const checkouts = new Map<string, Array<{ scopeId: string; removedWorktree: string | null }>>();
     const cleanedScopeIds = new Set<string>();
@@ -2675,7 +2689,7 @@ const make = Effect.gen(function* () {
           })).slice(0, -1),
         );
         scopeIdByPrefix.set(prefixes[1]!, row.scopeId);
-        ownerByScope.set(row.scopeId, row.threadId);
+        ownerByScope.set(row.scopeId, row);
         if (row.cwd !== null && !isWslSharePath(row.cwd)) {
           const scopeCwd = path.resolve(row.cwd);
           const own = checkouts.get(scopeCwd) ?? [];
@@ -2695,7 +2709,7 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      for (const prefix of prefixes) ownerByPrefix.set(prefix, row.threadId);
+      for (const prefix of prefixes) ownerByPrefix.set(prefix, row);
       // A worktree may already be gone; its refs live in the shared repository.
       for (const cwd of [row.cwd, row.worktreePath, row.workspaceRoot]) {
         if (cwd === null || isWslSharePath(cwd)) continue;
@@ -2770,7 +2784,7 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const current = yield* stillEligible;
         for (const prefix of prefixes) {
-          if (!current.has(ownerByPrefix.get(prefix)!)) prefixes.delete(prefix);
+          if (!current.has(ownerByPrefix.get(prefix)!.threadId)) prefixes.delete(prefix);
         }
         yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
         const refs = result.stdout.split("\n").filter((ref) => {
@@ -2795,7 +2809,7 @@ const make = Effect.gen(function* () {
         // A cut-off listing can hide refs of any scope; the next sweep lists what is left.
         if (result.stdoutTruncated) return;
         for (const scopeId of scopeIds) {
-          if (current.has(ownerByScope.get(scopeId)!)) cleanedScopeIds.add(scopeId);
+          if (current.has(ownerByScope.get(scopeId)!.threadId)) cleanedScopeIds.add(scopeId);
         }
         // Refs found here prove this repository held the scope, wherever its cwd sat in it.
         for (const ref of refs) {
@@ -2812,7 +2826,9 @@ const make = Effect.gen(function* () {
     yield* withOwnerLocks(
       scopes.map((scope) => ownerByScope.get(scope)!),
       Effect.flatMap(stillEligible, (current) =>
-        deleteCheckpointRows(scopes.filter((scope) => current.has(ownerByScope.get(scope)!))),
+        deleteCheckpointRows(
+          scopes.filter((scope) => current.has(ownerByScope.get(scope)!.threadId)),
+        ),
       ),
     );
   });
