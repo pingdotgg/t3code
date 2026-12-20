@@ -43,7 +43,7 @@ export function AccountView(props: { readonly onClose: () => void }) {
           onHostBack={onClose}
         />
       ) : (
-        <AuthView isDismissible={false} onHostBack={onClose} />
+        <AuthView enableRestoreCredentials isDismissible={false} onHostBack={onClose} />
       )}
     </View>
   );
