@@ -18530,7 +18530,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
-        if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
+        let limitedSiblingProvider:
+          | { readonly instanceId: ModelSelection["instanceId"]; readonly resetAt: string | null }
+          | undefined;
+        if (
+          latest?.status === "failed" &&
+          (latest.providerInstanceId === nextInstanceId ||
+            (selectedRun !== undefined &&
+              queued.some(
+                (run) =>
+                  run !== selectedRun &&
+                  run.queueHeld !== true &&
+                  queuedRunModelSelection(projection, run).instanceId === latest.providerInstanceId,
+              )))
+        ) {
           const failure = yield* loadProjectionForCommand(
             command,
             ["turnItems", "providerSessions"],
@@ -18540,12 +18553,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               turnItemRunId: latest.id,
             },
           );
-          if (usageLimitHoldsQueue({ ...failure, runs }, nextInstanceId)) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "Continue the limited thread before resuming its queue.",
-            });
+          if (usageLimitHoldsQueue({ ...failure, runs }, latest.providerInstanceId)) {
+            if (latest.providerInstanceId === nextInstanceId) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Continue the limited thread before resuming its queue.",
+              });
+            }
+            limitedSiblingProvider = {
+              instanceId: latest.providerInstanceId,
+              resetAt: latestRootProviderFailure(latest, failure.turnItems)?.resetAt ?? null,
+            };
           }
         }
         if (
@@ -18578,6 +18597,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        const holdLimitedSibling =
+          limitedSiblingProvider !== undefined &&
+          !(
+            limitedSiblingProvider.resetAt != null &&
+            Date.parse(limitedSiblingProvider.resetAt) > DateTime.toEpochMillis(now)
+          );
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
           selectedRun === undefined
@@ -18594,6 +18619,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             run === selectedRun && run.providerInstanceId !== nextInstanceId
               ? thread.modelSelection
               : run.modelSelection;
+          const runInstanceId =
+            run === selectedRun
+              ? nextInstanceId
+              : queuedRunModelSelection(projection, run).instanceId;
+          const keepHeld =
+            selectedRun !== undefined &&
+            run !== selectedRun &&
+            runInstanceId !== nextInstanceId &&
+            (run.queueHeld === true ||
+              (holdLimitedSibling && runInstanceId === limitedSiblingProvider?.instanceId));
           yield* emit(
             events,
             command,
@@ -18607,7 +18642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...run,
               modelSelection: selection,
               providerInstanceId: selection.instanceId,
-              queueHeld: false,
+              queueHeld: keepHeld,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });
