@@ -214,7 +214,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
     yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
-      Effect.tapError(() =>
+      Effect.onError(() =>
         Option.isSome(previous)
           ? Effect.ignore(secrets.set(secretName, previous.value))
           : Effect.void,
@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }
     return disconnected(api, accountId);
-  });
+  }, Effect.uninterruptible);
 
   /** Whether another of the tracker's accounts already holds this exact credential. */
   const heldElsewhere = Effect.fn("IssueTrackerConnections.heldElsewhere")(function* (
