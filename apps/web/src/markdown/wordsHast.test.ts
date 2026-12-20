@@ -512,6 +512,14 @@ describe("wordsHast", () => {
     expect(markdownMathRanges(source)).toEqual([]);
   });
 
+  it("still renders math after a paragraph of unclosed TeX delimiters", () => {
+    const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
+    const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;
+    const html = wordsHtml(source, { math: true });
+    expect(html.slice(html.lastIndexOf("<p"))).toContain("Later <span data-math-start=");
+    expect(html.match(/<svg /g)).toHaveLength(2);
+  });
+
   it("preserves linked and adjacent formulas after a price and a file link", () => {
     const source =
       "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
@@ -533,6 +541,22 @@ describe("wordsHast", () => {
     expect(dir("> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$")).toBe("ltr");
     expect(dir("$x$")).toBe("ltr");
     expect(dir("١٠ - $x$ = ٧؟")).toBe("ltr");
+  });
+
+  it.each([
+    ["> مرحبا بالعالم\n>\n> $$\\sqrt{x+1} + \\frac{a}{b}$$", "rtl"],
+    ["$$\n\\text{שלום} + x\n$$", "ltr"],
+  ])("isolates display math left to right in %j", (source, blockDir) => {
+    const hast = wordsHast(source, { ...ASSISTANT, math: true });
+    const block = hast.children.find((node): node is Element => node.type === "element")!;
+    expect(block.properties.dir).toBe(blockDir);
+    const mathDirs: Array<unknown> = [];
+    const visit = (node: Element) => {
+      if (node.properties.dataMarkdownMath === "display") mathDirs.push(node.properties.dir);
+      for (const child of node.children) if (child.type === "element") visit(child);
+    };
+    visit(block);
+    expect(mathDirs).toEqual(["ltr"]);
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {

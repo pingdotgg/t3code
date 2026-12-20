@@ -2684,6 +2684,9 @@
   "b069ded57ef01684": "Relire les textes d'accueil",
   "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
   "df4fdf30955a7955": "Compactage avant l’expiration du cache…",
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
@@ -5956,6 +5959,7 @@
   "68a6002c522ab033": ["Lecture d’un fichier +", ["count"], " autres"],
   "27b24e3e8eaada60": ["Lecture de ", ["path"], " +", ["count"], " autres"],
   "1eda8f0046341481": ["Lecture de ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (partiel)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8029,6 +8033,7 @@
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
+  "2c9a9539e606d4fd": "Aucun fil dans les environnements sélectionnés",
   "84fa7d3765db7e84": "Aucun fil pour l’instant",
   "5a1318ba39deca58": [
     {
@@ -13923,6 +13928,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ fichiers"],
   "f192df1431dc553d": ["vus dans ", ["app"]],
   "b220feac2662ad6e": "vus",
   "5ed25b84783d8069": "Ces coches sont conservées ici, pas sur l’hôte",
