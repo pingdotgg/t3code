@@ -221,8 +221,10 @@ it.each([
     await using screen = await render(panel(), { locale });
 
     const unitBesideAge = (age: string) =>
-      Array.from(screen.container.querySelectorAll("input")).find((input) => input.value === age)
-        ?.nextElementSibling?.textContent;
+      Array.from(screen.container.querySelectorAll("input"))
+        .find((input) => input.value === age)
+        ?.closest('[data-slot="settings-number-stepper"]')
+        ?.querySelector('[data-slot="settings-number-stepper-unit"]')?.textContent;
     await expect.poll(() => unitBesideAge("1")).toBe(one);
     expect(unitBesideAge("8")).toBe(other);
   },

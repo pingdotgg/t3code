@@ -2,13 +2,7 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 
 import { ScopedSwitch } from "./ScopedSwitch";
-import {
-  NumberField,
-  NumberFieldDecrement,
-  NumberFieldGroup,
-  NumberFieldIncrement,
-  NumberFieldInput,
-} from "../ui/number-field";
+import { SettingsNumberStepper } from "./SettingsNumberStepper";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -44,33 +38,21 @@ export function RemoteBranchDisplayDaysRow() {
         ) : null
       }
       control={
-        <div className="flex w-36 items-center gap-2">
-          <NumberField
-            value={mixed ? null : settings[key]}
-            min={0}
-            step={1}
-            size="sm"
-            disabled={!writable}
-            onValueChange={(value) => {
-              if (value !== null && Number.isSafeInteger(value) && value >= 0)
-                update({ [key]: value });
-            }}
-          >
-            <NumberFieldGroup>
-              <NumberFieldDecrement
-                aria-label={t("Decrease {label}", { label: t(setting.title) })}
-              />
-              <NumberFieldInput
-                aria-label={t(setting.title)}
-                placeholder={mixed ? t("Mixed") : undefined}
-              />
-              <NumberFieldIncrement
-                aria-label={t("Increase {label}", { label: t(setting.title) })}
-              />
-            </NumberFieldGroup>
-          </NumberField>
-          <span className="text-xs text-muted-foreground">{t("days")}</span>
-        </div>
+        <SettingsNumberStepper
+          value={mixed ? null : settings[key]}
+          min={0}
+          step={1}
+          disabled={!writable}
+          ariaLabel={t(setting.title)}
+          decrementLabel={t("Decrease {label}", { label: t(setting.title) })}
+          incrementLabel={t("Increase {label}", { label: t(setting.title) })}
+          placeholder={mixed ? t("Mixed") : undefined}
+          unit={t("days")}
+          onValueChange={(value) => {
+            if (value !== null && Number.isSafeInteger(value) && value >= 0)
+              update({ [key]: value });
+          }}
+        />
       }
     />
   );
