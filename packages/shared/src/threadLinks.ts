@@ -557,13 +557,21 @@ function parsedLinkSource(markdown: string) {
       continue;
     }
     if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
-      const q = text.slice(text.lastIndexOf("\n", start - 1) + 1, start).match(/^(?:[ \t]*>)+/);
-      const re = q && new RegExp(`(?<=\\r|\\n)(?:[ \\t]*>){1,${q[0].match(/>/g)!.length}}`, "g");
-      const html = text.slice(start, end).replace(re ?? /(?!)/, (m) => m.replace(/>/g, " "));
+      // Blank out the block's blockquote markers so a tag spanning quoted lines still reads as one.
+      const lineStart =
+        Math.max(text.lastIndexOf("\n", start - 1), text.lastIndexOf("\r", start - 1)) + 1;
+      const quote = /^(?:[ \t]*>)+/.exec(text.slice(lineStart, start))?.[0];
+      let html = text.slice(start, end);
+      if (quote) {
+        const depth = quote.split(">").length - 1;
+        const markers = new RegExp(String.raw`(?<=[\r\n])(?:[ \t]*>){1,${depth}}`, "g");
+        html = html.replace(markers, (marker) => marker.replaceAll(">", " "));
+      }
       const tags = skippedRanges.length;
-      for (const m of html.matchAll(new RegExp(HTML_TAG, "g")))
-        skippedRanges.push({ start: start + m.index, end: start + m.index + m[0].length });
-      let [tagEnd, tagIndex] = [skippedRanges.length, tags];
+      for (const tag of html.matchAll(new RegExp(HTML_TAG, "g")))
+        skippedRanges.push({ start: start + tag.index, end: start + tag.index + tag[0].length });
+      const tagEnd = skippedRanges.length;
+      let tagIndex = tags;
       if (skippedRanges[tags]?.start === start && skippedRanges[tags].end === end) continue;
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       lines ??= codeSpanLines(text);
