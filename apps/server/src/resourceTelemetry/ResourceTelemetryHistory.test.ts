@@ -388,7 +388,8 @@ describe("buildResourceTelemetryHistory", () => {
       const sixSecondDelta = delta.buckets.find(
         (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 6_000,
       );
-      expect(sixSecondFirst?.ioWriteBytes).toBe(4_000);
+      // Delta spans [2s, 6s] with windowStartMs = 2.5s -> 3.5s / 4s of 4_000 = 3_500.
+      expect(sixSecondFirst?.ioWriteBytes).toBe(3_500);
       expect(delta.incremental).toBe(true);
       expect(sixSecondDelta?.ioWriteBytes).toBe(0);
       expect(mergeBuckets(first.buckets, delta.buckets, secondReadAtMs - windowMs)).toEqual(
@@ -978,6 +979,107 @@ describe("buildResourceTelemetryHistory", () => {
       ioWriteBytes: 0,
       peakRssBytes: 4_096,
     });
+  });
+
+  it("prorates per-process deltas across windowStartMs after a transient absence and matches incremental reads", () => {
+    const bucketMs = 5_000;
+    const windowMs = 25_000;
+    const snapshots = [
+      snapshot(1, STARTED_AT_MS, 100, 1_000),
+      {
+        ...snapshot(2, STARTED_AT_MS + 6_000, 0, 0),
+        processes: snapshot(2, STARTED_AT_MS + 6_000, 0, 0).processes.filter(
+          (process) => process.pid !== CHILD_PID,
+        ),
+      },
+      snapshot(3, STARTED_AT_MS + 10_000, 1_100, 11_000),
+      snapshot(4, STARTED_AT_MS + 16_000, 1_300, 13_000),
+      snapshot(5, STARTED_AT_MS + 21_000, 1_500, 15_000),
+      snapshot(6, STARTED_AT_MS + 26_000, 1_700, 17_000),
+      snapshot(7, STARTED_AT_MS + 30_400, 1_900, 19_000),
+    ];
+    const read = (readAtOffsetMs: number, count: number, sinceTimestamp?: number) =>
+      buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(STARTED_AT_MS + readAtOffsetMs),
+        windowMs,
+        bucketMs,
+        ...(sinceTimestamp === undefined ? {} : { sinceTimestamp }),
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: snapshots.slice(0, count),
+        health,
+      });
+    const mergeBuckets = (
+      previous: ReturnType<typeof read>["buckets"],
+      incoming: ReturnType<typeof read>["buckets"],
+      windowStartMs: number,
+    ) => {
+      const bySlot = new Map<number, (typeof previous)[number]>();
+      for (const bucket of incoming) {
+        bySlot.set(
+          Math.floor(DateTime.toEpochMillis(bucket.startedAt) / bucketMs) * bucketMs,
+          bucket,
+        );
+      }
+      for (const bucket of previous) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        const slot = Math.floor(startMs / bucketMs) * bucketMs;
+        if (startMs >= windowStartMs && !bySlot.has(slot)) bySlot.set(slot, bucket);
+      }
+      return [...bySlot.values()].toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+      );
+    };
+    const tenSecondBucket = (buckets: ReturnType<typeof read>["buckets"]) =>
+      buckets.find((bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 10_000);
+    const childOf = (history: ReturnType<typeof read>) =>
+      history.topProcesses.find((process) => process.identity.pid === CHILD_PID);
+
+    // At readAt = 30s (windowStartMs = 5s), 5/10 of [0s, 10s] belongs in-window plus three 200ms/2_000B intervals.
+    const first = read(30_000, 6);
+    expect(childOf(first)?.cpuTimeMs).toBe(500 + 600);
+    expect(childOf(first)?.ioWriteBytes).toBe(5_000 + 6_000);
+    expect(tenSecondBucket(first.buckets)?.ioWriteBytes).toBe(5_000);
+    expect(tenSecondBucket(first.legacyBackendBuckets)?.ioWriteBytes).toBe(5_000);
+
+    // At readAt = 30.5s (windowStartMs = 5.5s), 4.5/10 of [0s, 10s] belongs in-window and is recomputed.
+    const secondSince = DateTime.toEpochMillis(first.buckets.at(-1)!.startedAt);
+    const deltaAtSecond = read(30_500, 7, secondSince);
+    const fullAtSecond = read(30_500, 7);
+    expect(deltaAtSecond.incremental).toBe(true);
+    expect(tenSecondBucket(deltaAtSecond.buckets)?.ioWriteBytes).toBe(4_500);
+    expect(childOf(fullAtSecond)?.cpuTimeMs).toBe(450 + 800);
+    expect(childOf(fullAtSecond)?.ioWriteBytes).toBe(4_500 + 8_000);
+    expect(
+      mergeBuckets(first.buckets, deltaAtSecond.buckets, STARTED_AT_MS + 30_500 - windowMs),
+    ).toEqual(fullAtSecond.buckets);
+    expect(
+      mergeBuckets(
+        first.legacyBackendBuckets,
+        deltaAtSecond.legacyBackendBuckets,
+        STARTED_AT_MS + 30_500 - windowMs,
+      ),
+    ).toEqual(fullAtSecond.legacyBackendBuckets);
+
+    // Once windowStartMs (7.5s) passes the absent snapshot (6s), the pre-window baseline is dropped.
+    const thirdSince = DateTime.toEpochMillis(fullAtSecond.buckets.at(-1)!.startedAt);
+    const deltaAtThird = read(32_500, 7, thirdSince);
+    const fullAtThird = read(32_500, 7);
+    expect(deltaAtThird.incremental).toBe(true);
+    expect(tenSecondBucket(deltaAtThird.buckets)?.ioWriteBytes).toBe(0);
+    expect(
+      mergeBuckets(fullAtSecond.buckets, deltaAtThird.buckets, STARTED_AT_MS + 32_500 - windowMs),
+    ).toEqual(fullAtThird.buckets);
+    expect(
+      mergeBuckets(
+        fullAtSecond.legacyBackendBuckets,
+        deltaAtThird.legacyBackendBuckets,
+        STARTED_AT_MS + 32_500 - windowMs,
+      ),
+    ).toEqual(fullAtThird.legacyBackendBuckets);
   });
 
   it("recomputes an incremental bucket past the 30s horizon when a startless Electron root appears", () => {

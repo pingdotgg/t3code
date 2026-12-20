@@ -85,6 +85,17 @@ function alignedBucketStart(ms: number, bucketMs: number): number {
   return Math.floor(ms / bucketMs) * bucketMs;
 }
 
+function windowDeltaFraction(
+  sampledAtMs: number,
+  previousAtMs: number | undefined,
+  windowStartMs: number,
+): number {
+  if (previousAtMs === undefined || previousAtMs >= windowStartMs || sampledAtMs <= previousAtMs) {
+    return 1;
+  }
+  return Math.max(0, Math.min(1, (sampledAtMs - windowStartMs) / (sampledAtMs - previousAtMs)));
+}
+
 function finalizeProcessSummaries(
   summaries: ReadonlyMap<string, ProcessSummaryAccumulator>,
 ): ReadonlyArray<ResourceTelemetryProcessSummary> {
@@ -260,19 +271,11 @@ export function buildResourceTelemetryHistory(
 
   for (let index = startIndex; index < eligibleSnapshots.length; index += 1) {
     const snapshot = eligibleSnapshots[index]!;
-    const deltaWindowFraction =
-      previousSnapshotAtMs !== undefined &&
-      previousSnapshotAtMs < windowStartMs &&
-      snapshot.sampledAtUnixMs > previousSnapshotAtMs
-        ? Math.max(
-            0,
-            Math.min(
-              1,
-              (snapshot.sampledAtUnixMs - windowStartMs) /
-                (snapshot.sampledAtUnixMs - previousSnapshotAtMs),
-            ),
-          )
-        : 1;
+    const deltaWindowFraction = windowDeltaFraction(
+      snapshot.sampledAtUnixMs,
+      previousSnapshotAtMs,
+      windowStartMs,
+    );
     previousSnapshotAtMs = snapshot.sampledAtUnixMs;
     const externalProcesses = snapshot.externalProcesses;
     let electronRootPids: ReadonlySet<number>;
@@ -300,11 +303,11 @@ export function buildResourceTelemetryHistory(
       hasStartlessElectronRoot = pids.size > startTimes.size;
     }
     const inWindow = snapshot.sampledAtUnixMs >= windowStartMs;
+    const withinBaselineHorizon =
+      snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS;
     if (inWindow) {
       const slotMs = alignedBucketStart(snapshot.sampledAtUnixMs, bucketMs);
       if (!recomputedSlotStarts.has(slotMs)) {
-        const withinBaselineHorizon =
-          snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS;
         if (deltaWindowFraction < 1) {
           recomputedSlotStarts.add(slotMs);
         } else if (withinBaselineHorizon || hasStartlessElectronRoot) {
@@ -312,7 +315,8 @@ export function buildResourceTelemetryHistory(
             const identityKey = processIdentityKey(process.pid, process.startTimeMs);
             const previousState = previous.get(identityKey);
             if (
-              (previousState === undefined && withinBaselineHorizon) ||
+              (withinBaselineHorizon &&
+                (previousState === undefined || previousState.sampledAtMs < windowStartMs)) ||
               (hasStartlessElectronRoot &&
                 electronRootPids.has(process.pid) &&
                 !electronRootStartTimes.has(process.pid) &&
@@ -338,6 +342,17 @@ export function buildResourceTelemetryHistory(
       updatePrevious: true,
       accumulateCounters: false,
     });
+    // Record pre-window baselines before updating previous so returning processes prorate to windowStartMs.
+    let preWindowBaselines: Map<string, number> | undefined;
+    if (inWindow && precedingSnapshot !== undefined && withinBaselineHorizon) {
+      for (const processDelta of merged.deltas) {
+        const previousAtMs = previous.get(processDelta.identityKey)?.sampledAtMs;
+        if (previousAtMs !== undefined && previousAtMs < windowStartMs) {
+          preWindowBaselines ??= new Map();
+          preWindowBaselines.set(processDelta.identityKey, previousAtMs);
+        }
+      }
+    }
     // Keep absent identities' baselines without copying every exited process on each sample.
     for (const [identityKey, state] of merged.previous) {
       previous.set(identityKey, state);
@@ -349,16 +364,24 @@ export function buildResourceTelemetryHistory(
     let ioWriteTotal = 0;
     let backendIoReadTotal = 0;
     let backendIoWriteTotal = 0;
-    const scaleDeltas = deltaWindowFraction !== 1;
     for (const processDelta of merged.deltas) {
+      const processWindowFraction =
+        preWindowBaselines === undefined
+          ? 1
+          : windowDeltaFraction(
+              snapshot.sampledAtUnixMs,
+              preWindowBaselines.get(processDelta.identityKey),
+              windowStartMs,
+            );
+      const scaleDeltas = processWindowFraction !== 1;
       const cpuTimeMs = scaleDeltas
-        ? Math.round(processDelta.cpuTimeMs * deltaWindowFraction)
+        ? Math.round(processDelta.cpuTimeMs * processWindowFraction)
         : processDelta.cpuTimeMs;
       const ioReadBytes = scaleDeltas
-        ? Math.round(processDelta.ioReadBytes * deltaWindowFraction)
+        ? Math.round(processDelta.ioReadBytes * processWindowFraction)
         : processDelta.ioReadBytes;
       const ioWriteBytes = scaleDeltas
-        ? Math.round(processDelta.ioWriteBytes * deltaWindowFraction)
+        ? Math.round(processDelta.ioWriteBytes * processWindowFraction)
         : processDelta.ioWriteBytes;
       ioReadTotal += ioReadBytes;
       ioWriteTotal += ioWriteBytes;
