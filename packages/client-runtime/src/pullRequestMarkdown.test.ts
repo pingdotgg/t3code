@@ -138,6 +138,60 @@ describe("pull request body segmentation", () => {
     );
   });
 
+  it.each([
+    ["<details>", "<summary><b>Outer</b></summary>"],
+    ["<details><summary><b>Outer</b></summary>"],
+  ])("keeps nested media inside a formatted summary opened as %j", (...opening) => {
+    const body = [
+      ...opening,
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "https://example.com/inner.mp4",
+      "",
+      "</details>",
+      "",
+      "</details>",
+      "",
+      "https://example.com/outside.mp4",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments).toMatchObject([
+      {
+        kind: "details",
+        summary: "<b>Outer</b>",
+        summaryHtml: true,
+        segments: [
+          {
+            kind: "details",
+            summary: "Inner",
+            segments: [
+              expect.objectContaining({ kind: "attachment", url: "https://example.com/inner.mp4" }),
+            ],
+          },
+        ],
+      },
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/outside.mp4" }),
+    ]);
+  });
+
+  it("keeps unsupported summaries and their nested content together", () => {
+    const fold = [
+      "<details>",
+      '<summary><a href="https://example.com">Outer</a></summary>',
+      "",
+      "https://example.com/inside.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(fold + "\n\nhttps://example.com/outside.mp4");
+    expect(segments).toMatchObject([
+      { kind: "markdown", text: expect.stringContaining(fold) },
+      { kind: "attachment", url: "https://example.com/outside.mp4" },
+    ]);
+  });
+
   it("keeps videos inside details after a list-continuation fence closes", () => {
     const body = [
       "<details>",

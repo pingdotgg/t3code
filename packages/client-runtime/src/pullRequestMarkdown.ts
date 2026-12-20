@@ -36,6 +36,7 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "details";
       readonly summary?: string;
+      readonly summaryHtml?: boolean;
       readonly open: boolean;
       readonly segments: ReadonlyArray<PullRequestBodySegment>;
     };
@@ -72,11 +73,11 @@ const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const DETAILS_START_PATTERN =
-  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>(?:[ \t]*<summary>([^<>\r\n]*)<\/summary>)?[ \t]*\r?$/iu;
+  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>(?:[ \t]*<summary>([^\r\n]*?)<\/summary>)?[ \t]*\r?$/iu;
 const DETAILS_STRUCTURE_START_PATTERN =
   /^ {0,3}<details(?=[ \t>])(?:[^<>"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*>/iu;
 const DETAILS_END_PATTERN = /^ {0,3}<\/details>[ \t]*\r?$/iu;
-const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^<>\r\n]*)<\/summary>[ \t]*\r?$/iu;
+const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^\r\n]*?)<\/summary>[ \t]*\r?$/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -381,12 +382,18 @@ function detailsAt(
         if (summary !== undefined) contentStart += 1;
       }
       const tag = opening[0].slice(0, opening[0].indexOf(">") + 1);
+      const tags = summary?.match(/<[^<>]*>/gu) ?? [];
+      const summaryHtml = tags.length > 0;
+      supported &&= tags.every((tag) => /^<\/?(?:b|strong|i|em|s|del|code|sub|sup)>$/iu.test(tag));
       return {
         end,
         contentStart,
-        // Shown as text, so decode its character references; in HTML a backslash is literal.
+        // Preserve markup for the inline Markdown renderer; plain summaries are shown as text.
         summary:
-          summary === undefined ? undefined : decodeMarkdownString(summary.replace(/\\/gu, "\\\\")),
+          summary === undefined || summaryHtml
+            ? summary
+            : decodeMarkdownString(summary.replace(/\\/gu, "\\\\")),
+        summaryHtml,
         supported,
         open: /\sopen(?:\s|=|>)/iu.test(tag),
       };
@@ -751,7 +758,14 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         // A later complete block can still be extracted. The depth limit bounds retries.
         detailsScannedThrough = index;
       } else if (!details.supported) {
-        detailsScannedThrough = details.end;
+        // Keep unsupported summaries and their contents together as Markdown.
+        // Splitting their children would detach media from the enclosing fold.
+        for (; index < details.end; index += 1) {
+          markdown.push(lines[index]!);
+          lineStart += lines[index]!.length + 1;
+        }
+        markdown.push(lines[index]!);
+        continue;
       } else {
         const contentOffset =
           lineStart +
@@ -766,6 +780,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
             id: `details:${segments.length}`,
             kind: "details",
             ...(details.summary === undefined ? {} : { summary: details.summary }),
+            ...(details.summaryHtml ? { summaryHtml: true } : {}),
             open: details.open,
             segments: children,
           });

@@ -129,9 +129,13 @@ function PullRequestBodySegmentView({
       >
         {segment.summary === undefined ? null : (
           <summary>
-            {context?.extensions.githubEmoji
-              ? expandGithubEmojiAliases(segment.summary)
-              : segment.summary}
+            {segment.summaryHtml ? (
+              <ChatMarkdown text={segment.summary} cwd={cwd} environmentId={environmentId} inline />
+            ) : context?.extensions.githubEmoji ? (
+              expandGithubEmojiAliases(segment.summary)
+            ) : (
+              segment.summary
+            )}
           </summary>
         )}
         <div className="space-y-3">
