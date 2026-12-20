@@ -197,9 +197,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
       const isBinDir = (windows || absolute) && same(entry);
-      const dir = absolute
-        ? entry
-        : isBinDir
+      const dir =
+        absolute || isBinDir
           ? path.resolve(entry)
           : windows || !cwd
             ? undefined
