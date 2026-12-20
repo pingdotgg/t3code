@@ -660,6 +660,18 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
+    ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
+    ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+  ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {
