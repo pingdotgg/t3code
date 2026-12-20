@@ -251,11 +251,18 @@ it.each([
 });
 
 it.each([
-  ["inline code", "See `/home/me/app.ts#L42` then proceed"],
-  ["prose", "See /home/me/app.ts#L42 then proceed"],
-])("matches a %s chip read as its name to a native view that shows its path", (_, markdown) => {
-  // Android keeps the path as the text under its chip.
-  const shown = "See /home/me/app.ts#L42 then proceed";
+  [
+    "an inline code chip on Android",
+    "See `/home/me/app.ts#L42` then proceed",
+    "/home/me/app.ts#L42",
+  ],
+  ["a prose chip on Android", "See /home/me/app.ts#L42 then proceed", "/home/me/app.ts#L42"],
+  ["an inline code chip on iOS", "See `/home/me/app.ts#L42` then proceed", "\uFFFC"],
+  ["a prose chip on iOS", "See /home/me/app.ts#L42 then proceed", "\uFFFC"],
+  ["a link chip on iOS", "See [app.ts](/home/me/app.ts#L42) then proceed", "\uFFFC"],
+])("matches %s, read as its file's name, to the native text", (_, markdown, chip) => {
+  // Android keeps the path as the text under its chip; iOS shows the chip as one attachment.
+  const shown = `See ${chip} then proceed`;
   const speech = readAloudSpeech(markdown, false);
   const at = (word: string) => {
     const start = speech.text.indexOf(word);
@@ -263,10 +270,12 @@ it.each([
   };
   const locate = readAloudShownText(markdown, shown);
   expect(locate(at("See")).word).toEqual({ start: 0, end: 3 });
-  expect(locate(at("app.ts")).word).toEqual({ start: 4, end: 23 });
+  expect(locate(at("app.ts")).word).toEqual({ start: 4, end: 4 + chip.length });
   expect(readAloudTapAtShown(markdown, shown, 0)).toEqual({ from: 0, word: true });
   expect(readAloudSourceAtShown(markdown, shown, 0)).toBe(0);
-  expect(readAloudSourceAtShown(markdown, shown, 25)).toBe(markdown.indexOf("then"));
+  expect(readAloudSourceAtShown(markdown, shown, shown.indexOf("then"))).toBe(
+    markdown.indexOf("then"),
+  );
 });
 
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {

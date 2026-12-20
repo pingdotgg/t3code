@@ -67,7 +67,10 @@ export interface ReadAloudSpeech {
     readonly end: number;
     readonly text: string;
   }>;
-  /** Markdown ranges of paths read as their file's chip, each with the path as written. */
+  /**
+   * Markdown ranges of files read as their chip, in order, each with the path as written when the
+   * reply shows it in full, or empty for a link that shows its label.
+   */
   readonly paths: ReadonlyArray<{
     readonly start: number;
     readonly end: number;
@@ -466,10 +469,11 @@ export function readAloudSpeech(
     });
     return run;
   };
-  const sayFile = (file: SpokenFile, node: Positioned): Run => {
+  const sayFile = (file: SpokenFile, node: Positioned, written = ""): Run => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return spread(fileWords(file).join(" "), node);
+    paths.push({ start, end, text: written });
     const raw = markdown.slice(start, end);
     return sayFileRun(file, {
       text: raw,
@@ -526,12 +530,7 @@ export function readAloudSpeech(
     if (node.type === "inlineCode") {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
-      if (file) {
-        const start = node.position?.start.offset;
-        const end = node.position?.end.offset;
-        if (start !== undefined && end !== undefined) paths.push({ start, end, text: node.value });
-        return sayFile(file, node);
-      }
+      if (file) return sayFile(file, node, node.value);
     }
     if (node.type === "link") {
       const label = nodeText(node);
@@ -788,6 +787,9 @@ export interface ReadAloudTextRange {
 
 type ComparedWord = ReadAloudTextRange & { readonly key: string };
 
+// A link pill: an attachment inside a line, not a link's icon (which a word joiner follows) or a rule.
+const PILL = /(?<=[^\n])\uFFFC(?!\u2060)|\uFFFC(?=[^\n\u2060])/g;
+
 /** How far ahead a word may be found before the match is resynchronized on a run of words. */
 const ALIGN_WINDOW = 8;
 const RESYNC_RUN = 3;
@@ -865,14 +867,18 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     return { ...word, sourceStart, sourceEnd, drawn };
   });
   const shownWords = comparedWords(shown);
-  // A native view can keep a chip's path as its text while the chip is read as its file's name, so
-  // the words read for it stand for the whole path.
+  // Native views show a chip read as its file's name as the path it covers (Android) or as one
+  // attachment character inside a line (iOS), so the words read for it stand for either.
   let cursor = 0;
   for (const path of speech.paths) {
-    const at = shown.indexOf(path.text, cursor);
+    const written = path.text ? shown.indexOf(path.text, cursor) : -1;
+    PILL.lastIndex = cursor;
+    const pill = PILL.exec(shown)?.index ?? -1;
+    const at = pill >= 0 && (written < 0 || pill < written) ? pill : written;
     if (at < 0) continue;
-    cursor = at + path.text.length;
-    const first = shownWords.findIndex((word) => word.end > at);
+    cursor = at === pill ? at + 1 : at + path.text.length;
+    const after = shownWords.findIndex((word) => word.end > at);
+    const first = after < 0 ? shownWords.length : after;
     const count = shownWords.slice(first).findIndex((word) => word.start >= cursor);
     const said = spoken.filter(
       (word) => word.sourceStart >= path.start && word.sourceEnd <= path.end,

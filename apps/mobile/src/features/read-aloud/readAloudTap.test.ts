@@ -41,3 +41,23 @@ it("finds the markdown a selection reads from, in the block it was made in", () 
   );
   expect(readAloudSelectionSource(markdown, shown, { text: "", start: 0 })).toBeNull();
 });
+
+it("finds a tap and selection by a file pill, which iOS shows as one character and reports written out", () => {
+  const reply = "See /home/me/app.ts#L42 then proceed";
+  const pill = {
+    text: "See \uFFFC then proceed",
+    blocks: [{ start: 0, end: 18, kind: "text" as const }],
+  };
+  expect(readAloudTapSource(reply, pill, { text: reply, index: 0 })).toEqual({
+    from: 0,
+    word: true,
+  });
+  expect(readAloudTapSource(reply, pill, { text: reply, index: reply.indexOf("then") })).toEqual({
+    from: reply.indexOf("then"),
+    word: true,
+  });
+  expect(readAloudSelectionSource(reply, pill, { text: "See", start: 0 })).toBe(0);
+  expect(readAloudSelectionSource(reply, pill, { text: "See /home/me/app.ts#L42", start: 0 })).toBe(
+    0,
+  );
+});
