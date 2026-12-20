@@ -6,6 +6,11 @@ import {
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  resolveThreadGroupHeadingAction,
+  type ThreadGroupHeadingAction,
+  type ThreadListGroupHeading,
+} from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
@@ -15,6 +20,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -149,4 +155,57 @@ export function ungroupThreadGroup(group: ThreadGroup, m: M) {
       void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
     },
   });
+}
+
+export type ThreadGroupHeadingChoice =
+  | Exclude<ThreadGroupHeadingAction, "snooze">
+  | { readonly snoozedUntil: string };
+
+/** A group heading's Pin, Settle, Snooze and Wake run the bulk thread actions on its threads. */
+export function runThreadGroupHeadingAction(
+  heading: ThreadListGroupHeading,
+  choice: ThreadGroupHeadingChoice,
+  actions: Pick<
+    BulkThreadListHandlers,
+    | "pinThreads"
+    | "unpinThreads"
+    | "settleThreads"
+    | "unsettleThreads"
+    | "snoozeThreads"
+    | "unsnoozeThreads"
+  >,
+  m: M,
+) {
+  const plan = resolveThreadGroupHeadingAction({
+    heading,
+    action: typeof choice === "string" ? choice : "snooze",
+    threads: liveThreads(),
+    now: new Date().toISOString(),
+  });
+  switch (plan.kind) {
+    case "pin":
+      return void actions.pinThreads(plan.threads);
+    case "unpin":
+      return void actions.unpinThreads(plan.threads);
+    case "settle":
+      return void actions.settleThreads(plan.threads);
+    case "unsettle":
+      return void actions.unsettleThreads(plan.threads);
+    case "unsnooze":
+      return void actions.unsnoozeThreads(plan.threads);
+    case "snooze":
+      if (typeof choice !== "string") void actions.snoozeThreads(plan.threads, choice.snoozedUntil);
+      return;
+    case "cannot-snooze":
+      Dialog.alert(
+        m(msg("Could not snooze group")),
+        plan.thread.hasPendingApprovals || plan.thread.pendingSubagentRequest != null
+          ? m(
+              msg(
+                "This thread is waiting on you. Respond to the pending request before snoozing it.",
+              ),
+            )
+          : m(msg("This thread is still starting a turn. Try again once it's running.")),
+      );
+  }
 }

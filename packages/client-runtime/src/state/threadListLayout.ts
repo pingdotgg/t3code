@@ -8,6 +8,8 @@ import {
   threadGroupCollapsed,
   threadGroups,
   threadGroupPullRequestCount,
+  pinnedThreadsByGroup,
+  threadGroupPinTargets,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import {
@@ -579,6 +581,78 @@ export interface ThreadListGroupHeading {
   readonly sharedWakeAt: string | null;
   /** The machines of the threads under the heading, sorted. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
+  readonly threadKeys: ReadonlyArray<string>;
+}
+
+export type ThreadGroupHeadingAction = "pin" | "settle" | "snooze" | "wake";
+
+export type ThreadGroupHeadingActionPlan =
+  | {
+      readonly kind: "pin" | "unpin" | "settle" | "unsettle" | "snooze" | "unsnooze";
+      readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    }
+  /** A thread under the heading cannot snooze yet, so the group keeps its threads together. */
+  | { readonly kind: "cannot-snooze"; readonly thread: EnvironmentThreadShell };
+
+/** Which of a group heading's menu items this connection may use on every machine under it. */
+export function threadGroupHeadingPermissions(input: {
+  readonly heading: Pick<ThreadListGroupHeading, "environmentIds">;
+  readonly canOperate: (environmentId: EnvironmentId) => boolean;
+  /** Settle, snooze and their undo, which a triage-only connection may also do. */
+  readonly canTriage: (environmentId: EnvironmentId) => boolean;
+  readonly pinningEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
+}) {
+  const every = (allowed: (environmentId: EnvironmentId) => boolean) =>
+    input.heading.environmentIds.every(allowed);
+  return {
+    canEdit: every(input.canOperate),
+    canPin: every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
+    canSettle: every((id) => input.canTriage(id) && input.settlementEnvironmentIds.has(id)),
+    canSnooze: every((id) => input.canTriage(id) && input.snoozeEnvironmentIds.has(id)),
+  };
+}
+
+/**
+ * What a group heading's menu item does to the current threads under it, as the web sidebar's
+ * group menu does: Pin and Settle turn into Unpin and Reopen in their own sections.
+ */
+export function resolveThreadGroupHeadingAction(input: {
+  readonly heading: Pick<ThreadListGroupHeading, "section" | "group" | "threadKeys">;
+  readonly action: ThreadGroupHeadingAction;
+  /** Every loaded thread shell. */
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly now: string;
+}): ThreadGroupHeadingActionPlan {
+  const { heading, action } = input;
+  const byKey = new Map<string, EnvironmentThreadShell>(
+    input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]),
+  );
+  // In the heading's order, so pinning keeps the group's order.
+  const members = heading.threadKeys.flatMap((key) => byKey.get(key) ?? []);
+  switch (action) {
+    case "pin":
+      return {
+        kind: heading.section === "pinned" ? "unpin" : "pin",
+        threads: threadGroupPinTargets(
+          { section: heading.section, groupId: heading.group.id },
+          members,
+          pinnedThreadsByGroup(input.threads),
+        ),
+      };
+    case "settle":
+      return { kind: heading.section === "settled" ? "unsettle" : "settle", threads: members };
+    case "wake":
+      return { kind: "unsnooze", threads: members };
+    case "snooze": {
+      const blocked = members.find((thread) => !canSnooze(thread, { now: input.now }));
+      return blocked
+        ? { kind: "cannot-snooze", thread: blocked }
+        : { kind: "snooze", threads: members };
+    }
+  }
 }
 
 export interface ThreadListGroupHeadingPlacement {
@@ -598,7 +672,8 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
     a.dot === b.dot &&
     a.pullRequestCount === b.pullRequestCount &&
     a.sharedWakeAt === b.sharedWakeAt &&
-    a.environmentIds.join("\n") === b.environmentIds.join("\n")
+    a.environmentIds.join("\n") === b.environmentIds.join("\n") &&
+    a.threadKeys.join("\n") === b.threadKeys.join("\n")
   );
 }
 
@@ -665,6 +740,7 @@ export function layoutThreadGroupSection(input: {
               ? wake
               : null,
           environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
+          threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
         },
       });
     }
