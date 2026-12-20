@@ -1392,6 +1392,7 @@ function voicePreviewBoundaryAt(
   return {
     before: map.value.slice(Math.max(0, offset - 16), offset),
     after: map.value.slice(offset, offset + 16),
+    paragraphText: doc.resolve(pos).parent.textContent,
     locale,
   };
 }

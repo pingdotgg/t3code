@@ -2944,10 +2944,14 @@ code {
   caret-color: transparent;
 }
 
-/* The direction plugin sees only committed prose. Let live words align an
-   undirected paragraph until the document supplies its own direction. */
-.composer-tiptap > p:not([dir]):has(> [data-voice-rtl]) {
+/* A blank paragraph inherits the previous line's direction until it has
+   prose of its own. Let the live words supply that direction while dictating. */
+.composer-tiptap > p:has(> [data-voice-direction="rtl"]) {
   direction: rtl;
+}
+
+.composer-tiptap > p:has(> [data-voice-direction="ltr"]) {
+  direction: ltr;
 }
 
 .composer-voice-live-preview {
