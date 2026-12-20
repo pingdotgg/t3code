@@ -5677,6 +5677,101 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  // regression: #60618 a rename sent during a slow resume held every later turn/start
+  it.effect("holds a rename until the thread resume in flight ends", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "rename-during-resume-thread";
+      const resumeSent = yield* Deferred.make<void>();
+      const releaseResume = yield* Deferred.make<void>();
+      const renameSent = yield* Deferred.make<void>();
+      const names: Array<unknown> = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "rename-during-resume",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId: "unused-turn",
+              prompt: "unused-prompt",
+            }).slice(0, 5),
+            {
+              type: "expect_outbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                method: "thread/resume",
+                params: {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+                  model: CODEX_TEST_MODEL_SELECTION.model,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                result: { thread: { id: nativeThreadId, updatedAt: 1782622450, turns: [] } },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "thread/name/set",
+              frame: {
+                id: 4,
+                method: "thread/name/set",
+                params: { threadId: nativeThreadId, name: "Latest title" },
+              },
+            },
+            { type: "emit_inbound", label: "thread/name/set", frame: { id: 4, result: {} } },
+          ],
+        }),
+        () => Effect.void,
+        (method, params) => {
+          if (method === "thread/resume") {
+            return Deferred.succeed(resumeSent, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseResume)),
+            );
+          }
+          if (method !== "thread/name/set") return Effect.void;
+          names.push(params);
+          return Deferred.succeed(renameSent, undefined).pipe(Effect.asVoid);
+        },
+      );
+      const { providerThread } = harness;
+      const resuming = yield* harness.runtime
+        .resumeThread({
+          providerThread,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeSent);
+
+      yield* harness.runtime.applyThreadTitle!({ providerThread, title: "First title" });
+      yield* harness.runtime.applyThreadTitle!({ providerThread, title: "Latest title" });
+      assert.deepEqual(names, []);
+
+      yield* Deferred.succeed(releaseResume, undefined);
+      yield* Fiber.join(resuming);
+      yield* Deferred.await(renameSent);
+      assert.deepEqual(names, [{ threadId: nativeThreadId, name: "Latest title" }]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ServerSettings.layerTest().pipe(Layer.orDie),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // Codex 0.171 keeps additionalContext in the compacted history, so a restore sends it twice.
   it.effect("does not restore T3 context that Codex kept through compaction", () =>
     Effect.gen(function* () {
