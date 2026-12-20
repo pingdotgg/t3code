@@ -1,4 +1,6 @@
 import {
+  isMeituanServiceEnabled,
+  type ServerSettings,
   type SourceControlDiscoveryResult,
   type VcsDiscoveryItem,
   type VcsDriverKind,
@@ -8,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -15,7 +18,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import * as Settings from "../serverSettings.ts";
 import { refreshPathFromLoginShell } from "../os-jank.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
@@ -72,6 +75,12 @@ const VCS_PROBES: ReadonlyArray<VcsProbe> = [
 
 const DISCOVERY_CACHE_TTL = Duration.minutes(2);
 const DISCOVERY_CACHE_TTL_MS = Duration.toMillis(DISCOVERY_CACHE_TTL);
+
+const discoverySettingsSlice = (settings: ServerSettings) => ({
+  sourceControlHosts: settings.sourceControlHosts,
+  secretProviders: settings.secretProviders,
+  meituanSourceControl: isMeituanServiceEnabled(settings, "sourceControl"),
+});
 
 interface DiscoveryCacheState {
   readonly generation: number;
@@ -202,10 +211,21 @@ export const make = Effect.gen(function* () {
     inFlight: Option.none(),
   }));
   // Credential/settings changes can change what discovery reports; drop the cached answer.
-  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const serverSettings = yield* Effect.serviceOption(Settings.ServerSettingsService);
   if (Option.isSome(serverSettings)) {
     const settingsChanges = yield* serverSettings.value.subscribeChanges;
-    yield* Stream.runForEach(settingsChanges, () => invalidate).pipe(Effect.forkScoped);
+    let lastDiscoverySettings = yield* serverSettings.value.getSettings.pipe(
+      Effect.map(discoverySettingsSlice),
+      Effect.orElseSucceed(() => null),
+    );
+    yield* Stream.runForEach(settingsChanges, (next) => {
+      const slice = discoverySettingsSlice(next);
+      if (lastDiscoverySettings !== null && Equal.equals(lastDiscoverySettings, slice)) {
+        return Effect.void;
+      }
+      lastDiscoverySettings = slice;
+      return invalidate;
+    }).pipe(Effect.forkScoped);
   }
 
   type DiscoveryDecision =
