@@ -374,8 +374,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     core.write("a b\r\n\x1b[31mR\x1b[0m界x\r\n\x1b[44m\x1b[K");
 
     const [plain, mixed, erased] = core.snapshot().rowData;
-    // R, 界 and its spacer tail, plus the 12 erased blue cells.
-    expect(decodedCells).toBe(15);
+    // R, 界 and its spacer tail, plus one decode for the 12 erased blue cells.
+    expect(decodedCells).toBe(4);
     expect(plain!.text).toBe("a b");
     expect(plain!.cells.slice(0, 4).map(({ text }) => text)).toEqual(["a", " ", "b", ""]);
     expect(plain!.cells[3]).toEqual({
@@ -405,7 +405,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     core.setSelection({ x: 0, y: 0 }, { x: 1, y: 0 });
     const selected = core.snapshot().rowData[0]!;
     // The selection redraws every row; only the selected one goes through the iterator.
-    expect(decodedCells).toBe(12 + 15);
+    expect(decodedCells).toBe(12 + 4);
     expect(selected.cells.slice(0, 3).map((cell) => cell.selected)).toEqual([true, true, false]);
   });
 
@@ -423,14 +423,14 @@ describe("GhosttyTerminalCore snapshots", () => {
     });
     const core = await createCore();
     core.write(
-      "\x1b[1;38;5;196mabcd\x1b[4;58;2;1;2;3;38;2;9;8;7mefgh\x1b[0m\r\n" +
+      "\x1b[1;38;5;196mabcd\x1b[4;58;2;1;2;3;38;2;9;8;7mefgh\x1b[0;44m\x1b[K\x1b[0m\r\n" +
         "\x1b[2;3;7;48;5;4mxy界z\x1b[0m e\u0301\x1b[2;3;7;48;5;4mw\r\n" +
-        "\x1b[9;53;8mst\x1b[0mu\x1b[9;53;8mvw\x1b[0m",
+        "\x1b[9;53;8mst\x1b[0mu\x1b[9;53;8mvw\x1b[44m\x1b[K\x1b[0m",
     );
 
     const fast = core.snapshot().rowData.map((row) => ({ ...row, cells: [...row.cells] }));
-    // abcd/efgh: 2. xy, 界 + tail, z, é, w: 6. st, vw: 2. Plain cells stay in bulk.
-    expect(decodedCells, "decodes once per style run").toBe(10);
+    // abcd/efgh/erased: 3. xy, 界 + tail, z, é, w: 6. st, vw, erased: 3. Plain cells stay in bulk.
+    expect(decodedCells, "decodes once per style run").toBe(12);
     expect(fast.map((row) => row.text)).toEqual(["abcdefgh", "xy界 z e\u0301w", "stuvw"]);
 
     core.selectAll();

@@ -1381,29 +1381,33 @@ export class GhosttyTerminalCore {
     if (rawCells !== 0) {
       const cellsSelect = this.runtime.fn("ghostty_render_state_row_cells_select");
       let cellsIterator = 0;
-      // The last decoded printable ASCII cell of the current style run. Style IDs are only
-      // meaningful within one page, so the template never outlives this row.
-      let runStyle = 0;
+      // The last decoded cell of the current run, keyed by its raw bits minus the codepoint.
+      // Style IDs are only meaningful within one page, so the template never outlives this row.
+      let runLow = 0;
+      let runHigh = 0;
       let runCell: GhosttyCell | null = null;
       for (let x = 0; x < cols; x += 1) {
         // Decoding a styled cell can grow WASM memory; the borrowed view itself stays put.
         const view = this.runtime.memoryDataView();
         const low = view.getUint32(rawCells + x * 8, true);
         const high = view.getUint32(rawCells + x * 8 + 4, true);
+        const tag = low & 3;
         // The low word also holds the bottom six style ID bits above the 24-bit content.
-        const codepoint = (low >>> 2) & 0xffffff;
+        const codepoint = tag === 0 ? (low >>> 2) & 0xffffff : 0;
         const printable = codepoint >= 0x20 && codepoint < 0x7f;
-        // Content tag CODEPOINT (0), narrow, no link and no other metadata above the style ID.
-        if ((low & 3) === 0 && high >>> 10 === 0 && (printable || codepoint === 0)) {
-          const styleId = (low >>> 26) | ((high & 0x3ff) << 6);
-          if (styleId === 0) {
+        // Narrow, no link and no other metadata above the style ID. Graphemes (tag 1) keep text
+        // outside the cell; background-only cells (tags 2 and 3) carry their color in the bits.
+        if (high >>> 10 === 0 && (tag === 0 ? printable || codepoint === 0 : tag !== 1)) {
+          if (tag === 0 && low >>> 26 === 0 && high === 0) {
             runCell = null;
             cells.push(this.plainCell(codepoint, defaultForeground, defaultBackground));
             continue;
           }
-          if (printable && runCell !== null && styleId === runStyle) {
-            // Same style and plain ASCII text, so only the text differs from the decoded cell.
-            cells.push({ ...runCell, text: String.fromCharCode(codepoint) });
+          const keyLow = tag === 0 ? low & 0xfc000003 : low;
+          const text = printable ? String.fromCharCode(codepoint) : "";
+          if (runCell !== null && keyLow === runLow && high === runHigh) {
+            // Same raw bits apart from plain ASCII text, so only the text can differ.
+            cells.push({ ...runCell, text });
             continue;
           }
           cellsIterator ||= this.rowCells(iterator);
@@ -1419,8 +1423,9 @@ export class GhosttyTerminalCore {
             defaultBackground,
           );
           cells.push(cell);
-          runStyle = styleId;
-          runCell = printable ? cell : null;
+          runLow = keyLow;
+          runHigh = high;
+          runCell = cell;
           continue;
         }
         runCell = null;

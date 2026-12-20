@@ -43,6 +43,7 @@ function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): bool
     bits([...cell, "content_tag"], 0, 2) &&
     at(...cell, "content_tag", "type") === "GhosttyCellContentTag" &&
     at("GhosttyCellContentTag", "values", "CODEPOINT") === 0 &&
+    at("GhosttyCellContentTag", "values", "CODEPOINT_GRAPHEME") === 1 &&
     bits([...cell, "content"], 2, 24) &&
     at(...cell, "content", "tag") === "content_tag" &&
     bits([...cell, "content", "arms", "CODEPOINT", "bits", "codepoint"], 0, 21) &&
