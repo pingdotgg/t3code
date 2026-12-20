@@ -644,6 +644,9 @@ export interface ProviderAdapterEnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
+/** What T3 Code sends to continue a run after a usage limit, when nothing else is added to it. */
+export const USAGE_LIMIT_CONTINUATION_PROMPT = "Continue where you left off.";
+
 export interface ProviderAdapterTurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;

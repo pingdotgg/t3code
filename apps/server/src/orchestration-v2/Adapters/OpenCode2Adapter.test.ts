@@ -4072,9 +4072,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
-    { reason: "The session failed: Rate limit.", resumes: true },
-    { reason: "Paused by the user", resumes: false },
-  ])("auto-resume after a usage limit and a goal paused for: $reason", ({ reason, resumes }) =>
+    { name: "failure", reason: "The session failed: Rate limit.", added: "", resumes: true },
+    { name: "user pause", reason: "Paused by the user", added: "", resumes: false },
+    {
+      name: "failure, with output instructions to deliver",
+      reason: "The session failed: Rate limit.",
+      added: "\n\nReturn the result as data.",
+      resumes: false,
+    },
+  ])("auto-resume after a usage limit with a paused goal ($name)", ({ reason, added, resumes }) =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(
         [
@@ -4085,7 +4091,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 goalEv(nativeGoal("active")),
                 goalEv(nativeGoal("complete")),
               ]
-            : promptSeq("Continue where you left off.")),
+            : promptSeq(`Continue where you left off.${added}`)),
           execOk(),
         ],
         {
@@ -4093,7 +4099,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           loadedGoal: { ...nativeGoal("paused"), reason },
         },
       );
-      const { terminal } = yield* thread.turn("Continue where you left off.", {
+      const { terminal } = yield* thread.turn(`Continue where you left off.${added}`, {
         usageLimitContinuationOfRunId: RunId.make("run-limited-goal"),
       });
       assert.equal(terminal.status, "completed");

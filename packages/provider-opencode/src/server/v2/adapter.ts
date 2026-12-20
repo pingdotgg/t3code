@@ -5275,11 +5275,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const { goal } = state.providerThread;
-      // Handoff context only reaches OpenCode in a prompt, so a turn that carries some stays one.
+      // Resuming the goal sends no prompt, so a turn with context, output instructions or files
+      // to deliver stays one.
       const resumesLimitedGoal =
         supportsNativeGoals() &&
         turnInput.usageLimitContinuationOfRunId !== undefined &&
-        !turnInput.inlineContextLength &&
+        bare &&
+        text === ProviderAdapter.USAGE_LIMIT_CONTINUATION_PROMPT &&
         goal?.status === "paused" &&
         goal.lastCheck?.startsWith(GOAL_FAILED_REASON) === true;
       const command = resumesLimitedGoal
