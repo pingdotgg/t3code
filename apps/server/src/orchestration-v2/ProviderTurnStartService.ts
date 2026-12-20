@@ -955,6 +955,7 @@ export const layer: Layer.Layer<
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
+      sharedPaths: ReadonlySet<string> | undefined,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -964,6 +965,21 @@ export const layer: Layer.Layer<
       }
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
+      }
+      const resolvePolicy = runtimePolicy
+        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .pipe(Effect.result);
+      // A project can gain folders while queued. Check the actual grants before any startup
+      // writes and use that same policy so a removed folder stays revoked.
+      const sharedPolicy = sharedPaths ? yield* resolvePolicy : undefined;
+      if (sharedPaths && sharedPolicy?._tag === "Success") {
+        const { cwd, workspace } = sharedPolicy.success;
+        if (
+          (cwd !== null && !sharedPaths.has(cwd)) ||
+          workspace?.folders.some((folder) => !sharedPaths.has(folder.path))
+        ) {
+          return { retryWithThread: projection.thread };
+        }
       }
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
@@ -1465,12 +1481,7 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      const resolvedPolicy = yield* runtimePolicy
-        .resolve({
-          thread: projection.thread,
-          modelSelection: run.modelSelection,
-        })
-        .pipe(Effect.result);
+      const resolvedPolicy = sharedPolicy ?? (yield* resolvePolicy);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
         if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
@@ -3522,8 +3533,9 @@ export const layer: Layer.Layer<
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        return yield* Effect.forEach(
-          [project.workspaceRoot, ...folders.map((folder) => folder.path)],
+        const paths = new Set([project.workspaceRoot, ...folders.map((folder) => folder.path)]);
+        const roots = yield* Effect.forEach(
+          paths,
           (folder) => {
             const cwd = path.resolve(folder);
             return gitWorkflow.repositoryRoot(cwd).pipe(
@@ -3533,6 +3545,7 @@ export const layer: Layer.Layer<
           },
           { concurrency: 8 },
         );
+        return { paths, roots };
       },
     );
 
@@ -3547,7 +3560,7 @@ export const layer: Layer.Layer<
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
-          const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -3577,47 +3590,50 @@ export const layer: Layer.Layer<
               );
             }
           }
-          const project =
-            thread.worktreePath === null
-              ? yield* projects
-                  .get(thread.projectId, { includeDeleted: true })
-                  .pipe(Effect.map(Option.getOrUndefined))
-              : undefined;
-          const cwd = thread.worktreePath ?? project?.workspaceRoot;
-          // Settling a turn a restart cut off, or moving to a compacted session, changes what a
-          // start reads, so it starts again; each can happen once.
-          const startAttempt = start(input, captureStartingRun, admission?.valid);
-          const startSettled = startAttempt.pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => startAttempt,
-            ),
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => startAttempt,
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-          );
-          let withLease = startSettled;
-          if (cwd !== undefined) {
+          const admissionValid = admission?.valid;
+          const withLease = Effect.gen(function* () {
+            const project =
+              thread.worktreePath === null
+                ? yield* projects
+                    .get(thread.projectId, { includeDeleted: true })
+                    .pipe(Effect.map(Option.getOrUndefined))
+                : undefined;
+            const cwd = thread.worktreePath ?? project?.workspaceRoot;
+            const shared = project ? yield* sharedCheckoutRoots(project) : undefined;
+            // Settling a turn a restart cut off, or moving to a compacted session, changes what a
+            // start reads, so it starts again; each can happen once.
+            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startSettled = startAttempt.pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => startAttempt,
+              ),
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => startAttempt,
+              ),
+              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
+            );
+            if (cwd === undefined) return yield* startSettled;
             const resolvedCwd = path.resolve(cwd);
-            const roots = project ? yield* sharedCheckoutRoots(project) : [resolvedCwd];
-            withLease = withTurnStartReservation(
+            return yield* withTurnStartReservation(
               fileSystem,
               path,
               resolvedCwd,
-              withTurnStartLeases(roots, startSettled),
+              withTurnStartLeases(shared?.roots ?? [resolvedCwd], startSettled),
             );
-          }
+          });
           // Keep the checkout's queue position across setup, without holding the git lease.
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
-            (providerTurn && "worktreeSetup" in providerTurn)
+            (providerTurn && ("retryWithThread" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
+            } else if ("retryWithThread" in providerTurn) {
+              thread = providerTurn.retryWithThread;
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
