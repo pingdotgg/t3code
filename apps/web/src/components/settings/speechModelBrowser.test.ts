@@ -77,3 +77,35 @@ it("combines text, all selected languages, and completed downloads without retai
   ).toEqual(["fast"]);
   expect(filterSpeechModels(models, { ...options, search: "small" })).toEqual([]);
 });
+
+it("matches ASCII and Turkish dotted I queries under a Turkish locale", () => {
+  const catalog: readonly EnvironmentSpeechModel[] = [
+    { ...model, id: "whisper", name: "Whisper Tiny", description: "Multilingual transcription" },
+    { ...model, id: "sense", name: "SenseVoice Small", description: "Fast Italian recognition" },
+  ];
+  const base = {
+    languages: [],
+    downloadedOnly: false,
+    sort: "size",
+    accuracyLanguage: "en",
+    benchmarkTier: "accelerated",
+  } as const;
+  const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
+  String.prototype.toLocaleLowerCase = function () {
+    return toLocaleLowerCase.call(this, "tr");
+  };
+  try {
+    for (const search of ["italian", "ITALIAN", "İtalian"]) {
+      expect(filterSpeechModels(catalog, { ...base, search }).map((entry) => entry.id)).toEqual([
+        "sense",
+      ]);
+    }
+    for (const search of ["WHISPER", "WHİSPER"]) {
+      expect(filterSpeechModels(catalog, { ...base, search }).map((entry) => entry.id)).toEqual([
+        "whisper",
+      ]);
+    }
+  } finally {
+    String.prototype.toLocaleLowerCase = toLocaleLowerCase;
+  }
+});
