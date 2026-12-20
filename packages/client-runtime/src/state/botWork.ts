@@ -32,8 +32,8 @@ export type BotTodoStatus = typeof BotTodoStatus.Type;
 const BotTodoRecord = Schema.Struct({
   id: Schema.String,
   parentId: Schema.NullOr(Schema.String),
-  /** A short one-line name. Lists written before it have none, and the bot can leave it blank. */
-  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** A one-line name of at most 40 characters. The bot folder leaves the key out when there is none. */
+  title: Schema.optionalKey(Schema.String),
   text: Schema.String,
   status: BotTodoStatus,
   dueAt: Schema.NullOr(Schema.String),
@@ -45,7 +45,7 @@ const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unkno
 
 export interface BotTodo {
   readonly id: string;
-  /** The record's title, or the first line of its text when it has none. */
+  /** The record's title, or its text when it has none. */
   readonly title: string;
   /** The text under the title, or null when the title already shows all of it. */
   readonly content: string | null;
@@ -65,15 +65,10 @@ export interface BotTodoTree {
 export const isBotTodoClosed = (status: BotTodoStatus) =>
   status === "done" || status === "cancelled";
 
-function todoHeading(record: BotTodoRecord): Pick<BotTodo, "title" | "content"> {
-  const text = record.text.trim();
-  const title = record.title?.replace(/\s+/g, " ").trim() ?? "";
-  if (title.length > 0) return { title, content: text.length > 0 && text !== title ? text : null };
-  const lineEnd = text.indexOf("\n");
-  return lineEnd === -1
+const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "content"> =>
+  title === undefined
     ? { title: text, content: null }
-    : { title: text.slice(0, lineEnd).trim(), content: text.slice(lineEnd + 1).trim() };
-}
+    : { title, content: text === title ? null : text };
 
 /**
  * Null when the contents are not the to-do list this build knows. A to-do whose parent left the
