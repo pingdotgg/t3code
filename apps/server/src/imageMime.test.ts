@@ -36,6 +36,11 @@ describe("imageMime", () => {
     expect(parseBase64DataUrl("data:image/png;base64,SGVsbG8")).toBeNull();
   });
 
+  it("rejects empty or parameter-only media types", () => {
+    expect(parseBase64DataUrl("data:;charset=utf-8;base64,SGVsbG8=")).toBeNull();
+    expect(parseBase64DataUrl("data:charset=utf-8;base64,SGVsbG8=")).toBeNull();
+  });
+
   it("accepts base64 with one or two trailing padding characters", () => {
     expect(parseBase64DataUrl("data:image/png;base64,SGVsbA==")).toEqual({
       mimeType: "image/png",
