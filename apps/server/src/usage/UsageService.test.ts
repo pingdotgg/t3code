@@ -1,6 +1,7 @@
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,7 +9,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
@@ -261,7 +262,7 @@ const layerService = (input: {
     Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
     ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
     Layer.provideMerge(Layer.succeed(HostProcess.Hostname, "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
@@ -3883,6 +3884,29 @@ describe("UsageService", () => {
             assert.deepStrictEqual(again.ownedSessionKeys, first.ownedSessionKeys);
             const unchanged = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
             assert.isUndefined(unchanged.ownedSessionKeys);
+            // A client that cached these buckets from a server without session keys holds the
+            // revision of the buckets alone, and must be sent the keys.
+            const bucketsOnlyRevision = NodeCrypto.createHash("sha256")
+              .update(
+                encodeUnknownJsonString([
+                  first.contractVersion,
+                  WINDOW.timeZone,
+                  WINDOW.sinceDay,
+                  WINDOW.untilDay,
+                  "day",
+                  null,
+                  null,
+                  null,
+                  first.buckets,
+                ]),
+              )
+              .digest("base64url");
+            const upgraded = yield* service.readSummary({
+              ...WINDOW,
+              ifRevision: bucketsOnlyRevision,
+            });
+            assert.isUndefined(upgraded.notModified);
+            assert.deepStrictEqual(upgraded.ownedSessionKeys, first.ownedSessionKeys);
             return first;
           }).pipe(Effect.scoped, Effect.provide(layerService({ prefix, home, settings })));
         const remoteSummary = yield* read("usage-mirror-remote", remote);
@@ -3912,5 +3936,63 @@ describe("UsageService", () => {
           assert.strictEqual(merged.sessions, 3);
         }
       }),
+  );
+
+  it.effect("keeps a mirrored session's model that the machine it ran on filters out", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const remote = yield* setup;
+      const local = yield* setup;
+      const mirror = NodePath.join(local.home, "claude", "projects", "ssh-remote-1");
+      const session =
+        claudeLine(1, 100, "claude-sonnet-5", "remote-1") +
+        claudeLine(2, 50, "claude-haiku-5", "remote-1");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(remote.transcript, session);
+        await NodeFSP.mkdir(mirror);
+        await NodeFSP.writeFile(NodePath.join(mirror, "remote-1.jsonl"), session);
+      });
+      const read = (prefix: string, { home, settings }: typeof remote, model?: string) =>
+        Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const input =
+            model === undefined ? WINDOW : { ...WINDOW, modelFilter: { include: [{ model }] } };
+          yield* service.readSummary(input);
+          // Read twice so the answer comes from per-file rollups where they apply.
+          return yield* service.readSummary(input);
+        }).pipe(Effect.scoped, Effect.provide(layerService({ prefix, home, settings })));
+      const merge = (
+        localSummary: Parameters<typeof mergeUsage>[0][number]["summary"],
+        remoteSummary: typeof localSummary,
+      ) =>
+        mergeUsage(
+          [
+            { environmentId: EnvironmentId.make("local"), label: "Windows", summary: localSummary },
+            {
+              environmentId: EnvironmentId.make("remote"),
+              label: "Linux",
+              summary: remoteSummary,
+            },
+          ],
+          localSummary.contractVersion,
+        );
+
+      const unfiltered = merge(
+        yield* read("usage-mirror-models-local", local),
+        yield* read("usage-mirror-models-remote", remote),
+      );
+      assert.strictEqual(unfiltered.outputTokens, 150);
+      assert.strictEqual(unfiltered.sessions, 1);
+
+      const disjoint = merge(
+        yield* read("usage-mirror-haiku-local", local, "claude-haiku-5"),
+        yield* read("usage-mirror-sonnet-remote", remote, "claude-sonnet-5"),
+      );
+      assert.strictEqual(disjoint.outputTokens, 150);
+      assert.deepStrictEqual(disjoint.models.map((model) => model.model).sort(), [
+        "claude-haiku-5",
+        "claude-sonnet-5",
+      ]);
+    }),
   );
 });

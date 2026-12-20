@@ -1941,7 +1941,9 @@ export const make = Effect.gen(function* () {
                 ...saved,
                 sources: markedSources,
                 scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
-                revision: saved.revision ?? computeUsageSummaryRevision(input, saved.buckets),
+                revision:
+                  saved.revision ??
+                  computeUsageSummaryRevision(input, saved.buckets, saved.ownedSessionKeys ?? []),
               },
               fromMemory: true,
             };
@@ -2364,15 +2366,34 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
-    const ownedSessionIds = new Map<UsageProviderKind, Set<string>>();
-    const sessionKeys = new Map<string, string>();
-    const sessionKey = (provider: UsageProviderKind, sessionId: string) => {
-      const id = `${provider}\0${sessionId}`;
-      let key = sessionKeys.get(id);
+    const ownedSessionKeySet = new Set<string>();
+    const shortHashes = new Map<string, string>();
+    const shortHash = (value: string, length: number) => {
+      let hash = shortHashes.get(value);
+      if (hash === undefined) {
+        hash = NodeCrypto.createHash("sha256").update(value).digest("base64url").slice(0, length);
+        shortHashes.set(value, hash);
+      }
+      return hash;
+    };
+    const sessionKeysByProvider = new Map<UsageProviderKind, Map<string, Map<string, string>>>();
+    // `<session>:<model>`, by the model as recorded: a model filter can keep one model of a session
+    // and not another. Short enough to list a whole window; machines compare keys, never ids.
+    const sessionKey = (provider: UsageProviderKind, sessionId: string, model: string) => {
+      let bySession = sessionKeysByProvider.get(provider);
+      if (bySession === undefined) {
+        bySession = new Map();
+        sessionKeysByProvider.set(provider, bySession);
+      }
+      let byModel = bySession.get(sessionId);
+      if (byModel === undefined) {
+        byModel = new Map();
+        bySession.set(sessionId, byModel);
+      }
+      let key = byModel.get(model);
       if (key === undefined) {
-        // Short enough to list every session of a window; machines compare keys, never ids.
-        key = NodeCrypto.createHash("sha256").update(id).digest("base64url").slice(0, 10);
-        sessionKeys.set(id, key);
+        key = `${shortHash(`${provider}\0${sessionId}`, 10)}:${shortHash(model, 6)}`;
+        byModel.set(model, key);
       }
       return key;
     };
@@ -2398,21 +2419,16 @@ export const make = Effect.gen(function* () {
       const sessionIds = new Set<string>();
       let counted = false;
       const isCopiedSession = copiedSessionReaders.get(provider);
-      let ownedSessions: Set<string> | undefined;
-      if (isCopiedSession !== undefined) {
-        ownedSessions = ownedSessionIds.get(provider) ?? new Set();
-        ownedSessionIds.set(provider, ownedSessions);
-      }
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
         const copied = isCopiedSession?.(path.relative(dir, file.path)) ?? false;
-        const fileOwnedSessions = copied ? undefined : ownedSessions;
+        const ownsSessions = isCopiedSession !== undefined && !copied;
         const canUseRollup =
           isDaily &&
           cached !== undefined &&
-          // A rollup merges a file's sessions, and a copy is reported per session.
-          (!copied || getFileMeta(cached).sessionIds.length === 1) &&
+          // A rollup merges a file's sessions and aliased models; a copy is reported for each.
+          (!copied || (getFileMeta(cached).sessionIds.length === 1 && modelAliases.size === 0)) &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
           (externalCollisions.size === 0 ||
@@ -2439,15 +2455,19 @@ export const make = Effect.gen(function* () {
             continue;
           }
           scannedFiles += 1;
-          const copiedSessionId = copied ? getFileMeta(cached).sessionIds[0] : undefined;
-          const copiedSessionKey =
-            copiedSessionId === undefined ? undefined : sessionKey(provider, copiedSessionId);
           for (const bucket of rollup.buckets) {
+            const copiedSessionModel = copied ? bucket.sessionModels[0] : undefined;
+            const copiedSessionKey =
+              copiedSessionModel === undefined
+                ? undefined
+                : sessionKey(provider, ...copiedSessionModel);
             if (aggregator.addPreAggregated(bucket, dir, copiedSessionKey)) {
               counted = true;
-              for (const sessionId of bucket.sessionIds) {
-                sessionIds.add(sessionId);
-                fileOwnedSessions?.add(sessionId);
+              for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
+              if (ownsSessions) {
+                for (const sessionModel of bucket.sessionModels) {
+                  ownedSessionKeySet.add(sessionKey(provider, ...sessionModel));
+                }
               }
             }
           }
@@ -2492,15 +2512,15 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          const copiedSessionKey =
-            copied && record.sessionId.length > 0
-              ? sessionKey(record.provider, record.sessionId)
+          const recordSessionKey =
+            isCopiedSession !== undefined && record.sessionId.length > 0
+              ? sessionKey(record.provider, record.sessionId, record.model)
               : undefined;
-          if (aggregator.add(usageRecord, dir, copiedSessionKey)) {
+          if (aggregator.add(usageRecord, dir, copied ? recordSessionKey : undefined)) {
             counted = true;
-            if (record.sessionId.length > 0) {
-              sessionIds.add(record.sessionId);
-              fileOwnedSessions?.add(record.sessionId);
+            if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+            if (ownsSessions && recordSessionKey !== undefined) {
+              ownedSessionKeySet.add(recordSessionKey);
             }
           }
         }
@@ -2589,10 +2609,8 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
-    const ownedSessionKeys = [...ownedSessionIds]
-      .flatMap(([provider, ids]) => [...ids].map((id) => sessionKey(provider, id)))
-      .sort();
+    const ownedSessionKeys = [...ownedSessionKeySet].sort();
+    const revision = computeUsageSummaryRevision(input, aggregated.buckets, ownedSessionKeys);
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2721,7 +2739,12 @@ export const make = Effect.gen(function* () {
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown): string {
+// A matching reply omits the session keys with the buckets, so both are part of the revision.
+function computeUsageSummaryRevision(
+  input: UsageSummaryInput,
+  buckets: unknown,
+  ownedSessionKeys: readonly string[],
+): string {
   return NodeCrypto.createHash("sha256")
     .update(
       encodeRevisionPayload([
@@ -2734,6 +2757,7 @@ function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown)
         input.untilTime ?? null,
         input.modelFilter ?? null,
         buckets,
+        ownedSessionKeys,
       ]),
     )
     .digest("base64url");

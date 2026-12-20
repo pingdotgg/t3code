@@ -220,6 +220,8 @@ export interface PreAggregatedDayBucket {
   readonly unpricedTokens: number;
   readonly providerReportedRecords: number;
   readonly sessionIds: readonly string[];
+  /** Each session with each model it used here, as recorded before aliases fold models together. */
+  readonly sessionModels: ReadonlyArray<readonly [sessionId: string, model: string]>;
 }
 
 export interface PreAggregatedFileRollup {
@@ -249,6 +251,7 @@ export function preAggregateFileRecords(
       readonly provider: UsageRecord["provider"];
       readonly model: string;
       readonly bucket: MutableBucket;
+      readonly sessionModels: Map<string, Set<string>>;
     }
   >();
   const rawDays = new Set<string>();
@@ -300,16 +303,25 @@ export function preAggregateFileRecords(
             providerReportedRecords: 0,
             sessions: new Set<string>(),
           },
+          sessionModels: new Map(),
         };
         buckets.set(key, entry);
       }
       previous = entry;
     }
     accumulateRecord(entry.bucket, record, options.rates, options.priceOverrides);
-    if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
+    if (record.sessionId.length > 0) {
+      entry.bucket.sessions.add(record.sessionId);
+      let models = entry.sessionModels.get(record.sessionId);
+      if (models === undefined) {
+        models = new Set();
+        entry.sessionModels.set(record.sessionId, models);
+      }
+      models.add(input.model);
+    }
   }
   const result: PreAggregatedDayBucket[] = [];
-  for (const { day, provider, model, bucket } of buckets.values()) {
+  for (const { day, provider, model, bucket, sessionModels } of buckets.values()) {
     result.push({
       day,
       provider,
@@ -327,6 +339,9 @@ export function preAggregateFileRecords(
       unpricedTokens: bucket.unpricedTokens,
       providerReportedRecords: bucket.providerReportedRecords,
       sessionIds: [...bucket.sessions],
+      sessionModels: [...sessionModels].flatMap(([sessionId, models]) =>
+        [...models].map((original) => [sessionId, original] as const),
+      ),
     });
   }
   return { buckets: result, rawDays: [...rawDays] };

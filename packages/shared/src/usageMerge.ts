@@ -331,7 +331,8 @@ function ownedContribution(
 
 /**
  * A machine can hold copies of sessions another machine ran. Each copy counts unless a different
- * environment in the merge owns its session, so the usage stays visible when the owner is absent.
+ * environment in the merge counted that session's usage of the model, so it stays visible when
+ * the owner is absent or filters the model out.
  */
 function copiedSessionFilter(environments: readonly EnvironmentUsage[]) {
   const ownedByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>();
@@ -343,20 +344,24 @@ function copiedSessionFilter(environments: readonly EnvironmentUsage[]) {
   }
   return (environmentId: EnvironmentId, buckets: readonly UsageBucket[]) => {
     const owned = ownedByEnvironment.get(environmentId);
-    const droppedSessions = new Map<UsageProviderKind, Set<string>>();
+    // Per copied session: whether any of its buckets still counts here.
+    const copiedSessions = new Map<UsageProviderKind, Map<string, boolean>>();
     const kept = buckets.filter((bucket) => {
       const key = bucket.copiedSessionKey;
       if (key === undefined) return true;
       const ownsIt = owned?.has(key) ?? false;
-      if ((owners.get(key) ?? 0) - (ownsIt ? 1 : 0) === 0) return true;
-      // The source's session count includes the copy unless this machine also ran the session.
-      if (!ownsIt) {
-        const dropped = droppedSessions.get(bucket.provider) ?? new Set<string>();
-        dropped.add(key);
-        droppedSessions.set(bucket.provider, dropped);
-      }
-      return false;
+      const keep = (owners.get(key) ?? 0) - (ownsIt ? 1 : 0) === 0;
+      const session = key.slice(0, key.indexOf(":"));
+      const sessions = copiedSessions.get(bucket.provider) ?? new Map<string, boolean>();
+      // A session this machine also ran stays in its session count.
+      sessions.set(session, keep || ownsIt || (sessions.get(session) ?? false));
+      copiedSessions.set(bucket.provider, sessions);
+      return keep;
     });
+    const droppedSessions = new Map<UsageProviderKind, number>();
+    for (const [provider, sessions] of copiedSessions) {
+      droppedSessions.set(provider, [...sessions.values()].filter((counts) => !counts).length);
+    }
     return { buckets: kept, droppedSessions };
   };
 }
@@ -508,7 +513,7 @@ export function mergeUsage(
     for (const [providerKind, claimedSessions] of claimed.sessionsByProvider) {
       const providerSessions = Math.max(
         0,
-        claimedSessions - (droppedSessions.get(providerKind)?.size ?? 0),
+        claimedSessions - (droppedSessions.get(providerKind) ?? 0),
       );
       sessions += providerSessions;
       if (providerSessions === 0) continue;
