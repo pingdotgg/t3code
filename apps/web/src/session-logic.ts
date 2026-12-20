@@ -1198,22 +1198,31 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
     input,
     previous === null ? undefined : reusableWorkEntries(input, previous),
   );
-  if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
-    return { input, entries };
-  }
-  const previousMessages = new Map(
-    previous.entries.flatMap((entry) =>
-      entry.kind === "message" ? [[entry.id, entry] as const] : [],
-    ),
-  );
+  if (previous === null) return { input, entries };
+  const sameAttachments = shallow(input.attachmentUrlById, previous.input.attachmentUrlById);
+  const previousById = new Map(previous.entries.map((entry) => [entry.id, entry] as const));
+  // Node and attempt updates rebuild every entry; keep unchanged ones so rows can reuse history.
+  const reusedEntries = entries.map((entry) => {
+    const before = previousById.get(entry.id);
+    if (before === undefined || before.kind !== entry.kind) return entry;
+    if (entry.kind !== "message") return shallow(before, entry) ? before : entry;
+    if (
+      !sameAttachments ||
+      entry.projectedItem === undefined ||
+      before.kind !== "message" ||
+      before.projectedItem !== entry.projectedItem
+    ) {
+      return entry;
+    }
+    return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
+  });
   return {
     input,
-    entries: entries.map((entry) => {
-      if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
-      const before = previousMessages.get(entry.id);
-      if (before?.projectedItem !== entry.projectedItem) return entry;
-      return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
-    }),
+    entries:
+      reusedEntries.length === previous.entries.length &&
+      reusedEntries.every((entry, index) => entry === previous.entries[index])
+        ? previous.entries
+        : reusedEntries,
   };
 }
 

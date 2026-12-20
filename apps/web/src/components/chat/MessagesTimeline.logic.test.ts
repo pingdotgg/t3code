@@ -8,6 +8,7 @@ import {
   RunAttemptId,
   TurnItemId,
   RuntimeRequestId,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -2693,6 +2694,7 @@ describe("streaming v2 row projection", () => {
     ) =>
       ({
         ...source.base(id, run, at),
+        nodeId: NodeId.make(`node-${id}`),
         type: "command_execution",
         status,
         input: `vp run ${id}`,
@@ -2730,7 +2732,33 @@ describe("streaming v2 row projection", () => {
     items.push(user("live-user", source.runId, liveAt));
     // Like the client store, unchanged items keep their projected rows.
     const projected = new WeakMap<Item, OrchestrationV2ProjectedTurnItem>();
+    // Providers update a tool's execution node with each start and completion.
+    const toolNodes = (list: ReadonlyArray<Item>) =>
+      list.flatMap((item): OrchestrationV2ExecutionNode[] =>
+        item.type === "command_execution" && item.nodeId !== null
+          ? [
+              {
+                id: item.nodeId,
+                threadId: source.threadId,
+                runId: item.runId,
+                parentNodeId: null,
+                rootNodeId: item.nodeId,
+                kind: "tool_call",
+                status: item.status === "running" ? "running" : "completed",
+                countsForRun: true,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: item.startedAt,
+                completedAt: item.completedAt,
+              },
+            ]
+          : [],
+      );
     const timelineInput = (list: ReadonlyArray<Item>) => ({
+      nodes: toolNodes(list),
       optimisticMessages: [],
       visibleTurnItems: list.map((item, position) => {
         const row = projected.get(item) ?? {
