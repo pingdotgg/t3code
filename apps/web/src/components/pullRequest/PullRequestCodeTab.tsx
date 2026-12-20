@@ -445,9 +445,10 @@ function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
   // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
   if (provider === "github") return commits.toReversed();
   // GitLab preserves UTC offsets, so compare instants.
-  return commits.toSorted(
-    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-  );
+  return commits
+    .map((commit) => ({ commit, at: Date.parse(commit.committedDate) }))
+    .sort((a, b) => b.at - a.at)
+    .map(({ commit }) => commit);
 }
 
 // Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
@@ -1604,14 +1605,15 @@ function PullRequestCodeTab({
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="tabular-nums">
-              {gt`${plural(
-                { count: fileCount },
-                {
-                  one: part`${{ count: fileCount }} file`,
-                  other: part`${{ count: fileCount }} files`,
-                },
-              )}`}
-              {fileCountSuffix}
+              {fileCountSuffix === ""
+                ? gt`${plural(
+                    { count: fileCount },
+                    {
+                      one: part`${{ count: fileCount }} file`,
+                      other: part`${{ count: fileCount }} files`,
+                    },
+                  )}`
+                : gt`${{ count: fileCount }}+ files`}
             </span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
               <span className="hidden items-center gap-1.5 @2xl:flex">

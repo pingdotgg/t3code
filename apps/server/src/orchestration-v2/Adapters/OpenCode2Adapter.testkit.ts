@@ -180,9 +180,13 @@ const replayHttpClient = (
           raw === undefined ? undefined : decodeJson(raw),
         );
         // HTTP streams and requests use separate connections; deliver prior recorded inbound data before matching requests.
-        if (operation.type !== "event.subscribe") await controller.untilInboundDelivered();
-        if (operation.type === "session.prompt") onPrompt?.(operation.input);
-        await controller.expectOutbound(operation);
+        if (operation.type === "session.prompt") {
+          await controller.untilInboundDelivered();
+          onPrompt?.(operation.input);
+        }
+        await controller.expectOutbound(operation, {
+          waitForInbound: operation.type !== "event.subscribe",
+        });
         if (operation.type === "event.subscribe") {
           controller.exited = false;
           const encoder = new TextEncoder();
@@ -279,6 +283,7 @@ export const replayServer = (
             ),
       forget: Effect.void,
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections: Stream.never,
     });
   });

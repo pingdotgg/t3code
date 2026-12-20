@@ -125,7 +125,91 @@ describe("chat math parsing", () => {
     }
   });
 
-  it("keeps formulas in other link labels whole while escaping file links", () => {
+  it("keeps each skill label attached to its own file as the reply streams", () => {
+    const first = "[$verify-pr](/skills/verify-pr/SKILL.md:6)";
+    const second = "[$fixup-external](/skills/fixup-external/SKILL.md:6)";
+    const source = `Edit ${first} and ${second}.`;
+    for (let end = source.indexOf(second); end <= source.length; end++) {
+      const partial = source.slice(0, end);
+      expect(markdownMathRanges(partial), partial).toEqual([]);
+    }
+    expect(collect(parse(source)).filter((node) => node.type === "link")).toMatchObject([
+      { url: "/skills/verify-pr/SKILL.md:6", children: [{ type: "text", value: "$verify-pr" }] },
+      {
+        url: "/skills/fixup-external/SKILL.md:6",
+        children: [{ type: "text", value: "$fixup-external" }],
+      },
+    ]);
+  });
+
+  it.each([
+    ["$org-$repo.ts", "/r/$org-$repo.ts", "$org-$repo.ts"],
+    ["\\_app.$org.$repo.tsx", "/r/_app.%24org.%24repo.tsx:6", "_app.$org.$repo.tsx"],
+    ["$org/$repo.ts", "/r/$org/$repo.ts", "$org/$repo.ts"],
+    ["routes/$id/[slug].tsx", "/r/routes/$id/[slug].tsx", "routes/$id/[slug].tsx"],
+  ])("keeps the original label range for %s and the formula after it", (label, url, value) => {
+    const source = `Pay $5 for [${label}](${url}) then $y$.`;
+    const tree = parse(source);
+    const start = source.indexOf(label);
+    expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+      url,
+      children: [
+        {
+          type: "text",
+          value,
+          position: { start: { offset: start }, end: { offset: start + label.length } },
+        },
+      ],
+    });
+    expect(markdownMathRanges(source, tree)).toMatchObject([
+      { source: "$y$", start: source.indexOf("$y$") },
+    ]);
+  });
+
+  it("keeps an inline link when its label exceeds the reference label limit", () => {
+    const path = `src/$org/${"segment/".repeat(150)}page.ts`;
+    const source = `Pay $5 for [${path}](${path})`;
+    expect(parse(source).children).toMatchObject([
+      {
+        type: "paragraph",
+        children: [
+          { type: "text", value: "Pay $5 for " },
+          { type: "link", url: path, children: [{ type: "text", value: path }] },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps an interval inside a long formatted link label", () => {
+    const source = `[${"*a* ".repeat(600)}$[0,1)$](https://example.com)`;
+    const link = collect(parse(source)).find((node) => node.type === "link");
+    expect(link?.url).toBe("https://example.com");
+    expect(link?.children.at(-1)).toMatchObject({ type: "inlineMath", value: "[0,1)" });
+  });
+
+  it.each(["draft(v2", "draft)v2"])(
+    "keeps parentheses literal in nested file labels (%s)",
+    (name) => {
+      const path = `src/$org/[${name}].md`;
+      const source = `$5 for [${path}](<${path}>)`;
+      expect(collect(parse(source)).find((node) => node.type === "link")).toMatchObject({
+        url: path,
+        children: [{ type: "text", value: path }],
+      });
+    },
+  );
+
+  it("keeps formulas inside link labels separate from file paths and prices", () => {
+    expect(formulas("Pay $5 for [$x^2$](/r/$id.ts) and $[0,1)$.")).toEqual([
+      ["inline", "x^2"],
+      ["inline", "[0,1)"],
+    ]);
+    const interval = "Pay $5 for [$[0,1)$](https://example.com)";
+    expect(collect(parse(interval)).find((node) => node.type === "link")).toMatchObject({
+      url: "https://example.com",
+      children: [{ type: "inlineMath", value: "[0,1)" }],
+    });
+    expect(formulas("$[a,b](x)$")).toEqual([["inline", "[a,b](x)"]]);
     expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
       ["display", "x"],
     ]);

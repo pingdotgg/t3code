@@ -102,8 +102,14 @@ export function resolveSubagentMetadata(
   resolve: M = mSource,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
+  // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog selection.
   const slug = input.provider
-    ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
+    ? (resolveSelectableModel(input.provider.driver, model, input.provider.models) ??
+      resolveSelectableModel(
+        input.provider.driver,
+        input.modelSelection?.model,
+        input.provider.models,
+      ))
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
@@ -200,6 +206,7 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
+  if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
