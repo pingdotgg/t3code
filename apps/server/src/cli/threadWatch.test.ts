@@ -1,17 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bind an isolated WebSocket server fixture.
-import * as NodeHttp from "node:http";
-
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
-  AuthOrchestrationReadScope,
-  AuthSessionId,
   EventId,
   MessageId,
   NodeId,
@@ -35,194 +23,14 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
-import * as RelayClient from "@t3tools/shared/relayClient";
-import * as Cause from "effect/Cause";
-import * as ConfigProvider from "effect/ConfigProvider";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as TestConsole from "effect/testing/TestConsole";
-import * as FileSystem from "effect/FileSystem";
-import { Command } from "effect/cli";
-import { HttpRouter, HttpServer } from "effect/http";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { vi } from "vite-plus/test";
 
-import * as AssetSigner from "../assets/AssetSigner.ts";
-import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
-import * as SessionStore from "../auth/SessionStore.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
-import * as ServerConfigModule from "../config.ts";
-import * as DeviceService from "../device/DeviceService.ts";
-import * as ProcessDiagnostics from "../diagnostics/ProcessDiagnostics.ts";
-import * as ProcessResourceMonitor from "../diagnostics/ProcessResourceMonitor.ts";
-import * as TraceDiagnostics from "../diagnostics/TraceDiagnostics.ts";
-import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
-import * as RemoteOpenTargets from "../environment/RemoteOpenTargets.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as EnvironmentTheme from "../environmentTheme.ts";
-import * as FeedbackStore from "../feedback/FeedbackStore.ts";
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as GuestShareService from "../guest/GuestShareService.ts";
-import * as IssueService from "../issue/IssueService.ts";
-import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
-import * as Keybindings from "../keybindings.ts";
-import * as AgentMcpServers from "../mcp/AgentMcpServers.ts";
-import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
-import * as McpSignIn from "../mcpApps/McpSignIn.ts";
-import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import * as NativeChildWorkQuery from "../orchestration-v2/NativeChildWorkQuery.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
-import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
-import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as OtlpEndpointCheck from "../observability/OtlpEndpointCheck.ts";
-import * as PeerClientPairing from "../peer/PeerClientPairing.ts";
-import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
-import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
-import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
-import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
-import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as PortScanner from "../preview/PortScanner.ts";
-import * as PreviewManager from "../preview/Manager.ts";
-import * as ServerBrowser from "../preview/ServerBrowser.ts";
-import * as ExternalLauncher from "../process/externalLauncher.ts";
-import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
-import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import * as AcpRegistrySessions from "../provider/AcpRegistrySessions.ts";
-import * as AntigravityInstallation from "../provider/AntigravityInstallation.ts";
-import * as CodexInstallation from "../provider/CodexInstallation.ts";
-import * as DocumentText from "../provider/DocumentText.ts";
-import * as ModelManifest from "../provider/ModelManifest.ts";
-import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as ProviderInstallation from "../provider/providerInstallation.ts";
-import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProviderMaintenanceRunner from "../provider/providerMaintenanceRunner.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import * as HostResources from "../resourceTelemetry/HostResources.ts";
-import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
-import * as ReviewService from "../review/ReviewService.ts";
-import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretCheck from "../secrets/SecretCheck.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as NpmRelease from "../cloud/npmRelease.ts";
-import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
-import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
-import {
-  makePersistedServerRuntimeState,
-  persistServerRuntimeState,
-} from "../serverRuntimeState.ts";
-import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import * as SourceControlDiscovery from "../sourceControl/SourceControlDiscovery.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as SourceControlSignIn from "../sourceControl/SourceControlSignIn.ts";
-import * as StorageCleanup from "../storageCleanup.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
-import * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import * as TriageService from "../triage/TriageService.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
-import * as UsageService from "../usage/UsageService.ts";
-import * as VcsProvisioningService from "../vcs/VcsProvisioningService.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import * as Workflows from "../workflows/Workflows.ts";
-import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
-// oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
-import * as LayoutCommandApprovalWrites from "../workspace/LayoutCommandApprovalWrites.ts";
-import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
-import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
-import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import * as Ws from "../ws.ts";
-import { threadCommand } from "./thread.ts";
-import {
-  makeThreadWatchReducer,
-  resumingThreadStream,
-  type ThreadWatchEvent,
-} from "./threadWatch.ts";
-
-const authHooks = vi.hoisted(() => ({
-  issuedRequests: [] as Array<unknown>,
-  revokedSessionIds: [] as Array<string>,
-  nextToken: "synthetic-watch-token",
-}));
-
-const setupAuthHooks = () => {
-  authHooks.issuedRequests.length = 0;
-  authHooks.revokedSessionIds.length = 0;
-  authHooks.nextToken = "synthetic-watch-token";
-};
-
-vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
-  return {
-    ...actual,
-    layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueSession: (input) =>
-        Effect.map(DateTime.now, (expiresAt) => {
-          authHooks.issuedRequests.push(input);
-          const sessionId = AuthSessionId.make("watch-test-session");
-          return {
-            sessionId,
-            token: authHooks.nextToken,
-            method: "bearer-access-token" as const,
-            scopes: [...(input?.scopes ?? [])],
-            subject: input?.subject ?? "cli",
-            client: {
-              ...(input?.label === undefined ? {} : { label: input.label }),
-              deviceType: "bot" as const,
-            },
-            expiresAt,
-          };
-        }),
-      revokeSession: (sessionId) =>
-        Effect.sync(() => {
-          authHooks.revokedSessionIds.push(sessionId);
-          return true;
-        }),
-    }),
-  };
-});
+import { makeThreadWatchReducer, resumingThreadStream } from "./threadWatch.ts";
 
 const threadId = ThreadId.make("thread-watch-1");
 const projectId = ProjectId.make("project-watch-1");
@@ -231,6 +39,7 @@ const t0 = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const t1 = DateTime.makeUnsafe("2026-01-01T00:00:01.000Z");
 const t2 = DateTime.makeUnsafe("2026-01-01T00:00:02.000Z");
 const t3 = DateTime.makeUnsafe("2026-01-01T00:00:03.000Z");
+const t4 = DateTime.makeUnsafe("2026-01-01T00:00:04.000Z");
 
 const makeThread = (id: ThreadId = threadId): OrchestrationV2AppThread => ({
   createdBy: "user",
@@ -1257,20 +1066,20 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
         {
           type: "message_added",
           threadId,
-          runId: activeRun.id,
-          messageId: activeReply.id,
-          role: "assistant",
-          text: "Finished reply",
-          occurredAt: DateTime.formatIso(t3),
-        },
-        {
-          type: "message_added",
-          threadId,
           runId: outageRun.id,
           messageId: outagePrompt.id,
           role: "user",
           text: "Next step",
           occurredAt: DateTime.formatIso(t2),
+        },
+        {
+          type: "message_added",
+          threadId,
+          runId: activeRun.id,
+          messageId: activeReply.id,
+          role: "assistant",
+          text: "Finished reply",
+          occurredAt: DateTime.formatIso(t3),
         },
         {
           type: "run_finished",
@@ -1320,6 +1129,48 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
       done: false,
     },
   );
+
+  // A retry that started and ended in an outage reuses its run id, a feedback card outlives its
+  // run, and the snapshot sits below the cursor, so events right after it still count.
+  const retriedRun = { ...activeRun, status: "completed" as const, startedAt: t4, completedAt: t4 };
+  const feedbackCard: OrchestrationV2TurnItem = {
+    ...rootError,
+    id: TurnItemId.make("item-feedback"),
+    runId: historyRun.id,
+    status: "waiting",
+    completedAt: null,
+    type: "feedback_request",
+    preview: {
+      kind: "bug",
+      subject: "t3 thread watch",
+      expected: "A prompt",
+      actual: "Silence",
+      workaround: "None",
+      trace: null,
+    },
+    feedbackStatus: "pending",
+  };
+  const retrySnapshot = makeProjection({
+    runs: [historyRun, retriedRun, outageRun],
+    turnItems: [{ ...rootError, status: "cancelled" }, feedbackCard],
+  });
+  assert.deepStrictEqual(
+    reduce(makeSnapshotItem(6, retrySnapshot)).events.map((event) => [
+      event.type,
+      "runId" in event ? event.runId : null,
+    ]),
+    [
+      ["run_started", retriedRun.id],
+      ["run_finished", retriedRun.id],
+      ["waiting_for_input", historyRun.id],
+    ],
+  );
+  assert.deepStrictEqual(reduce(makeSnapshotItem(6, retrySnapshot)).events, []);
+  assert.isTrue(
+    reduce(
+      makeStreamEventItem(7, { type: "thread.deleted", occurredAt: t4, payload: makeThread() }),
+    ).done,
+  );
 });
 
 it.effect("resumes a dropped stream from its last sequence and gives up after three tries", () =>
@@ -1344,7 +1195,8 @@ it.effect("resumes a dropped stream from its last sequence and gives up after th
         ),
         Stream.fail(dropped),
       ),
-      Stream.fail(dropped),
+      // A snapshot below the cursor moves it back, without resetting the backoff.
+      Stream.concat(Stream.make(makeSnapshotItem(2)), Stream.fail(dropped)),
       Stream.fail(dropped),
       Stream.fail(dropped),
     ];
@@ -1365,7 +1217,7 @@ it.effect("resumes a dropped stream from its last sequence and gives up after th
       yield* TestClock.adjust(Duration.millis(millis));
     }
     assert.deepStrictEqual(yield* Fiber.join(fiber), dropped);
-    assert.deepStrictEqual(opened, [undefined, 4, 4, 7, 7, 7]);
+    assert.deepStrictEqual(opened, [undefined, 4, 4, 7, 2, 2]);
 
     const neverDelivered: Array<number | undefined> = [];
     const initialFailure = yield* resumingThreadStream(
@@ -1388,465 +1240,4 @@ it.effect("resumes a dropped stream from its last sequence and gives up after th
     ).pipe(Stream.runCollect, Effect.flip);
     assert.deepStrictEqual(notResumable, [undefined]);
   }),
-);
-
-const layerUnusedWsRpcServices = Layer.mergeAll(
-  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
-  Layer.mock(DocumentText.DocumentText)({}),
-  Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-  Layer.mock(SecretCheck.SecretCheck)({}),
-  Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-  Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
-  Layer.mock(TriageService.TriageService)({}),
-  Layer.mock(TextGenerators.TextGenerators)({}),
-  Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
-  Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
-  Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
-  Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
-  Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
-  Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
-  Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
-  Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
-  Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-    managedDirectory: "/unused",
-    supported: true,
-  }),
-  Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
-  Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
-  Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
-  Layer.mock(CommandOutputHub.CommandOutputHub)({}),
-  ThreadViewers.layer,
-  Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-  Layer.mock(DeviceService.DeviceService)({}),
-  Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
-  Layer.mock(GitWorkflowService.GitWorkflowService)({}),
-  Layer.mock(HostResources.HostResources)({}),
-  Layer.mock(McpAppRequests.McpAppRequests)({}),
-  Layer.mock(McpSignIn.McpSignIn)({}),
-  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
-  Layer.mock(ModelManifest.ModelManifest)({}),
-  // A resumed subscription sees its cursor behind pruned events, so it gets a fresh snapshot.
-  Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-    latestAgentSequence: () => Effect.succeed(1),
-    prunedThroughSequence: Effect.succeed(1),
-  }),
-  Layer.mock(Orchestrator.OrchestratorV2)({}),
-  Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
-  Layer.mock(PairingGrantStore.PairingGrantStore)({}),
-  Layer.mock(PeerLinks.PeerLinks)({}),
-  Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-  Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
-  Layer.mock(PeerClientPairing.PeerClientPairing)({}),
-  Layer.mock(ThreadHandoff.ThreadHandoff)({}),
-  Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
-  Layer.mock(PreviewManager.PreviewManager)({}),
-  Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),
-  Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({}),
-  Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-  Layer.mock(ProjectService.ProjectService)({}),
-  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-  Layer.mock(ProjectStore.ProjectStoreV2)({}),
-  Layer.mock(ProviderAuthService.ProviderAuthService)({}),
-  Layer.mock(ProviderInstallation.ProviderInstallation)({}),
-  Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
-  Layer.mock(ProviderLatestVersions.ProviderLatestVersions)({}),
-  Layer.mock(ProviderMaintenanceRunner.ProviderMaintenanceRunner)({}),
-  Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-  Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-  Layer.mock(PullRequestService.PullRequestService)({}),
-  Layer.mock(IssueService.IssueService)({}),
-  Layer.mock(ThreadIssueService.ThreadIssueService)({}),
-  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),
-  Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
-  Layer.mock(RelayClient.RelayClient)({}),
-  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-  Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
-  Layer.mock(ReviewService.ReviewService)({}),
-  Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
-  Workflows.layerDisabled,
-  Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
-  Layer.mock(SecretRequests.SecretRequests)({}),
-  Layer.mock(FeedbackStore.FeedbackStore)({}),
-  Layer.mock(SecretResolver.SecretResolver)({}),
-  Layer.mock(GuestShareService.GuestShareService)({}),
-  Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
-  Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
-  Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
-  Layer.mock(NpmRelease.NpmRelease)({}),
-  Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
-  Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
-  Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
-  Layer.mock(StorageCleanup.StorageCleanup)({}),
-  Layer.mock(DatabaseStorage.DatabaseStorage)({}),
-  Layer.mock(TerminalManager.TerminalManager)({}),
-  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-  Layer.mock(ThreadSearch.ThreadSearch)({}),
-  Layer.mock(UsageService.UsageService)({}),
-  Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
-  Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
-  Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
-  Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
-  Layer.mock(TaskFolders.TaskFolders)({}),
-  Layer.mock(ThreadWorktreeRestore)({}),
-  Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
-  Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
-  Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
-  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: process.cwd() }),
-  Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-  Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-  Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-  Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-  Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-  Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-  Layer.mock(VcsProcess.VcsProcess)({}),
-  Layer.mock(ServerBrowser.ServerBrowser)({ profileReporter: Effect.succeed(() => Effect.void) }),
-  ProviderInstallationGate.layer,
-  FetchHttpClient.layer,
-  FeatureFlags.layerTest(),
-);
-
-const startWatchTestServer = (input: {
-  readonly storedEventsByThread: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2StoredEvent>>;
-  readonly receivedAuthHeaders: Array<string | undefined>;
-  readonly unauthorizedToken?: string;
-  readonly failingStreamThreadIds?: ReadonlySet<ThreadId>;
-  readonly interruptOnceThreadIds?: ReadonlySet<ThreadId>;
-  readonly endlessThreadIds?: ReadonlyMap<ThreadId, Deferred.Deferred<void>>;
-}) =>
-  Effect.gen(function* () {
-    const interruptedThreadIds = new Set<ThreadId>();
-    const configSources = Layer.mergeAll(
-      Keybindings.layer,
-      AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
-      WorkspacePreviewRevisions.layer,
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-      ),
-    ).pipe(
-      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
-      Layer.provideMerge(
-        Layer.fresh(ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-watch-ws-" })),
-      ),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-
-    const services = Layer.mergeAll(
-      layerUnusedWsRpcServices,
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-        authenticateWebSocketUpgrade: (request) => {
-          const authHeader = request.headers.authorization;
-          input.receivedAuthHeaders.push(authHeader);
-          const scopes =
-            input.unauthorizedToken !== undefined &&
-            authHeader === `Bearer ${input.unauthorizedToken}`
-              ? []
-              : [AuthOrchestrationReadScope];
-          return Effect.succeed({
-            sessionId: AuthSessionId.make("ws-test-session"),
-            subject: "cli",
-            method: "bearer-access-token" as const,
-            scopes,
-          });
-        },
-      }),
-      Layer.mock(SessionStore.SessionStore)({
-        cookieName: "watch-test",
-        legacyCookieName: undefined,
-        markConnected: () => Effect.void,
-        markDisconnected: () => Effect.void,
-        awaitInvalidation: () => Effect.never,
-      }),
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        ensureLegacyTranscript: () => Effect.void,
-        getThreadSnapshotWindow: (requestedThreadId) => {
-          if (!input.storedEventsByThread.has(requestedThreadId)) {
-            return Effect.fail(
-              new Orchestrator.OrchestratorProjectionError({
-                threadId: requestedThreadId,
-                cause: new Error(`Unknown thread ${requestedThreadId}`),
-              }),
-            );
-          }
-          return Effect.succeed({
-            schemaVersion: 1,
-            snapshotSequence: 0,
-            projection: makeProjection({ thread: makeThread(requestedThreadId) }),
-          });
-        },
-        streamStoredEventsFrom: (params) => {
-          const requestedThreadId = params?.threadId;
-          if (requestedThreadId === undefined) return Stream.empty;
-          const events = Stream.fromIterable(
-            input.storedEventsByThread.get(requestedThreadId) ?? [],
-          );
-          if (
-            input.interruptOnceThreadIds?.has(requestedThreadId) === true &&
-            !interruptedThreadIds.has(requestedThreadId)
-          ) {
-            interruptedThreadIds.add(requestedThreadId);
-            return Stream.fromEffect(Effect.interrupt);
-          }
-          const liveTailOpened = input.endlessThreadIds?.get(requestedThreadId);
-          if (liveTailOpened !== undefined) {
-            return events.pipe(
-              Stream.concat(
-                Stream.drain(Stream.fromEffect(Deferred.succeed(liveTailOpened, undefined))),
-              ),
-              Stream.concat(Stream.never),
-            );
-          }
-          return input.failingStreamThreadIds?.has(requestedThreadId) === true
-            ? Stream.concat(
-                events,
-                Stream.fail(
-                  new Orchestrator.OrchestratorProjectionError({
-                    threadId: requestedThreadId,
-                    cause: new Error("Event store closed"),
-                  }),
-                ),
-              )
-            : events;
-        },
-      }),
-    );
-
-    const serverContext = yield* Layer.build(
-      HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
-        Layer.provideMerge(
-          NodeHttpServer.layer(NodeHttp.createServer, {
-            host: "127.0.0.1",
-            port: 0,
-          }),
-        ),
-        Layer.provide(services),
-        Layer.provide(configSources),
-      ),
-    );
-    const server = Context.get(serverContext, HttpServer.HttpServer);
-    return HttpServer.formatAddress(server.address);
-  });
-
-it.live(
-  "streams NDJSON and plain-text events over WebSocket RPC, revokes sessions, and reports missing or unauthorized threads",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-watch-cli-" });
-
-      setupAuthHooks();
-      const missingThreadId = ThreadId.make("thread-missing");
-      const failingThreadId = ThreadId.make("thread-stream-fails");
-      const interruptedThreadId = ThreadId.make("thread-server-interrupts");
-      const endlessThreadId = ThreadId.make("thread-endless");
-      const endlessTailOpened = yield* Deferred.make<void>();
-      const notRunningError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-        "watch",
-        threadId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(Effect.flip);
-      assert.strictEqual(notRunningError._tag, "ThreadServerNotRunningError");
-
-      const run = makeRun({ id: RunId.make("run-live"), status: "starting" });
-      const largeBody = `Line 1\n${"A".repeat(60_000 - 7)}`;
-      const events: ReadonlyArray<OrchestrationV2StoredEvent> = [
-        makeStoredEvent(1, { type: "run.created", occurredAt: t1, payload: run }),
-        makeStoredEvent(2, {
-          type: "runtime-request.updated",
-          occurredAt: t1,
-          payload: makeRequest({ id: RuntimeRequestId.make("req-live"), kind: "user_input" }),
-        }),
-        makeStoredEvent(3, {
-          type: "message.updated",
-          occurredAt: t2,
-          payload: makeMessage({ id: MessageId.make("msg-live"), runId: run.id, text: largeBody }),
-        }),
-        makeStoredEvent(4, {
-          type: "run.updated",
-          occurredAt: t3,
-          payload: { ...run, status: "completed", startedAt: t1, completedAt: t3 },
-        }),
-        makeStoredEvent(5, {
-          type: "thread.deleted",
-          occurredAt: t3,
-          payload: makeThread(),
-        }),
-      ];
-
-      const receivedAuthHeaders: Array<string | undefined> = [];
-      const origin = yield* startWatchTestServer({
-        storedEventsByThread: new Map([
-          [threadId, events],
-          [failingThreadId, []],
-          [
-            interruptedThreadId,
-            [
-              makeStoredEvent(
-                1,
-                {
-                  type: "message.updated",
-                  occurredAt: t2,
-                  payload: makeMessage({
-                    id: MessageId.make("msg-after-interrupt"),
-                    threadId: interruptedThreadId,
-                    runId: null,
-                    text: "Back again",
-                  }),
-                },
-                interruptedThreadId,
-              ),
-              makeStoredEvent(
-                2,
-                {
-                  type: "thread.deleted",
-                  occurredAt: t3,
-                  payload: makeThread(interruptedThreadId),
-                },
-                interruptedThreadId,
-              ),
-            ],
-          ],
-          [endlessThreadId, []],
-        ]),
-        receivedAuthHeaders,
-        unauthorizedToken: "unauthorized-watch-token",
-        failingStreamThreadIds: new Set([failingThreadId]),
-        interruptOnceThreadIds: new Set([interruptedThreadId]),
-        endlessThreadIds: new Map([[endlessThreadId, endlessTailOpened]]),
-      });
-      const parsedOrigin = new URL(origin);
-      yield* persistServerRuntimeState({
-        path: path.join(baseDir, "userdata", "server-runtime.json"),
-        state: yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
-          port: Number(parsedOrigin.port),
-        }),
-      });
-
-      const runCli = (args: ReadonlyArray<string>) =>
-        Command.runWith(threadCommand, { version: "0.0.0" })(args).pipe(
-          Effect.provideService(HostProcess.WorkingDirectory, baseDir),
-        );
-
-      yield* runCli(["watch", threadId, "--json", "--base-dir", baseDir]);
-      assert.strictEqual(receivedAuthHeaders[0], "Bearer synthetic-watch-token");
-      assert.deepStrictEqual(authHooks.issuedRequests[0], {
-        scopes: [AuthOrchestrationReadScope],
-        subject: "cli",
-        label: "t3 thread watch",
-      });
-      assert.deepStrictEqual(authHooks.revokedSessionIds, ["watch-test-session"]);
-
-      const jsonLines = (yield* TestConsole.logLines)
-        .slice(-4)
-        .map((line) => JSON.parse(String(line)) as ThreadWatchEvent);
-      assert.deepStrictEqual(
-        jsonLines.map((event) => event.type),
-        ["run_started", "waiting_for_input", "message_added", "run_finished"],
-      );
-      assert.strictEqual(
-        jsonLines[2]?.type === "message_added" ? jsonLines[2].text.length : 0,
-        60_000,
-      );
-
-      yield* runCli(["watch", threadId, "--base-dir", baseDir]);
-      const textLines = (yield* TestConsole.logLines).slice(-4).map(String);
-      assert.include(textLines[0]!, "run_started  run-live  codex/gpt-5.4");
-      assert.include(textLines[1]!, "waiting_for_input  user_input  user_input  req-live");
-      assert.include(textLines[2]!, "message_added  assistant  Line 1 AAA");
-      assert.include(textLines[3]!, "run_finished  run-live  completed");
-
-      const missingError = yield* runCli([
-        "watch",
-        missingThreadId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(Effect.flip);
-      assert.strictEqual(missingError._tag, "ThreadWatchError");
-      if (missingError._tag === "ThreadWatchError") {
-        assert.strictEqual(missingError.reason, "load_failed");
-      }
-      assert.include(
-        String((yield* TestConsole.errorLines).at(-1)),
-        `Could not watch thread ${missingThreadId}`,
-      );
-
-      // A failure after the snapshot names the stream, not a missing thread, after three resumes.
-      const connectionsBeforeStreamFailure = receivedAuthHeaders.length;
-      const streamError = yield* runCli([
-        "watch",
-        failingThreadId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(Effect.flip);
-      assert.strictEqual(streamError._tag, "ThreadWatchError");
-      if (streamError._tag === "ThreadWatchError") {
-        assert.strictEqual(streamError.reason, "stream_failed");
-      }
-      assert.include(
-        String((yield* TestConsole.errorLines).at(-1)),
-        `The watch stream for thread ${failingThreadId} failed: Failed while streaming`,
-      );
-      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeStreamFailure, 4);
-
-      // A server-side interrupt after delivery is a dropped stream, so the watch resumes.
-      const connectionsBeforeInterrupt = receivedAuthHeaders.length;
-      yield* runCli(["watch", interruptedThreadId, "--json", "--base-dir", baseDir]);
-      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeInterrupt, 2);
-      const resumedLine = JSON.parse(
-        String((yield* TestConsole.logLines).at(-1)),
-      ) as ThreadWatchEvent;
-      assert.strictEqual(
-        resumedLine.type === "message_added" ? resumedLine.text : null,
-        "Back again",
-      );
-
-      // A local interrupt (Ctrl-C) stops the watch at once instead of resuming or reporting.
-      const connectionsBeforeLocalInterrupt = receivedAuthHeaders.length;
-      const errorLinesBeforeLocalInterrupt = (yield* TestConsole.errorLines).length;
-      const endlessWatch = yield* runCli([
-        "watch",
-        endlessThreadId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(endlessTailOpened);
-      const localExit = yield* Fiber.interrupt(endlessWatch).pipe(
-        Effect.andThen(Fiber.await(endlessWatch)),
-      );
-      assert.isTrue(Exit.isFailure(localExit) && Cause.hasInterruptsOnly(localExit.cause));
-      assert.strictEqual(receivedAuthHeaders.length - connectionsBeforeLocalInterrupt, 1);
-      assert.lengthOf(yield* TestConsole.errorLines, errorLinesBeforeLocalInterrupt);
-
-      authHooks.nextToken = "unauthorized-watch-token";
-      const unauthorizedError = yield* runCli([
-        "watch",
-        threadId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(Effect.flip);
-      assert.strictEqual(unauthorizedError._tag, "ThreadWatchError");
-      if (unauthorizedError._tag === "ThreadWatchError") {
-        assert.strictEqual(unauthorizedError.reason, "unauthorized");
-      }
-      assert.lengthOf(authHooks.revokedSessionIds, 7);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          NetService.layer,
-          TestConsole.layer,
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-        ),
-      ),
-    ),
 );

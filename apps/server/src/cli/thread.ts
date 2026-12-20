@@ -1440,7 +1440,7 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
-const ThreadConfiguration= Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
+const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
 const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
 
 const threadConfigureCommand = Command.make("configure", {
@@ -1497,15 +1497,17 @@ const waitForStdoutClose = Effect.callback<void>((resume) => {
     resume(Effect.void);
     return;
   }
+  const stopListening = () => {
+    process.stdout.off("error", onEnd);
+    process.stdout.off("close", onEnd);
+  };
   const onEnd = () => {
+    stopListening();
     resume(Effect.void);
   };
   process.stdout.on("error", onEnd);
   process.stdout.on("close", onEnd);
-  return Effect.sync(() => {
-    process.stdout.off("error", onEnd);
-    process.stdout.off("close", onEnd);
-  });
+  return Effect.sync(stopListening);
 });
 
 const watchThread = Effect.fn("cli.thread.watch")(function* (

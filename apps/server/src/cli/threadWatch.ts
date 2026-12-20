@@ -194,7 +194,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
   let initialMaxMessageAt: DateTime.Utc | null = null;
   const initialRunIds = new Set<RunId>();
   const startedRuns = new Set<RunId>();
-  const finishedRuns = new Set<RunId>();
+  const finishedRuns = new Map<RunId, DateTime.Utc>();
   const announcedRunIds = new Set<RunId>();
   const emittedMessages = new Set<MessageId>();
   const emittedWaitIds = new Set<string>();
@@ -229,7 +229,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       latestRootProviderFailure(run, [...(runErrorItems.get(run.id)?.values() ?? [])])?.message ??
       null;
     const output = run.output?.value ?? runOutputs.get(run.id);
-    finishedRuns.add(run.id);
+    finishedRuns.set(run.id, maxDateTime(run.startedAt, occurredAt));
     forgetRun(run.id);
     if (!announced) return null;
     return {
@@ -306,7 +306,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
   return (item) => {
     if (item.kind === "snapshot") {
       const isResnapshot = lastSequence >= 0;
-      lastSequence = Math.max(lastSequence, item.snapshotSequence);
+      // The server tails from the snapshot's sequence, even when that is below the resumed cursor.
+      lastSequence = item.snapshotSequence;
       const { projection } = item;
       const events: Array<ThreadWatchEvent> = [];
       const finishedEvents: Array<ThreadWatchEvent> = [];
@@ -376,6 +377,16 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
           runOutputs.set(run.id, run.output.value);
         }
         if (isTerminalRunStatus(run.status)) {
+          // A retry reuses the run id, so a start after the recorded finish is a new execution.
+          const finishedAt = finishedRuns.get(run.id);
+          if (
+            finishedAt !== undefined &&
+            run.startedAt !== null &&
+            DateTime.isGreaterThan(run.startedAt, finishedAt)
+          ) {
+            finishedRuns.delete(run.id);
+            startedRuns.delete(run.id);
+          }
           // On the first snapshot nothing is announced yet, so history stays silent; a resnapshot
           // after a reconnect finishes the runs that ended while the stream was down. A run that
           // both started and ended in the outage is newer than the first snapshot, or was queued in it.
@@ -405,11 +416,7 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
       }
 
       // Messages from an outage are newer than the first snapshot or belong to a run this watch announced.
-      const sortedOutageMessages = outageMessages.toSorted(
-        (left, right) =>
-          DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt),
-      );
-      for (const message of sortedOutageMessages) {
+      for (const message of outageMessages) {
         if (
           initialMaxMessageAt === null ||
           DateTime.isGreaterThan(message.createdAt, initialMaxMessageAt) ||
@@ -421,6 +428,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
       }
       events.push(...finishedEvents);
+      // The sort is stable, so on a tie a run still starts, then speaks, then finishes.
+      events.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
 
       const requests = projection.runtimeRequests.toSorted(
         (left, right) =>
@@ -456,7 +465,9 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
           (card.type === "link_request"
             ? linkCardStillAsks(card, latestUserAuthoredMessageAt) &&
               linkCardStillAsks(card, latestCompletedRunRequestedAt)
-            : card.runId !== null && activeRunIds.has(card.runId));
+            : // A feedback card stays answerable after its run ends.
+              card.type === "feedback_request" ||
+              (card.runId !== null && activeRunIds.has(card.runId)));
         if (cardWaitsOnUser && !emittedWaitIds.has(card.id)) {
           emittedWaitIds.add(card.id);
           events.push({
@@ -656,6 +667,12 @@ export function resumingThreadStream<E, R>(
             // Only progress resets the backoff, so a stream that resends its snapshot and fails gives up.
             if (sequence !== undefined && (lastSequence === undefined || sequence > lastSequence)) {
               failedResumes = 0;
+            }
+            // A snapshot can move the cursor back; events only move it forward.
+            if (
+              sequence !== undefined &&
+              (item.kind === "snapshot" || lastSequence === undefined || sequence > lastSequence)
+            ) {
               lastSequence = sequence;
             }
           }),
@@ -722,8 +739,8 @@ export function openThreadStream(input: {
         threadId: input.threadId,
         ...(input.afterSequence === undefined ? {} : { afterSequence: input.afterSequence }),
         acceptBoundedSnapshot: true,
+        // Not acceptDeferredTurns: it leaves out the earlier replies of older runs.
         acceptDeferredWork: true,
-        acceptDeferredTurns: true,
         acceptCompactItemBodies: true,
         acceptPrunedOffWindowMessages: true,
       });
@@ -738,14 +755,11 @@ export function openThreadStream(input: {
     Stream.catchTags({
       OrchestrationV2GetThreadProjectionError: (cause) =>
         Stream.fail(
-          delivered
-            ? new ThreadWatchError({
-                threadId: input.threadId,
-                reason: "stream_failed",
-                detail: cause.message,
-                cause,
-              })
-            : new ThreadWatchError({ threadId: input.threadId, reason: "load_failed", cause }),
+          new ThreadWatchError({
+            threadId: input.threadId,
+            reason: delivered ? "stream_failed" : "load_failed",
+            cause,
+          }),
         ),
       EnvironmentAuthorizationError: (cause) =>
         Stream.fail(
