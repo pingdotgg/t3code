@@ -78,11 +78,17 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
   return antigravityCommandOutlivesPrompt(toolCall);
 }
 
+/** A long-running `IsDaemon: true` support command that should not hold a turn or watchdog. */
+export function isAntigravityDaemonCommand(toolCall: AcpToolCallState): boolean {
+  if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
+  const input = toolCall.data.rawInput;
+  return toolCall.kind === "execute" && Predicate.isObject(input) && input.IsDaemon === true;
+}
+
 /** A non-daemon command the agent awaits; unlike a schedule, it reports progress while it runs. */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
-  const input = toolCall.data.rawInput;
-  return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
+  return toolCall.kind === "execute" && !isAntigravityDaemonCommand(toolCall);
 }
 
 /** Native questions share the permission method, but their choices are not approvals. */

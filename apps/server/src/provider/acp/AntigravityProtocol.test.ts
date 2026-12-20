@@ -13,6 +13,7 @@ import {
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
+  isAntigravityDaemonCommand,
   isAntigravityForwardedChildToolUpdate,
   isAntigravityUserInputRequest,
   makeAntigravityUpdateStepsPlans,
@@ -812,11 +813,12 @@ describe("Antigravity tool results", () => {
   );
 
   it.each([
-    { name: "a command", update: commandStarted.update, outlives: true },
+    { name: "a command", update: commandStarted.update, outlives: true, daemon: false },
     {
       name: "a daemon",
       update: { ...commandStarted.update, rawInput: { CommandLine: "serve", IsDaemon: true } },
       outlives: false,
+      daemon: true,
     },
     // agy 1.5.13 keeps this call in progress until the wake fires.
     {
@@ -830,6 +832,7 @@ describe("Antigravity tool results", () => {
         rawInput: { DurationSeconds: 30, Prompt: "Reply only with the word DONE." },
       },
       outlives: true,
+      daemon: false,
     },
     {
       name: "another native tool",
@@ -842,16 +845,18 @@ describe("Antigravity tool results", () => {
         rawInput: { DirectoryPath: "/workspace" },
       },
       outlives: false,
+      daemon: false,
     },
   ] satisfies ReadonlyArray<{
     name: string;
     update: EffectAcpSchema.SessionNotification["update"];
     outlives: boolean;
-  }>)("knows whether $name outlives the prompt", ({ update, outlives }) => {
+    daemon: boolean;
+  }>)("knows whether $name outlives the prompt or is a daemon", ({ update, outlives, daemon }) => {
     const event = parseToolUpdate({ sessionId: "session-1", update });
-    expect(antigravityToolOutlivesPrompt(normalizeAntigravityToolCall(event.toolCall))).toBe(
-      outlives,
-    );
+    const normalized = normalizeAntigravityToolCall(event.toolCall);
+    expect(antigravityToolOutlivesPrompt(normalized)).toBe(outlives);
+    expect(isAntigravityDaemonCommand(normalized)).toBe(daemon);
   });
 
   it("removes inline images while preserving valid tool content and the local image path", () => {
