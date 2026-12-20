@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -13,7 +14,11 @@ import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import {
+  readEnvironmentThreadGroupsEnabled,
+  readThreadShell,
+  readThreadShells,
+} from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
@@ -175,7 +180,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       close();
       return;
     }
-    setPendingThreads(failed.map((change) => change.thread));
+    if (request.kind === "add") {
+      // Snapshot now so another move before the retry still conflicts.
+      setPendingThreads(
+        failed.map(
+          ({ thread }) =>
+            readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) ?? thread,
+        ),
+      );
+    }
     setBusy(false);
   };
 
