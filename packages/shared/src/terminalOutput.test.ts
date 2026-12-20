@@ -249,8 +249,10 @@ describe("appendTerminalOutput under adversarial output", () => {
     expect(feed([tabbed]).text).toBe(
       "name    size\n        indented 进     x\nlint:   PASS    tail",
     );
-    for (const text of [input, tabbed]) {
-      for (const maxChars of [3, 1_024]) {
+    // Each field of this redraw takes the row past a budget of 17, so each one trims its start.
+    const trimmed = "0123456进\u0301 9abcdef\rA\u0301\tB\u0301\tC\u0301\tD";
+    for (const text of [input, tabbed, trimmed]) {
+      for (const maxChars of [3, 17, 1_024]) {
         const whole = feed([text, "|"], maxChars).text;
         for (let cut = 1; cut < text.length; cut += 1) {
           expect(feed([text.slice(0, cut), text.slice(cut), "|"], maxChars).text).toBe(whole);
