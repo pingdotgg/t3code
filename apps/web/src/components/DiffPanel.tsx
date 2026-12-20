@@ -22,6 +22,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   Columns2Icon,
+  FileDiffIcon,
   FolderTreeIcon,
   PilcrowIcon,
   Rows3Icon,
@@ -102,6 +103,14 @@ import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
 import { Button } from "./ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "./ui/empty";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
 import { Switch } from "./ui/switch";
 import {
@@ -1461,6 +1470,7 @@ export default function DiffPanel({
           </Select>
         ) : null}
         <DropdownMenu
+          open={scopeMenuOpen}
           onOpenChange={(open) => {
             setScopeMenuOpen(open);
             if (!open) setOpenCommitMenu(null);
@@ -1756,6 +1766,7 @@ export default function DiffPanel({
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
               value={selectedBaseRef ?? AUTOMATIC_BASE_REF}
+              open={baseRefPickerOpen}
               onOpenChange={(open) => {
                 setBaseRefPickerOpen(open);
                 if (!open) setBaseRefQuery("");
@@ -2077,13 +2088,44 @@ export default function DiffPanel({
               isLoadingSelectedPatch ? (
                 <DiffPanelLoadingState label={selectedPatchLoadingLabel} />
               ) : (
-                <div className="flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70">
-                  <p>
-                    {hasNoNetChanges
-                      ? t("No net changes in this selection.")
-                      : t("No patch available for this selection.")}
-                  </p>
-                </div>
+                <Empty size="compact">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <FileDiffIcon aria-hidden className="text-muted-foreground" />
+                    </EmptyMedia>
+                    <EmptyTitle>
+                      {hasNoNetChanges
+                        ? t("No net changes in this selection.")
+                        : t("No patch available for this selection.")}
+                    </EmptyTitle>
+                    <EmptyDescription>
+                      {canSelectBranchBase ? (
+                        <T>
+                          Switch the comparison scope or target branch above to inspect other
+                          changes.
+                        </T>
+                      ) : (
+                        <T>Switch the comparison scope above to inspect other turns or commits.</T>
+                      )}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button size="xs" variant="outline" onClick={() => setScopeMenuOpen(true)}>
+                        <T>Change scope</T>
+                      </Button>
+                      {canSelectBranchBase ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setBaseRefPickerOpen(true)}
+                        >
+                          <T>Change base branch</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </EmptyContent>
+                </Empty>
               )
             ) : (lazySource || renderablePatch?.kind === "files") && !workerPoolReady ? (
               <DiffPanelLoadingState label={selectedPatchLoadingLabel} />

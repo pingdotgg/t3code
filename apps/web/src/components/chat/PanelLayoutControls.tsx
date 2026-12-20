@@ -1,11 +1,10 @@
 import { ForwardCompatibleArray } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
-  EllipsisIcon,
+  LayoutGridIcon,
   PanelBottomIcon,
   PanelRightIcon,
   PinIcon,
-  PinOffIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -77,6 +76,7 @@ export interface PanelLayoutControlsProps {
         label: string;
         icon: ReactNode;
         available: boolean;
+        active?: boolean;
         /** Single-key hint shown in the menu, such as `B` for browser. */
         shortcut?: string;
         onClick: () => void;
@@ -229,18 +229,18 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 <span className={cn("flex shrink-0", pinnedShortcutVisibilityClass(index))} />
               }
             >
-              <Button
-                type="button"
+              <Toggle
                 size="icon-sm"
                 variant="ghost"
                 className="shrink-0 [-webkit-app-region:no-drag]"
+                pressed={Boolean(action.active)}
+                onPressedChange={() => action.onClick()}
                 disabled={!action.available}
                 aria-label={action.label}
                 data-panel-shortcut={action.id}
-                onClick={action.onClick}
               >
                 {action.icon}
-              </Button>
+              </Toggle>
             </SharedTooltipTrigger>
           ))}
           <Menu open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
@@ -261,7 +261,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 />
               }
             >
-              <EllipsisIcon className="size-4" />
+              <LayoutGridIcon className="size-4" />
             </SharedTooltipTrigger>
             <MenuPopup
               align="end"
@@ -322,7 +322,12 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                         />
                       }
                     >
-                      {pinned ? <PinOffIcon /> : <PinIcon />}
+                      <PinIcon
+                        aria-hidden
+                        className={
+                          pinned ? "text-primary opacity-100" : "text-muted-foreground opacity-40"
+                        }
+                      />
                     </SharedTooltipTrigger>
                   </div>
                 );

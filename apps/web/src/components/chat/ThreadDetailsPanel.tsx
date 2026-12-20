@@ -260,7 +260,7 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
               environmentId={props.environmentId}
               displayMode="panel"
               overflow
-              showScriptIcon={editorInMachineRow}
+              showScriptIcon
               scripts={props.activeProjectScripts}
               repositories={project?.workspaceConfig?.roots}
               fileScripts={t3File.scripts}

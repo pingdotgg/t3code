@@ -12,11 +12,12 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages, type Msg } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
-import { memo, useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePortalContainer } from "../ui/portal-container";
 
 import { updateClientSettings } from "../../hooks/useSettings";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
@@ -63,11 +64,48 @@ export function ThreadDetailsBlocks<Id extends string = ThreadDetailsBlockId>(pr
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const listRef = useRef<HTMLDivElement>(null);
+  const [populatedBlocks, setPopulatedBlocks] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<DetailsBlockDefinition<Id> | null>(null);
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => definitions.find((block) => block.id === id)!);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks non-empty block DOM nodes via MutationObserver and ResizeObserver so empty blocks never mount drag grips
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const syncPopulatedBlocks = () => {
+      const hostVisible = (list.parentElement?.getClientRects().length ?? 0) > 0;
+      const next = new Set<string>();
+      for (const block of list.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")) {
+        const id = block.dataset.threadDetailsBlockId;
+        const content = block.querySelector<HTMLElement>(":scope > [data-thread-details-block]");
+        if (!id || !content) continue;
+        const hasContent =
+          content.childElementCount > 0 || (content.textContent?.trim().length ?? 0) > 0;
+        if (!hasContent) continue;
+        if (hostVisible && content.getBoundingClientRect().height === 0) continue;
+        next.add(id);
+      }
+      setPopulatedBlocks((current) =>
+        current.size === next.size && [...next].every((id) => current.has(id)) ? current : next,
+      );
+    };
+    syncPopulatedBlocks();
+    const observer = new MutationObserver(syncPopulatedBlocks);
+    observer.observe(list, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "class", "style"],
+    });
+    const host = list.parentElement;
+    const stopResize = host ? observeResize(host, syncPopulatedBlocks) : undefined;
+    return () => {
+      observer.disconnect();
+      stopResize?.();
+    };
+  }, []);
   // Neighbors of one group share a section, as the card laid them out before blocks could move.
   const runs: DetailsBlockDefinition<Id>[][] = [];
   for (const block of shown) {
@@ -106,7 +144,9 @@ export function ThreadDetailsBlocks<Id extends string = ThreadDetailsBlockId>(pr
   };
   const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
   const sortableIds = sameIdsAsBefore(
-    shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
+    shown
+      .map((block) => block.id)
+      .filter((id) => populatedBlocks.has(id) && !hiddenWhileDragging.has(id)),
   );
   const blockName = (id: string | number) => {
     const block = definitions.find((candidate) => candidate.id === id);
@@ -165,14 +205,16 @@ export function ThreadDetailsBlocks<Id extends string = ThreadDetailsBlockId>(pr
               <div
                 key={block.id}
                 data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+                className="group/block relative has-[>[data-thread-details-block]:empty]:hidden has-[>button[data-dragging]]:opacity-40"
               >
-                <BlockGrip
-                  block={block}
-                  inset={group === null ? "section" : "row"}
-                  disabled={hiddenWhileDragging.has(block.id)}
-                />
                 <div data-thread-details-block>{props.blocks[block.id]}</div>
+                {populatedBlocks.has(block.id) ? (
+                  <BlockGrip
+                    block={block}
+                    inset={group === null ? "section" : "row"}
+                    disabled={hiddenWhileDragging.has(block.id)}
+                  />
+                ) : null}
               </div>
             ));
             return (
@@ -275,9 +317,10 @@ const BlockGrip = memo(function BlockGrip(props: {
         style={{ position: "absolute" }}
         {...attributes}
         {...listeners}
+        tabIndex={isDragging ? 0 : -1}
         aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
+          "z-10 flex h-8 w-4 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/80 opacity-0 outline-none transition-opacity hover:bg-accent/70 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           // A section's grip centers on its first row, which is 24px tall in compact sections.
           props.inset === "section"
             ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
@@ -285,7 +328,7 @@ const BlockGrip = memo(function BlockGrip(props: {
           isDragging && "opacity-100",
         )}
       >
-        <GripVerticalIcon className="size-3" aria-hidden />
+        <GripVerticalIcon className="size-3.5" aria-hidden />
       </button>
     </>
   );

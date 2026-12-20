@@ -99,4 +99,29 @@ describe("PreviewPanelShell resize", () => {
       localStorage.removeItem(storageKey);
     }
   });
+
+  it("resizes the panel width with Left and Right arrow keys on the separator", async () => {
+    const storageKey = "test:preview-panel-keyboard-width";
+    try {
+      using _width = stubGlobal("innerWidth", 1200);
+      await using screen = await render(
+        <div style={{ width: 1200 }}>
+          <PreviewPanelShell mode="inline" defaultWidth={440} widthStorageKey={storageKey} open>
+            <div role="region" aria-label="Panel content" />
+          </PreviewPanelShell>
+        </div>,
+      );
+      const separator = screen.getByRole("separator", { name: "Resize panel" });
+      await expect.element(separator).toHaveAttribute("aria-valuenow", "440");
+
+      await act(() => separator.element().focus());
+      await userEvent.keyboard("{ArrowLeft}");
+      await expect.element(separator).toHaveAttribute("aria-valuenow", "464");
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(separator).toHaveAttribute("aria-valuenow", "440");
+    } finally {
+      localStorage.removeItem(storageKey);
+    }
+  });
 });

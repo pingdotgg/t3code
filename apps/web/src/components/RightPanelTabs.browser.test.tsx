@@ -325,3 +325,16 @@ describe("side chat tab", () => {
     expect(tooltipTitle.element().getAttribute("data-privacy")).toBe("title");
   });
 });
+
+describe("right panel tablist semantics", () => {
+  it("exposes role=tablist, role=tab, and aria-selected on panel tabs", async () => {
+    await using screen = await render(panel(BROWSER_SURFACE));
+    await expect.element(screen.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: "Browser" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(screen.getByRole("tab", { name: "Diff" }))
+      .toHaveAttribute("aria-selected", "false");
+  });
+});

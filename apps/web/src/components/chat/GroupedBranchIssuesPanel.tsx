@@ -17,7 +17,6 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ChevronDownIcon,
   ExternalLinkIcon,
-  EllipsisIcon,
   Link2Icon,
   TicketIcon,
   RefreshCwIcon,
@@ -44,8 +43,8 @@ import {
   DialogTitle,
   DialogPanel,
 } from "../ui/dialog";
-import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -468,19 +467,20 @@ export function GroupedBranchIssuesPanel({
           />
         </ThreadDetailsControl>
         {resolvedCreationControl}
-        <Menu>
-          <MenuTrigger
-            render={<Button variant="ghost" size="icon-xs" aria-label={t("Issue actions")} />}
-          >
-            <EllipsisIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem disabled={pending} onClick={refresh}>
-              <RefreshCwIcon />
-              {t("Refresh issues")}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+        <SharedTooltipTrigger
+          label={t("Refresh issues")}
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("Refresh issues")}
+              disabled={pending}
+              onClick={refresh}
+            />
+          }
+        >
+          <RefreshCwIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </SharedTooltipTrigger>
       </div>
       <div hidden={!expanded} className="space-y-0.5 px-2.5">
         {[...tickets.values()].map(({ issue, title, group, item }) => {

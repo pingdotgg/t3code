@@ -1,6 +1,6 @@
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts";
 import { msg, useMessages, type Msg } from "gt-react";
-import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
+import { EllipsisIcon, Minus, Plus as PlusIcon, RotateCcw } from "lucide-react";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 
@@ -73,7 +73,7 @@ const MenuTriggerButton = () => {
       }
       label={t("More")}
     >
-      <MoreVertical />
+      <EllipsisIcon />
     </SharedTooltipTrigger>
   );
 };
