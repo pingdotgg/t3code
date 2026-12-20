@@ -123,6 +123,25 @@ export function createProjectContextAtoms<R, E>(
       refreshContext(target.environmentId, target.input.projectId, registry),
   });
 
+  const removeMemory = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:remove-memory",
+    tag: WS_METHODS.projectContextRemoveMemory,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
+  const runMemoryAudit = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:run-memory-audit",
+    tag: WS_METHODS.projectContextRunMemoryAudit,
+  });
+
+  const applyMemoryAudit = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:apply-memory-audit",
+    tag: WS_METHODS.projectContextApplyMemoryAudit,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
   const addLibraryItem = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:project-context:add-library-item",
     tag: WS_METHODS.projectContextAddLibraryItem,
@@ -153,6 +172,9 @@ export function createProjectContextAtoms<R, E>(
     upsertMemory,
     setMemoryStatus,
     setMemoryPinned,
+    removeMemory,
+    runMemoryAudit,
+    applyMemoryAudit,
     addLibraryItem,
     setLibraryItemArchived,
     removeLibraryItem,

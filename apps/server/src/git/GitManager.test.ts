@@ -328,6 +328,7 @@ function createTextGeneration(
         userPreferences: [],
         memoryCandidates: [],
       }),
+    generateProjectMemoryAudit: () => Effect.succeed({ suggestions: [] }),
     ...overrides,
   };
 
@@ -380,6 +381,7 @@ function createTextGeneration(
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
     generateCoordinatorSummary: (input) => implementation.generateCoordinatorSummary(input),
+    generateProjectMemoryAudit: (input) => implementation.generateProjectMemoryAudit(input),
   };
 }
 

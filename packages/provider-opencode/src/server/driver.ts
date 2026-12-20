@@ -254,6 +254,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateCoordinatorSummary(input),
         v2: v2.generateCoordinatorSummary(input),
       }),
+    generateProjectMemoryAudit: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateProjectMemoryAudit(input),
+        v2: v2.generateProjectMemoryAudit(input),
+      }),
   };
 }
 

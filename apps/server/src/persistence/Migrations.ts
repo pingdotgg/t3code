@@ -502,6 +502,11 @@ const migrationEntries = [
     "ProgressiveContextInjection",
     () => import("./Migrations/172_ProgressiveContextInjection.ts"),
   ],
+  [
+    173,
+    "ProjectMemoryLifecycleAndHygiene",
+    () => import("./Migrations/173_ProjectMemoryLifecycleAndHygiene.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

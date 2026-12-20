@@ -301,6 +301,7 @@ it.effect(
             generateTranscriptionPostProcessing: () =>
               unsupported("generateTranscriptionPostProcessing"),
             generateCoordinatorSummary: () => unsupported("generateCoordinatorSummary"),
+            generateProjectMemoryAudit: () => unsupported("generateProjectMemoryAudit"),
           } satisfies ProviderTextGeneration;
         }),
       }).pipe(

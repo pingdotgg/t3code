@@ -36,8 +36,25 @@ export const CoordinatorSummaryOutput = Schema.Struct({
   ),
 });
 
+export const ProjectMemoryAuditOutput = Schema.Struct({
+  suggestions: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["archive", "merge", "delete"]),
+      memoryIds: Schema.Array(Schema.String),
+      reason: Schema.String,
+      mergedCategory: Schema.Literals(["decision", "convention", "context"]),
+      mergedTitle: Schema.String,
+      mergedContent: Schema.String,
+      mergedPinned: Schema.Boolean,
+    }),
+  ),
+});
+
 const COORDINATOR_SUMMARY_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with keys "summaryText" (string), "openItems" (string[]), "keyDecisions" (string[]), "userPreferences" (string[]), and "memoryCandidates" (array of { "category": "decision" | "convention" | "context", "title": string, "content": string }). Do not include Markdown fences or commentary.';
+
+const PROJECT_MEMORY_AUDIT_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with key "suggestions" (array of { "kind": "archive" | "merge" | "delete", "memoryIds": string[], "reason": string, "mergedCategory": "decision" | "convention" | "context", "mergedTitle": string, "mergedContent": string, "mergedPinned": boolean }). For "archive" or "delete", set "memoryIds" to [id], "mergedCategory" to "context", "mergedTitle" to "", "mergedContent" to "", and "mergedPinned" to false. Do not include Markdown fences or commentary.';
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
@@ -263,6 +280,20 @@ export function fromRunner(
       });
     });
 
+  const generateProjectMemoryAudit: ProviderTextGeneration["generateProjectMemoryAudit"] =
+    Effect.fn(`${name}.generateProjectMemoryAudit`)(function* (input) {
+      return yield* run({
+        operation: "generateProjectMemoryAudit",
+        cwd: input.cwd,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\n${PROJECT_MEMORY_AUDIT_JSON_REPLY_INSTRUCTION}`,
+        outputSchema: ProjectMemoryAuditOutput,
+        modelSelection: input.modelSelection,
+        responseTimeout: "45 seconds",
+      });
+    });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -283,5 +314,6 @@ export function fromRunner(
     generateReviewGuide,
     generateTranscriptionPostProcessing,
     generateCoordinatorSummary,
+    generateProjectMemoryAudit,
   } satisfies ProviderTextGeneration;
 }

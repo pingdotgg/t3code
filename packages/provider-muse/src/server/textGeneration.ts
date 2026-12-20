@@ -29,6 +29,7 @@ import {
   timeoutResponse,
   TranscriptionPostProcessingOutput,
   CoordinatorSummaryOutput,
+  ProjectMemoryAuditOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -405,6 +406,15 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateProjectMemoryAudit: ProviderTextGeneration["generateProjectMemoryAudit"] =
+    Effect.fn("MuseTextGeneration.generateProjectMemoryAudit")(function* (input) {
+      return yield* runMuseJson({
+        operation: "generateProjectMemoryAudit",
+        prompt: input.prompt,
+        outputSchema: ProjectMemoryAuditOutput,
+        modelSelection: input.modelSelection,
+      });
+    });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -415,5 +425,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateReviewGuide,
     generateTranscriptionPostProcessing,
     generateCoordinatorSummary,
+    generateProjectMemoryAudit,
   } satisfies ProviderTextGeneration;
 });

@@ -189,9 +189,24 @@ export function makeManualActions<SettingsError, SendError>(
       record(projectId, "instructions", "Updated project instructions"),
     memory: (
       projectId: ProjectId,
-      verb: "Added" | "Edited" | "Archived" | "Restored" | "Pinned" | "Unpinned",
+      verb: "Added" | "Edited" | "Archived" | "Restored" | "Pinned" | "Unpinned" | "Deleted",
       title: string,
     ) => record(projectId, "memory", verb + " memory · " + title),
+    memoryAudit: Effect.fn("ProjectManualActions.memoryAudit")(function* (
+      projectId: ProjectId,
+      summary: {
+        readonly archivedCount: number;
+        readonly mergedCount: number;
+        readonly deletedCount: number;
+      },
+    ) {
+      const parts: Array<string> = [];
+      if (summary.archivedCount > 0) parts.push(`archived ${summary.archivedCount}`);
+      if (summary.mergedCount > 0) parts.push(`merged ${summary.mergedCount}`);
+      if (summary.deletedCount > 0) parts.push(`deleted ${summary.deletedCount}`);
+      if (parts.length === 0) return;
+      yield* record(projectId, "memory", `Memory audit · ${parts.join(", ")}`);
+    }),
     library: (
       projectId: ProjectId,
       verb: "Pinned" | "Archived" | "Restored" | "Removed",

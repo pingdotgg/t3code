@@ -243,8 +243,42 @@ it.effect("appends, updates, and lists project memories with source tracking via
       expect(readRes.result.projectId).toBe(PROJECT_ID);
       expect(readRes.result.instructions).toBe("Always run targeted tests.");
       expect(readRes.result.memories.map((m) => m.id)).toEqual([created.result.id]);
+      expect(readRes.result.memories[0]?.hitCount).toBe(1);
+      expect(readRes.result.memories[0]?.lastUsedAt).not.toBeNull();
+      expect(readRes.result.memories[0]?.revision).toBe(2);
       expect(readRes.result.libraryItems.map((i) => i.id)).toEqual([registered.result.id]);
       expect(readRes.result.missingIds).toEqual([foreignMemory.id, "pmem_unknown"]);
+
+      // Archived memories are strictly excluded from L2 context reads as well.
+      const archivedForRead = yield* projectContextService.upsertMemory({
+        projectId: PROJECT_ID,
+        category: "context",
+        title: "Old temporary note",
+        content: "ARCHIVED_MUST_NOT_RETURN_IN_L2",
+        actor: { kind: "user" },
+      });
+      yield* projectContextService.setMemoryStatus({
+        projectId: PROJECT_ID,
+        memoryId: archivedForRead.id,
+        status: "archived",
+        actor: { kind: "user" },
+      });
+      const readArchivedItems = yield* toolkit
+        .handle("t3_project_context_read", {
+          memoryIds: [archivedForRead.id],
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+          Effect.provide(dependencies),
+        );
+      const readArchivedRes = readArchivedItems.at(-1);
+      expect(readArchivedRes?.isFailure).toBe(false);
+      if (readArchivedRes && !readArchivedRes.isFailure && "missingIds" in readArchivedRes.result) {
+        expect(readArchivedRes.result.memories).toEqual([]);
+        expect(readArchivedRes.result.missingIds).toEqual([archivedForRead.id]);
+      }
 
       // Empty read request fails cleanly with invalid_request.
       const emptyReadItems = yield* toolkit

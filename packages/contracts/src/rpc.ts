@@ -545,11 +545,16 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
   ProjectContextAddLibraryItemInput,
+  ProjectContextApplyMemoryAuditInput,
+  ProjectContextApplyMemoryAuditResult,
   ProjectContextError,
   ProjectContextGetInput,
   ProjectContextInstructions,
   ProjectContextRemoveLibraryItemInput,
   ProjectContextRemoveLibraryItemResult,
+  ProjectContextRemoveMemoryInput,
+  ProjectContextRemoveMemoryResult,
+  ProjectContextRunMemoryAuditInput,
   ProjectContextSetInstructionsInput,
   ProjectContextSetLibraryItemArchivedInput,
   ProjectContextSetMemoryPinnedInput,
@@ -557,6 +562,7 @@ import {
   ProjectContextSnapshot,
   ProjectContextUpsertMemoryInput,
   ProjectLibraryItem,
+  ProjectMemoryAuditReport,
   ProjectMemoryEntry,
 } from "./projectContext.ts";
 import {
@@ -587,6 +593,9 @@ export const WS_METHODS = {
   projectContextUpsertMemory: "projectContext.upsertMemory",
   projectContextSetMemoryStatus: "projectContext.setMemoryStatus",
   projectContextSetMemoryPinned: "projectContext.setMemoryPinned",
+  projectContextRemoveMemory: "projectContext.removeMemory",
+  projectContextRunMemoryAudit: "projectContext.runMemoryAudit",
+  projectContextApplyMemoryAudit: "projectContext.applyMemoryAudit",
   projectContextAddLibraryItem: "projectContext.addLibraryItem",
   projectContextSetLibraryItemArchived: "projectContext.setLibraryItemArchived",
   projectContextRemoveLibraryItem: "projectContext.removeLibraryItem",
@@ -1983,6 +1992,24 @@ const WsProjectContextSetMemoryPinnedRpc = Rpc.make(WS_METHODS.projectContextSet
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextRemoveMemoryRpc = Rpc.make(WS_METHODS.projectContextRemoveMemory, {
+  payload: ProjectContextRemoveMemoryInput,
+  success: ProjectContextRemoveMemoryResult,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectContextRunMemoryAuditRpc = Rpc.make(WS_METHODS.projectContextRunMemoryAudit, {
+  payload: ProjectContextRunMemoryAuditInput,
+  success: ProjectMemoryAuditReport,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectContextApplyMemoryAuditRpc = Rpc.make(WS_METHODS.projectContextApplyMemoryAudit, {
+  payload: ProjectContextApplyMemoryAuditInput,
+  success: ProjectContextApplyMemoryAuditResult,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectContextAddLibraryItemRpc = Rpc.make(WS_METHODS.projectContextAddLibraryItem, {
   payload: ProjectContextAddLibraryItemInput,
   success: ProjectLibraryItem,
@@ -3115,6 +3142,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectContextUpsertMemoryRpc,
   WsProjectContextSetMemoryStatusRpc,
   WsProjectContextSetMemoryPinnedRpc,
+  WsProjectContextRemoveMemoryRpc,
+  WsProjectContextRunMemoryAuditRpc,
+  WsProjectContextApplyMemoryAuditRpc,
   WsProjectContextAddLibraryItemRpc,
   WsProjectContextSetLibraryItemArchivedRpc,
   WsProjectContextRemoveLibraryItemRpc,

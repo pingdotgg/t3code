@@ -18121,6 +18121,30 @@
   "111a44209dc6e701": "Quitar",
   "daafb41c2b3c066f": "En el archivo del espacio de trabajo",
   "2c5c798252f91fdc": "Añadir",
+  "bec0c33d6e7f67b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " memorias activas y más de 14 días desde la última revisión. Ejecuta una revisión rápida para archivar entradas frías o fusionar duplicados."
+  ],
+  "9bfd7136d44bdca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " memorias activas. Ejecuta una revisión rápida para mantener enfocado el índice L1."
+  ],
+  "d1674090dc11f510": [
+    "La última revisión de memoria fue hace ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " días. Considera revisar entradas obsoletas."
+  ],
+  "d3497c7105db3de7": "Las memorias llevan más de 14 días activas sin revisión. Revisa entradas frías o duplicadas cuando quieras.",
+  "50b07abdb8b8269a": "Revisar ahora",
   "7e4d1ce9725c2327": "Sigue un repositorio o una carpeta en cualquier lugar del equipo de este proyecto.",
   "477d4252dc7c3df4": "Ruta de la carpeta",
   "d00aa47a947923ee": "Cargando carpetas…",
@@ -18154,6 +18178,8 @@
   "107ff5d9c23c6c12": "Fijar",
   "d2c450be66287f70": "Los proyectos fijados aparecen primero en los selectores de proyectos.",
   "3da73251e71a30f9": "Archivados",
+  "7e5ada5e7d9d4bbc": "Descartar recordatorio de revisión",
+  "c5bf3f075801f4b1": "Analizando memorias activas…",
   "cae1a7e34f4bb4f7": "Oculto en los selectores de proyectos. Se conservan los hilos y archivos.",
   "ae211d5b43d0bd29": "Oculta el proyecto en los selectores de proyectos. Se conservan los hilos y archivos.",
   "40149cfc72f02040": "No se pudo archivar el proyecto",
@@ -24092,12 +24118,19 @@
   "99ddb62bac84c94a": "Short title (e.g. Use SQLite for project context)",
   "c905f496cc8b42f2": "Memory content",
   "b7022afc8054da07": "Record the decision, convention, or background detail…",
+  "41fdfbea10e46729": "Cerrar revisión de memoria",
   "a97a068e7dadc070": "Fijado al contexto L0",
   "9d82a0bd3c3f5fb2": "Desfijado al índice L1",
   "4f4cf2648a00c777": "No se pudo actualizar el estado fijado L0",
   "eeac37b5c362d8f2": "Memory archived",
   "61adcc55a3fece0c": "Memory restored",
   "0453f73ca0648c76": "Could not update memory status",
+  "59b6ee9f0f32b5ca": "Memoria eliminada permanentemente",
+  "2d873d9c3dac7eee": "No se pudo eliminar la memoria",
+  "2baac3582d4c5267": "No se pudo ejecutar la revisión de memoria",
+  "fd8a4c8982f21540": "Revisión de memoria aplicada",
+  "f0d50b466f625fb3": "Revisión de memoria marcada como completada",
+  "f678705addcbdb14": "No se pudo aplicar la revisión de memoria",
   "e87a48565a275b6d": "Desfijar memoria del contexto L0",
   "9a64b902e5a5260b": "Fijar memoria al contexto L0",
   "8fe0ae3ebae7c8b7": "Desfijar de L0 (mover a L1)",
@@ -24106,6 +24139,9 @@
   "be53fcb88a74fd09": "Edit",
   "a6ecd131d67ddb6f": "Archive memory",
   "e3b4dad61e4853f9": "Restore memory",
+  "d034dcc54c044595": "Restaurar a activa",
+  "35cbd656fd79c241": "Eliminar memoria permanentemente",
+  "ae51229185d4513f": "Eliminar permanentemente",
   "38cff4f1fa314e4a": "Restore",
   "fc275073d9626de0": "Loading project context…",
   "4b7996d9690a2be0": "Project instructions",
@@ -24157,6 +24193,14 @@
   ],
   "361f3f7e89ded651": "Add memory",
   "6b1da89bf7daab6e": "Update",
+  "ee47198b78448d5c": [
+    "Fusionar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → 1"
+  ],
   "cb05619f8cce69a7": "Shared memory",
   "de9021cd5ae3383d": [
     "L0: ",
@@ -24173,7 +24217,7 @@
     },
     " sobre el límite L0"
   ],
-  "93c7ea82fd5add7f": "Las entradas fijadas permanecen en L0 y se reanclan en sesiones largas. Las demás se cargan como índice L1 compacto y se expanden bajo demanda.",
+  "c8a5c8e315dd5688": "Las entradas fijadas permanecen en L0 y se reanclan en sesiones largas. Las activas se cargan como índice L1 compacto; las archivadas consumen 0 tokens hasta restaurarlas.",
   "a65ad03dda72be9a": "All",
   "6af4fcd4c96f0f20": [
     "L0 ",
@@ -24189,6 +24233,17 @@
     },
     " caracteres"
   ],
+  "c55ef564e414e3ff": [
+    "Aún no hay memorias compartidas activas. Añade una aquí o deja que los agentes agreguen entradas mediante",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3_project_memory_upsert"
+    },
+    "."
+  ],
+  "9c54105af77ae16a": "No hay memorias activas en esta categoría.",
   "a3ad24b4ea2a9f28": "Hide archived",
   "b55d5b2906e6dd6d": [
     "Archived (",
@@ -24198,18 +24253,63 @@
     },
     ")"
   ],
-  "3b52a5a8f4803963": [
-    "No shared memories yet. Add one here or let agents append entries via",
+  "b4ca50455b3e9beb": "0 tokens",
+  "e7bb4b6bdc94ea32": "No hay memorias archivadas en esta categoría.",
+  "0476934aa3385ac1": "L0 Fijado",
+  "bfdb864b5ff11411": "Antes (fuentes a archivar)",
+  "56692d69d1edada6": "Después (memoria consolidada)",
+  "d283c9861e0bef80": "Eliminar permanentemente",
+  "c6e1d4f94545dc5a": "Archivar",
+  "470ce00cf3070b1d": "Revisión de memoria",
+  "c949aa3724ce9879": [
+    "IA · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2b4ea8d97ae19186": "IA",
+  "d5003ae600cb4772": "Basada en reglas",
+  "954d3f836d9c0524": "No hay ningún modelo ligero disponible ahora mismo. Las sugerencias se generaron con reglas locales de inactividad y duplicados.",
+  "d57ac4aa4a6ed544": "Falló el análisis del modelo; se usaron reglas locales de inactividad y duplicados. Revisa las sugerencias antes de aplicar.",
+  "37576b677671eeee": "Nada cambia hasta que confirmes. Revisa y marca las sugerencias que quieras aplicar.",
+  "9aeec930925562f7": "Todas las memorias activas están en buen estado. No hay sugerencias de limpieza ahora.",
+  "a2a8b2c5036f8a4a": [
+    "Seleccionadas ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "9e0e71048f2e77ca": "Archived",
+  "e1e8654e70eb2cf8": [
+    "Archivada",
     " ",
     {
-      "t": "code",
       "i": 1,
-      "c": "t3_project_memory_upsert"
-    },
-    "."
+      "v": "v"
+    }
   ],
-  "0476934aa3385ac1": "L0 Fijado",
-  "9e0e71048f2e77ca": "Archived",
+  "774eb5b77473dc3e": "¿Eliminar memoria permanentemente?",
+  "1a87a08836e697dd": [
+    "Esto eliminará permanentemente",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "de la memoria del proyecto. Esta acción no se puede deshacer."
+  ],
   "f1120a2f9cb12d84": [
     "v",
     {
@@ -24217,6 +24317,42 @@
       "v": "v"
     }
   ],
+  "b370e585d5323762": [
+    "Fría · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " d sin uso"
+  ],
+  "0f8b54a0299e8d58": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "v": "v"
+            },
+            " uso"
+          ]
+        },
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " usos"
+        ]
+      },
+      "t": "p"
+    }
+  },
+  "7857250b4fc575fb": "0 usos",
   "bdf59e6018781822": "Select an active project environment to manage project context.",
   "625bfb810069d482": "Copied hook install command",
   "cdf0902d7a6a5ce0": ["Connect to ", ["label"], " to open its Coordinator"],
@@ -24367,6 +24503,15 @@
   "e51a2c52fc99aa30": "Timeout (seconds)",
   "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
   "4f113bb0bc732b3d": "Clear",
+  "afe417eec5f3d4f7": [
+    "Aplicar selección (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4b12617cb23fe5bc": "Marcar revisión completada",
   "e8e47aa47f3ed89f": "Sin configurar",
   "3a593a7ef4120424": "Docker no disponible",
   "7e87717f410f5206": "Sin crear",

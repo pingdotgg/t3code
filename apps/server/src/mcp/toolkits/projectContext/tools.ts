@@ -55,7 +55,7 @@ const ProjectMemoryListTool = Tool.make("t3_project_memory_list", {
 
 const ProjectMemoryUpsertTool = Tool.make("t3_project_memory_upsert", {
   description:
-    "Append a shared project memory (omit memoryId) or update an existing entry (pass memoryId). Set pinned=true only for short, cross-task L0 invariants. Records source and timestamp; never deletes entries.",
+    "Append a shared project memory (omit memoryId) or update an existing entry (pass memoryId). Reserve shared memory for durable cross-session principles, architecture decisions, and hard constraints (track transient todos or feature ideas in issues instead). Set pinned=true only for short, cross-task L0 invariants. Records source and timestamp; never deletes entries.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

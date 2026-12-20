@@ -48,7 +48,8 @@ type TextGenerationOp =
   | "generateThreadTitle"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing"
-  | "generateCoordinatorSummary";
+  | "generateCoordinatorSummary"
+  | "generateProjectMemoryAudit";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -226,6 +227,17 @@ export const make = Effect.gen(function* () {
           input.projectId,
           (service, modelSelection) =>
             service.generateCoordinatorSummary({ ...input, modelSelection }),
+        );
+      },
+    ),
+    generateProjectMemoryAudit: Effect.fn("TextGeneration.generateProjectMemoryAudit")(
+      function (input) {
+        return generate(
+          "generateProjectMemoryAudit",
+          input.modelSelection,
+          input.projectId,
+          (service, modelSelection) =>
+            service.generateProjectMemoryAudit({ ...input, modelSelection }),
         );
       },
     ),

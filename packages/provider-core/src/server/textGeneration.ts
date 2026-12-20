@@ -142,6 +142,27 @@ export interface CoordinatorSummaryGenerationResult {
   readonly memoryCandidates: ReadonlyArray<CoordinatorSummaryMemoryCandidate>;
 }
 
+export interface ProjectMemoryAuditGenerationInput {
+  readonly cwd: string;
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+  readonly projectId?: ProjectId | null | undefined;
+}
+
+export interface ProjectMemoryAuditRawSuggestion {
+  readonly kind: "archive" | "merge" | "delete";
+  readonly memoryIds: ReadonlyArray<string>;
+  readonly reason: string;
+  readonly mergedCategory: "decision" | "convention" | "context";
+  readonly mergedTitle: string;
+  readonly mergedContent: string;
+  readonly mergedPinned: boolean;
+}
+
+export interface ProjectMemoryAuditGenerationResult {
+  readonly suggestions: ReadonlyArray<ProjectMemoryAuditRawSuggestion>;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -150,6 +171,10 @@ export interface ProviderTextGeneration {
   readonly generateCoordinatorSummary: (
     input: CoordinatorSummaryGenerationInput,
   ) => Effect.Effect<CoordinatorSummaryGenerationResult, TextGenerationError>;
+
+  readonly generateProjectMemoryAudit: (
+    input: ProjectMemoryAuditGenerationInput,
+  ) => Effect.Effect<ProjectMemoryAuditGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

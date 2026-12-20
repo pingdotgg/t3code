@@ -8,6 +8,7 @@ import {
   formatProjectContextReanchorResultForPrompt,
   formatSelectedProjectContextForPrompt,
   IsoDateTime,
+  NonNegativeInt,
   PositiveInt,
   PROJECT_CONTEXT_REANCHOR_CONTEXT_RATIO,
   PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN,
@@ -26,12 +27,17 @@ import {
   ProjectMemorySource,
   ProjectMemoryStatus,
   ProviderThreadId,
+  resolveCoordinatorRolloverSettings,
   ThreadId,
+  type ProjectContextApplyMemoryAuditResult,
   type ProjectContextInstructions,
   type ProjectContextPromptHome,
   type ProjectContextReanchorReason,
   type ProjectContextSnapshot,
   type ProjectLibraryItem,
+  type ProjectMemoryAuditApplyAction,
+  type ProjectMemoryAuditFallbackReason,
+  type ProjectMemoryAuditReport,
   type ProjectMemoryEntry,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -46,10 +52,29 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
+import { selectCheapestSummaryModel } from "../orchestration-v2/CoordinatorRollover.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import {
+  buildMemoryAuditPrompt,
+  buildRuleBasedMemoryAuditSuggestions,
+  sanitizeLlmMemoryAuditSuggestions,
+} from "./ProjectMemoryAudit.ts";
+import * as ProjectService from "./ProjectService.ts";
+
+const MEMORY_HIT_COOLDOWN_MS = 60_000;
+const MAX_TRACKED_HIT_KEYS = 2_000;
+
 const InstructionsRow = Schema.Struct({
   projectId: ProjectId,
   instructions: Schema.String,
   updatedAt: IsoDateTime,
+});
+
+const AuditStateRow = Schema.Struct({
+  projectId: ProjectId,
+  lastAuditAt: IsoDateTime,
 });
 
 const MemorySourceFromJson = Schema.fromJsonString(ProjectMemorySource);
@@ -66,6 +91,9 @@ const MemoryRow = Schema.Struct({
   revision: PositiveInt,
   source: MemorySourceFromJson,
   updatedBy: MemorySourceFromJson,
+  archivedAt: Schema.NullOr(IsoDateTime),
+  lastUsedAt: Schema.NullOr(IsoDateTime),
+  hitCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -172,7 +200,23 @@ export class ProjectContextNotFoundError extends Schema.TaggedError<ProjectConte
   }
 }
 
-export type ProjectContextServiceError = ProjectContextStorageError | ProjectContextNotFoundError;
+export class ProjectContextValidationError extends Schema.TaggedError<ProjectContextValidationError>()(
+  "ProjectContextValidationError",
+  {
+    operation: Schema.String,
+    projectId: ProjectId,
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export type ProjectContextServiceError =
+  | ProjectContextStorageError
+  | ProjectContextNotFoundError
+  | ProjectContextValidationError;
 
 const DeliveryRow = Schema.Struct({
   deliveryKey: Schema.String,
@@ -363,6 +407,21 @@ export class ProjectContextService extends Context.Service<
       readonly pinned: boolean;
       readonly actor: ProjectMemorySource;
     }) => Effect.Effect<ProjectMemoryEntry, ProjectContextServiceError>;
+    readonly removeMemory: (input: {
+      readonly projectId: ProjectId;
+      readonly memoryId: ProjectMemoryId;
+    }) => Effect.Effect<
+      { readonly removed: boolean; readonly title: string | null },
+      ProjectContextStorageError
+    >;
+    readonly runMemoryAudit: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<ProjectMemoryAuditReport, ProjectContextStorageError>;
+    readonly applyMemoryAudit: (input: {
+      readonly projectId: ProjectId;
+      readonly actions: ReadonlyArray<ProjectMemoryAuditApplyAction>;
+      readonly actor: ProjectMemorySource;
+    }) => Effect.Effect<ProjectContextApplyMemoryAuditResult, ProjectContextServiceError>;
     readonly listLibraryItems: (input: {
       readonly projectId: ProjectId;
       readonly kind?: ProjectLibraryItemKind | undefined;
@@ -427,11 +486,39 @@ export class ProjectContextService extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
+  const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const textGenerationOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const changeStreams = new Map<
     ProjectId,
     { readonly pubsub: PubSub.PubSub<number>; subscribers: number }
   >();
+  const memoryHitRecordedAt = new Map<string, number>();
   let changeRevision = 0;
+
+  const memoryHitKey = (projectId: ProjectId, memoryId: ProjectMemoryId) =>
+    `${projectId}:${memoryId}`;
+
+  const forgetMemoryHitKeys = (projectId: ProjectId, memoryIds: ReadonlyArray<ProjectMemoryId>) => {
+    for (const id of memoryIds) {
+      memoryHitRecordedAt.delete(memoryHitKey(projectId, id));
+    }
+  };
+
+  const pruneHitCooldownCache = (nowMs: number) => {
+    if (memoryHitRecordedAt.size <= MAX_TRACKED_HIT_KEYS) return;
+    for (const [key, recordedAt] of memoryHitRecordedAt) {
+      if (nowMs - recordedAt >= MEMORY_HIT_COOLDOWN_MS) {
+        memoryHitRecordedAt.delete(key);
+      }
+    }
+    while (memoryHitRecordedAt.size > MAX_TRACKED_HIT_KEYS) {
+      const oldest = memoryHitRecordedAt.keys().next();
+      if (oldest.done) break;
+      memoryHitRecordedAt.delete(oldest.value);
+    }
+  };
 
   const notifyChanged = (projectId: ProjectId) =>
     Effect.suspend(() => {
@@ -478,6 +565,18 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const findAuditStateRow = SqlSchema.findOneOption({
+    Request: ProjectId,
+    Result: AuditStateRow,
+    execute: (projectId) => sql`
+      SELECT
+        project_id AS "projectId",
+        last_audit_at AS "lastAuditAt"
+      FROM project_memory_audit_state
+      WHERE project_id = ${projectId}
+    `,
+  });
+
   const findDeliveryRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: DeliveryRow,
@@ -511,6 +610,9 @@ const make = Effect.gen(function* () {
         revision AS "revision",
         source_json AS "source",
         updated_by_json AS "updatedBy",
+        archived_at AS "archivedAt",
+        last_used_at AS "lastUsedAt",
+        hit_count AS "hitCount",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM project_memories
@@ -534,6 +636,9 @@ const make = Effect.gen(function* () {
         revision AS "revision",
         source_json AS "source",
         updated_by_json AS "updatedBy",
+        archived_at AS "archivedAt",
+        last_used_at AS "lastUsedAt",
+        hit_count AS "hitCount",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM project_memories
@@ -559,6 +664,9 @@ const make = Effect.gen(function* () {
         revision AS "revision",
         source_json AS "source",
         updated_by_json AS "updatedBy",
+        archived_at AS "archivedAt",
+        last_used_at AS "lastUsedAt",
+        hit_count AS "hitCount",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM project_memories
@@ -646,10 +754,13 @@ const make = Effect.gen(function* () {
     title: row.title,
     content: row.content,
     status: row.status,
-    pinned: row.pinned !== 0,
+    pinned: row.status === "active" && row.pinned !== 0,
     revision: row.revision,
     source: row.source,
     updatedBy: row.updatedBy,
+    archivedAt: row.archivedAt,
+    lastUsedAt: row.lastUsedAt,
+    hitCount: row.hitCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -672,8 +783,9 @@ const make = Effect.gen(function* () {
 
   const get: ProjectContextService["Service"]["get"] = Effect.fn("ProjectContextService.get")(
     function* (projectId) {
-      const [instructionsRow, memoryRows, libraryRows] = yield* Effect.all([
+      const [instructionsRow, auditStateRow, memoryRows, libraryRows] = yield* Effect.all([
         findInstructionsRow(projectId),
+        findAuditStateRow(projectId),
         listAllMemoryRows(projectId),
         listAllLibraryRows(projectId),
       ]).pipe(
@@ -692,6 +804,7 @@ const make = Effect.gen(function* () {
         instructionsUpdatedAt: Option.isSome(instructionsRow)
           ? instructionsRow.value.updatedAt
           : null,
+        lastMemoryAuditAt: Option.isSome(auditStateRow) ? auditStateRow.value.lastAuditAt : null,
         memories: memoryRows.map(toEntry),
         libraryItems: libraryRows.map(toLibraryItem),
       };
@@ -794,11 +907,11 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO project_memories (
           id, project_id, category, title, content, status, pinned, revision,
-          source_json, updated_by_json, created_at, updated_at
+          source_json, updated_by_json, archived_at, last_used_at, hit_count, created_at, updated_at
         )
         VALUES (
           ${id}, ${input.projectId}, ${input.category}, ${title}, ${content}, 'active', ${pinned ? 1 : 0}, ${revision},
-          ${actorJson}, ${actorJson}, ${now}, ${now}
+          ${actorJson}, ${actorJson}, ${null}, ${null}, ${0}, ${now}, ${now}
         )
       `.pipe(
         Effect.mapError(
@@ -822,6 +935,9 @@ const make = Effect.gen(function* () {
         revision,
         source: input.actor,
         updatedBy: input.actor,
+        archivedAt: null,
+        lastUsedAt: null,
+        hitCount: NonNegativeInt.make(0),
         createdAt: now,
         updatedAt: now,
       };
@@ -848,7 +964,12 @@ const make = Effect.gen(function* () {
       });
     }
     const nextRevision = PositiveInt.make(existing.value.revision + 1);
-    const nextPinned = input.pinned === undefined ? existing.value.pinned !== 0 : input.pinned;
+    const nextPinned =
+      existing.value.status === "archived"
+        ? false
+        : input.pinned === undefined
+          ? existing.value.pinned !== 0
+          : input.pinned;
     yield* sql`
       UPDATE project_memories
       SET
@@ -918,10 +1039,14 @@ const make = Effect.gen(function* () {
       ),
     );
     const nextRevision = PositiveInt.make(existing.value.revision + 1);
+    const nextPinned = false;
+    const nextArchivedAt = input.status === "archived" ? (existing.value.archivedAt ?? now) : null;
     yield* sql`
       UPDATE project_memories
       SET
         status = ${input.status},
+        pinned = ${0},
+        archived_at = ${nextArchivedAt},
         revision = ${nextRevision},
         updated_by_json = ${actorJson},
         updated_at = ${now}
@@ -936,10 +1061,15 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (input.status === "archived") {
+      forgetMemoryHitKeys(input.projectId, [input.memoryId]);
+    }
     yield* notifyChanged(input.projectId);
     return {
       ...toEntry(existing.value),
       status: input.status,
+      pinned: nextPinned,
+      archivedAt: nextArchivedAt,
       revision: nextRevision,
       updatedBy: input.actor,
       updatedAt: now,
@@ -968,6 +1098,13 @@ const make = Effect.gen(function* () {
         entity: "memory",
         projectId: input.projectId,
         id: input.memoryId,
+      });
+    }
+    if (existing.value.status === "archived" && input.pinned) {
+      return yield* new ProjectContextValidationError({
+        operation: "update memory pinned state",
+        projectId: input.projectId,
+        reason: "Cannot pin an archived memory to L0. Restore it to active first.",
       });
     }
     const actorJson = yield* encodeMemorySourceJson(input.actor).pipe(
@@ -1007,6 +1144,440 @@ const make = Effect.gen(function* () {
       updatedBy: input.actor,
       updatedAt: now,
     };
+  });
+
+  const removeMemory: ProjectContextService["Service"]["removeMemory"] = Effect.fn(
+    "ProjectContextService.removeMemory",
+  )(function* (input) {
+    const existing = yield* findMemoryRow({
+      projectId: input.projectId,
+      memoryId: input.memoryId,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "read memory",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(existing)) {
+      return { removed: false, title: null };
+    }
+    yield* sql`
+      DELETE FROM project_memories
+      WHERE project_id = ${input.projectId} AND id = ${input.memoryId}
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "remove memory",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    forgetMemoryHitKeys(input.projectId, [input.memoryId]);
+    yield* notifyChanged(input.projectId);
+    return { removed: true, title: existing.value.title };
+  });
+
+  const resolveProjectCwd = Effect.fn("ProjectContextService.resolveProjectCwd")(function* (
+    projectId: ProjectId,
+  ) {
+    if (Option.isNone(projectServiceOpt)) return process.cwd();
+    const project = yield* projectServiceOpt.value
+      .getById(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    return Option.isSome(project) ? project.value.workspaceRoot : process.cwd();
+  });
+
+  const runMemoryAudit: ProjectContextService["Service"]["runMemoryAudit"] = Effect.fn(
+    "ProjectContextService.runMemoryAudit",
+  )(function* (input) {
+    const now = yield* DateTime.now;
+    const nowIso = IsoDateTime.make(DateTime.formatIso(now));
+    const nowMs = DateTime.toEpochMillis(now);
+    const activeMemories = yield* listMemories({
+      projectId: input.projectId,
+      includeArchived: false,
+    });
+    if (activeMemories.length === 0) {
+      return {
+        projectId: input.projectId,
+        generatedAt: nowIso,
+        mode: "rule_based",
+        modelLabel: null,
+        fallbackReason: null,
+        analyzedActiveCount: NonNegativeInt.make(0),
+        suggestions: [],
+      };
+    }
+
+    let fallbackReason: ProjectMemoryAuditFallbackReason = "no_model_available";
+    if (
+      Option.isSome(textGenerationOpt) &&
+      Option.isSome(serverSettingsOpt) &&
+      Option.isSome(providerRegistryOpt)
+    ) {
+      const currentSettings = yield* serverSettingsOpt.value.getSettings.pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const providers = yield* providerRegistryOpt.value.getProviders.pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      if (currentSettings !== null) {
+        const effectiveSettings = resolveCoordinatorRolloverSettings(
+          currentSettings,
+          input.projectId,
+        );
+        const auditModel = selectCheapestSummaryModel({
+          settings: currentSettings,
+          providers,
+          projectId: input.projectId,
+          effectiveSettings,
+        });
+        if (auditModel !== null) {
+          const cwd = yield* resolveProjectCwd(input.projectId);
+          const prompt = buildMemoryAuditPrompt({
+            activeMemories,
+            nowIso,
+            nowMs,
+          });
+          const llmResult = yield* textGenerationOpt.value
+            .generateProjectMemoryAudit({
+              cwd,
+              prompt,
+              modelSelection: auditModel,
+              projectId: input.projectId,
+            })
+            .pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Project memory audit LLM fallback to rule-based", {
+                  projectId: input.projectId,
+                  modelSelection: auditModel,
+                  cause,
+                }),
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+          if (llmResult !== null) {
+            const generatorLabel = currentSettings.textGenerators[auditModel.instanceId]?.label;
+            const providerDisplayName =
+              currentSettings.providerInstances[auditModel.instanceId]?.displayName;
+            const hostLabel = generatorLabel || providerDisplayName || auditModel.instanceId;
+            return {
+              projectId: input.projectId,
+              generatedAt: nowIso,
+              mode: "llm",
+              modelLabel: `${hostLabel} · ${auditModel.model}`,
+              fallbackReason: null,
+              analyzedActiveCount: NonNegativeInt.make(activeMemories.length),
+              suggestions: sanitizeLlmMemoryAuditSuggestions({
+                rawSuggestions: llmResult.suggestions,
+                activeMemories,
+              }),
+            };
+          }
+          fallbackReason = "model_failed";
+        }
+      }
+    }
+
+    return {
+      projectId: input.projectId,
+      generatedAt: nowIso,
+      mode: "rule_based",
+      modelLabel: null,
+      fallbackReason,
+      analyzedActiveCount: NonNegativeInt.make(activeMemories.length),
+      suggestions: buildRuleBasedMemoryAuditSuggestions({
+        activeMemories,
+        nowMs,
+      }),
+    };
+  });
+
+  const applyMemoryAudit: ProjectContextService["Service"]["applyMemoryAudit"] = Effect.fn(
+    "ProjectContextService.applyMemoryAudit",
+  )(function* (input) {
+    const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+    const seenTargetIds = new Set<ProjectMemoryId>();
+    const normalizedActions: Array<
+      | { readonly kind: "archive"; readonly memoryId: ProjectMemoryId }
+      | { readonly kind: "delete"; readonly memoryId: ProjectMemoryId }
+      | {
+          readonly kind: "merge";
+          readonly sourceMemoryIds: ReadonlyArray<ProjectMemoryId>;
+          readonly category: ProjectMemoryCategory;
+          readonly title: string;
+          readonly content: string;
+          readonly pinned: boolean;
+        }
+    > = [];
+
+    for (const action of input.actions) {
+      if (action.kind === "archive" || action.kind === "delete") {
+        if (seenTargetIds.has(action.memoryId)) {
+          return yield* new ProjectContextValidationError({
+            operation: "apply memory audit",
+            projectId: input.projectId,
+            reason: `Conflicting audit actions target the same memory '${action.memoryId}'.`,
+          });
+        }
+        seenTargetIds.add(action.memoryId);
+        normalizedActions.push(action);
+        continue;
+      }
+
+      const uniqueSources = [...new Set(action.sourceMemoryIds)];
+      if (uniqueSources.length < 2) {
+        return yield* new ProjectContextValidationError({
+          operation: "apply memory audit",
+          projectId: input.projectId,
+          reason: "A merge action requires at least two distinct source memories.",
+        });
+      }
+      for (const sourceId of uniqueSources) {
+        if (seenTargetIds.has(sourceId)) {
+          return yield* new ProjectContextValidationError({
+            operation: "apply memory audit",
+            projectId: input.projectId,
+            reason: `Conflicting audit actions target the same memory '${sourceId}'.`,
+          });
+        }
+        seenTargetIds.add(sourceId);
+      }
+      const title = action.title.trim();
+      const content = action.content.trim();
+      if (title.length === 0 || content.length === 0) {
+        return yield* new ProjectContextValidationError({
+          operation: "apply memory audit",
+          projectId: input.projectId,
+          reason: "Merged memory title and content must be non-empty.",
+        });
+      }
+      normalizedActions.push({
+        kind: "merge",
+        sourceMemoryIds: uniqueSources,
+        category: action.category,
+        title,
+        content,
+        pinned: action.pinned,
+      });
+    }
+
+    const actorJson = yield* encodeMemorySourceJson(input.actor).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "encode memory actor",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+
+    const result = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const allTargetIds = [...seenTargetIds];
+          const existingRows =
+            allTargetIds.length > 0
+              ? yield* findMemoryRowsByIds({
+                  projectId: input.projectId,
+                  memoryIds: allTargetIds,
+                }).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProjectContextStorageError({
+                        operation: "load audit target memories",
+                        projectId: input.projectId,
+                        cause,
+                      }),
+                  ),
+                )
+              : [];
+          const existingById = new Map(existingRows.map((row) => [row.id, row]));
+
+          for (const targetId of allTargetIds) {
+            if (!existingById.has(targetId)) {
+              return yield* new ProjectContextNotFoundError({
+                entity: "memory",
+                projectId: input.projectId,
+                id: targetId,
+              });
+            }
+          }
+
+          for (const action of normalizedActions) {
+            if (action.kind === "merge") {
+              for (const sourceId of action.sourceMemoryIds) {
+                const sourceRow = existingById.get(sourceId);
+                if (sourceRow !== undefined && sourceRow.status !== "active") {
+                  return yield* new ProjectContextValidationError({
+                    operation: "apply memory audit",
+                    projectId: input.projectId,
+                    reason: `Cannot merge already archived memory '${sourceId}'.`,
+                  });
+                }
+              }
+            }
+          }
+
+          let archivedCount = 0;
+          let mergedCount = 0;
+          let deletedCount = 0;
+          const createdMemoryIds: Array<ProjectMemoryId> = [];
+
+          for (const action of normalizedActions) {
+            if (action.kind === "archive") {
+              const row = existingById.get(action.memoryId)!;
+              if (row.status === "active") {
+                const nextRevision = PositiveInt.make(row.revision + 1);
+                yield* sql`
+                  UPDATE project_memories
+                  SET
+                    status = 'archived',
+                    pinned = ${0},
+                    archived_at = ${now},
+                    revision = ${nextRevision},
+                    updated_by_json = ${actorJson},
+                    updated_at = ${now}
+                  WHERE project_id = ${input.projectId} AND id = ${action.memoryId}
+                `.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProjectContextStorageError({
+                        operation: "archive memory during audit",
+                        projectId: input.projectId,
+                        cause,
+                      }),
+                  ),
+                );
+                archivedCount += 1;
+              }
+              continue;
+            }
+
+            if (action.kind === "delete") {
+              yield* sql`
+                DELETE FROM project_memories
+                WHERE project_id = ${input.projectId} AND id = ${action.memoryId}
+              `.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectContextStorageError({
+                      operation: "delete memory during audit",
+                      projectId: input.projectId,
+                      cause,
+                    }),
+                ),
+              );
+              deletedCount += 1;
+              continue;
+            }
+
+            const sources = action.sourceMemoryIds.map((id) => existingById.get(id)!);
+            const mergedHitCount = sources.reduce((sum, row) => sum + row.hitCount, 0);
+            const mergedLastUsedAt =
+              sources
+                .map((row) => row.lastUsedAt)
+                .filter((value): value is IsoDateTime => value !== null)
+                .toSorted()
+                .at(-1) ?? null;
+            const newId = ProjectMemoryId.make(`pmem_${yield* random.uuidV4()}`);
+            yield* sql`
+              INSERT INTO project_memories (
+                id, project_id, category, title, content, status, pinned, revision,
+                source_json, updated_by_json, archived_at, last_used_at, hit_count, created_at, updated_at
+              )
+              VALUES (
+                ${newId}, ${input.projectId}, ${action.category}, ${action.title}, ${action.content},
+                'active', ${action.pinned ? 1 : 0}, ${1},
+                ${actorJson}, ${actorJson}, ${null}, ${mergedLastUsedAt}, ${mergedHitCount}, ${now}, ${now}
+              )
+            `.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextStorageError({
+                    operation: "create merged memory during audit",
+                    projectId: input.projectId,
+                    cause,
+                  }),
+              ),
+            );
+            for (const sourceRow of sources) {
+              const nextRevision = PositiveInt.make(sourceRow.revision + 1);
+              yield* sql`
+                UPDATE project_memories
+                SET
+                  status = 'archived',
+                  pinned = ${0},
+                  archived_at = ${now},
+                  revision = ${nextRevision},
+                  updated_by_json = ${actorJson},
+                  updated_at = ${now}
+                WHERE project_id = ${input.projectId} AND id = ${sourceRow.id}
+              `.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectContextStorageError({
+                      operation: "archive merged source memory during audit",
+                      projectId: input.projectId,
+                      cause,
+                    }),
+                ),
+              );
+            }
+            createdMemoryIds.push(newId);
+            mergedCount += 1;
+          }
+
+          yield* sql`
+            INSERT INTO project_memory_audit_state (project_id, last_audit_at)
+            VALUES (${input.projectId}, ${now})
+            ON CONFLICT (project_id) DO UPDATE SET
+              last_audit_at = excluded.last_audit_at
+          `.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProjectContextStorageError({
+                  operation: "record memory audit timestamp",
+                  projectId: input.projectId,
+                  cause,
+                }),
+            ),
+          );
+
+          return {
+            projectId: input.projectId,
+            archivedCount: NonNegativeInt.make(archivedCount),
+            mergedCount: NonNegativeInt.make(mergedCount),
+            deletedCount: NonNegativeInt.make(deletedCount),
+            createdMemoryIds,
+            lastMemoryAuditAt: now,
+          } satisfies ProjectContextApplyMemoryAuditResult;
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "ProjectContextStorageError" ||
+          cause._tag === "ProjectContextNotFoundError" ||
+          cause._tag === "ProjectContextValidationError"
+            ? cause
+            : new ProjectContextStorageError({
+                operation: "apply memory audit transaction",
+                projectId: input.projectId,
+                cause,
+              }),
+        ),
+      );
+
+    forgetMemoryHitKeys(input.projectId, [...seenTargetIds]);
+    yield* notifyChanged(input.projectId);
+    return result;
   });
 
   const listLibraryItems: ProjectContextService["Service"]["listLibraryItems"] = Effect.fn(
@@ -1186,7 +1757,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
-    const memoryById = new Map(memoryRows.map((row) => [row.id, toEntry(row)]));
+    const memoryById = new Map(
+      memoryRows
+        .filter((row) => row.status === "active")
+        .map((row) => [row.id, toEntry(row)] as const),
+    );
     const libraryById = new Map(libraryRows.map((row) => [row.id, toLibraryItem(row)]));
     const memories: Array<ProjectMemoryEntry> = [];
     const libraryItems: Array<ProjectLibraryItem> = [];
@@ -1206,6 +1781,59 @@ const make = Effect.gen(function* () {
         missingIds.push(id);
       } else {
         libraryItems.push(match);
+      }
+    }
+
+    if (memories.length > 0) {
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const nowIso = IsoDateTime.make(DateTime.formatIso(now));
+      const idsToTrack: Array<ProjectMemoryId> = [];
+      for (const entry of memories) {
+        const key = memoryHitKey(input.projectId, entry.id);
+        const prevRecordedAt = memoryHitRecordedAt.get(key);
+        if (prevRecordedAt === undefined || nowMs - prevRecordedAt >= MEMORY_HIT_COOLDOWN_MS) {
+          idsToTrack.push(entry.id);
+        }
+      }
+      if (idsToTrack.length > 0) {
+        // Update cold/hot stats without bumping revision, updated_at, or change streams so
+        // read-side telemetry never triggers context replays or write amplification.
+        const recorded = yield* sql`
+          UPDATE project_memories
+          SET
+            hit_count = hit_count + 1,
+            last_used_at = ${nowIso}
+          WHERE project_id = ${input.projectId}
+            AND id IN ${sql.in(idsToTrack)}
+            AND status = 'active'
+        `.pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to update project memory usage telemetry", {
+              projectId: input.projectId,
+              memoryCount: idsToTrack.length,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+        if (recorded) {
+          const trackedSet = new Set<ProjectMemoryId>(idsToTrack);
+          for (const id of idsToTrack) {
+            memoryHitRecordedAt.set(memoryHitKey(input.projectId, id), nowMs);
+          }
+          pruneHitCooldownCache(nowMs);
+          for (let index = 0; index < memories.length; index += 1) {
+            const entry = memories[index]!;
+            if (trackedSet.has(entry.id)) {
+              memories[index] = {
+                ...entry,
+                hitCount: NonNegativeInt.make(entry.hitCount + 1),
+                lastUsedAt: nowIso,
+              };
+            }
+          }
+        }
       }
     }
 
@@ -1804,6 +2432,9 @@ const make = Effect.gen(function* () {
     upsertMemory,
     setMemoryStatus,
     setMemoryPinned,
+    removeMemory,
+    runMemoryAudit,
+    applyMemoryAudit,
     listLibraryItems,
     addLibraryItem,
     setLibraryItemArchived,

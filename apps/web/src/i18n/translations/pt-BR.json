@@ -18159,6 +18159,30 @@
   "111a44209dc6e701": "Remover",
   "daafb41c2b3c066f": "No arquivo de workspace",
   "2c5c798252f91fdc": "Adicionar",
+  "bec0c33d6e7f67b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " memórias ativas e mais de 14 dias desde a última auditoria. Faça uma auditoria rápida para arquivar itens frios ou mesclar duplicados."
+  ],
+  "9bfd7136d44bdca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " memórias ativas. Faça uma auditoria rápida para manter o índice L1 enxuto."
+  ],
+  "d1674090dc11f510": [
+    "A última auditoria de memória foi há ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dias. Considere revisar entradas antigas."
+  ],
+  "d3497c7105db3de7": "As memórias estão ativas há mais de 14 dias sem auditoria. Revise itens frios ou duplicados quando quiser.",
+  "50b07abdb8b8269a": "Auditar agora",
   "7e4d1ce9725c2327": "Rastreie um repositório ou uma pasta em qualquer lugar da máquina deste projeto.",
   "477d4252dc7c3df4": "Caminho da pasta",
   "d00aa47a947923ee": "Carregando pastas…",
@@ -18193,6 +18217,8 @@
   "107ff5d9c23c6c12": "Fixar",
   "d2c450be66287f70": "Os projetos fixados aparecem primeiro nos seletores de projeto.",
   "3da73251e71a30f9": "Arquivar",
+  "7e5ada5e7d9d4bbc": "Dispensar lembrete de auditoria",
+  "c5bf3f075801f4b1": "Analisando memórias ativas…",
   "cae1a7e34f4bb4f7": "Oculto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "ae211d5b43d0bd29": "Oculta o projeto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "40149cfc72f02040": "Falha ao arquivar o projeto",
@@ -24101,12 +24127,19 @@
   "99ddb62bac84c94a": "Short title (e.g. Use SQLite for project context)",
   "c905f496cc8b42f2": "Memory content",
   "b7022afc8054da07": "Record the decision, convention, or background detail…",
+  "41fdfbea10e46729": "Fechar auditoria de memória",
   "a97a068e7dadc070": "Fixado no contexto L0",
   "9d82a0bd3c3f5fb2": "Desafixado para o índice L1",
   "4f4cf2648a00c777": "Não foi possível atualizar a fixação L0",
   "eeac37b5c362d8f2": "Memory archived",
   "61adcc55a3fece0c": "Memory restored",
   "0453f73ca0648c76": "Could not update memory status",
+  "59b6ee9f0f32b5ca": "Memória excluída permanentemente",
+  "2d873d9c3dac7eee": "Não foi possível excluir a memória",
+  "2baac3582d4c5267": "Não foi possível executar a auditoria de memória",
+  "fd8a4c8982f21540": "Auditoria de memória aplicada",
+  "f0d50b466f625fb3": "Auditoria de memória marcada como concluída",
+  "f678705addcbdb14": "Não foi possível aplicar a auditoria de memória",
   "e87a48565a275b6d": "Desafixar memória do contexto L0",
   "9a64b902e5a5260b": "Fixar memória no contexto L0",
   "8fe0ae3ebae7c8b7": "Desafixar de L0 (mover para L1)",
@@ -24115,6 +24148,9 @@
   "be53fcb88a74fd09": "Edit",
   "a6ecd131d67ddb6f": "Archive memory",
   "e3b4dad61e4853f9": "Restore memory",
+  "d034dcc54c044595": "Restaurar para ativa",
+  "35cbd656fd79c241": "Excluir memória permanentemente",
+  "ae51229185d4513f": "Excluir permanentemente",
   "38cff4f1fa314e4a": "Restore",
   "fc275073d9626de0": "Loading project context…",
   "4b7996d9690a2be0": "Project instructions",
@@ -24166,6 +24202,14 @@
   ],
   "361f3f7e89ded651": "Add memory",
   "6b1da89bf7daab6e": "Update",
+  "ee47198b78448d5c": [
+    "Mesclar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → 1"
+  ],
   "cb05619f8cce69a7": "Shared memory",
   "de9021cd5ae3383d": [
     "L0: ",
@@ -24182,7 +24226,7 @@
     },
     " acima do limite L0"
   ],
-  "93c7ea82fd5add7f": "Entradas fixadas permanecem em L0 e são reancoradas em sessões longas. As demais carregam como índice L1 compacto e expandem sob demanda.",
+  "c8a5c8e315dd5688": "Entradas fixadas ficam em L0 e são reancoradas em sessões longas. Entradas ativas carregam como índice L1 compacto; entradas arquivadas usam 0 tokens até serem restauradas.",
   "a65ad03dda72be9a": "All",
   "6af4fcd4c96f0f20": [
     "L0 ",
@@ -24198,6 +24242,17 @@
     },
     " caracteres"
   ],
+  "c55ef564e414e3ff": [
+    "Nenhuma memória compartilhada ativa ainda. Adicione uma aqui ou deixe os agentes registrarem entradas via",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3_project_memory_upsert"
+    },
+    "."
+  ],
+  "9c54105af77ae16a": "Nenhuma memória ativa nesta categoria.",
   "a3ad24b4ea2a9f28": "Hide archived",
   "b55d5b2906e6dd6d": [
     "Archived (",
@@ -24207,18 +24262,63 @@
     },
     ")"
   ],
-  "3b52a5a8f4803963": [
-    "No shared memories yet. Add one here or let agents append entries via",
+  "b4ca50455b3e9beb": "0 tokens",
+  "e7bb4b6bdc94ea32": "Nenhuma memória arquivada nesta categoria.",
+  "0476934aa3385ac1": "L0 Fixado",
+  "bfdb864b5ff11411": "Antes (origens a arquivar)",
+  "56692d69d1edada6": "Depois (memória consolidada)",
+  "d283c9861e0bef80": "Excluir permanentemente",
+  "c6e1d4f94545dc5a": "Arquivar",
+  "470ce00cf3070b1d": "Auditoria de memória",
+  "c949aa3724ce9879": [
+    "IA · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2b4ea8d97ae19186": "IA",
+  "d5003ae600cb4772": "Baseada em regras",
+  "954d3f836d9c0524": "Nenhum modelo leve disponível no momento. As sugestões foram geradas com regras locais de inatividade e duplicidade.",
+  "d57ac4aa4a6ed544": "A análise do modelo falhou; recorrendo às regras locais de inatividade e duplicidade. Revise antes de aplicar.",
+  "37576b677671eeee": "Nada muda até você confirmar. Revise e marque as sugestões que deseja aplicar.",
+  "9aeec930925562f7": "Todas as memórias ativas parecem saudáveis. Nenhuma sugestão de limpeza no momento.",
+  "a2a8b2c5036f8a4a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " selecionadas"
+  ],
+  "9e0e71048f2e77ca": "Archived",
+  "e1e8654e70eb2cf8": [
+    "Arquivada",
     " ",
     {
-      "t": "code",
       "i": 1,
-      "c": "t3_project_memory_upsert"
-    },
-    "."
+      "v": "v"
+    }
   ],
-  "0476934aa3385ac1": "L0 Fixado",
-  "9e0e71048f2e77ca": "Archived",
+  "774eb5b77473dc3e": "Excluir memória permanentemente?",
+  "1a87a08836e697dd": [
+    "Isso removerá permanentemente",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "da memória do projeto. Essa ação não pode ser desfeita."
+  ],
   "f1120a2f9cb12d84": [
     "v",
     {
@@ -24226,6 +24326,42 @@
       "v": "v"
     }
   ],
+  "b370e585d5323762": [
+    "Fria · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "d sem uso"
+  ],
+  "0f8b54a0299e8d58": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "v": "v"
+            },
+            " acesso"
+          ]
+        },
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " acessos"
+        ]
+      },
+      "t": "p"
+    }
+  },
+  "7857250b4fc575fb": "0 acessos",
   "bdf59e6018781822": "Select an active project environment to manage project context.",
   "625bfb810069d482": "Copied hook install command",
   "cdf0902d7a6a5ce0": ["Connect to ", ["label"], " to open its Coordinator"],
@@ -24376,6 +24512,15 @@
   "e51a2c52fc99aa30": "Timeout (seconds)",
   "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
   "4f113bb0bc732b3d": "Clear",
+  "afe417eec5f3d4f7": [
+    "Aplicar selecionadas (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4b12617cb23fe5bc": "Marcar auditoria concluída",
   "e8e47aa47f3ed89f": "Não configurado",
   "3a593a7ef4120424": "Docker indisponível",
   "7e87717f410f5206": "Não criado",

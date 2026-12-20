@@ -396,6 +396,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ),
     generateCoordinatorSummary: (value) =>
       protect("generateCoordinatorSummary", nativeGeneration.generateCoordinatorSummary(value)),
+    generateProjectMemoryAudit: (value) =>
+      protect("generateProjectMemoryAudit", nativeGeneration.generateProjectMemoryAudit(value)),
   };
   return {
     instanceId,

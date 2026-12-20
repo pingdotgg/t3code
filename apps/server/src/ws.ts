@@ -4737,9 +4737,62 @@ const layerWsRpc = (
                   (cause) =>
                     new ProjectContextError({
                       operation:
-                        cause._tag === "ProjectContextStorageError"
+                        cause._tag === "ProjectContextStorageError" ||
+                        cause._tag === "ProjectContextValidationError"
                           ? cause.operation
                           : "update memory pinned state",
+                      projectId: cause.projectId,
+                      message: cause.message,
+                      cause,
+                    }),
+                ),
+              ),
+          [WS_METHODS.projectContextRemoveMemory]: (input) =>
+            projectContext.removeMemory(input).pipe(
+              Effect.tap((result) =>
+                result.removed && result.title !== null
+                  ? manual.memory(input.projectId, "Deleted", result.title)
+                  : Effect.void,
+              ),
+              Effect.map((result) => ({ removed: result.removed })),
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation: cause.operation,
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+          [WS_METHODS.projectContextRunMemoryAudit]: (input) =>
+            projectContext.runMemoryAudit(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectContextError({
+                    operation: cause.operation,
+                    projectId: cause.projectId,
+                    message: cause.message,
+                    cause,
+                  }),
+              ),
+            ),
+          [WS_METHODS.projectContextApplyMemoryAudit]: (input) =>
+            projectContext
+              .applyMemoryAudit({
+                ...input,
+                actor: { kind: "user" },
+              })
+              .pipe(
+                Effect.tap((result) => manual.memoryAudit(input.projectId, result)),
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectContextError({
+                      operation:
+                        cause._tag === "ProjectContextStorageError" ||
+                        cause._tag === "ProjectContextValidationError"
+                          ? cause.operation
+                          : "apply memory audit",
                       projectId: cause.projectId,
                       message: cause.message,
                       cause,

@@ -18201,6 +18201,30 @@
   "111a44209dc6e701": "Entfernen",
   "daafb41c2b3c066f": "In Arbeitsbereichsdatei",
   "2c5c798252f91fdc": "Hinzufügen",
+  "bec0c33d6e7f67b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktive Erinnerungen und über 14 Tage seit der letzten Prüfung. Führe eine kurze Prüfung durch, um kalte Einträge zu archivieren oder Duplikate zusammenzuführen."
+  ],
+  "9bfd7136d44bdca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktive Erinnerungen. Führe eine kurze Prüfung durch, um den L1-Index schlank zu halten."
+  ],
+  "d1674090dc11f510": [
+    "Die letzte Erinnerungsprüfung war vor ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Tagen. Prüfe veraltete Einträge."
+  ],
+  "d3497c7105db3de7": "Erinnerungen sind seit über 14 Tagen ohne Prüfung aktiv. Prüfe jederzeit kalte oder doppelte Einträge.",
+  "50b07abdb8b8269a": "Jetzt prüfen",
   "7e4d1ce9725c2327": "Verfolge ein Repository oder einen Ordner an beliebiger Stelle auf dem Rechner dieses Projekts.",
   "477d4252dc7c3df4": "Ordnerpfad",
   "d00aa47a947923ee": "Ordner werden geladen…",
@@ -18234,6 +18258,8 @@
   "107ff5d9c23c6c12": "Anheften",
   "d2c450be66287f70": "Angeheftete Projekte stehen in der Projektauswahl oben.",
   "3da73251e71a30f9": "Archivieren",
+  "7e5ada5e7d9d4bbc": "Prüfungserinnerung ausblenden",
+  "c5bf3f075801f4b1": "Aktive Erinnerungen werden analysiert…",
   "cae1a7e34f4bb4f7": "In der Projektauswahl ausgeblendet. Threads und Dateien bleiben erhalten.",
   "ae211d5b43d0bd29": "Blendet das Projekt in der Projektauswahl aus. Threads und Dateien bleiben erhalten.",
   "40149cfc72f02040": "Projekt konnte nicht archiviert werden",
@@ -24155,12 +24181,19 @@
   "99ddb62bac84c94a": "Short title (e.g. Use SQLite for project context)",
   "c905f496cc8b42f2": "Memory content",
   "b7022afc8054da07": "Record the decision, convention, or background detail…",
+  "41fdfbea10e46729": "Erinnerungsprüfung schließen",
   "a97a068e7dadc070": "An L0-Kontext angeheftet",
   "9d82a0bd3c3f5fb2": "L0-Anheftung entfernt (zu L1-Index)",
   "4f4cf2648a00c777": "L0-Anheftstatus konnte nicht aktualisiert werden",
   "eeac37b5c362d8f2": "Memory archived",
   "61adcc55a3fece0c": "Memory restored",
   "0453f73ca0648c76": "Could not update memory status",
+  "59b6ee9f0f32b5ca": "Erinnerung dauerhaft gelöscht",
+  "2d873d9c3dac7eee": "Erinnerung konnte nicht gelöscht werden",
+  "2baac3582d4c5267": "Erinnerungsprüfung konnte nicht ausgeführt werden",
+  "fd8a4c8982f21540": "Erinnerungsprüfung angewendet",
+  "f0d50b466f625fb3": "Erinnerungsprüfung als abgeschlossen markiert",
+  "f678705addcbdb14": "Erinnerungsprüfung konnte nicht angewendet werden",
   "e87a48565a275b6d": "Eintrag vom L0-Kontext lösen",
   "9a64b902e5a5260b": "Eintrag an L0-Kontext anheften",
   "8fe0ae3ebae7c8b7": "Von L0 lösen (zu L1 verschieben)",
@@ -24169,6 +24202,9 @@
   "be53fcb88a74fd09": "Edit",
   "a6ecd131d67ddb6f": "Archive memory",
   "e3b4dad61e4853f9": "Restore memory",
+  "d034dcc54c044595": "Wieder aktivieren",
+  "35cbd656fd79c241": "Erinnerung dauerhaft löschen",
+  "ae51229185d4513f": "Dauerhaft löschen",
   "38cff4f1fa314e4a": "Restore",
   "fc275073d9626de0": "Loading project context…",
   "4b7996d9690a2be0": "Project instructions",
@@ -24220,6 +24256,14 @@
   ],
   "361f3f7e89ded651": "Add memory",
   "6b1da89bf7daab6e": "Update",
+  "ee47198b78448d5c": [
+    "Zusammenführen ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → 1"
+  ],
   "cb05619f8cce69a7": "Shared memory",
   "de9021cd5ae3383d": [
     "L0: ",
@@ -24236,7 +24280,7 @@
     },
     " über L0-Budget"
   ],
-  "93c7ea82fd5add7f": "Angeheftete Einträge bleiben in L0 und werden in langen Sitzungen erneut verankert. Andere Einträge werden als kompakter L1-Index geladen und bei Bedarf erweitert.",
+  "c8a5c8e315dd5688": "Angeheftete Einträge bleiben in L0 und werden in langen Sitzungen neu verankert. Aktive Einträge laden als kompakter L1-Index; archivierte Einträge verbrauchen 0 Token bis zur Wiederherstellung.",
   "a65ad03dda72be9a": "All",
   "6af4fcd4c96f0f20": [
     "L0 ",
@@ -24252,6 +24296,17 @@
     },
     " Zeichen"
   ],
+  "c55ef564e414e3ff": [
+    "Noch keine aktiven geteilten Erinnerungen. Füge hier eine hinzu oder lass Agents Einträge über",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3_project_memory_upsert"
+    },
+    " anlegen."
+  ],
+  "9c54105af77ae16a": "Keine aktiven Erinnerungen in dieser Kategorie.",
   "a3ad24b4ea2a9f28": "Hide archived",
   "b55d5b2906e6dd6d": [
     "Archived (",
@@ -24261,18 +24316,63 @@
     },
     ")"
   ],
-  "3b52a5a8f4803963": [
-    "No shared memories yet. Add one here or let agents append entries via",
+  "b4ca50455b3e9beb": "0 Token",
+  "e7bb4b6bdc94ea32": "Keine archivierten Erinnerungen in dieser Kategorie.",
+  "0476934aa3385ac1": "L0 Angeheftet",
+  "bfdb864b5ff11411": "Vorher (zu archivierende Quellen)",
+  "56692d69d1edada6": "Nachher (zusammengeführte Erinnerung)",
+  "d283c9861e0bef80": "Dauerhaft löschen",
+  "c6e1d4f94545dc5a": "Archivieren",
+  "470ce00cf3070b1d": "Erinnerungsprüfung",
+  "c949aa3724ce9879": [
+    "KI · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2b4ea8d97ae19186": "KI",
+  "d5003ae600cb4772": "Regelbasiert",
+  "954d3f836d9c0524": "Derzeit ist kein leichtgewichtiges Modell verfügbar. Vorschläge wurden mit lokalen Kalt- und Duplikatregeln erstellt.",
+  "d57ac4aa4a6ed544": "Modellanalyse fehlgeschlagen; Rückfall auf lokale Kalt- und Duplikatregeln. Prüfe die Vorschläge vor dem Anwenden.",
+  "37576b677671eeee": "Nichts ändert sich ohne deine Bestätigung. Prüfe und wähle die gewünschten Vorschläge aus.",
+  "9aeec930925562f7": "Alle aktiven Erinnerungen sehen gesund aus. Derzeit keine Bereinigungsvorschläge.",
+  "a2a8b2c5036f8a4a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " von ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ausgewählt"
+  ],
+  "9e0e71048f2e77ca": "Archived",
+  "e1e8654e70eb2cf8": [
+    "Archiviert",
     " ",
     {
-      "t": "code",
       "i": 1,
-      "c": "t3_project_memory_upsert"
-    },
-    "."
+      "v": "v"
+    }
   ],
-  "0476934aa3385ac1": "L0 Angeheftet",
-  "9e0e71048f2e77ca": "Archived",
+  "774eb5b77473dc3e": "Erinnerung dauerhaft löschen?",
+  "1a87a08836e697dd": [
+    "Dadurch wird",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "dauerhaft aus dem Projektspeicher entfernt. Dies kann nicht rückgängig gemacht werden."
+  ],
   "f1120a2f9cb12d84": [
     "v",
     {
@@ -24280,6 +24380,42 @@
       "v": "v"
     }
   ],
+  "b370e585d5323762": [
+    "Kalt · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " T. ungenutzt"
+  ],
+  "0f8b54a0299e8d58": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "v": "v"
+            },
+            " Treffer"
+          ]
+        },
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " Treffer"
+        ]
+      },
+      "t": "p"
+    }
+  },
+  "7857250b4fc575fb": "0 Treffer",
   "bdf59e6018781822": "Select an active project environment to manage project context.",
   "625bfb810069d482": "Copied hook install command",
   "cdf0902d7a6a5ce0": ["Connect to ", ["label"], " to open its Coordinator"],
@@ -24430,6 +24566,15 @@
   "e51a2c52fc99aa30": "Timeout (seconds)",
   "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
   "4f113bb0bc732b3d": "Clear",
+  "afe417eec5f3d4f7": [
+    "Auswahl anwenden (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4b12617cb23fe5bc": "Prüfung abschließen",
   "e8e47aa47f3ed89f": "Nicht konfiguriert",
   "3a593a7ef4120424": "Docker nicht verfügbar",
   "7e87717f410f5206": "Noch nicht erstellt",

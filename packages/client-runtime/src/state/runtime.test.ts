@@ -2516,6 +2516,7 @@ describe("project context external invalidation", () => {
     projectId,
     instructions: "",
     instructionsUpdatedAt: null,
+    lastMemoryAuditAt: null,
     memories: [],
     libraryItems: titles.map((title, index) => ({
       id: ProjectLibraryItemId.make(`plib_${index + 1}`),

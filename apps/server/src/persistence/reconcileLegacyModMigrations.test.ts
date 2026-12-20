@@ -96,6 +96,7 @@ describe("legacy Mod migration reconciliation (136..141 -> 165..170)", () => {
         "orchestration_v2_message_cjk_search",
         "project_instructions",
         "project_memories",
+        "project_memory_audit_state",
         "project_library_items",
         "coordinator_rolling_summaries",
         "coordinator_rollover_seeds",
@@ -135,14 +136,20 @@ describe("legacy Mod migration reconciliation (136..141 -> 165..170)", () => {
         );
         assert.deepStrictEqual(yield* readHistory, migrationManifest);
 
-        // All legacy Mod business rows must remain 100% intact (with additive default columns from 172).
+        // All legacy Mod business rows must remain 100% intact (with additive default columns from 172 & 173).
         assert.deepStrictEqual(yield* sql`SELECT * FROM project_instructions`, beforeInstructions);
         assert.deepStrictEqual(
           yield* sql`
-            SELECT id, project_id, category, title, content, status, pinned, revision, source_json, updated_by_json, created_at, updated_at
+            SELECT id, project_id, category, title, content, status, pinned, revision, source_json, updated_by_json, archived_at, last_used_at, hit_count, created_at, updated_at
             FROM project_memories
           `,
-          beforeMemories.map((row) => ({ ...row, pinned: 0 })),
+          beforeMemories.map((row) => ({
+            ...row,
+            pinned: 0,
+            archived_at: null,
+            last_used_at: null,
+            hit_count: 0,
+          })),
         );
         assert.deepStrictEqual(yield* sql`SELECT * FROM project_library_items`, beforeLibrary);
         assert.deepStrictEqual(

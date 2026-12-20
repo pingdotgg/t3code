@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
   IsoDateTime,
+  NonNegativeInt,
   PositiveInt,
   ProjectId,
   ThreadId,
@@ -30,6 +31,12 @@ export const PROJECT_CONTEXT_REANCHOR_TOKEN_DELTA = 64_000;
 export const PROJECT_CONTEXT_REANCHOR_CONTEXT_RATIO = 0.5;
 export const PROJECT_CONTEXT_REANCHOR_TURN_SPAN = 12;
 export const PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN = 24;
+
+export const PROJECT_MEMORY_AUDIT_ACTIVE_THRESHOLD = 20;
+export const PROJECT_MEMORY_AUDIT_INTERVAL_DAYS = 14;
+export const PROJECT_MEMORY_COLD_DAYS = 30;
+export const PROJECT_MEMORY_AUDIT_MAX_SUGGESTIONS = 30;
+export const PROJECT_MEMORY_AUDIT_REASON_MAX_CHARS = 320;
 
 export const PROJECT_LIBRARY_TITLE_MAX_CHARS = 200;
 export const PROJECT_LIBRARY_SUMMARY_MAX_CHARS = 1_000;
@@ -67,6 +74,9 @@ export const ProjectMemoryEntry = Schema.Struct({
   revision: PositiveInt,
   source: ProjectMemorySource,
   updatedBy: ProjectMemorySource,
+  archivedAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  lastUsedAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  hitCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(NonNegativeInt.make(0)))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -124,6 +134,9 @@ export const ProjectContextSnapshot = Schema.Struct({
   projectId: ProjectId,
   instructions: Schema.String,
   instructionsUpdatedAt: Schema.NullOr(IsoDateTime),
+  lastMemoryAuditAt: Schema.NullOr(IsoDateTime).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   memories: Schema.Array(ProjectMemoryEntry),
   libraryItems: Schema.Array(ProjectLibraryItem),
 });
@@ -158,6 +171,109 @@ export const ProjectContextSetMemoryPinnedInput = Schema.Struct({
   pinned: Schema.Boolean,
 });
 export type ProjectContextSetMemoryPinnedInput = typeof ProjectContextSetMemoryPinnedInput.Type;
+
+export const ProjectContextRemoveMemoryInput = Schema.Struct({
+  projectId: ProjectId,
+  memoryId: ProjectMemoryId,
+});
+export type ProjectContextRemoveMemoryInput = typeof ProjectContextRemoveMemoryInput.Type;
+
+export const ProjectContextRemoveMemoryResult = Schema.Struct({
+  removed: Schema.Boolean,
+});
+export type ProjectContextRemoveMemoryResult = typeof ProjectContextRemoveMemoryResult.Type;
+
+export const ProjectContextRunMemoryAuditInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectContextRunMemoryAuditInput = typeof ProjectContextRunMemoryAuditInput.Type;
+
+const ProjectMemoryAuditMode = Schema.Literals(["llm", "rule_based"]);
+
+export const ProjectMemoryAuditFallbackReason = Schema.Literals([
+  "no_model_available",
+  "model_failed",
+]);
+export type ProjectMemoryAuditFallbackReason = typeof ProjectMemoryAuditFallbackReason.Type;
+
+const ProjectMemoryAuditArchiveSuggestion = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literal("archive"),
+  memoryId: ProjectMemoryId,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_AUDIT_REASON_MAX_CHARS)),
+});
+
+const ProjectMemoryAuditMergeSuggestion = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literal("merge"),
+  sourceMemoryIds: Schema.Array(ProjectMemoryId).check(Schema.isMinLength(2)),
+  mergedCategory: ProjectMemoryCategory,
+  mergedTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_TITLE_MAX_CHARS)),
+  mergedContent: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_CONTENT_MAX_CHARS)),
+  mergedPinned: Schema.Boolean,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_AUDIT_REASON_MAX_CHARS)),
+});
+
+const ProjectMemoryAuditDeleteSuggestion = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literal("delete"),
+  memoryId: ProjectMemoryId,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_AUDIT_REASON_MAX_CHARS)),
+});
+
+export const ProjectMemoryAuditSuggestion = Schema.Union([
+  ProjectMemoryAuditArchiveSuggestion,
+  ProjectMemoryAuditMergeSuggestion,
+  ProjectMemoryAuditDeleteSuggestion,
+]);
+export type ProjectMemoryAuditSuggestion = typeof ProjectMemoryAuditSuggestion.Type;
+
+export const ProjectMemoryAuditReport = Schema.Struct({
+  projectId: ProjectId,
+  generatedAt: IsoDateTime,
+  mode: ProjectMemoryAuditMode,
+  modelLabel: Schema.NullOr(TrimmedNonEmptyString),
+  fallbackReason: Schema.NullOr(ProjectMemoryAuditFallbackReason),
+  analyzedActiveCount: NonNegativeInt,
+  suggestions: Schema.Array(ProjectMemoryAuditSuggestion),
+});
+export type ProjectMemoryAuditReport = typeof ProjectMemoryAuditReport.Type;
+
+export const ProjectMemoryAuditApplyAction = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("archive"),
+    memoryId: ProjectMemoryId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("delete"),
+    memoryId: ProjectMemoryId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("merge"),
+    sourceMemoryIds: Schema.Array(ProjectMemoryId).check(Schema.isMinLength(2)),
+    category: ProjectMemoryCategory,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_TITLE_MAX_CHARS)),
+    content: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_CONTENT_MAX_CHARS)),
+    pinned: Schema.Boolean,
+  }),
+]);
+export type ProjectMemoryAuditApplyAction = typeof ProjectMemoryAuditApplyAction.Type;
+
+export const ProjectContextApplyMemoryAuditInput = Schema.Struct({
+  projectId: ProjectId,
+  actions: Schema.Array(ProjectMemoryAuditApplyAction),
+});
+export type ProjectContextApplyMemoryAuditInput = typeof ProjectContextApplyMemoryAuditInput.Type;
+
+export const ProjectContextApplyMemoryAuditResult = Schema.Struct({
+  projectId: ProjectId,
+  archivedCount: NonNegativeInt,
+  mergedCount: NonNegativeInt,
+  deletedCount: NonNegativeInt,
+  createdMemoryIds: Schema.Array(ProjectMemoryId),
+  lastMemoryAuditAt: IsoDateTime,
+});
+export type ProjectContextApplyMemoryAuditResult = typeof ProjectContextApplyMemoryAuditResult.Type;
 
 export const ProjectContextReanchorReason = Schema.Literals([
   "compaction",

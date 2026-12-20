@@ -18212,6 +18212,30 @@
   "111a44209dc6e701": "Supprimer",
   "daafb41c2b3c066f": "Dans le fichier d’espace de travail",
   "2c5c798252f91fdc": "Ajouter",
+  "bec0c33d6e7f67b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mémoires actives et plus de 14 jours depuis le dernier audit. Lancez un audit rapide pour archiver les entrées froides ou fusionner les doublons."
+  ],
+  "9bfd7136d44bdca3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mémoires actives. Lancez un audit rapide pour garder l'index L1 concis."
+  ],
+  "d1674090dc11f510": [
+    "Le dernier audit de mémoire date de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jours. Pensez à vérifier les entrées obsolètes."
+  ],
+  "d3497c7105db3de7": "Des mémoires sont actives depuis plus de 14 jours sans audit. Vérifiez les entrées froides ou en double à tout moment.",
+  "50b07abdb8b8269a": "Auditer maintenant",
   "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
   "477d4252dc7c3df4": "Chemin du dossier",
   "d00aa47a947923ee": "Chargement des dossiers…",
@@ -18245,6 +18269,8 @@
   "107ff5d9c23c6c12": "Épingler",
   "d2c450be66287f70": "Les projets épinglés apparaissent en premier dans les sélecteurs de projet.",
   "3da73251e71a30f9": "Archives",
+  "7e5ada5e7d9d4bbc": "Ignorer le rappel d'audit",
+  "c5bf3f075801f4b1": "Analyse des mémoires actives…",
   "cae1a7e34f4bb4f7": "Masqué dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "40149cfc72f02040": "Échec de l’archivage du projet",
@@ -24200,12 +24226,19 @@
   "99ddb62bac84c94a": "Short title (e.g. Use SQLite for project context)",
   "c905f496cc8b42f2": "Memory content",
   "b7022afc8054da07": "Record the decision, convention, or background detail…",
+  "41fdfbea10e46729": "Fermer l'audit de mémoire",
   "a97a068e7dadc070": "Épinglé au contexte L0",
   "9d82a0bd3c3f5fb2": "Désépinglé vers l’index L1",
   "4f4cf2648a00c777": "Impossible de mettre à jour l’épinglage L0",
   "eeac37b5c362d8f2": "Memory archived",
   "61adcc55a3fece0c": "Memory restored",
   "0453f73ca0648c76": "Could not update memory status",
+  "59b6ee9f0f32b5ca": "Mémoire supprimée définitivement",
+  "2d873d9c3dac7eee": "Impossible de supprimer la mémoire",
+  "2baac3582d4c5267": "Impossible d'exécuter l'audit de mémoire",
+  "fd8a4c8982f21540": "Audit de mémoire appliqué",
+  "f0d50b466f625fb3": "Audit de mémoire marqué comme terminé",
+  "f678705addcbdb14": "Impossible d'appliquer l'audit de mémoire",
   "e87a48565a275b6d": "Désépingler le souvenir du contexte L0",
   "9a64b902e5a5260b": "Épingler le souvenir au contexte L0",
   "8fe0ae3ebae7c8b7": "Désépingler de L0 (déplacer vers L1)",
@@ -24214,6 +24247,9 @@
   "be53fcb88a74fd09": "Edit",
   "a6ecd131d67ddb6f": "Archive memory",
   "e3b4dad61e4853f9": "Restore memory",
+  "d034dcc54c044595": "Restaurer en active",
+  "35cbd656fd79c241": "Supprimer définitivement la mémoire",
+  "ae51229185d4513f": "Supprimer définitivement",
   "38cff4f1fa314e4a": "Restore",
   "fc275073d9626de0": "Loading project context…",
   "4b7996d9690a2be0": "Project instructions",
@@ -24265,6 +24301,14 @@
   ],
   "361f3f7e89ded651": "Add memory",
   "6b1da89bf7daab6e": "Update",
+  "ee47198b78448d5c": [
+    "Fusionner ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " → 1"
+  ],
   "cb05619f8cce69a7": "Shared memory",
   "de9021cd5ae3383d": [
     "L0 : ",
@@ -24281,7 +24325,7 @@
     },
     " au-delà du budget L0"
   ],
-  "93c7ea82fd5add7f": "Les entrées épinglées restent en L0 et sont réancrées lors des longues sessions. Les autres sont chargées en index L1 compact et développées à la demande.",
+  "c8a5c8e315dd5688": "Les entrées épinglées restent en L0 et se réancrent lors des longues sessions. Les entrées actives se chargent en index L1 compact ; les entrées archivées consomment 0 token jusqu'à leur restauration.",
   "a65ad03dda72be9a": "All",
   "6af4fcd4c96f0f20": [
     "L0 ",
@@ -24297,6 +24341,17 @@
     },
     " caractères"
   ],
+  "c55ef564e414e3ff": [
+    "Aucune mémoire partagée active. Ajoutez-en une ici ou laissez les agents en créer via",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3_project_memory_upsert"
+    },
+    "."
+  ],
+  "9c54105af77ae16a": "Aucune mémoire active dans cette catégorie.",
   "a3ad24b4ea2a9f28": "Hide archived",
   "b55d5b2906e6dd6d": [
     "Archived (",
@@ -24306,18 +24361,63 @@
     },
     ")"
   ],
-  "3b52a5a8f4803963": [
-    "No shared memories yet. Add one here or let agents append entries via",
+  "b4ca50455b3e9beb": "0 token",
+  "e7bb4b6bdc94ea32": "Aucune mémoire archivée dans cette catégorie.",
+  "0476934aa3385ac1": "L0 Épinglé",
+  "bfdb864b5ff11411": "Avant (sources à archiver)",
+  "56692d69d1edada6": "Après (mémoire consolidée)",
+  "d283c9861e0bef80": "Supprimer définitivement",
+  "c6e1d4f94545dc5a": "Archiver",
+  "470ce00cf3070b1d": "Audit de mémoire",
+  "c949aa3724ce9879": [
+    "IA · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2b4ea8d97ae19186": "IA",
+  "d5003ae600cb4772": "Par règles",
+  "954d3f836d9c0524": "Aucun modèle léger n'est disponible pour le moment. Les suggestions proviennent de règles locales d'inactivité et de doublons.",
+  "d57ac4aa4a6ed544": "L'analyse par modèle a échoué ; repli sur les règles locales d'inactivité et de doublons. Vérifiez avant d'appliquer.",
+  "37576b677671eeee": "Rien ne change sans votre confirmation. Vérifiez et cochez les suggestions à appliquer.",
+  "9aeec930925562f7": "Toutes les mémoires actives semblent saines. Aucune suggestion de nettoyage pour l'instant.",
+  "a2a8b2c5036f8a4a": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " sélectionnées"
+  ],
+  "9e0e71048f2e77ca": "Archived",
+  "e1e8654e70eb2cf8": [
+    "Archivée",
     " ",
     {
-      "t": "code",
       "i": 1,
-      "c": "t3_project_memory_upsert"
-    },
-    "."
+      "v": "v"
+    }
   ],
-  "0476934aa3385ac1": "L0 Épinglé",
-  "9e0e71048f2e77ca": "Archived",
+  "774eb5b77473dc3e": "Supprimer définitivement la mémoire ?",
+  "1a87a08836e697dd": [
+    "Ceci supprimera définitivement",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "de la mémoire du projet. Cette action est irréversible."
+  ],
   "f1120a2f9cb12d84": [
     "v",
     {
@@ -24325,6 +24425,42 @@
       "v": "v"
     }
   ],
+  "b370e585d5323762": [
+    "Froide · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " j sans accès"
+  ],
+  "0f8b54a0299e8d58": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "v": "v"
+            },
+            " accès"
+          ]
+        },
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " accès"
+        ]
+      },
+      "t": "p"
+    }
+  },
+  "7857250b4fc575fb": "0 accès",
   "bdf59e6018781822": "Select an active project environment to manage project context.",
   "625bfb810069d482": "Copied hook install command",
   "cdf0902d7a6a5ce0": ["Connect to ", ["label"], " to open its Coordinator"],
@@ -24475,6 +24611,15 @@
   "e51a2c52fc99aa30": "Timeout (seconds)",
   "5895f08d7f085904": "Wait up to this long for the command to finish and the linked environment to answer (5–600s).",
   "4f113bb0bc732b3d": "Clear",
+  "afe417eec5f3d4f7": [
+    "Appliquer la sélection (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "4b12617cb23fe5bc": "Marquer l'audit terminé",
   "e8e47aa47f3ed89f": "Non configuré",
   "3a593a7ef4120424": "Docker indisponible",
   "7e87717f410f5206": "Pas encore créé",

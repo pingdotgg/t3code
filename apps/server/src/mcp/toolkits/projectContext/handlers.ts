@@ -49,7 +49,10 @@ function deriveMemoryActor(caller: Caller): ProjectMemorySource {
 }
 
 function mapContextError(error: ProjectContextService.ProjectContextServiceError) {
-  if (error._tag === "ProjectContextNotFoundError") {
+  if (
+    error._tag === "ProjectContextNotFoundError" ||
+    error._tag === "ProjectContextValidationError"
+  ) {
     return new OrchestratorMcpFailure({
       code: "invalid_request",
       message: error.message,

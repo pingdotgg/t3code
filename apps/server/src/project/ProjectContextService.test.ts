@@ -4,11 +4,18 @@ import {
   formatPinnedProjectMemoriesForPrompt,
   formatProjectContextForPrompt,
   formatProjectMemoriesForPrompt,
+  IsoDateTime,
+  NonNegativeInt,
   ProjectId,
   ProjectMemoryId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderThreadId,
+  TextGenerationError,
   ThreadId,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import type { ProjectMemoryAuditGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
@@ -17,9 +24,14 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProjectContextService from "./ProjectContextService.ts";
 
 const makeTestLayer = () =>
@@ -208,6 +220,9 @@ it.effect(
         revision: 1 as never,
         source: { kind: "user" as const },
         updatedBy: { kind: "user" as const },
+        archivedAt: null,
+        lastUsedAt: null,
+        hitCount: NonNegativeInt.make(0),
         createdAt: `2026-12-0${index + 1}T00:00:00.000Z` as never,
         updatedAt: `2026-12-0${index + 1}T00:00:00.000Z` as never,
       }));
@@ -382,17 +397,20 @@ it.effect(
       });
       expect(afterMemClear.text).toBe("");
 
-      // Re-adding instructions and restoring the pinned memory delivers them again.
+      // Re-adding instructions and restoring the archived memory returns it to L1 active (exited L0 on archive).
       yield* service.setInstructions({ projectId, instructions: "New rule v2." });
-      yield* service.setMemoryStatus({
+      const restoredEntry = yield* service.setMemoryStatus({
         projectId,
         memoryId: mem.id,
         status: "active",
         actor: { kind: "user" },
       });
+      expect(restoredEntry.pinned).toBe(false);
+      expect(restoredEntry.archivedAt).toBeNull();
       const restored = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
       expect(restored.text).toContain("New rule v2.");
-      expect(restored.text).toContain("Use Effect RPC over WebSocket.");
+      expect(restored.text).toContain("API transport");
+      expect(restored.text).not.toContain("<project_memory_pinned>");
     }).pipe(Effect.provide(makeTestLayer())),
 );
 
@@ -1181,4 +1199,486 @@ it.effect(
       expect(otherNext.text).toContain("<project_memory_removed>");
       expect(otherNext.text).toContain(mem2.id);
     }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "migrates pre-173 databases cleanly and enforces strict 0-token isolation for archived memories",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 172 });
+      const projectId = ProjectId.make("project-mig-173");
+
+      // Seed an active memory and a previously archived+pinned memory under schema 172.
+      yield* sql`
+        INSERT INTO project_memories
+          (id, project_id, category, title, content, status, pinned, revision, source_json, updated_by_json, created_at, updated_at)
+        VALUES
+          ('pmem_legacy_active', ${projectId}, 'decision', 'Active legacy', 'Still active', 'active', 1, 1, '{"kind":"user"}', '{"kind":"user"}', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'),
+          ('pmem_legacy_archived', ${projectId}, 'convention', 'Archived legacy', 'SECRET_ARCHIVED_LEGACY', 'archived', 1, 2, '{"kind":"user"}', '{"kind":"user"}', '2026-10-01T00:00:00.000Z', '2026-10-15T00:00:00.000Z')
+      `;
+
+      // Upgrade to head (173) and verify backfill + defaults.
+      const applied = yield* runMigrations();
+      expect(applied).toEqual([[173, "ProjectMemoryLifecycleAndHygiene"]]);
+
+      const service = yield* ProjectContextService.ProjectContextService;
+      const snapshot = yield* service.get(projectId);
+      expect(snapshot.lastMemoryAuditAt).toBeNull();
+      const legacyArchived = snapshot.memories.find((m) => m.id === "pmem_legacy_archived");
+      const legacyActive = snapshot.memories.find((m) => m.id === "pmem_legacy_active");
+      expect(legacyArchived?.pinned).toBe(false);
+      expect(legacyArchived?.archivedAt).toBe("2026-10-15T00:00:00.000Z");
+      expect(legacyArchived?.hitCount).toBe(0);
+      expect(legacyArchived?.lastUsedAt).toBeNull();
+      expect(legacyActive?.pinned).toBe(true);
+      expect(legacyActive?.archivedAt).toBeNull();
+
+      // Archiving an L0 pinned memory forces it out of L0 and sets archivedAt.
+      const archivedNow = yield* service.setMemoryStatus({
+        projectId,
+        memoryId: ProjectMemoryId.make("pmem_legacy_active"),
+        status: "archived",
+        actor: { kind: "user" },
+      });
+      expect(archivedNow.status).toBe("archived");
+      expect(archivedNow.pinned).toBe(false);
+      expect(archivedNow.archivedAt).not.toBeNull();
+
+      // Pinning an archived memory is rejected cleanly.
+      const pinArchivedExit = yield* Effect.exit(
+        service.setMemoryPinned({
+          projectId,
+          memoryId: archivedNow.id,
+          pinned: true,
+          actor: { kind: "user" },
+        }),
+      );
+      expect(Exit.isFailure(pinArchivedExit)).toBe(true);
+
+      // Fresh session prompt delivery and watermarks contain ZERO tokens/watermarks for archived memories.
+      const freshDelivery = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: "pthread-archived-zero:native-1",
+      });
+      expect(freshDelivery.text).toBe("");
+      expect(freshDelivery.watermark.deliveredItemsJson).toBe(
+        JSON.stringify({ version: 1, memories: {}, library: {} }),
+      );
+
+      // L2 read excludes archived memories.
+      const readRes = yield* service.readContextItems({
+        projectId,
+        memoryIds: [archivedNow.id, ProjectMemoryId.make("pmem_legacy_archived")],
+      });
+      expect(readRes.memories).toEqual([]);
+      expect(readRes.missingIds).toEqual([archivedNow.id, "pmem_legacy_archived"]);
+
+      // Physical deletion works and is idempotent.
+      const removed = yield* service.removeMemory({
+        projectId,
+        memoryId: ProjectMemoryId.make("pmem_legacy_archived"),
+      });
+      expect(removed).toEqual({ removed: true, title: "Archived legacy" });
+      expect(
+        yield* service.removeMemory({
+          projectId,
+          memoryId: ProjectMemoryId.make("pmem_legacy_archived"),
+        }),
+      ).toEqual({ removed: false, title: null });
+    }).pipe(
+      Effect.provide(
+        ProjectContextService.layer.pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          Layer.provideMerge(NodeCrypto.layer),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "tracks L2 memory hits silently with cooldown without bumping revision, replaying context, or emitting change chatter",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-usage-tracking");
+      const deliveryKey = "pthread-usage:native-1";
+      const revisions = yield* Queue.unbounded<number>();
+      const streamFiber = yield* service.subscribeChanges(projectId).pipe(
+        Stream.runForEach((rev) => Queue.offer(revisions, rev)),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Effect.addFinalizer(() => Fiber.interrupt(streamFiber));
+
+      const mem = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Track read frequency",
+        content: "Increment hitCount without mutating revision.",
+        actor: { kind: "coordinator" },
+      });
+      yield* Queue.take(revisions);
+      expect(mem.hitCount).toBe(0);
+      expect(mem.lastUsedAt).toBeNull();
+
+      // Deliver Turn 1 watermark.
+      const turn1 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn1.text).toContain(mem.id);
+      yield* service.recordPromptContextDelivery(turn1.watermark);
+
+      // First L2 read records hitCount=1 and lastUsedAt without bumping revision or updatedAt.
+      const read1 = yield* service.readContextItems({ projectId, memoryIds: [mem.id] });
+      expect(read1.memories).toHaveLength(1);
+      expect(read1.memories[0]?.hitCount).toBe(1);
+      expect(read1.memories[0]?.lastUsedAt).not.toBeNull();
+      expect(read1.memories[0]?.revision).toBe(1);
+      expect(read1.memories[0]?.updatedAt).toBe(mem.updatedAt);
+
+      // Next turn produces 0-token empty delta (no context replay triggered by usage telemetry).
+      const turn2 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn2.text).toBe("");
+      yield* service.recordPromptContextDelivery(turn2.watermark);
+
+      // Immediate repeated read within 60s cooldown does not amplify writes.
+      const read2 = yield* service.readContextItems({ projectId, memoryIds: [mem.id] });
+      expect(read2.memories[0]?.hitCount).toBe(1);
+
+      // After 61s cooldown expires, a subsequent read increments hitCount to 2 cleanly.
+      yield* TestClock.adjust("61 seconds");
+      const read3 = yield* service.readContextItems({ projectId, memoryIds: [mem.id] });
+      expect(read3.memories[0]?.hitCount).toBe(2);
+      expect(read3.memories[0]?.revision).toBe(1);
+      expect(read3.memories[0]?.updatedAt).toBe(mem.updatedAt);
+
+      // Still zero change stream chatter and zero spurious context replay.
+      yield* Effect.yieldNow;
+      expect(yield* Queue.clear(revisions)).toEqual([]);
+      const turn3 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn3.text).toBe("");
+    }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "runs rule-based fallback memory audit when no model is available without mutating state",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-audit-fallback");
+
+      yield* TestClock.setTime(Date.parse("2026-12-20T12:00:00.000Z"));
+      const dupA = yield* service.upsertMemory({
+        projectId,
+        category: "convention",
+        title: "Coordinator 派单规则",
+        content: "派单必须附带用户原话。",
+        actor: { kind: "coordinator" },
+      });
+      const dupB = yield* service.upsertMemory({
+        projectId,
+        category: "convention",
+        title: "Coordinator 派单规则补充",
+        content: "明确说明验收标准与目标分支。",
+        actor: { kind: "coordinator" },
+      });
+      const coldL1 = yield* service.upsertMemory({
+        projectId,
+        category: "context",
+        title: "Temporary Q3 rollout checklist",
+        content: "Old checklist from months ago.",
+        actor: { kind: "user" },
+      });
+      const coldPinnedL0 = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Core database invariant",
+        content: "Never drop tables.",
+        pinned: true,
+        actor: { kind: "user" },
+      });
+      const freshL1 = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Fresh architecture decision",
+        content: "Use transactional batch apply.",
+        actor: { kind: "user" },
+      });
+
+      // Backdate coldL1 and coldPinnedL0 by 45 days.
+      yield* sql`
+        UPDATE project_memories
+        SET updated_at = '2026-11-05T12:00:00.000Z', created_at = '2026-11-05T12:00:00.000Z'
+        WHERE id IN (${coldL1.id}, ${coldPinnedL0.id})
+      `;
+
+      const report = yield* service.runMemoryAudit({ projectId });
+      expect(report.mode).toBe("rule_based");
+      expect(report.modelLabel).toBeNull();
+      expect(report.fallbackReason).toBe("no_model_available");
+      expect(report.analyzedActiveCount).toBe(5);
+
+      const mergeSuggestion = report.suggestions.find((item) => item.kind === "merge");
+      expect(mergeSuggestion).toBeDefined();
+      if (mergeSuggestion?.kind === "merge") {
+        expect(new Set(mergeSuggestion.sourceMemoryIds)).toEqual(new Set([dupA.id, dupB.id]));
+        expect(mergeSuggestion.mergedContent).toContain("派单必须附带用户原话");
+        expect(mergeSuggestion.mergedContent).toContain("明确说明验收标准与目标分支");
+      }
+
+      const archiveSuggestions = report.suggestions.filter((item) => item.kind === "archive");
+      expect(archiveSuggestions.map((item) => item.memoryId)).toEqual([coldL1.id]);
+      // L0 pinned and fresh L1 memories are never suggested for cold archiving, and fallback never proposes delete.
+      expect(report.suggestions.some((item) => item.kind === "delete")).toBe(false);
+      expect(
+        report.suggestions.some(
+          (item) =>
+            item.kind !== "merge" &&
+            (item.memoryId === coldPinnedL0.id || item.memoryId === freshL1.id),
+        ),
+      ).toBe(false);
+
+      // Running audit never mutates memories or stamps lastMemoryAuditAt.
+      const snapshotAfterAudit = yield* service.get(projectId);
+      expect(snapshotAfterAudit.lastMemoryAuditAt).toBeNull();
+      expect(snapshotAfterAudit.memories.filter((m) => m.status === "active")).toHaveLength(5);
+    }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "parses and sanitizes LLM memory audit suggestions, falls back on model failure, and applies selected actions transactionally",
+  () =>
+    Effect.gen(function* () {
+      let failModel = false;
+      let targetPinnedId = "";
+      let targetMergeAId = "";
+      let targetMergeBId = "";
+      let targetJunkId = "";
+      const makeLlmLayer = () => {
+        const db = Layer.effectDiscard(runMigrations()).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        );
+        const settingsLayer = ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("antigravity")]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              displayName: "Antigravity",
+              enabled: true,
+              config: {},
+            },
+          },
+        });
+        const registryLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([
+            {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              driver: ProviderDriverKind.make("antigravity"),
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              models: [
+                {
+                  slug: "gemini-2.5-flash-lite",
+                  name: "Gemini 2.5 Flash Lite",
+                  supportsTextGeneration: true,
+                },
+              ],
+            } as unknown as ServerProvider,
+          ]),
+        } as unknown as ProviderRegistry.ProviderRegistry["Service"]);
+        const textGenLayer = Layer.succeed(TextGeneration.TextGeneration, {
+          generateProjectMemoryAudit: (input: ProjectMemoryAuditGenerationInput) => {
+            if (failModel) {
+              return Effect.fail(
+                new TextGenerationError({
+                  operation: "generateProjectMemoryAudit",
+                  detail: "model quota exhausted",
+                }),
+              );
+            }
+            expect(input.prompt).toContain(targetPinnedId);
+            expect(input.prompt).toContain(targetMergeAId);
+            expect(input.prompt).toContain(targetMergeBId);
+            expect(input.prompt).toContain(targetJunkId);
+            return Effect.succeed({
+              suggestions: [
+                {
+                  kind: "archive" as const,
+                  memoryIds: [targetPinnedId],
+                  reason: "Completed milestone note; safe to archive.",
+                  mergedCategory: "context" as const,
+                  mergedTitle: "",
+                  mergedContent: "",
+                  mergedPinned: false,
+                },
+                {
+                  kind: "merge" as const,
+                  memoryIds: [targetMergeAId, targetMergeBId, "pmem_foreign_invalid"],
+                  reason: "Combine two duplicate build notes.",
+                  mergedCategory: "convention" as const,
+                  mergedTitle: "Unified build convention",
+                  mergedContent: "Run targeted vp test and check:changed before PR.",
+                  mergedPinned: false,
+                },
+                {
+                  // Duplicate/conflicting target already claimed by archive above -> must be stripped.
+                  kind: "delete" as const,
+                  memoryIds: [targetPinnedId],
+                  reason: "Conflicting duplicate suggestion.",
+                  mergedCategory: "context" as const,
+                  mergedTitle: "",
+                  mergedContent: "",
+                  mergedPinned: false,
+                },
+                {
+                  kind: "delete" as const,
+                  memoryIds: [targetJunkId],
+                  reason: "Broken empty placeholder entry.",
+                  mergedCategory: "context" as const,
+                  mergedTitle: "",
+                  mergedContent: "",
+                  mergedPinned: false,
+                },
+              ],
+            });
+          },
+        } as unknown as TextGeneration.TextGeneration["Service"]);
+
+        return ProjectContextService.layer.pipe(
+          Layer.provideMerge(db),
+          Layer.provideMerge(NodeCrypto.layer),
+          Layer.provide(Layer.mergeAll(settingsLayer, registryLayer, textGenLayer)),
+        );
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* ProjectContextService.ProjectContextService;
+        const projectId = ProjectId.make("project-audit-llm");
+        yield* TestClock.setTime(Date.parse("2026-12-20T12:00:00.000Z"));
+
+        const mPinned = yield* service.upsertMemory({
+          projectId,
+          category: "context",
+          title: "Completed beta migration",
+          content: "Pinned temporary rollout checklist.",
+          pinned: true,
+          actor: { kind: "user" },
+        });
+        const mMergeA = yield* service.upsertMemory({
+          projectId,
+          category: "convention",
+          title: "Build rule A",
+          content: "Run vp test run on modified specs.",
+          actor: { kind: "coordinator" },
+        });
+        const mMergeB = yield* service.upsertMemory({
+          projectId,
+          category: "convention",
+          title: "Build rule B",
+          content: "Run vp run check:changed before pushing.",
+          actor: { kind: "coordinator" },
+        });
+        const mJunk = yield* service.upsertMemory({
+          projectId,
+          category: "context",
+          title: "asdf test",
+          content: "placeholder",
+          actor: { kind: "user" },
+        });
+        targetPinnedId = mPinned.id;
+        targetMergeAId = mMergeA.id;
+        targetMergeBId = mMergeB.id;
+        targetJunkId = mJunk.id;
+        // Seed a read hit on mMergeA so we verify merged memory carries usage history.
+        yield* service.readContextItems({ projectId, memoryIds: [mMergeA.id] });
+
+        const llmReport = yield* service.runMemoryAudit({ projectId });
+        expect(llmReport.mode).toBe("llm");
+        expect(llmReport.modelLabel).toBe("Antigravity · gemini-2.5-flash-lite");
+        expect(llmReport.fallbackReason).toBeNull();
+        expect(llmReport.suggestions).toHaveLength(3);
+        expect(llmReport.suggestions.map((s) => s.kind)).toEqual(["archive", "merge", "delete"]);
+        const mergeItem = llmReport.suggestions[1];
+        expect(mergeItem?.kind).toBe("merge");
+        if (mergeItem?.kind === "merge") {
+          expect(mergeItem.sourceMemoryIds).toEqual([mMergeA.id, mMergeB.id]);
+        }
+
+        // Model failure gracefully degrades to rule-based without crashing.
+        failModel = true;
+        const failedFallback = yield* service.runMemoryAudit({ projectId });
+        expect(failedFallback.mode).toBe("rule_based");
+        expect(failedFallback.fallbackReason).toBe("model_failed");
+        expect(failedFallback.modelLabel).toBeNull();
+
+        // Atomic rollback: invalid target in batch leaves valid targets untouched.
+        const badApply = yield* Effect.exit(
+          service.applyMemoryAudit({
+            projectId,
+            actor: { kind: "user" },
+            actions: [
+              { kind: "archive", memoryId: mPinned.id },
+              { kind: "delete", memoryId: ProjectMemoryId.make("pmem_missing_rollback") },
+            ],
+          }),
+        );
+        expect(Exit.isFailure(badApply)).toBe(true);
+        const afterRollback = yield* service.get(projectId);
+        expect(afterRollback.lastMemoryAuditAt).toBeNull();
+        expect(afterRollback.memories.find((m) => m.id === mPinned.id)?.status).toBe("active");
+        expect(afterRollback.memories.find((m) => m.id === mPinned.id)?.pinned).toBe(true);
+
+        // Apply valid batch: archive pinned, merge A+B, delete junk.
+        const applied = yield* service.applyMemoryAudit({
+          projectId,
+          actor: { kind: "user" },
+          actions: [
+            { kind: "archive", memoryId: mPinned.id },
+            {
+              kind: "merge",
+              sourceMemoryIds: [mMergeA.id, mMergeB.id],
+              category: "convention",
+              title: "Unified build convention",
+              content: "Run targeted vp test and check:changed before PR.",
+              pinned: false,
+            },
+            { kind: "delete", memoryId: mJunk.id },
+          ],
+        });
+        expect(applied.archivedCount).toBe(1);
+        expect(applied.mergedCount).toBe(1);
+        expect(applied.deletedCount).toBe(1);
+        expect(applied.createdMemoryIds).toHaveLength(1);
+        expect(applied.lastMemoryAuditAt).toBe(IsoDateTime.make("2026-12-20T12:00:00.000Z"));
+
+        const finalSnapshot = yield* service.get(projectId);
+        expect(finalSnapshot.lastMemoryAuditAt).toBe(applied.lastMemoryAuditAt);
+        const archivedPinned = finalSnapshot.memories.find((m) => m.id === mPinned.id);
+        expect(archivedPinned?.status).toBe("archived");
+        expect(archivedPinned?.pinned).toBe(false);
+        expect(archivedPinned?.archivedAt).not.toBeNull();
+        expect(finalSnapshot.memories.find((m) => m.id === mMergeA.id)?.status).toBe("archived");
+        expect(finalSnapshot.memories.find((m) => m.id === mMergeB.id)?.status).toBe("archived");
+        expect(finalSnapshot.memories.find((m) => m.id === mJunk.id)).toBeUndefined();
+
+        const consolidated = finalSnapshot.memories.find(
+          (m) => m.id === applied.createdMemoryIds[0],
+        );
+        expect(consolidated?.status).toBe("active");
+        expect(consolidated?.title).toBe("Unified build convention");
+        expect(consolidated?.hitCount).toBe(1);
+        expect(consolidated?.lastUsedAt).not.toBeNull();
+
+        // Fresh prompt delivery contains ONLY the consolidated active memory (0 tokens for archived/deleted).
+        const prompt = yield* service.preparePromptContextDelivery({
+          projectId,
+          deliveryKey: "pthread-post-audit:native-1",
+        });
+        expect(prompt.text).toContain("Unified build convention");
+        expect(prompt.text).not.toContain(mPinned.id);
+        expect(prompt.text).not.toContain(mMergeA.id);
+        expect(prompt.text).not.toContain(mMergeB.id);
+        expect(prompt.text).not.toContain(mJunk.id);
+      }).pipe(Effect.provide(makeLlmLayer()));
+    }),
 );
