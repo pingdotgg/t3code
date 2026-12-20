@@ -4,7 +4,6 @@ import type { ServerSettings } from "./settings.ts";
 
 /** Allowlist of user-preference keys synced across environments; every other `ServerSettings` key stays local. */
 export const SYNCED_SERVER_SETTING_KEYS = [
-  "storageCleanup",
   "responseStreamingMode",
   "continueThreadsAfterServerUpdate",
   "speechProjectCustomWords",

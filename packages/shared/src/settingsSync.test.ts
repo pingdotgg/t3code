@@ -349,6 +349,50 @@ describe("settingsSync", () => {
     expect(sameSettingsSyncEntries(merged.syncedSettings, incoming)).toBe(true);
   });
 
+  it("ignores old cleanup entries on disk, on merge and after rejoining sync", () => {
+    const cleanup = { ...enabled.storageCleanup, logsAfterDays: 30 };
+    const entry = {
+      value: { ...cleanup, logsAfterDays: 1, worktreeOnMerge: true },
+      stamp: stamp(500, 0, envB),
+    };
+    const stale = {
+      storageCleanup: entry,
+      [hostOverrideEntryKey(envA, "storageCleanup")]: entry,
+      [hostOverrideEntryKey(envB, "storageCleanup")]: {
+        value: null,
+        cleared: true,
+        stamp: stamp(501, 0, envB),
+      },
+    };
+    const boot = reconcileDiskSyncedSettings({
+      settings: {
+        ...enabled,
+        storageCleanup: cleanup,
+        syncedSettings: stale,
+        settingsSyncLocal: { legacyKeys: ["storageCleanup"], deferredModels: {} },
+        deferredSyncedKeys: ["storageCleanup"],
+      },
+      previousSettings: null,
+      envId: envA,
+      nowMs: 600,
+    }).settings;
+    expect(boot.storageCleanup).toEqual(cleanup);
+    expect(boot.syncedSettings).toEqual({});
+    expect(boot.settingsSyncLocal.legacyKeys).toEqual([]);
+    expect(boot.deferredSyncedKeys).toEqual([]);
+    const incoming = merge(envA, boot, {
+      ...stale,
+      threadGroupsEnabled: { value: true, stamp: stamp(700, 0, envB) },
+    });
+    expect(incoming.storageCleanup).toEqual(cleanup);
+    expect(incoming.threadGroupsEnabled).toBe(true);
+    const local = edit(envA, incoming, { storageCleanup: { logsAfterDays: 60 } }, 800);
+    const paused = edit(envA, local, { syncSettingsEnabled: false }, 900);
+    const resumed = edit(envA, paused, { syncSettingsEnabled: true }, 1000);
+    expect(resumed.storageCleanup.logsAfterDays).toBe(60);
+    expect(Object.keys(resumed.syncedSettings)).toEqual(["threadGroupsEnabled"]);
+  });
+
   it("handles resets, pins, null pins vs tombstones, legacy collisions, and re-enabling sync", () => {
     const sel1 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
     const sel2 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6" };
@@ -417,13 +461,13 @@ describe("settingsSync", () => {
     const newlyAllowed = reconcileDiskSyncedSettings({
       settings: {
         ...stampedB,
-        storageCleanup: { ...enabled.storageCleanup, worktreeOnMerge: true },
+        threadGroupsEnabled: true,
       },
       previousSettings: null,
       envId: envB,
       nowMs: 10_000,
     }).settings;
-    expect(newlyAllowed.syncedSettings.storageCleanup?.stamp).toEqual(stamp(0, 0, envB));
+    expect(newlyAllowed.syncedSettings.threadGroupsEnabled?.stamp).toEqual(stamp(0, 0, envB));
 
     // Patch-only deletion sentinels (e.g. null price override) are rejected without wedging other keys.
     const mixedValidAndInvalid = merge(envA, enabled, {

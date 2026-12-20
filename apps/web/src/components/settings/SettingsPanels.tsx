@@ -2593,21 +2593,19 @@ export function MaintenanceSettingsPanel() {
             }
           />
         ) : null}
-        {(["sourceControlWritingStyle", "storageCleanup"] as const).map((key) =>
-          connectedEnvironments.some(
-            ({ environmentId, serverConfig }) =>
-              serverConfig?.environment.capabilities.settingsSync === true &&
-              serverConfig.settings.syncSettingsEnabled &&
-              getSyncedKeyState(serverConfig.settings, environmentId, key).localOverride,
-          ) ? (
-            <SettingsRow
-              key={key}
-              serverScoped
-              settingKeys={[key]}
-              title={key === "storageCleanup" ? gt`Cleanup` : gt`Commits & pull requests`}
-            />
-          ) : null,
-        )}
+        {connectedEnvironments.some(
+          ({ environmentId, serverConfig }) =>
+            serverConfig?.environment.capabilities.settingsSync === true &&
+            serverConfig.settings.syncSettingsEnabled &&
+            getSyncedKeyState(serverConfig.settings, environmentId, "sourceControlWritingStyle")
+              .localOverride,
+        ) ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["sourceControlWritingStyle"]}
+            title={gt`Commits & pull requests`}
+          />
+        ) : null}
         <SettingsRow
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}
