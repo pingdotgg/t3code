@@ -490,10 +490,10 @@ export interface AcpAdapterFlavor {
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
-   * Runs before `session/prompt`; the check reports a failure hidden by a clean stop or a
-   * retired (silent) prompt, or `completed` if the agent had finished. A failure restarts the
-   * runtime; a `broken` thread starts a fresh session. A prompt-steer passes its turn's first
-   * check as `turnStart`, so evidence from earlier in the turn still counts.
+   * Runs before a prompt or background continuation. The check detects failures hidden by
+   * a clean stop or a missing prompt response. A failure restarts the runtime. A `broken`
+   * thread starts a fresh session. A prompt-steer passes the first check as `turnStart`
+   * so evidence from earlier in the turn still counts.
    */
   readonly watchPromptOutcome?: (
     sessionId: string,
@@ -11792,6 +11792,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
         });
 
+        const finalizeRecordedFailure = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          outcome: AcpPromptOutcomeFailure,
+        ) {
+          yield* requireRuntimeRestart;
+          yield* terminalizeOpenForegroundTools(context, "failed");
+          yield* finalizeTurn(context, "failed", outcome.failure, {
+            childTurnsContinue: hasSurvivingBackgroundWork(context),
+            threadDisposition: outcome.threadDisposition,
+          });
+        });
+
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
           if (!defersFinalizeForBackgroundWork) return;
           if (!context.promptSettled || context.finalized || context.interrupted) return;
@@ -11820,7 +11832,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
-            yield* finalizeTurn(context, status);
+            const outcome =
+              status === "completed" && context.inactivityOutcomeCheck !== undefined
+                ? yield* context.inactivityOutcomeCheck({ stopReason: "end_turn" })
+                : undefined;
+            yield* runtimeCallbackPermit.withPermit(
+              Effect.suspend(() => {
+                if (!stillCurrent()) return Effect.void;
+                return outcome !== undefined && outcome !== "completed"
+                  ? finalizeRecordedFailure(context, outcome)
+                  : finalizeTurn(context, status);
+              }),
+            );
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
@@ -12721,12 +12744,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           settle.generation,
                           Effect.gen(function* () {
                             if (context.finalized || context.interrupted) return;
-                            yield* requireRuntimeRestart;
-                            yield* terminalizeOpenForegroundTools(context, "failed");
-                            yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
-                              childTurnsContinue: hasSurvivingBackgroundWork(context),
-                              threadDisposition: hiddenFailure.threadDisposition,
-                            });
+                            yield* finalizeRecordedFailure(context, hiddenFailure);
                           }),
                         ),
                       ),
@@ -13072,6 +13090,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 new Map(current).set(requestedSessionId, initialNativeMetadata),
               );
             }
+            const checkPromptOutcome =
+              flavor.watchPromptOutcome === undefined ||
+              (isContinuationTurn && !defersFinalizeForBackgroundWork)
+                ? undefined
+                : yield* flavor.watchPromptOutcome(requestedSessionId);
             const context: ActiveAcpTurn = {
               input: turnInput,
               providerTurnId,
@@ -13144,8 +13167,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,
               inactivityWatchdog: undefined,
-              inactivityOutcomeCheck: undefined,
-              turnOutcomeCheck: undefined,
+              inactivityOutcomeCheck: checkPromptOutcome,
+              turnOutcomeCheck: checkPromptOutcome,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerStep: null,
@@ -13337,12 +13360,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               return;
             }
-            const checkPromptOutcome =
-              flavor.watchPromptOutcome === undefined
-                ? undefined
-                : yield* flavor.watchPromptOutcome(requestedSessionId);
-            context.turnOutcomeCheck = checkPromptOutcome;
-            context.inactivityOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
