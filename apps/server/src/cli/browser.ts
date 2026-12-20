@@ -253,7 +253,11 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
 
       if (missing.length > 0) {
         const packages = yield* Effect.forEach(PreviewBrowserHost.DEBIAN_PACKAGES, (names) =>
-          Effect.findFirst(names, aptOffers).pipe(Effect.map(Option.getOrElse(() => names[0]!))),
+          names.length === 1
+            ? Effect.succeed(names[0]!)
+            : Effect.findFirst(names, aptOffers).pipe(
+                Effect.map(Option.getOrElse(() => names[0]!)),
+              ),
         );
         yield* runStep("install the browser's libraries", "apt-get", [
           "install",

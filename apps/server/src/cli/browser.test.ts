@@ -38,6 +38,7 @@ const notFound = (method: string, path: string) =>
 const runSetupAsRoot = (input: {
   readonly profile: string | undefined;
   readonly missingAudioLibrary?: boolean;
+  readonly offerT64?: boolean;
 }) => {
   const environment = { SUDO_USER: "me", LC_ALL: "fr_FR.UTF-8" };
   const files = new Map([
@@ -85,6 +86,14 @@ const runSetupAsRoot = (input: {
         const locale = options.env?.LC_ALL ?? environment.LC_ALL;
         output = locale === "C" ? "Candidate: 1.2.8-1\n" : "Candidat : 1.2.8-1\n";
       }
+      if (
+        input.offerT64 &&
+        name === "apt-cache" &&
+        typeof args[1] === "string" &&
+        args[1].endsWith("t64")
+      ) {
+        output = "Candidate: 1.0\n";
+      }
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -111,6 +120,13 @@ const runSetupAsRoot = (input: {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
       loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      aptCachePackages: commands
+        .filter((command) => command.startsWith("apt-cache policy "))
+        .map((command) => command.slice("apt-cache policy ".length)),
+      installPackages: commands
+        .find((command) => command.startsWith("apt-get install "))
+        ?.split(" ")
+        .slice(4),
       audioPackages: commands
         .find((command) => command.startsWith("apt-get install "))
         ?.split(" ")
@@ -150,6 +166,35 @@ it.effect.each([
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
     expect(result.output).toContain("This host is ready for T3's browser.");
+  }),
+);
+
+it.effect.each([
+  {
+    label: "skips singleton apt-cache probes when t64 packages are offered",
+    offerT64: true,
+    expectedProbes: PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).map(
+      (names) => names[0]!,
+    ),
+    expectedPackages: PreviewBrowserHost.DEBIAN_PACKAGES.map((names) => names[0]!),
+  },
+  {
+    label: "skips singleton apt-cache probes when t64 packages are not offered",
+    offerT64: false,
+    expectedProbes: PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
+    expectedPackages: PreviewBrowserHost.DEBIAN_PACKAGES.map((names) =>
+      names[0] === "libasound2t64" ? "libasound2" : names[0]!,
+    ),
+  },
+])("t3 browser setup $label", (input) =>
+  Effect.gen(function* () {
+    const result = yield* runSetupAsRoot({
+      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      missingAudioLibrary: true,
+      offerT64: input.offerT64,
+    });
+    expect(result.installPackages).toEqual(input.expectedPackages);
+    expect(result.aptCachePackages).toEqual(input.expectedProbes);
   }),
 );
 
