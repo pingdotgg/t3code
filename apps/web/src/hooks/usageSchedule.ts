@@ -41,7 +41,7 @@ export function scheduleUsageRefresh(
       pending.add(id);
       void refresh(id).then(
         (ran) => finish(id, ran ? interval : retry),
-        () => finish(id, interval),
+        () => finish(id, retry),
       );
     }
     for (const key of handled) if (!current.has(key)) handled.delete(key);

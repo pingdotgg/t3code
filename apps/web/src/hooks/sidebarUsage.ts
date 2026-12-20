@@ -168,10 +168,20 @@ export function sidebarAccounts(presentations: LimitPresentations): readonly Sid
       ];
     });
   });
-  return [...native, ...quota];
+  return [...native, ...quota].sort((left, right) => {
+    const leftLabel = left.account.displayName ?? left.account.driver;
+    const rightLabel = right.account.displayName ?? right.account.driver;
+    return (
+      leftLabel.localeCompare(rightLabel) ||
+      left.account.driver.localeCompare(right.account.driver) ||
+      left.account.key.localeCompare(right.account.key)
+    );
+  });
 }
+
+export const USAGE_STALE_AFTER_MS = 10 * 60_000;
 
 export function isStaleUsage(checkedAt: string, connected: boolean, now: number) {
   const checked = Date.parse(checkedAt);
-  return !connected || !Number.isFinite(checked) || now - checked >= 10 * 60_000;
+  return !connected || !Number.isFinite(checked) || now - checked >= USAGE_STALE_AFTER_MS;
 }
