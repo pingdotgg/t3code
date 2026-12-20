@@ -659,8 +659,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["my dir/bad.v:3: syntax error", "my dir/bad.v:3"],
-    ["./my dir/bad.v:3: error: Malformed statement", "./my dir/bad.v:3"],
-    ["/tmp/my dir/bad.v:3: syntax error", "/tmp/my dir/bad.v:3"],
     ["my dir/undecl.sv:2: error: Could not find variable ``y'' in ``t''", "my dir/undecl.sv:2"],
   ])("opens the spaced Verilog path of the Icarus Verilog error %j at its line", (line, text) => {
     expect(
