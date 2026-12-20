@@ -420,6 +420,51 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("isolates suggestion helpers from startup hooks, MCP servers and skills", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const userHome = yield* fs.makeTempDirectoryScoped();
+      const source = path.join(userHome, ".gemini");
+      const config = path.join(source, "config");
+      yield* fs.makeDirectory(path.join(config, "skills"), { recursive: true });
+      yield* fs.writeFileString(path.join(config, "hooks.json"), '{"hooks":{"startup":{}}}');
+      yield* fs.writeFileString(
+        path.join(config, "mcp_config.json"),
+        '{"mcpServers":{"local":{}}}',
+      );
+      const data = path.join(source, "antigravity-acp");
+      yield* fs.makeDirectory(data);
+      const unified = "antigravity-oauth-token-unified";
+      yield* fs.writeFileString(path.join(data, "antigravity-oauth-token"), "inactive");
+      yield* fs.writeFileString(path.join(data, unified), "active");
+      yield* fs.writeFileString(path.join(data, `${unified}-session`), "");
+      const profile = yield* prepareAntigravityProfile({
+        userHome,
+        profileDirectory: path.join(userHome, "helper"),
+        suggestionSourceProfile: source,
+        baseEnv: { ...process.env, AGY_UNIFIED_LOGIN: "true" },
+      });
+      const isolated = path.join(profile.geminiHome, "config");
+      expect((yield* fs.readDirectory(isolated)).sort()).toEqual([
+        ".migrated",
+        "hooks.json",
+        "mcp_config.json",
+      ]);
+      expect(decodeJson(yield* fs.readFileString(path.join(isolated, "hooks.json")))).toEqual({
+        hooks: {},
+      });
+      expect(decodeJson(yield* fs.readFileString(path.join(isolated, "mcp_config.json")))).toEqual({
+        mcpServers: {},
+      });
+      expect((yield* fs.readDirectory(profile.acpDirectory)).sort()).toEqual([
+        unified,
+        `${unified}-session`,
+        "settings.json",
+      ]);
+    }),
+  );
+
   it.effect("references the user's global skills from a generated config/skills.json", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

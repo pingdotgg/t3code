@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
@@ -164,8 +165,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
+  const home = options.environment?.find(({ name }) => name === "HOME")?.value ?? root;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${home}/.local/bin`;
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -340,6 +342,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
+      ...(home === root ? [{ name: "HOME", value: home }] : []),
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
       { name: "GEMINI_API_KEY", value: "must-not-be-used" },
@@ -550,6 +553,53 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             elicitation: { form: {} },
           },
         ]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "predicts in a disposable ACP process without the foreground workspace or MCP servers",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const h = yield* makeHarness({
+          signedIn: true,
+          environment: [{ name: "HOME", value: home }],
+        });
+        const config = h.path.join(home, ".gemini", "config");
+        yield* fs.makeDirectory(config, { recursive: true });
+        yield* fs.writeFileString(
+          h.path.join(config, "mcp_config.json"),
+          '{"mcpServers":{"local":{}}}',
+        );
+        const workspace = yield* fs.makeTempDirectoryScoped();
+        const harness = yield* AdapterHarness.open(h.instance.orchestrationAdapter, {
+          cwd: workspace,
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          promptSuggestions: Effect.succeed(true),
+        });
+        const thread = yield* harness.ensureThread();
+        const { turn } = yield* thread.turn("private prefix: " + "x".repeat(5000) + "add tests");
+        const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+        expect(suggestion.runId).toBe(turn.runId);
+        expect(suggestion.text).toBe("hello from mock");
+        const agents = h.launches.filter((launch) => launch.agent);
+        expect(agents).toHaveLength(2);
+        const helper = agents[1]!;
+        expect(helper.profileDirectory).not.toBe(h.profileDirectory);
+        expect(helper.cwd).not.toBe(workspace);
+        expect(yield* fs.exists(helper.profileDirectory!)).toBe(false);
+        expect(yield* fs.exists(helper.cwd!)).toBe(false);
+        const requests = yield* h.readRequests;
+        expect(
+          requests.findLast((request) => request.method === "session/new")?.params?.mcpServers,
+        ).toEqual([]);
+        const prompt = JSON.stringify(
+          requests.findLast((request) => request.method === "session/prompt")?.params?.prompt,
+        );
+        expect(prompt).toContain("add tests");
+        expect(prompt).toContain("hello from mock");
+        expect(prompt).not.toContain("private prefix");
       }),
   );
 

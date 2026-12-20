@@ -2806,7 +2806,7 @@
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
   "ab8c13ed56c1c28b": "Suggest next prompt",
-  "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
+  "0029203dd4bbecd6": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Suggestions may count toward your plan limits. Antigravity uses an isolated helper session. Open threads may need a restart to pick up a change.",
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",

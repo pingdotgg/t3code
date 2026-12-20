@@ -157,6 +157,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`suggest next prompt`,
     msg({ context: "settings search keyword" })`tab complete`,
     msg({ context: "settings search keyword" })`autocomplete`,
+    "antigravity",
     msg({ context: "settings search keyword" })`auto-settle`,
     msg({ context: "settings search keyword" })`settle`,
     msg({ context: "settings search keyword" })`snooze`,
