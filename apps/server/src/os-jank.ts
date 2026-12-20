@@ -63,6 +63,11 @@ export const PosixShellProbeExecFile = Context.Reference<PosixShellProbeExecFile
   },
 );
 
+export const PosixAccountShell = Context.Reference<() => string | undefined>(
+  "t3/os-jank/PosixAccountShell",
+  { defaultValue: () => readUserLoginShell },
+);
+
 function readSlowLoginShellEnvironment(
   shell: string,
   execFile: PosixShellProbeExecFile,
@@ -174,7 +179,7 @@ function hydratePosixHome(
   }
 }
 
-function hydratePosixShell(env: NodeJS.ProcessEnv, resolveShell = readUserLoginShell): void {
+function hydratePosixShell(env: NodeJS.ProcessEnv, resolveShell: () => string | undefined): void {
   if ((env.SHELL?.trim() ?? "").length > 0) return;
 
   const shell = resolveShell();
@@ -221,7 +226,8 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
       }),
     ),
   );
-  yield* Effect.sync(() => hydratePosixShell(env)).pipe(
+  const readAccountShell = yield* PosixAccountShell;
+  yield* Effect.sync(() => hydratePosixShell(env, readAccountShell)).pipe(
     Effect.catchDefect((defect) =>
       Effect.sync(() => {
         logPathHydrationWarning("Failed to hydrate SHELL from the user account.", defect);

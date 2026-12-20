@@ -767,7 +767,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "--cd",
       "~",
       "--exec",
-      // wsl.exe --exec sets SHELL to the exec'd program (env); unset it so the server reads the account's shell.
+      // Older wsl.exe builds set SHELL to the exec'd program (env); unset it so the server reads the account's shell.
       "env",
       "-u",
       "SHELL",
