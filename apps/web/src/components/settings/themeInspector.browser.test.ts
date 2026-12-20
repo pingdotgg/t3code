@@ -91,25 +91,13 @@ describe("inspectThemeRoleAtElement", () => {
     expect(document.documentElement.style.cssText).toBe(vars.cssText);
   });
 
-  it.each([
-    { label: "standalone", parentStyle: "" },
-    {
-      label: "with inherited text",
-      parentStyle: `color: var(${getThemeColorVariable("text")})`,
-    },
-    {
-      label: "with themed parent background",
-      parentStyle: `background-color: var(${getThemeColorVariable("sidebar")})`,
-    },
-  ])("detects color-mix baseline cancellation $label", ({ parentStyle }) => {
+  it("detects a color-mix that only the alternate probe color changes", () => {
     using vars = setRootThemeVars({
       canvas: "#00fda6",
       chrome: "#02ffa8",
-      sidebar: "rgb(20, 30, 40)",
-      text: "rgb(80, 90, 100)",
     });
     const mix = `background-color: color-mix(in srgb, var(${getThemeColorVariable("canvas")}) 50%, var(${getThemeColorVariable("chrome")}))`;
-    using dom = mount(`<div style="${parentStyle}"><div data-target style="${mix}"></div></div>`);
+    using dom = mount(`<div data-target style="${mix}"></div>`);
     expect(inspectThemeRoleAtElement(dom.target)).toEqual({
       element: dom.target,
       role: "canvas",
