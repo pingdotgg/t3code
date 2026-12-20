@@ -54,6 +54,7 @@ import {
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateMethod,
   type PullRequestPreview,
+  type PullRequestState,
 } from "@t3tools/contracts";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
@@ -89,6 +90,11 @@ import {
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
+  decodeRestCheckRunsJson,
+  decodeRestCommitStatusJson,
+  decodeRestPullRequestHeadJson,
+  decodeRestWorkflowRunsJson,
+  toRestPullRequestChecks,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -717,6 +723,20 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly headSha: string;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+
+    /** The head and its checks over REST, which GitHub limits apart from GraphQL. */
+    readonly getPullRequestChecksRest: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<
+      ReturnType<typeof toRestPullRequestChecks> & {
+        readonly state: PullRequestState;
+        readonly headSha: string;
+      },
+      GitHubPullRequestApiError
+    >;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -2517,6 +2537,51 @@ export const make = Effect.gen(function* () {
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
           decode: decodeUnfinishedWorkflowRunsJson,
         });
+      },
+    ),
+
+    getPullRequestChecksRest: Effect.fn("GitHubPullRequestApi.getPullRequestChecksRest")(
+      function* (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const root = `repos/${owner}/${name}`;
+        const read = <A>(
+          operation: string,
+          path: string,
+          decode: (raw: string) => Result.Result<A, unknown>,
+        ) => revalidatedRestRead({ cwd: input.cwd, host: input.host, operation, path, decode });
+        const pullRequest = yield* read(
+          "getPullRequestChecksRest.pullRequest",
+          `${root}/pulls/${input.number}`,
+          decodeRestPullRequestHeadJson,
+        );
+        if (pullRequest.state !== "open") {
+          return { ...pullRequest, checks: [], unfinishedRuns: [], approvalRuns: [] };
+        }
+        const sha = encodeURIComponent(pullRequest.headSha);
+        const [checkRuns, commitStatus, workflowRuns] = yield* Effect.all(
+          [
+            read(
+              "getPullRequestChecksRest.checkRuns",
+              `${root}/commits/${sha}/check-runs?per_page=100`,
+              decodeRestCheckRunsJson,
+            ),
+            read(
+              "getPullRequestChecksRest.commitStatus",
+              `${root}/commits/${sha}/status?per_page=100`,
+              decodeRestCommitStatusJson,
+            ),
+            read(
+              "getPullRequestChecksRest.workflowRuns",
+              `${root}/actions/runs?head_sha=${sha}&per_page=100`,
+              decodeRestWorkflowRunsJson,
+            ),
+          ],
+          { concurrency: 3 },
+        );
+        return {
+          ...pullRequest,
+          ...toRestPullRequestChecks({ checkRuns, commitStatus, workflowRuns }),
+        };
       },
     ),
 

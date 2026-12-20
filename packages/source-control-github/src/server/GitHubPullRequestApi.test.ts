@@ -1441,6 +1441,107 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads a head's checks over REST alone", () =>
+    Effect.gen(function* () {
+      const sha = "c".repeat(40);
+      const bodies: Record<string, unknown> = {
+        "repos/acme/rest-checks/pulls/9": { state: "open", merged_at: null, head: { sha } },
+        [`repos/acme/rest-checks/commits/${sha}/check-runs?per_page=100`]: {
+          total_count: 3,
+          check_runs: [
+            {
+              name: "test",
+              status: "completed",
+              conclusion: "success",
+              details_url: "https://github.com/acme/rest-checks/actions/runs/1/job/11",
+              check_suite: { id: 100 },
+            },
+            {
+              name: "test",
+              status: "completed",
+              conclusion: "failure",
+              details_url: "https://github.com/acme/rest-checks/actions/runs/2/job/21",
+              check_suite: { id: 200 },
+            },
+            {
+              name: "CodeRabbit",
+              status: "in_progress",
+              conclusion: null,
+              check_suite: { id: 300 },
+            },
+          ],
+        },
+        [`repos/acme/rest-checks/commits/${sha}/status?per_page=100`]: {
+          total_count: 1,
+          statuses: [
+            {
+              context: "deploy/preview",
+              state: "success",
+              description: "Ready",
+              target_url: "https://preview.example.com",
+            },
+          ],
+        },
+        [`repos/acme/rest-checks/actions/runs?head_sha=${sha}&per_page=100`]: {
+          workflow_runs: [
+            {
+              id: 1,
+              name: "Unit",
+              status: "completed",
+              event: "pull_request",
+              run_number: 4,
+              workflow_id: 10,
+              check_suite_id: 100,
+            },
+            {
+              id: 2,
+              name: "Integration",
+              status: "completed",
+              event: "pull_request",
+              run_number: 7,
+              workflow_id: 20,
+              check_suite_id: 200,
+            },
+            {
+              id: 3,
+              name: "Docs",
+              status: "queued",
+              html_url: "https://github.com/acme/rest-checks/actions/runs/3",
+            },
+            { id: 4, name: "Fork tests", status: "completed", conclusion: "action_required" },
+          ],
+        },
+      };
+      mockedExecute.mockImplementation((call) =>
+        call.kind === "rest" && call.path in bodies
+          ? Effect.succeed(output(encodeJson(bodies[call.path])))
+          : Effect.die(`unexpected request ${call.kind === "rest" ? call.path : call.operation}`),
+      );
+      const read = yield* Effect.flatMap(GitHubPullRequestApi.GitHubPullRequestApi, (cli) =>
+        cli.getPullRequestChecksRest({
+          cwd: "/w",
+          repository: "acme/rest-checks",
+          host: "github.com",
+          number: 9,
+        }),
+      );
+
+      expect(read.state).toBe("open");
+      expect(read.headSha).toBe(sha);
+      expect(read.checks.map(({ name, status }) => [name, status])).toEqual(
+        expect.arrayContaining([
+          ["Unit / test", "success"],
+          ["Integration / test", "failure"],
+          ["CodeRabbit", "pending"],
+          ["deploy/preview", "success"],
+        ]),
+      );
+      expect(read.checks).toHaveLength(4);
+      expect(read.unfinishedRuns.map((run) => run.id)).toEqual([3]);
+      expect(read.approvalRuns.map((run) => run.id)).toEqual([4]);
+    }),
+  );
+
   it.effect("reads a host that refuses the stacks preview as not stacked", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(

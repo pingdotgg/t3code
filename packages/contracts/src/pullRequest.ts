@@ -759,6 +759,7 @@ export type PullRequestDetail = typeof PullRequestDetail.Type;
 export const PullRequestChecks = Schema.Struct({
   observedAt: Schema.optional(Schema.Finite),
   state: PullRequestState,
+  headSha: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   checks: Schema.Array(PullRequestCheck),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
 });

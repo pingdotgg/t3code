@@ -695,6 +695,42 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
     );
 
+  const evaluateTarget = (
+    groupKey: string,
+    target: WatchTarget,
+    detail: Parameters<typeof evaluatePullRequestWatch>[1] & Pick<PullRequestDetail, "baseBranch">,
+    remarks: ReadonlyArray<PullRequestComment> | null,
+    now: number,
+  ) => {
+    const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+    if (report.changes.length > 0) {
+      const wake = {
+        ...pullRequestWatchMessage({
+          number: target.link.number,
+          url: target.link.url,
+          baseBranch: detail.baseBranch,
+          headSha: report.next.headSha,
+          report,
+        }),
+        includesRemarks: report.changes.some((change) => change.kind === "remarks"),
+      };
+      // An ending watch keeps what this pass saw, so watching again starts from it.
+      return hold(
+        report.exhausted
+          ? {
+              groupKey,
+              target,
+              next: null,
+              endedWatch: report.next,
+              wake,
+              reason: "comment-limit",
+            }
+          : { groupKey, target, next: report.next, wake },
+      );
+    }
+    return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+  };
+
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
@@ -884,34 +920,50 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
-      if (report.changes.length > 0) {
-        const wake = {
-          ...pullRequestWatchMessage({
-            number: target.link.number,
-            url: target.link.url,
-            baseBranch: detail.baseBranch,
-            headSha: report.next.headSha,
-            report,
-          }),
-          includesRemarks: report.changes.some((change) => change.kind === "remarks"),
-        };
-        // An ending watch keeps what this pass saw, so watching again starts from it.
-        return hold(
-          report.exhausted
-            ? {
-                groupKey: group.key,
-                target,
-                next: null,
-                endedWatch: report.next,
-                wake,
-                reason: "comment-limit",
-              }
-            : { groupKey: group.key, target, next: report.next, wake },
-        );
+    yield* eachTarget({ ...group, targets }, (target) =>
+      evaluateTarget(group.key, target, detail, remarks, now),
+    );
+  });
+
+  // GitHub limits GraphQL apart from REST, so its checks read still answers while the
+  // fingerprint and detail wait out a GraphQL limit. Anything else waits for the next full read.
+  const readPaused = Effect.fn("PullRequestWatchReactor.readPaused")(function* (group: WatchGroup) {
+    const open = yield* endMergedSnapshots(group);
+    if (open.targets.length === 0) return;
+    const result = yield* pullRequests.checks(referenceOf(group)).pipe(
+      Effect.catchCauseIf(
+        (cause) => providerFailureReason(cause) === "rate-limited",
+        () => Effect.succeed(null),
+      ),
+    );
+    const headSha = result?.headSha;
+    if (!result || !headSha) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (result.state !== "open") lastReads.delete(group.key);
+    yield* eachTarget(open, (target) => {
+      const snapshot = target.link.snapshot;
+      if (snapshot === null) return Effect.void;
+      if (result.state !== "open") {
+        return finished(group.key, target, {
+          state: result.state,
+          baseBranch: snapshot.baseBranch,
+        });
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      if (result.checks.length === 0 || target.watch.headSha !== headSha) return Effect.void;
+      return evaluateTarget(
+        group.key,
+        target,
+        {
+          capabilities: {},
+          headSha,
+          checks: result.checks,
+          mergeability: "unknown",
+          author: null,
+          baseBranch: snapshot.baseBranch,
+        },
+        null,
+        now,
+      );
     });
   });
 
@@ -1057,7 +1109,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           }),
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
+              ? reads.withPermit(
+                  readPaused(group).pipe(
+                    Effect.catchCause(
+                      logFailure("pull request watch check failed", { pullRequest: group.key }),
+                    ),
+                  ),
+                )
               : reads.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(

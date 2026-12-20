@@ -240,6 +240,11 @@ const RawWorkflowRunsSchema = Schema.Struct({
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
       status: Schema.optional(Schema.NullOr(Schema.String)),
+      conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+      event: Schema.optional(Schema.NullOr(Schema.String)),
+      run_number: Schema.optional(Schema.NullOr(Schema.Int)),
+      workflow_id: Schema.optional(Schema.NullOr(Schema.Int)),
+      check_suite_id: Schema.optional(Schema.NullOr(Schema.Int)),
     }),
   ),
 });
@@ -1289,6 +1294,17 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
   "in_progress",
 ]);
 
+type RawWorkflowRun = (typeof RawWorkflowRunsSchema.Type)["workflow_runs"][number];
+
+function toWorkflowRunApproval(run: RawWorkflowRun): GitHubWorkflowRunApproval {
+  return {
+    pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
+    id: run.id,
+    name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+    url: trimmed(run.html_url),
+  };
+}
+
 /** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
 export function decodeUnfinishedWorkflowRunsJson(
   raw: string,
@@ -1298,13 +1314,136 @@ export function decodeUnfinishedWorkflowRunsJson(
   return Result.succeed(
     decoded.success.workflow_runs
       .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
-      .map((run) => ({
-        pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-        id: run.id,
-        name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-        url: trimmed(run.html_url),
-      })),
+      .map(toWorkflowRunApproval),
   );
+}
+
+const RestPullRequestHeadSchema = Schema.Struct({
+  state: Schema.String,
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  head: Schema.Struct({ sha: Schema.String }),
+});
+const decodeRestPullRequestHead = decodeJsonResult(RestPullRequestHeadSchema);
+
+const RestCheckRunsSchema = Schema.Struct({
+  total_count: Schema.Int,
+  check_runs: Schema.Array(
+    Schema.Struct({
+      name: Schema.optional(Schema.NullOr(Schema.String)),
+      status: Schema.optional(Schema.NullOr(Schema.String)),
+      conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+      details_url: Schema.optional(Schema.NullOr(Schema.String)),
+      html_url: Schema.optional(Schema.NullOr(Schema.String)),
+      started_at: Schema.optional(Schema.NullOr(Schema.String)),
+      completed_at: Schema.optional(Schema.NullOr(Schema.String)),
+      check_suite: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Int }))),
+    }),
+  ),
+});
+const decodeRestCheckRuns = decodeJsonResult(RestCheckRunsSchema);
+
+const RestCommitStatusSchema = Schema.Struct({
+  total_count: Schema.Int,
+  statuses: Schema.Array(
+    Schema.Struct({
+      context: Schema.optional(Schema.NullOr(Schema.String)),
+      state: Schema.optional(Schema.NullOr(Schema.String)),
+      description: Schema.optional(Schema.NullOr(Schema.String)),
+      target_url: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
+});
+const decodeRestCommitStatus = decodeJsonResult(RestCommitStatusSchema);
+
+export type GitHubRestCheckRuns = typeof RestCheckRunsSchema.Type;
+export type GitHubRestCommitStatus = typeof RestCommitStatusSchema.Type;
+export type GitHubRestWorkflowRuns = typeof RawWorkflowRunsSchema.Type;
+
+export function decodeRestPullRequestHeadJson(
+  raw: string,
+): Result.Result<{ readonly state: PullRequestState; readonly headSha: string }, DecodeFailure> {
+  return Result.map(decodeRestPullRequestHead(raw), (pullRequest) => ({
+    state: trimmed(pullRequest.merged_at)
+      ? "merged"
+      : pullRequest.state === "open"
+        ? "open"
+        : "closed",
+    headSha: pullRequest.head.sha,
+  }));
+}
+
+// A page that does not hold every entry would report a partial list as the whole of CI.
+export function decodeRestCheckRunsJson(raw: string) {
+  return Result.flatMap(decodeRestCheckRuns(raw), (page) =>
+    page.total_count > page.check_runs.length
+      ? Result.fail(new Error("GitHub returned more check runs than one page holds."))
+      : Result.succeed(page),
+  );
+}
+
+export function decodeRestCommitStatusJson(raw: string) {
+  return Result.flatMap(decodeRestCommitStatus(raw), (page) =>
+    page.total_count > page.statuses.length
+      ? Result.fail(new Error("GitHub returned more commit statuses than one page holds."))
+      : Result.succeed(page),
+  );
+}
+
+export const decodeRestWorkflowRunsJson = decodeWorkflowRuns;
+
+/** The head's checks from REST, for when GraphQL is rate-limited. REST has no required flags. */
+export function toRestPullRequestChecks(input: {
+  readonly checkRuns: GitHubRestCheckRuns;
+  readonly commitStatus: GitHubRestCommitStatus;
+  readonly workflowRuns: GitHubRestWorkflowRuns;
+}): {
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly unfinishedRuns: ReadonlyArray<GitHubWorkflowRunApproval>;
+  readonly approvalRuns: ReadonlyArray<GitHubWorkflowRunApproval>;
+} {
+  const runsBySuite = new Map(
+    input.workflowRuns.workflow_runs.flatMap((run) =>
+      run.check_suite_id == null ? [] : [[run.check_suite_id, run] as const],
+    ),
+  );
+  const contexts: Array<GitHubCheckContext> = [
+    ...input.checkRuns.check_runs.map((check): GitHubCheckContext => {
+      const run = check.check_suite == null ? undefined : runsBySuite.get(check.check_suite.id);
+      return {
+        name: check.name,
+        status: check.status,
+        conclusion: check.conclusion,
+        detailsUrl: check.details_url ?? check.html_url,
+        startedAt: check.started_at,
+        completedAt: check.completed_at,
+        workflowName: run?.name ?? null,
+        workflowRun:
+          run?.event == null || run.run_number == null || run.workflow_id == null
+            ? null
+            : {
+                event: run.event,
+                runNumber: run.run_number,
+                workflow: { id: String(run.workflow_id) },
+              },
+      };
+    }),
+    ...input.commitStatus.statuses.map((status): GitHubCheckContext => ({
+      context: status.context,
+      state: status.state,
+      description: status.description,
+      targetUrl: status.target_url,
+    })),
+  ];
+  const runs = input.workflowRuns.workflow_runs;
+  return {
+    checks: pullRequestChecksFromContexts(contexts).checks,
+    unfinishedRuns: runs
+      .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
+      .map(toWorkflowRunApproval),
+    approvalRuns: runs
+      .filter((run) => run.conclusion === "action_required" || run.status === "action_required")
+      .map(toWorkflowRunApproval),
+  };
 }
 
 export function toPullRequestHeads(result: PullRequestHeads.Result): {

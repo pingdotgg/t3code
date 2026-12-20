@@ -490,6 +490,76 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
   ),
 );
 
+it.effect.each(["graphql", undefined] as const)(
+  "reads checks over REST only while GitHub pauses GraphQL: %s",
+  (resource) =>
+    Effect.gen(function* () {
+      const provider = yield* make;
+      const read = provider.getChangeRequestChecks!({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      if (resource === undefined) {
+        expect((yield* Effect.flip(read)).reason).toBe("rate-limited");
+        return;
+      }
+      expect(yield* read).toEqual({
+        state: "open",
+        headSha: "abc123",
+        checks: [
+          { name: "build", status: "success", description: null, url: null },
+          {
+            name: "CI",
+            status: "pending",
+            description: "This workflow run has not finished.",
+            url: "https://github.com/acme/web/actions/runs/202",
+          },
+          {
+            name: "contributor tests",
+            status: "action-required",
+            description: "A maintainer must approve this workflow before it can run.",
+            url: null,
+          },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        mockApi({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestDetail: () =>
+            Effect.fail(
+              new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                provider: SourceControlProviderKind.make("github"),
+                host: "github.com",
+                retryAt: Date.parse("2026-12-20T22:21:02.000Z"),
+                ...(resource === undefined ? {} : { resource }),
+              }),
+            ),
+          getPullRequestChecksRest: () =>
+            Effect.succeed({
+              state: "open" as const,
+              headSha: "abc123",
+              checks: [{ name: "build", status: "success" as const, description: null, url: null }],
+              unfinishedRuns: [
+                {
+                  pullRequestNumbers: [],
+                  id: 202,
+                  name: "CI",
+                  url: "https://github.com/acme/web/actions/runs/202",
+                },
+              ],
+              approvalRuns: [
+                { pullRequestNumbers: [7], id: 203, name: "contributor tests", url: null },
+              ],
+            }),
+        }),
+      ),
+    ),
+);
+
 describe("getViewerPermissions", () => {
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,

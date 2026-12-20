@@ -571,6 +571,24 @@ export const make = Effect.gen(function* () {
           checks,
           ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
         })),
+        Effect.catchIf(
+          (error) =>
+            (error._tag === "GitHubApiRateLimitError" ||
+              error._tag === "SourceControlRateLimitPausedError") &&
+            error.resource === "graphql",
+          () =>
+            cli.getPullRequestChecksRest(input).pipe(
+              Effect.map(({ state, headSha, checks, unfinishedRuns, approvalRuns }) => ({
+                state,
+                headSha,
+                checks: withWorkflowApprovals(
+                  withUnfinishedWorkflowRuns(checks, unfinishedRuns),
+                  approvalRuns,
+                  false,
+                ),
+              })),
+            ),
+        ),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 

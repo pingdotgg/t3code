@@ -55,7 +55,6 @@ export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
     PullRequestDetail,
-    | "capabilities"
     | "headSha"
     | "checks"
     | "mergeability"
@@ -63,7 +62,7 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
-  >,
+  > & { readonly capabilities: Pick<PullRequestDetail["capabilities"], "checksAlwaysReport"> },
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
 ): PullRequestWatchReport {

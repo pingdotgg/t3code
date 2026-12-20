@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1532,6 +1533,102 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
     }),
+  );
+
+  it.effect.each(["passed", "merged"] as const)(
+    "reads checks without GraphQL while GitHub rate-limits it: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId, key, watch } = yield* createWatchedThread(`graphql-paused-${mode}`);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(`${threadId}-snapshot`),
+          threadId,
+          ...key,
+          snapshot: {
+            state: "open",
+            title: "Watched pull request",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: "2026-10-02T12:00:00.000Z",
+          },
+          stack: null,
+        });
+        const { awaitingBaseline: _, ...baselined } = watch;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-running`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: { ...baselined, headSha: "abc1234def", checksPending: true },
+        });
+        const rateLimited = new PullRequestOperationError({
+          operation: "watchFingerprint",
+          detail: "GitHub GraphQL is rate-limited.",
+          cause: new PullRequestProviderError({
+            provider: SourceControlProviderKind.make("github"),
+            operation: "getChangeRequestWatchFingerprint",
+            reason: "rate-limited",
+            detail: "GitHub GraphQL is rate-limited.",
+            rateLimitResource: "graphql",
+          }),
+        });
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                watchFingerprint: () => Effect.fail(rateLimited),
+                detail: () => Effect.fail(rateLimited),
+                checks: () =>
+                  Effect.succeed(
+                    mode === "merged"
+                      ? { state: "merged" as const, headSha: "abc1234def", checks: [] }
+                      : {
+                          state: "open" as const,
+                          headSha: "abc1234def",
+                          checks: [
+                            {
+                              name: "lint",
+                              status: "success" as const,
+                              description: null,
+                              url: null,
+                            },
+                            {
+                              name: "test",
+                              status: "success" as const,
+                              description: null,
+                              url: null,
+                            },
+                          ],
+                        },
+                  ),
+              }),
+            ),
+          ),
+        );
+        yield* reactor.sweep;
+
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        const wakes = (yield* orchestrator.getThreadRecords(threadId, [
+          "messages",
+        ])).messages.filter((message) => message.notification != null);
+        assert.deepEqual(
+          wakes.map((message) => message.notification?.summary),
+          [mode === "merged" ? "#7: merged, stopped watching" : "#7: checks passed"],
+        );
+        if (mode === "merged") {
+          assert.isUndefined(shell?.pullRequests?.[0]?.watch);
+          assert.include(wakes[0]!.text, "merged into main");
+        } else {
+          assert.isFalse(shell?.pullRequests?.[0]?.watch?.checksPending);
+        }
+      }),
   );
 
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
