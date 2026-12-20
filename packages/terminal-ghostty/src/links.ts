@@ -165,8 +165,9 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^possible bashism in )${BARE_CHAR}+(?= line \d+ \()`,
+  String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
@@ -897,6 +898,9 @@ function extractUnframedLinks(
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
+    ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
+    : null;
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
@@ -912,6 +916,7 @@ function extractUnframedLinks(
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
+    (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
   // roff, SWIG or hadolint path or a Go frame may instead separate a build prefix or other paths, so
@@ -968,9 +973,6 @@ function extractUnframedLinks(
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
   const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
-  const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
-    ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
-    : null;
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile =
     continues || !separatedLine.startsWith("Error: ")
@@ -1012,7 +1014,7 @@ function extractUnframedLinks(
       ...(cSourceFile ? [cSourceFile] : []),
       ...(pydocstyleFile && pydocstyleFile !== spaced ? [pydocstyleFile] : []),
       ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
-      ...(checkbashismsFile ? [checkbashismsFile] : []),
+      ...(checkbashismsFile && checkbashismsFile !== spaced ? [checkbashismsFile] : []),
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
