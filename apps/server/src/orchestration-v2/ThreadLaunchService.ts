@@ -75,6 +75,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -363,6 +364,11 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // Optional so test layers without ThreadWorktreeRestore still use the shared restore helper.
+  const worktreeRestore = yield* Effect.serviceOption(WorktreeRestore.ThreadWorktreeRestore);
+  const restoreMissingWorktree = yield* WorktreeRestore.makeRestoreMissingWorktree(
+    Option.isSome(worktreeRestore) ? worktreeRestore.value.markSetupPending : () => Effect.void,
+  );
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1040,6 +1046,28 @@ const make = Effect.gen(function* () {
         yield* leftOutDetail === undefined
           ? setupTracker.stageStatus(threadId, "checkout", "done")
           : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+      } else if (worktreePath !== null) {
+        yield* withWorkspaceLease(
+          path.resolve(worktreePath),
+          restoreMissingWorktree(
+            {
+              id: threadId,
+              projectId: input.projectId,
+              worktreePath,
+              branch,
+              linkOrigin: input.linkOrigin,
+            },
+            { projectCommands: projectCommandsNow },
+          ).pipe(
+            Effect.tap((restored) =>
+              restored !== undefined && Option.isSome(worktreeRestore)
+                ? Effect.uninterruptible(
+                    worktreeRestore.value.markSetupPending(restored.worktreePath),
+                  )
+                : Effect.void,
+            ),
+          ),
+        ).pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
@@ -1179,35 +1207,36 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
-      const setup =
-        worktreePath === null || (yield* projectCommandsNow) !== "permitted"
-          ? ({ status: "no-script" } as const)
-          : yield* setupScripts
-              .runForThread({
-                threadId,
-                projectId: input.projectId,
-                projectCwd: project.workspaceRoot,
-                worktreePath,
-                canWriteCommand: projectCommandsNow.pipe(
-                  Effect.map((policy) => policy === "permitted"),
-                ),
-                ...(tracked
-                  ? {
-                      observeCompletion: {
-                        onOutputLine: (line: string) =>
-                          setupTracker.appendTail(threadId, "setup-script", line),
-                      },
-                    }
-                  : {}),
-                project: {
-                  id: project.id,
-                  workspaceRoot: project.workspaceRoot,
-                  scripts: project.scripts,
-                },
-              })
-              .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+      const setupPermitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
+      const setup = !setupPermitted
+        ? ({ status: "no-script" } as const)
+        : yield* setupScripts
+            .runForThread({
+              threadId,
+              projectId: input.projectId,
+              projectCwd: project.workspaceRoot,
+              worktreePath,
+              canWriteCommand: projectCommandsNow.pipe(
+                Effect.map((policy) => policy === "permitted"),
+              ),
+              ...(tracked
+                ? {
+                    observeCompletion: {
+                      onOutputLine: (line: string) =>
+                        setupTracker.appendTail(threadId, "setup-script", line),
+                    },
+                  }
+                : {}),
+              project: {
+                id: project.id,
+                workspaceRoot: project.workspaceRoot,
+                scripts: project.scripts,
+              },
+            })
+            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
       let awaitAsyncSetup = Effect.void;
+      let setupSkipped = !setupPermitted || setup.status === "skipped-for-link";
       if (setup.status === "started") {
         setupTerminalId = setup.terminalId;
         yield* setupTracker.update(threadId, (snapshot) => ({
@@ -1222,6 +1251,7 @@ const make = Effect.gen(function* () {
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
             if (completion.skipped) {
+              setupSkipped = true;
               yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
               return;
             }
@@ -1262,6 +1292,16 @@ const make = Effect.gen(function* () {
         }
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+      }
+      if (
+        input.workspaceStrategy.type === "existing_worktree" &&
+        worktreePath !== null &&
+        !setupSkipped &&
+        Option.isSome(worktreeRestore)
+      ) {
+        yield* worktreeRestore.value
+          .setupDone(worktreePath)
+          .pipe(Effect.ignoreCause({ log: true }));
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
