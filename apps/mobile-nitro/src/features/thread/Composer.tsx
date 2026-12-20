@@ -160,7 +160,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import {
@@ -194,6 +194,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -607,6 +608,7 @@ export const Composer = memo(function Composer(props: {
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
+  const barLine = useBarLineBeside();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
     Platform.OS === "ios" && usesLargeIOSComposerControls(chromePosture, splitExpanded);
@@ -629,9 +631,9 @@ export const Composer = memo(function Composer(props: {
               (chromePosture === "phone" || chromePosture === "duo-folded" ? 6 : 0)) +
             duoPortraitOffset,
         )
-      : splitExpanded
+      : barLine !== undefined
         ? // Level with the tab bar at the bottom of the split's sidebar: both 48 dp tall around one center.
-          androidBottomChromeLine() + 2
+          barLine + 2
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
