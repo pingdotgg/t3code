@@ -12,6 +12,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { isNativeMaintenanceCommand } from "@t3tools/shared/composerTrigger";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -1748,12 +1749,13 @@ export default function ChatView(props: ChatViewProps) {
   const phase = derivePhase(activeRuntime);
   // A send can succeed before the thread stream shows its run. Keep the user's
   // follow-up choice in that gap so the server can defer a steer until startup.
-  const composerPhase =
-    isServerThread &&
-    (phase === "ready" || phase === "disconnected") &&
-    optimisticUserMessages.some((message) => message.inputIntent === undefined)
-      ? "connecting"
-      : phase;
+  const pendingTurn =
+    isServerThread && (phase === "ready" || phase === "disconnected")
+      ? optimisticUserMessages.find(
+          (message) => message.inputIntent === undefined || message.compactBeforeSend,
+        )
+      : undefined;
+  const composerPhase = pendingTurn ? "connecting" : phase;
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -1879,11 +1881,13 @@ export default function ChatView(props: ChatViewProps) {
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
     (compactionRunning || compactCommandIsActive);
-  const canSteer = threadCanSteer(serverProjection, {
-    compactCommandIsActive,
-    compactionRunning,
-    activeRunId: activeRuntime?.activeRunId,
-  });
+  const canSteer =
+    !(pendingTurn && (pendingTurn.compactBeforeSend || isNativeMaintenanceCommand(pendingTurn))) &&
+    threadCanSteer(serverProjection, {
+      compactCommandIsActive,
+      compactionRunning,
+      activeRunId: activeRuntime?.activeRunId,
+    });
   const isWorking = deriveTimelineWorking({
     phase,
     isSendBusy,
@@ -3090,7 +3094,8 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
-  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  const compactDisabled =
+    compactThreadUnavailable || isWorking || pendingTurn !== undefined || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =

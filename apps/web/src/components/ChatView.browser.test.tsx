@@ -511,7 +511,11 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it("[#56600] a follow-up sent before the run appears keeps the steer setting", async () => {
+it.each([
+  ["Review the layout", "steer"],
+  ["/compact", "queue_after_active"],
+  ["/logout", "queue_after_active"],
+] as const)("[#56600] a follow-up before %s appears uses %s", async (first, expected) => {
   const thread = threadWithHistory("early-follow-up", 1);
   // The fake socket acknowledges commands without streaming their events.
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
@@ -537,10 +541,14 @@ it("[#56600] a follow-up sent before the run appears keeps the steer setting", a
         : [],
     );
   await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("Review the layout{Enter}");
+  await userEvent.keyboard(first);
+  await userEvent.keyboard("{Escape}{Enter}");
   await vi.waitFor(() => expect(deliveries()).toEqual(["auto"]));
-  await userEvent.keyboard("Also check mobile{Enter}");
-  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", "steer"]));
+  await userEvent.keyboard("Also check mobile");
+  const name = expected === "steer" ? "Steer message" : "Queue message";
+  await expect.element(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", expected]));
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {

@@ -10,12 +10,16 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
-import { threadCanSteer } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveActiveThreadRun,
+  threadCanSteer,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
+  threadHasCaughtUpTo,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
@@ -31,10 +35,12 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   type ProjectId,
+  type RunId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { isNativeMaintenanceCommand } from "@t3tools/shared/composerTrigger";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -361,42 +367,63 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
 
 type ThreadProjection = NonNullable<Parameters<typeof threadCanSteer>[0]>;
 
-const NO_UNECHOED_SENDS: Readonly<Record<string, ReadonlyArray<MessageId>>> = {};
-/** Messages sent into a thread, by scoped key, until a send there finds them in its projection. */
-export const unechoedSendsAtom = Atom.make(NO_UNECHOED_SENDS).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:unechoed-sends"),
+type PendingSend = {
+  readonly messageId: MessageId;
+  readonly maintenance: boolean;
+  readonly sequence?: number;
+};
+
+// Match the thread snapshot's warm return window without holding its live subscription open.
+const pendingSendsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<PendingSend>>([]).pipe(Atom.setIdleTTL("5 minutes")),
 );
 
-// A sent message starts a turn before the thread shows its run, so a follow-up keeps the setting.
-// A leftover id is harmless: a steer with no active run starts immediately.
-export function threadSentTurnPending(
-  sent: ReadonlyArray<MessageId> | undefined,
+// Retire an echo permanently, even when a later bounded snapshot omits the message.
+export const unechoedSendsAtom = Atom.family((key: string) => {
+  const sends = pendingSendsAtom(key);
+  const state = environmentThreadDetails.stateAtom(parseScopedThreadKey(key)!);
+  return Atom.make((get) => {
+    const pending = get(sends);
+    if (pending.length === 0) return pending;
+    get.subscribe(
+      state,
+      (thread) => {
+        const sent = get.once(sends);
+        const snapshot = {
+          sequence: thread.sequence,
+          messages: Option.getOrUndefined(thread.data)?.messages,
+        };
+        const remaining = sent.filter((entry) => !threadHasCaughtUpTo(entry, snapshot));
+        if (remaining.length !== sent.length) get.set(sends, remaining);
+      },
+      { immediate: true },
+    );
+    return get.once(sends);
+  }).pipe(Atom.withLabel(`nitro:unechoed-sends:${key}`));
+});
+
+export function pendingSentTurn(sent: ReadonlyArray<PendingSend>, projection: ThreadProjection) {
+  return projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) ? undefined : sent[0];
+}
+
+export function canSteerTurn(
   projection: ThreadProjection,
+  activeRunId: RunId | null,
+  pending?: PendingSend,
 ): boolean {
   return (
-    !projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) &&
-    (sent ?? []).some((id) => !projection.messages.some((message) => message.id === id))
+    !pending?.maintenance &&
+    threadCanSteer(projection, {
+      compactCommandIsActive: false,
+      compactionRunning:
+        activeRunId !== null &&
+        projection.turnItems.some(
+          (item) =>
+            item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+        ),
+      activeRunId,
+    })
   );
-}
-
-/** Whether the next message can steer the turn a pending send starts. */
-export function sentTurnCanSteer(projection: ThreadProjection): boolean {
-  return threadCanSteer(projection, {
-    compactCommandIsActive: false,
-    compactionRunning: false,
-    activeRunId: null,
-  });
-}
-
-function updateUnechoedSends(
-  threadKey: string,
-  update: (sent: ReadonlyArray<MessageId>) => ReadonlyArray<MessageId>,
-) {
-  const all = appAtomRegistry.get(unechoedSendsAtom);
-  const { [threadKey]: current = [], ...rest } = all;
-  const next = update(current);
-  appAtomRegistry.set(unechoedSendsAtom, next.length === 0 ? rest : { ...rest, [threadKey]: next });
 }
 
 /**
@@ -411,7 +438,7 @@ export function sendMessage(
     /** Records the text's context chips name, such as review comments. */
     readonly context?: OrchestrationMessageContext;
     /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
-    readonly followUp?: ActiveTurnComposerAction;
+    readonly followUp?: ActiveTurnComposerAction | "approvalRedirect";
     readonly canSteer?: boolean;
     /** `/clear`: starts a new provider session without the thread's earlier context. */
     readonly freshContext?: boolean;
@@ -427,82 +454,86 @@ export function sendMessage(
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const threadKey = scopedThreadKey(input);
-  const sentTurnPending = threadSentTurnPending(
-    appAtomRegistry.get(unechoedSendsAtom)[threadKey],
-    thread.projection,
-  );
+  const key = scopedThreadKey(input);
+  const sends = pendingSendsAtom(key);
+  const pending = pendingSentTurn(appAtomRegistry.get(unechoedSendsAtom(key)), thread.projection);
   const running =
-    sentTurnPending || thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
-  const canSteer = sentTurnPending ? sentTurnCanSteer(thread.projection) : input.canSteer;
-  // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
+    pending !== undefined ||
+    thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const compactFirst = input.compactFirst && !running;
+  // The menu selection can predate dictation or an upload. An approval redirect follows a
+  // successful decline, so the waiting turn can take it even when the menu offered only Queue.
+  const redirect = input.followUp === "approvalRedirect";
+  const dispatchMode = compactFirst
     ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(canSteer === undefined ? {} : { canSteer }),
-        });
+    : resolveComposerDispatchMode({
+        running,
+        alternateModifier: false,
+        activeTurnDefault: redirect
+          ? "steer"
+          : (input.followUp ?? readPreferences().followUpBehavior),
+        canSteer:
+          (pending !== undefined || redirect || input.canSteer !== false) &&
+          canSteerTurn(
+            thread.projection,
+            resolveActiveThreadRun(thread.projection)?.id ?? null,
+            pending,
+          ),
+      });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-        },
-      })
-    : null;
-  const messageId = MessageId.make(randomUUID());
-  const send = () => {
-    updateUnechoedSends(threadKey, (sent) => [
-      ...sent.filter((id) => !thread.projection.messages.some((message) => message.id === id)),
-      messageId,
-    ]);
-    return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
+  const send = async (compact: boolean) => {
+    const messageId = MessageId.make(randomUUID());
+    const message = compact
+      ? {
           messageId,
-          role: "user",
+          role: "user" as const,
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn" as const,
+        }
+      : {
+          messageId,
+          role: "user" as const,
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
             (input.attachments ?? []).length > 0,
           ),
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
-        },
+        };
+    appAtomRegistry.update(sends, (sent) => [
+      ...sent,
+      { messageId, maintenance: isNativeMaintenanceCommand(message) },
+    ]);
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        message,
         ...(modelSelection ? { modelSelection } : {}),
         runtimeMode,
         interactionMode,
         dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
+        ...(!compact && input.freshContext ? { freshContext: true } : {}),
       },
     });
+    if (appAtomRegistry.getNodes().has(sends)) {
+      appAtomRegistry.update(sends, (sent) =>
+        result._tag === "Failure"
+          ? sent.filter((entry) => entry.messageId !== messageId)
+          : sent.map((entry) =>
+              entry.messageId === messageId ? { ...entry, sequence: result.value.sequence } : entry,
+            ),
+      );
+    }
+    return result;
   };
   return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+    compactFirst
+      ? send(true).then((result) => (result._tag === "Success" ? send(false) : result))
+      : send(false)
   ).then((result) => {
-    if (result._tag === "Failure") {
-      updateUnechoedSends(threadKey, (sent) => sent.filter((id) => id !== messageId));
-    }
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

@@ -15,7 +15,6 @@ import {
   deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -75,9 +74,9 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
-  sentTurnCanSteer,
+  canSteerTurn,
   threadEnvironment,
-  threadSentTurnPending,
+  pendingSentTurn,
   unechoedSendsAtom,
 } from "./threads.ts";
 
@@ -109,21 +108,21 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  const sent = useAtomValue(unechoedSendsAtom)[scopedThreadKey(ref)];
+  const sent = useAtomValue(unechoedSendsAtom(scopedThreadKey(ref)));
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
   const runtime = deriveThreadStructureRuntime(projection);
   const busy = threadRuntimeIsActive(runtime);
   const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
-  const sentTurnPending = !busy && threadSentTurnPending(sent, projection);
+  const pending = busy ? undefined : pendingSentTurn(sent, projection);
   return {
     busy,
-    sentTurnPending,
+    sentTurnPending: pending !== undefined,
     interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
       ? (runtime?.activeRunId ?? null)
       : null,
-    canSteer: sentTurnPending
-      ? sentTurnCanSteer(projection)
+    canSteer: pending
+      ? canSteerTurn(projection, null, pending)
       : canSteerRun(projection, workflow, activeRunId),
     canResume: canResumeThread(
       projection,
@@ -135,11 +134,11 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
 }
 
 function canSteerRun(
-  projection: Parameters<typeof runStopRequested>[0],
+  projection: Parameters<typeof canSteerTurn>[0],
   workflow: { readonly canPromoteToSteer: boolean } | null | undefined,
   activeRunId: RunId | null,
 ) {
-  return workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId);
+  return workflow?.canPromoteToSteer === true && canSteerTurn(projection, activeRunId);
 }
 
 /** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */

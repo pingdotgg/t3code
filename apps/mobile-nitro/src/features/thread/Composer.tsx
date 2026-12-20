@@ -1063,7 +1063,10 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
+    idle:
+      controls?.busy !== true &&
+      controls?.sentTurnPending !== true &&
+      (controls?.queuedCount ?? 0) === 0,
   });
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
@@ -1287,7 +1290,11 @@ export const Composer = memo(function Composer(props: {
       text: reviewComments.text,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+      ...(approvals.some((approval) => approval.responseCapability === "live")
+        ? { followUp: "approvalRedirect" as const }
+        : followUp
+          ? { followUp }
+          : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
