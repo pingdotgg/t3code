@@ -161,8 +161,10 @@ export function resolveEventKeys(
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const bracketKey = shiftedBracketKey(event);
   if (bracketKey) keys.add(bracketKey);
-  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
-  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name, and a
+  // shortcut symbol keeps its meaning: Dvorak's "," on KeyW is Cmd+, not Cmd+W.
+  const typesCharacter =
+    (event.key.length === 1 && !SYMBOL_EVENT_CODES.has(layoutKey)) || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {

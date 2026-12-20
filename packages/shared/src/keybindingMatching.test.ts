@@ -26,10 +26,9 @@ const shortcut = (key: string) => ({
 });
 
 describe("resolveEventKeys", () => {
-  it("adds the physical letter when the layout types punctuation there", () => {
-    const keys = resolveEventKeys(event(",", { code: "KeyW" }));
-    expect(keys.has(",")).toBe(true);
-    expect(keys.has("w")).toBe(true);
+  it("keeps a shortcut symbol typed on a letter key as the symbol, not the letter", () => {
+    const keys = resolveEventKeys(event(",", { code: "KeyW", metaKey: true }));
+    expect([...keys]).toEqual([","]);
   });
 
   it("does not add the physical letter for a named key from a layout's navigation layer", () => {
