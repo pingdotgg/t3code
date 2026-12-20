@@ -292,6 +292,13 @@ it("matches plain-text paragraph and line-break splitting across user and assist
   ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
   expect(
     searchableMessageSegments({
+      role: "user",
+      text: "\r\nFirst line\r\nSecond line\r\n\r\n\r\nNext paragraph: 10:30\r\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
       role: "assistant",
       text: "First line\nSecond line\n\nNext paragraph.",
       streaming: false,
