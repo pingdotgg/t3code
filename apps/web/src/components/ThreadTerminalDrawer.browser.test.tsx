@@ -651,7 +651,7 @@ it("drops the rest of a split paste when the shell restarts mid-paste", async ()
   });
   fixture.typeIntoSurface?.("p".repeat(70_000));
   await act(async () => {
-    fixture.sessionEvent(threadRef, "restarted");
+    fixture.sessionEvent(threadRef, "restarted", 456);
     settleWrite();
   });
   fixture.typeIntoSurface?.("after");
