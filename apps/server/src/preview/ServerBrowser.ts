@@ -2168,21 +2168,25 @@ const make = Effect.gen(function* () {
     tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
 
   const reclaimingTabs = new Set<ServerTab>();
-  // Tabs opened from the Browser panel, chat links or popups have no agent owner,
-  // so idleness, not ownership, decides when a tab gives back its server slot.
   const idleTabs = () => {
     const cutoff = Date.now() - TAB_IDLE_MS;
     return [...tabs.values()].filter(
       (tab) => !reclaimingTabs.has(tab) && !isVisible(tab) && tab.usedAt < cutoff,
     );
   };
+  const idleAgentTabs = () => idleTabs().filter((tab) => tab.control.agentId !== null);
+  // Tabs from the Browser panel, chat links or popups have no agent owner but still hold
+  // the server's budget. Headless ones are reclaimable on demand because viewer detach
+  // refreshes `usedAt`; native desktop browsing never does, so those stay excluded.
+  const reclaimableTabs = () =>
+    idleTabs().filter((tab) => tab.control.agentId !== null || tab.desktop === null);
 
-  // The desktop app renders every server tab, so idle desktop tabs would otherwise
+  // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
   // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
   // only when an agent needs one and has room for it.
   const freeIdleSlot = async (agentSessionId: string) => {
     if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
-    const longestIdle = idleTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
+    const longestIdle = reclaimableTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
       try {
@@ -2211,7 +2215,7 @@ const make = Effect.gen(function* () {
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
               !agentAtTabLimit(input.automationOwner) &&
-              idleTabs().length > 0
+              reclaimableTabs().length > 0
             ) {
               await freeIdleSlot(input.automationOwner);
             }
@@ -2255,8 +2259,8 @@ const make = Effect.gen(function* () {
 
   // Desktop browsing bypasses streamed viewers and server input tracking,
   // so these idle signals only apply to headless tabs.
-  const closeIdleTabs = () => {
-    for (const tab of idleTabs()) if (tab.desktop === null) dropTab(tab, true);
+  const closeIdleAgentTabs = () => {
+    for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
   };
 
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
@@ -3088,7 +3092,7 @@ const make = Effect.gen(function* () {
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
         const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
-        if (!existing) closeIdleTabs();
+        if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
           (await runPromise(
@@ -4290,7 +4294,7 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  yield* Effect.sync(closeIdleTabs).pipe(
+  yield* Effect.sync(closeIdleAgentTabs).pipe(
     Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
     Effect.forkScoped,
   );
