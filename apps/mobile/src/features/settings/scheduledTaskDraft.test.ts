@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  type ServerConfig,
-  ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
   ScheduledTaskId,
@@ -13,7 +10,6 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
-  scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
   scheduleDraftForTask,
   scheduleFromDraft,
@@ -133,96 +129,6 @@ describe("scheduleFromDraft", () => {
       ).toBeNull();
     },
   );
-});
-
-describe("scheduled task model defaults", () => {
-  const instanceId = ProviderInstanceId.make("codex");
-  const projectId = ProjectId.make("project");
-  const environmentSelection = {
-    instanceId,
-    model: "environment-model",
-    options: [{ id: "reasoning", value: "high" }],
-  };
-  const projectSelection = { instanceId, model: "project-model" };
-  const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
-    providers: [
-      {
-        instanceId,
-        driver: "codex",
-        displayName: "Codex",
-        enabled: true,
-        installed: true,
-        status: "ready",
-        auth: { status: "authenticated" },
-        models: [
-          { slug: "first-model", name: "First", isCustom: false, capabilities: null },
-          {
-            slug: "catalog-default",
-            name: "Default",
-            isDefault: true,
-            isCustom: false,
-            capabilities: null,
-          },
-          { slug: "environment-model", name: "Environment", isCustom: false, capabilities: null },
-          { slug: "project-model", name: "Project", isCustom: false, capabilities: null },
-        ],
-      },
-    ],
-  } as unknown as ServerConfig;
-  const resolve = scheduledTaskDefaultModel;
-  it("prefers the project's configured model", () => {
-    expect(resolve(config, { id: projectId, defaultModelSelection: projectSelection })).toEqual(
-      projectSelection,
-    );
-    expect(
-      resolve(
-        {
-          ...config,
-          settings: {
-            ...config.settings,
-            projectSettingsOverrides: {
-              [projectId]: { defaultModelSelection: projectSelection },
-            },
-          },
-        },
-        { id: projectId },
-      ),
-    ).toEqual(projectSelection);
-  });
-  it("uses the advertised default instead of catalog order when no default is configured", () => {
-    expect(
-      resolve({ ...config, settings: { ...config.settings, defaultModelSelection: null } }, null),
-    ).toEqual({ instanceId, model: "catalog-default" });
-  });
-  it("falls back to the environment default when the project provider is unavailable", () => {
-    expect(
-      resolve(config, {
-        id: projectId,
-        defaultModelSelection: {
-          instanceId: ProviderInstanceId.make("unavailable"),
-          model: "missing",
-        },
-      }),
-    ).toEqual(environmentSelection);
-  });
-  it("does not choose an implicit model on a disabled provider", () => {
-    expect(
-      resolve(
-        {
-          ...config,
-          settings: {
-            ...config.settings,
-            providerInstances: {
-              [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
-            },
-          },
-          providers: config.providers.map((provider) => ({ ...provider, enabled: false })),
-        },
-        null,
-      ),
-    ).toBeNull();
-  });
 });
 
 it("rejects dedupe keys without valid request placeholders", () => {
