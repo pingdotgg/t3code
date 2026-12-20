@@ -599,6 +599,11 @@ export const textOption = (option: string, value: string) =>
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const invocation = yield* azureCliInvocation();
+  // Automated az polling otherwise writes ~/.azure/telemetry entries and spawns upload subprocesses per call.
+  const azEnv: NodeJS.ProcessEnv = {
+    ...invocation.env,
+    AZURE_CORE_COLLECT_TELEMETRY: "false",
+  };
 
   const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
     function* (input) {
@@ -641,7 +646,7 @@ export const make = Effect.gen(function* () {
           command: invocation.command,
           args: [...invocation.args, ...args],
           cwd: input.cwd,
-          ...(invocation.env === undefined ? {} : { env: invocation.env }),
+          env: azEnv,
           ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           classifyFailure: classifyAzFailure,
           notFoundDetail: "Pull request not found.",
@@ -677,7 +682,7 @@ export const make = Effect.gen(function* () {
         command: invocation.command,
         args: [...input.batchArgs, boundary],
         cwd: input.cwd,
-        ...(invocation.env === undefined ? {} : { env: invocation.env }),
+        env: azEnv,
         stdin: encodeCommands(input.commands),
         timeoutMs: AZ_TIMEOUT_MS,
         maxOutputBytes: input.commands.length * BATCH_OUTPUT_BYTES_PER_COMMAND,
