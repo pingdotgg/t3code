@@ -159,12 +159,12 @@ function clockLookahead(words: ReadonlyArray<string>, at: number) {
   return words.slice(at + 1, end + 1);
 }
 
-/** The joiners each range opener allows; "start" is a range that opens its sentence. */
-const RANGE_JOINERS: Record<string, ReadonlyArray<string>> = {
-  start: ["to", "-"],
-  from: ["to", "until", "through", "-"],
-  between: ["and"],
-};
+/** The joiners each range opener allows; "" is a range that opens its sentence. */
+const RANGE_JOINERS = new Map([
+  ["", ["to", "-"]],
+  ["from", ["to", "until", "through", "-"]],
+  ["between", ["and"]],
+]);
 
 /**
  * The start of "from 2.30 to 3.45 pm" is timed by the meridiem of its end. Without an opener the
@@ -178,8 +178,10 @@ function dottedRangeStart(
   terms: ProtectedTerms,
 ) {
   const joiner = next === "-" || next === "–" ? "-" : norm(next);
-  const opener = lead === "" ? "start" : norm(lead);
-  return RANGE_JOINERS[opener]?.includes(joiner) &&
+  // A lead of punctuation alone normalizes to "" but does not open the sentence.
+  const opener = lead === "" ? "" : norm(lead) || undefined;
+  return opener !== undefined &&
+    RANGE_JOINERS.get(opener)?.includes(joiner) &&
     CLOCK_DOT.exec(word)?.[5] === "" &&
     !terms.contains(end) &&
     clockTime("", "", end, afterEnd) !== undefined

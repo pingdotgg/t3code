@@ -46,4 +46,7 @@ it("keeps a number before a deadline that has no range opener", () => {
   );
   expect(format("stay on python 3.11 until 4.30 pm")).toBe("stay on python 3.11 until 4:30 pm");
   expect(format("install 3.10 and 2.30 pm works")).toBe("install 3.10 and 2:30 pm works");
+  expect(format("pass the constructor 2 arguments and meet at 2.30 tomorrow")).toBe(
+    "pass the constructor 2 arguments and meet at 2:30 tomorrow",
+  );
 });
