@@ -99,9 +99,9 @@ function trailingLegacyContext(text: string, end: number) {
   return null;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+// Alternation avoids an Electron 44 V8 (15.2) bug with `/[...]/u` right before `$` on non-BMP chars.
+const INLINE_TERMINAL_LABEL_BEFORE = /(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u;
+const INLINE_TERMINAL_LABEL_AFTER = /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u;
 
 function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string>): string {
   let result = prompt;
@@ -109,8 +109,14 @@ function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string
     const match = /^(.+?) lines? (\d+(?:-\d+)?)$/.exec(header);
     if (!match) continue;
     const label = `@${match[1]!.trim().toLowerCase().replace(/\s+/g, "-")}:${match[2]}`;
-    const labelPattern = new RegExp(`(?<![\\w@.-])${escapeRegExp(label)}(?![\\d-])`);
-    const index = result.search(labelPattern);
+    let index = result.indexOf(label);
+    while (
+      index !== -1 &&
+      (INLINE_TERMINAL_LABEL_BEFORE.test(result.slice(Math.max(0, index - 2), index)) ||
+        INLINE_TERMINAL_LABEL_AFTER.test(result.slice(index + label.length)))
+    ) {
+      index = result.indexOf(label, index + 1);
+    }
     if (index < 0) continue;
     let end = index + label.length;
     let start = index;
