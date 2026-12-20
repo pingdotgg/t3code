@@ -14,7 +14,7 @@ import {
   SchemaGetter,
   Stream
 } from "effect"
-import { AiError, LanguageModel, Response, Tool, Toolkit } from "effect/ai"
+import { AiError, LanguageModel, Prompt, Response, Tool, Toolkit } from "effect/ai"
 import { TestClock } from "effect/testing"
 import * as TestUtils from "./utils.ts"
 
@@ -44,6 +44,68 @@ describe("Tool", () => {
           Effect.provideService(Decoder, { value: 1 })
         )
         strictEqual(results[0]?.result, 42)
+      }))
+
+    it.effect("decodes parameters from their JSON encoding", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(Tool.make("Schedule", {
+          parameters: Schema.Struct({ at: Schema.Date }),
+          success: Schema.Number
+        }))
+        const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({
+          Schedule: ({ at }) => Effect.succeed(at.getTime())
+        })))
+        const results = yield* handlers.handle("Schedule", { at: "2026-01-01T00:00:00.000Z" }).pipe(
+          Effect.flatMap(Stream.runCollect)
+        )
+        strictEqual(results[0]?.result, 1767225600000)
+      }))
+
+    it.effect("encodes results to their JSON encoding", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(
+          Tool.make("Schedule", {
+            success: Schema.Struct({ at: Schema.Date, count: Schema.BigInt })
+          }),
+          Tool.make("Reject", {
+            failure: Schema.Struct({ at: Schema.Date }),
+            failureMode: "return"
+          })
+        )
+        const at = new Date("2026-01-01T00:00:00.000Z")
+        const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({
+          Schedule: () => Effect.succeed({ at, count: 1n }),
+          Reject: () => Effect.fail({ at })
+        })))
+        const success = yield* handlers.handle("Schedule", {}).pipe(Effect.flatMap(Stream.runCollect))
+        const failure = yield* handlers.handle("Reject", {}).pipe(Effect.flatMap(Stream.runCollect))
+
+        deepStrictEqual(success[0]?.result, { at, count: 1n })
+        deepStrictEqual(success[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z", count: "1" })
+        deepStrictEqual(failure[0]?.result, { at })
+        deepStrictEqual(failure[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z" })
+      }))
+
+    it.effect("encodes a void result to null", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(Tool.make("Notify"))
+        const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({ Notify: () => Effect.void })))
+        const results = yield* handlers.handle("Notify", {}).pipe(Effect.flatMap(Stream.runCollect))
+
+        strictEqual(results[0]?.result, undefined)
+        strictEqual(results[0]?.encodedResult, null)
+      }))
+
+    it.effect("rejects a non-JSON result for a dynamic tool without a success schema", () =>
+      Effect.gen(function*() {
+        const toolkit = Toolkit.make(Tool.dynamic("Now"))
+        const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({
+          Now: () => Effect.succeed(new Date("2026-01-01T00:00:00.000Z"))
+        })))
+        const error = yield* handlers.handle("Now", {}).pipe(Effect.flatMap(Stream.runCollect), Effect.flip)
+
+        strictEqual(error._tag, "AiError")
+        strictEqual(error.reason._tag, "ToolResultEncodingError")
       }))
 
     it.effect("should return tool call handler successes", () =>
@@ -435,6 +497,77 @@ describe("Tool", () => {
         )
       }))
 
+    describe("Model Output", () => {
+      const Lookup = Tool.make("Lookup", {
+        parameters: Schema.Struct({ mode: Schema.Literals(["override", "fail", "default"]) }),
+        success: Schema.Struct({ id: Schema.FiniteFromString }),
+        failure: Schema.String,
+        failureMode: "return",
+        toModelOutput: (result) => [Prompt.textPart({ text: `mapped ${result.id}` })]
+      })
+      const Plain = Tool.make("Plain", {
+        parameters: Schema.Struct({ override: Schema.Boolean }),
+        success: Schema.Struct({ id: Schema.String })
+      })
+      const toolkit = Toolkit.make(Lookup, Plain)
+      const makeHandlers = toolkit.pipe(Effect.provide(toolkit.toLayer({
+        Lookup: Effect.fnUntraced(function*({ mode }, ctx) {
+          if (mode === "override") {
+            yield* ctx.modelOutput([Prompt.textPart({ text: "first" })])
+            yield* ctx.preliminary({ id: 0 })
+            yield* ctx.modelOutput([Prompt.textPart({ text: "second" })])
+          } else if (mode === "fail") {
+            yield* ctx.modelOutput([Prompt.textPart({ text: "from handler" })])
+            return yield* Effect.fail("nope")
+          }
+          return { id: 1 }
+        }),
+        Plain: Effect.fnUntraced(function*({ override }, ctx) {
+          if (override) {
+            yield* ctx.modelOutput([Prompt.textPart({ text: "from handler" })])
+          }
+          return { id: "b" }
+        })
+      })))
+
+      it.effect("overrides final modelOutput with the last call without affecting encoding or preliminary results", () =>
+        Effect.gen(function*() {
+          const handlers = yield* makeHandlers
+
+          const lookup = yield* handlers.handle("Lookup", { mode: "override" }).pipe(Effect.flatMap(Stream.runCollect))
+          strictEqual(lookup.length, 2)
+          assertTrue(lookup[0]!.preliminary)
+          strictEqual(lookup[0]!.modelOutput, undefined)
+          deepStrictEqual(lookup[1]?.modelOutput, [Prompt.textPart({ text: "second" })])
+          deepStrictEqual(lookup[1]?.result, { id: 1 })
+          deepStrictEqual(lookup[1]?.encodedResult, { id: "1" })
+
+          const plain = yield* handlers.handle("Plain", { override: true }).pipe(Effect.flatMap(Stream.runCollect))
+          strictEqual(plain.length, 1)
+          deepStrictEqual(plain[0]?.modelOutput, [Prompt.textPart({ text: "from handler" })])
+          deepStrictEqual(plain[0]?.result, { id: "b" })
+          deepStrictEqual(plain[0]?.encodedResult, { id: "b" })
+        }))
+
+      it.effect("ignores modelOutput on failure and falls back per call when unset", () =>
+        Effect.gen(function*() {
+          const handlers = yield* makeHandlers
+
+          const failed = yield* handlers.handle("Lookup", { mode: "fail" }).pipe(Effect.flatMap(Stream.runCollect))
+          strictEqual(failed.length, 1)
+          assertTrue(failed[0]!.isFailure)
+          strictEqual(failed[0]!.modelOutput, undefined)
+          strictEqual(failed[0]!.encodedResult, "nope")
+
+          const lookup = yield* handlers.handle("Lookup", { mode: "default" }).pipe(Effect.flatMap(Stream.runCollect))
+          deepStrictEqual(lookup[0]?.modelOutput, [Prompt.textPart({ text: "mapped 1" })])
+          deepStrictEqual(lookup[0]?.encodedResult, { id: "1" })
+
+          const plain = yield* handlers.handle("Plain", { override: false }).pipe(Effect.flatMap(Stream.runCollect))
+          strictEqual(plain[0]?.modelOutput, undefined)
+        }))
+    })
+
     describe("Preliminary Results", () => {
       it.effect("should interrupt the handler when the consumer stops early", () =>
         Effect.gen(function*() {
@@ -452,6 +585,32 @@ describe("Tool", () => {
           )
           strictEqual(results.length, 1)
           assertTrue(Latch.isOpen(interrupted))
+        }))
+
+      it.effect("should die with every handler finalizer defect on early stop", () =>
+        Effect.gen(function*() {
+          const toolkit = Toolkit.make(Tool.make("Progress", { success: Schema.Number }))
+          const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({
+            Progress: Effect.fnUntraced(
+              function*(_, ctx) {
+                yield* ctx.preliminary(0)
+                return yield* Effect.never
+              },
+              Effect.onInterrupt(() => Effect.die("first")),
+              Effect.onInterrupt(() => Effect.die("second"))
+            )
+          })))
+
+          const exit = yield* handlers.handle("Progress", {}).pipe(
+            Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
+            Effect.exit
+          )
+
+          assertTrue(Exit.isFailure(exit))
+          deepStrictEqual(
+            exit.cause.reasons.map((reason) => Cause.isDieReason(reason) ? reason.defect : reason._tag),
+            ["first", "second"]
+          )
         }))
 
       it.effect("should buffer preliminary results without limit by default", () =>

@@ -182,6 +182,7 @@ const resolveInstallLauncher = Effect.gen(function* () {
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
   subcommand: string,
   args: ReadonlyArray<string> = [],
+  systemPathOnly = false,
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
@@ -191,6 +192,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
   const onPath = yield* resolveCommandPath("t3");
   if (onPath !== null) {
+    const path = yield* Path.Path;
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
@@ -204,8 +206,28 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
             ),
           )
         : null;
-    if (own === null || own === (yield* real(onPath))) {
-      return { command: withArgs(command), launcher: false };
+    const realOnPath = own === null ? null : yield* real(onPath);
+    const launcherTarget =
+      own === null || realOnPath === null || realOnPath === own || platform === "win32"
+        ? undefined
+        : yield* readPosixLauncherTarget(realOnPath);
+    const matchesLauncher =
+      launcherTarget !== undefined &&
+      path.isAbsolute(launcherTarget) &&
+      (yield* real(launcherTarget)) === own;
+    if (own === null || realOnPath === own || matchesLauncher) {
+      const searchPath = (yield* HostProcess.Environment).PATH ?? "";
+      // With an empty or relative PATH entry, plain `t3` depends on the directory it runs from.
+      const cwdDependent =
+        platform !== "win32" &&
+        searchPath.length > 0 &&
+        searchPath.split(":").some((entry) => !path.isAbsolute(entry));
+      const outsideSystemPath =
+        systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
+      if (!cwdDependent && !outsideSystemPath)
+        return { command: withArgs(command), launcher: false };
+      const quoted = hostShellWord(platform, path.resolve(onPath));
+      return { command: withArgs(`${quoted} ${subcommand}`), launcher: false };
     }
   }
   const launcher = yield* resolveInstallLauncher;
@@ -237,13 +259,12 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
   subcommand: string,
   args: ReadonlyArray<string> = [],
 ) {
-  const { command, launcher } = yield* resolveHostCliCommand(subcommand, args);
-  if (launcher) return `sudo ${command}`;
   const executablePath = yield* HostProcess.ExecutablePath;
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),
   );
-  return systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
+  const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
+  return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
 });
 
 const ROOT_PATH_DIRECTORIES = [

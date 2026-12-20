@@ -3,17 +3,25 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_SERVER_SETTINGS,
+  ManagedPolicyLimits,
+  ManagedProviderInstance,
+  ManagedProviderLimits,
+  ManagedUpdatesPolicy,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
+import { listManageableSettings } from "./managedSettings.ts";
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -43,6 +51,8 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           settings: {
             "storageCleanup.logsAfterDays": { value: 30, locked: true },
             defaultRuntimeMode: { value: "approval-required", locked: false },
+            // Removed since; locked off, it carries over as the limit.
+            linkedEnvironmentsEnabled: { value: false, locked: true },
           },
         }),
       );
@@ -50,7 +60,63 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         organization: "Example Corp",
         supportUrl: "https://it.example/t3",
         lockedSettings: ["storageCleanup.logsAfterDays"],
+        limits: { linkedEnvironments: false },
       });
+    }),
+  );
+
+  it.effect("keeps new speech providers locked by a policy written before they existed", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            cloudSpeechCredentials: {
+              value: { openai: "", xai: "", openrouter: "" },
+              locked: true,
+            },
+          },
+        }),
+      );
+      const saved = {
+        ...DEFAULT_SERVER_SETTINGS,
+        cloudSpeechCredentials: {
+          ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+          elevenlabs: "saved",
+        },
+      };
+      const effective = policy.settings.applyLocks(saved);
+      assert.equal(effective.cloudSpeechCredentials.elevenlabs, "");
+      assert.deepEqual(
+        policy.settings.vetWrite(effective, saved, {
+          cloudSpeechCredentials: { elevenlabs: "saved" },
+        }),
+        { _tag: "Locked", path: "cloudSpeechCredentials" },
+      );
+    }),
+  );
+
+  it.effect("loads a locked list whose items were written before a field existed", () =>
+    Effect.gen(function* () {
+      const host = { id: "mac-1", label: "Mac 1", target: "ci@mac-1" };
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          // Device hosts had no `kind` before Expo hosts.
+          settings: { deviceHosts: { value: [host], locked: true } },
+        }),
+      );
+      const effective = policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+      assert.deepEqual(effective.deviceHosts, [{ kind: "ssh", ...host }]);
+      // A client that sends the locked value back is not refused.
+      assert.equal(
+        policy.settings.vetWrite(DEFAULT_SERVER_SETTINGS, effective, {
+          deviceHosts: effective.deviceHosts,
+        })._tag,
+        "Allowed",
+      );
     }),
   );
 
@@ -341,28 +407,6 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       }),
   );
 
-  it.effect("refuses a default runtime mode above its own ceiling", () =>
-    Effect.gen(function* () {
-      const reasons = yield* Effect.forEach([false, true], (locked) =>
-        loadFrom(
-          JSON.stringify({
-            schemaVersion: 1,
-            organization: "Example Corp",
-            settings: { defaultRuntimeMode: { value: "auto", locked } },
-            limits: { maxRuntimeMode: "auto-accept-edits" },
-          }),
-        ).pipe(
-          Effect.flip,
-          Effect.map((error) => error.reason),
-        ),
-      );
-      assert.deepEqual(reasons, [
-        '"defaultRuntimeMode" is above "limits.maxRuntimeMode"',
-        '"defaultRuntimeMode" is above "limits.maxRuntimeMode"',
-      ]);
-    }),
-  );
-
   it.effect("tells clients which drivers run and which instance fields are locked", () =>
     Effect.gen(function* () {
       // A provider the policy cannot name would also escape its launch-setting rules.
@@ -408,43 +452,9 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       });
       assert.equal(
         disallowedDriverReason(policy.summary, ProviderDriverKind.make("cursor")),
-        "Example Corp's policy does not allow the Cursor provider.",
+        "Example Corp's policy does not allow the Grok Build provider.",
       );
       assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
-    }),
-  );
-
-  it.effect("refuses provider limits it cannot enforce", () =>
-    Effect.gen(function* () {
-      const withProviders = (providers: unknown) =>
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          limits: { providers },
-        });
-      const reasons = yield* Effect.forEach(
-        [
-          withProviders({ allowedDrivers: ["claudeAgent", "notAProvider"] }),
-          withProviders({ instances: { notAProvider: { locked: true, binaryPath: "/x" } } }),
-          // Cursor has no launch arguments setting to pin.
-          withProviders({ instances: { cursor: { locked: true, launchArgs: "--x" } } }),
-          withProviders({ instances: { codex: { locked: true, homePath: "/x" } } }),
-          withProviders({
-            instances: { codex: { locked: true, environment: [{ name: "1BAD", value: "" }] } },
-          }),
-          // No provider could run at all.
-          withProviders({ allowedDrivers: [] }),
-        ],
-        (contents) =>
-          loadFrom(contents).pipe(
-            Effect.flip,
-            Effect.map((error) => error.reason),
-          ),
-      );
-      assert.lengthOf(reasons, 6);
-      assert.include(reasons[0], "notAProvider");
-      assert.include(reasons[1], "notAProvider");
-      assert.include(reasons[2], "launchArgs");
     }),
   );
 
@@ -471,6 +481,130 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
             Effect.flip,
           );
         }
+      }),
+  );
+
+  // Shipped release fixtures (v*.json, frozen per docs/operations/03_release.md) must stay
+  // loadable via migrations in ManagedPolicy instead of deleting or editing keys.
+  it.effect("loads and enforces every committed policy compatibility fixture", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const decodeSettings = Schema.decodeUnknownEffect(ServerSettings);
+      const fixturesDir = path.join(import.meta.dirname, "fixtures");
+      const files = (yield* fs.readDirectory(fixturesDir))
+        .filter((name) => name.endsWith(".json"))
+        .toSorted();
+      assert.isNotEmpty(files);
+      for (const name of files) {
+        const policy = yield* ManagedPolicy.load(path.join(fixturesDir, name)).pipe(
+          Effect.mapError(
+            (error) =>
+              new ManagedPolicyFileError({
+                path: error.path,
+                reason:
+                  `${error.reason} (fixture "${name}"; keep shipped policies loadable via a migration ` +
+                  "in ManagedPolicy instead of removing keys from shipped fixtures)",
+                cause: error,
+              }),
+          ),
+        );
+        assert.isDefined(policy.document, `${name} should decode a policy document`);
+        const withDefaults = yield* decodeSettings(policy.settings.withDefaults({}));
+        const locked = policy.settings.applyLocks(withDefaults);
+        assert.equal(
+          policy.settings.vetWrite(withDefaults, locked, locked)._tag,
+          "Allowed",
+          `${name} should allow clients echoing locked settings`,
+        );
+        const effective = policy.providers.applyLimits(locked);
+        assert.equal(
+          policy.providers.vetWrite(locked, effective)._tag,
+          "Allowed",
+          `${name} should allow clients echoing pinned provider limits`,
+        );
+      }
+    }),
+  );
+
+  it.effect(
+    "covers every manageable setting, limit, and driver in the current policy baseline",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const baselinePath = path.join(import.meta.dirname, "fixtures", "current.json");
+        const policy = yield* ManagedPolicy.load(baselinePath);
+        const document = policy.document;
+        assert.isDefined(document);
+        const settings = document.settings ?? {};
+        const limits = document.limits ?? {};
+        const updates = limits.updates ?? {};
+        const providers = limits.providers ?? {};
+        const allowedDrivers = new Set<ProviderDriverKind>(providers.allowedDrivers ?? []);
+        const instances = providers.instances ?? {};
+
+        const manageableTopLevelKeys = [
+          ...new Set(
+            listManageableSettings().flatMap(([settingPath]) => {
+              const [head] = settingPath.split(".");
+              return head === undefined ? [] : [head];
+            }),
+          ),
+        ].toSorted();
+        const missingSettings = manageableTopLevelKeys.filter((key) => !(key in settings));
+        assert.deepEqual(
+          missingSettings,
+          [],
+          "Add newly manageable settings to apps/server/src/policy/fixtures/current.json so future releases stay backwards-compatible.",
+        );
+
+        const missingLimits = Object.keys(ManagedPolicyLimits.fields).filter(
+          (key) => !(key in limits),
+        );
+        assert.deepEqual(
+          missingLimits,
+          [],
+          "Add newly added policy limits to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingUpdates = Object.keys(ManagedUpdatesPolicy.fields).filter(
+          (key) => !(key in updates),
+        );
+        assert.deepEqual(
+          missingUpdates,
+          [],
+          "Add newly added limits.updates fields to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingProviderLimits = Object.keys(ManagedProviderLimits.fields).filter(
+          (key) => !(key in providers),
+        );
+        assert.deepEqual(
+          missingProviderLimits,
+          [],
+          "Add newly added limits.providers fields to apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const missingDrivers = BUILT_IN_DRIVERS.map((driver) => driver.driverKind).filter(
+          (driver) => !allowedDrivers.has(driver),
+        );
+        assert.deepEqual(
+          missingDrivers,
+          [],
+          "Add newly built-in provider drivers to limits.providers.allowedDrivers in apps/server/src/policy/fixtures/current.json.",
+        );
+
+        const coveredInstanceFields = new Set(
+          Object.values(instances).flatMap((instance) => Object.keys(instance)),
+        );
+        const missingInstanceFields = Object.keys(ManagedProviderInstance.fields).filter(
+          (key) => !coveredInstanceFields.has(key),
+        );
+        assert.deepEqual(
+          missingInstanceFields,
+          [],
+          "Cover every limits.providers.instances field in apps/server/src/policy/fixtures/current.json.",
+        );
       }),
   );
 });

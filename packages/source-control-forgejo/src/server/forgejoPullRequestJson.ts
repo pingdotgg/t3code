@@ -70,6 +70,22 @@ export const ForgejoPullRequest = Schema.Struct({
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
   requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
 });
+export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
+
+/**
+ * Forgejo's pull request reply never says whether auto-merge is scheduled; only the timeline
+ * records each schedule and cancellation, so the latest of the two decides.
+ */
+export function forgejoAutoMergeScheduled(
+  events: ReadonlyArray<typeof ForgejoTimelineEvent.Type>,
+): boolean {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const type = events[index]?.type;
+    if (type === "pull_scheduled_merge") return true;
+    if (type === "pull_cancel_scheduled_merge") return false;
+  }
+  return false;
+}
 export const ForgejoComment = Schema.Struct({
   id: Schema.Int,
   body: Schema.String,
@@ -102,6 +118,9 @@ export const ForgejoCommit = Schema.Struct({
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -211,7 +230,10 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
   return {
     oid: commit.sha,
     messageHeadline: commit.commit.message.split("\n")[0] ?? "",

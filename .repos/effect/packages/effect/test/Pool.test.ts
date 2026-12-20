@@ -28,6 +28,17 @@ describe("Pool", () => {
       deepStrictEqual(admitted, [0, 1, 2, 3, 4, 5])
     }))
 
+  it.effect("an item's release returns its lease when its effect runs, not when it is built", () =>
+    Effect.gen(function*() {
+      const pool = yield* Pool.make({ acquire: Effect.succeed("item"), size: 1 })
+      yield* Scope.provide(Pool.get(pool), yield* Scope.make())
+      const [item] = pool.state.items
+      const release = item.release(Exit.void)
+      strictEqual(item.refCount, 1)
+      yield* release
+      strictEqual(item.refCount, 0)
+    }))
+
   it.effect("preallocates pool items", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)
@@ -262,6 +273,93 @@ describe("Pool", () => {
       strictEqual(result, "error")
     }))
 
+  it.live("every borrower gets a failed acquisition wherever it yields", () =>
+    Effect.gen(function*() {
+      for (const borrowers of [1, 3]) {
+        for (let budget = 1; budget <= 32; budget++) {
+          const pool = yield* Pool.makeWithTTL({
+            acquire: Effect.fail("error"),
+            min: 0,
+            max: 1,
+            timeToLive: Duration.infinity
+          })
+          const fibers = yield* Effect.forEach(Array.from({ length: borrowers }), () =>
+            Effect.forkChild(
+              Effect.flip(Effect.scoped(Pool.get(pool))).pipe(
+                Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
+              ),
+              { startImmediately: true }
+            ))
+          const results = yield* Fiber.joinAll(fibers).pipe(
+            Effect.timeoutOrElse({ duration: Duration.seconds(1), orElse: () => Effect.succeed("timeout") })
+          )
+          deepStrictEqual(
+            results,
+            Array(borrowers).fill("error"),
+            `${borrowers} borrowers, MaxOpsBeforeYield ${budget}`
+          )
+        }
+      }
+    }))
+
+  it.live("a borrower gets its own failed acquisition, not an earlier one", () =>
+    Effect.gen(function*() {
+      for (let budget = 1; budget <= 32; budget++) {
+        let acquired = 0
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.suspend(() => Effect.fail(acquired++ === 0 ? "stale" : "fresh")),
+          min: 1,
+          max: 2,
+          targetUtilization: 0.5,
+          timeToLive: Duration.infinity
+        })
+        yield* waitUntil(() => pool.state.availableHead !== undefined)
+        const error = yield* Effect.flip(Effect.scoped(Pool.get(pool))).pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+          Effect.timeout(Duration.seconds(1))
+        )
+        strictEqual(error, "fresh", `MaxOpsBeforeYield ${budget}`)
+      }
+    }))
+
+  it.live("a failure acquired beside a healthy item still settles its borrower", () =>
+    Effect.gen(function*() {
+      const gate = yield* Deferred.make<void>()
+      let acquired = 0
+      const acquire = Effect.andThen(
+        Deferred.await(gate),
+        Effect.suspend(() => acquired++ === 1 ? Effect.fail("error") : Effect.succeed(acquired))
+      )
+      const pool = yield* Pool.make({ acquire, size: 2 })
+      const fibers = yield* Effect.forEach([1, 2], () =>
+        Effect.forkChild(Effect.exit(Pool.get(pool)), { startImmediately: true }))
+      yield* waitUntil(() =>
+        pool.state.waiters.size === 2
+      )
+      yield* Deferred.succeed(gate, void 0)
+      // The first lease stays open, so the second borrower cannot wait for it.
+      yield* Effect.timeout(Fiber.joinAll(fibers), Duration.seconds(1))
+    }))
+
+  it.effect("stops acquiring once the last waiting borrower has its failure", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const pool = yield* Pool.make({
+        acquire: Effect.suspend(() =>
+          Effect.delay(++attempts === 1 ? Effect.fail("boom") : Effect.succeed(attempts), "20 millis")
+        ),
+        size: 1
+      })
+      const failed = yield* Effect.forkChild(Effect.flip(Effect.scoped(Pool.get(pool))))
+      yield* TestClock.adjust("20 millis")
+      strictEqual(yield* Fiber.join(failed), "boom")
+      yield* TestClock.adjust("1 second")
+      strictEqual(attempts, 1)
+      const next = yield* Effect.forkChild(Effect.scoped(Pool.get(pool)))
+      yield* TestClock.adjust("20 millis")
+      strictEqual(yield* Fiber.join(next), 2)
+    }))
+
   it.effect("compositional retry", () =>
     Effect.gen(function*() {
       const cond = (i: number) => (i <= 10 ? Effect.fail(i) : Effect.succeed(i))
@@ -278,6 +376,23 @@ describe("Pool", () => {
     }))
 
   describe("usage TTL idle timeout", () => {
+    it.effect("retires an idle item one TTL after its last release", () =>
+      Effect.gen(function*() {
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.succeed("resource"),
+          min: 0,
+          max: 1,
+          timeToLive: 1000,
+          timeToLiveStrategy: "usage"
+        })
+        yield* TestClock.adjust(50)
+        yield* Pool.use(pool, Effect.succeed)
+        yield* TestClock.adjust(999)
+        strictEqual(pool.state.items.size, 1)
+        yield* TestClock.adjust(1)
+        strictEqual(pool.state.items.size, 0)
+      }))
+
     it.effect("shrinks to min in idle order rather than acquisition order", () =>
       Effect.gen(function*() {
         let acquired = 0
@@ -579,6 +694,20 @@ describe("Pool", () => {
       assert.strictEqual(result, 1)
       assert.strictEqual(acquired, 3)
       assert.strictEqual(pool.state.usage, 0)
+
+      const lease = yield* Scope.fork(yield* Effect.scope)
+      const held = yield* Scope.fork(yield* Effect.scope)
+      const item = yield* Pool.get(pool).pipe(Scope.provide(lease))
+      yield* Pool.reserve(pool, item).pipe(Scope.provide(held))
+      yield* TestClock.adjust(50)
+      yield* Scope.close(lease, Exit.void)
+      yield* TestClock.adjust(970)
+      assert.strictEqual(pool.state.items.size, 1)
+      yield* Scope.close(held, Exit.void)
+      yield* TestClock.adjust(29)
+      assert.strictEqual(pool.state.items.size, 1)
+      yield* TestClock.adjust(1)
+      assert.strictEqual(pool.state.items.size, 0)
     }))
 
   it.effect("reserve is a no-op with concurrency one", () =>
@@ -1155,8 +1284,10 @@ describe("Pool", () => {
       strictEqual(pool.state.usage, 0)
     }))
 
+  // Full GCs stall every concurrent test in the file, so run these on their own
   describe.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "usage TTL retention",
+    { concurrent: false },
     () => {
       it.effect("releases invalidated resources while at minimum size", () =>
         Effect.gen(function*() {
@@ -1369,28 +1500,71 @@ describe("Pool", () => {
   }
 
   describe("stats", () => {
+    it.effect("counts an acquisition that outlives its interrupted borrower", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const gate = yield* Deferred.make<void>()
+        const pool = yield* Pool.makeWithTTL({
+          acquire: Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(gate)),
+          min: 0,
+          max: 2,
+          timeToLive: "1 minute"
+        })
+        const fiber = yield* Effect.scoped(Pool.get(pool)).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(started)
+        const waiting = yield* Pool.stats(pool)
+        yield* Fiber.interrupt(fiber)
+        const interrupted = yield* Pool.stats(pool)
+        yield* Deferred.succeed(gate, undefined)
+        const completed = yield* Effect.andThen(Effect.yieldNow, Pool.stats(pool)).pipe(
+          Effect.repeat({ until: (stats) => stats.idle === 1 })
+        )
+        deepStrictEqual([waiting, interrupted, completed], [
+          { idle: 0, used: 0, acquiring: 1, pending: 1, min: 0, max: 2 },
+          { idle: 0, used: 0, acquiring: 1, pending: 0, min: 0, max: 2 },
+          { idle: 1, used: 0, acquiring: 0, pending: 0, min: 0, max: 2 }
+        ])
+      }))
+
+    it.effect("stops counting a pre-warming acquisition when the pool scope closes", () =>
+      Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        const pool = yield* Pool.make({
+          acquire: Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+          size: 1
+        }).pipe(Scope.provide(scope))
+        yield* Deferred.await(started)
+        const acquiring = yield* Pool.stats(pool)
+        yield* Scope.close(scope, Exit.void)
+        deepStrictEqual([acquiring, yield* Pool.stats(pool)], [
+          { idle: 0, used: 0, acquiring: 1, pending: 0, min: 1, max: 1 },
+          { idle: 0, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 }
+        ])
+      }))
+
     it.effect("counts leased items rather than borrowers, and parked waiters as pending", () =>
       Effect.gen(function*() {
         let acquired = 0
         const pool = yield* Pool.make({ acquire: Effect.sync(() => ++acquired), size: 2, concurrency: 2 })
         yield* waitUntil(() => acquired === 2)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 2, used: 0, pending: 0, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 2, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
 
         const leases = yield* Scope.fork(yield* Effect.scope)
         yield* Scope.provide(Pool.get(pool), leases)
         yield* Scope.provide(Pool.get(pool), leases)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, pending: 0, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
         yield* Scope.provide(Pool.get(pool), leases)
         yield* Scope.provide(Pool.get(pool), leases)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, pending: 0, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 0, min: 2, max: 2 })
 
         const waiter = yield* Scope.fork(yield* Effect.scope)
         const fiber = yield* Scope.provide(Pool.get(pool), waiter).pipe(Effect.forkChild({ startImmediately: true }))
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, pending: 1, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 1, min: 2, max: 2 })
 
         yield* Scope.close(leases, Exit.void)
         yield* Fiber.join(fiber)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, pending: 0, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
         yield* Scope.close(waiter, Exit.void)
       }))
 
@@ -1402,9 +1576,9 @@ describe("Pool", () => {
         yield* Scope.provide(Pool.get(pool), lease)
         yield* Scope.provide(Pool.reserve(pool, "resource"), reservation)
         yield* Scope.close(lease, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 1, pending: 0, min: 1, max: 1 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
         yield* Scope.close(reservation, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, pending: 0, min: 1, max: 1 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
       }))
 
     it.effect("counts an invalidated item as used until its last borrower returns", () =>
@@ -1416,9 +1590,9 @@ describe("Pool", () => {
         yield* Pool.invalidate(pool, item)
         yield* waitUntil(() => acquired === 2)
         // The invalidated session is still open, so both count against `max`.
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, pending: 0, min: 1, max: 1 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
         yield* Scope.close(lease, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, pending: 0, min: 1, max: 1 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
       }))
 
     it.effect("does not count failed acquisitions", () =>
@@ -1429,7 +1603,7 @@ describe("Pool", () => {
           size: 2
         })
         yield* waitUntil(() => pool.state.items.size === 2)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, pending: 0, min: 2, max: 2 })
+        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
       }))
   })
 })

@@ -10,7 +10,8 @@ import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usag
 export interface TokenRates {
   readonly inputCostPerToken: number;
   readonly outputCostPerToken: number;
-  readonly cacheReadCostPerToken: number;
+  /** Null when unpublished; cost estimation falls back to input pricing while savings stay unknown. */
+  readonly cacheReadCostPerToken: number | null;
   readonly cacheCreationCostPerToken: number;
   /** Cache writes with a 1-hour TTL; the 5-minute rate when unpublished. */
   readonly cacheCreation1hCostPerToken: number;
@@ -66,7 +67,7 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-// Missing cache rates fall back to input pricing, and a missing 1-hour write rate to the 5-minute one.
+// Missing cache write rates fall back to input pricing (1-hour to 5-minute); an unpublished cache read rate stays null.
 function readTokenRates(
   entry: LiteLlmEntry,
   suffix: string,
@@ -76,25 +77,32 @@ function readTokenRates(
   const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
   const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
   if (input === null || output === null) return null;
-  const cacheRate = (
+  const cacheWriteRate = (
     name: string,
-    field: "cacheReadCostPerToken" | "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
+    field: "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
     fallback = input,
   ) =>
     finiteNumber(entry[`${name}${suffix}`]) ??
     (standard !== undefined && standard.inputCostPerToken > 0
       ? (standard[field] / standard.inputCostPerToken) * input
       : fallback);
-  const cacheCreationCostPerToken = cacheRate(
+  const cacheReadCostPerToken =
+    finiteNumber(entry[`cache_read_input_token_cost${suffix}`]) ??
+    (standard !== undefined &&
+    standard.cacheReadCostPerToken !== null &&
+    standard.inputCostPerToken > 0
+      ? (standard.cacheReadCostPerToken / standard.inputCostPerToken) * input
+      : null);
+  const cacheCreationCostPerToken = cacheWriteRate(
     "cache_creation_input_token_cost",
     "cacheCreationCostPerToken",
   );
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
-    cacheReadCostPerToken: cacheRate("cache_read_input_token_cost", "cacheReadCostPerToken"),
+    cacheReadCostPerToken,
     cacheCreationCostPerToken,
-    cacheCreation1hCostPerToken: cacheRate(
+    cacheCreation1hCostPerToken: cacheWriteRate(
       "cache_creation_input_token_cost_above_1hr",
       "cacheCreation1hCostPerToken",
       cacheCreationCostPerToken,
@@ -106,7 +114,8 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
   return {
     inputCostPerToken: rates.inputCostPerToken * multiple,
     outputCostPerToken: rates.outputCostPerToken * multiple,
-    cacheReadCostPerToken: rates.cacheReadCostPerToken * multiple,
+    cacheReadCostPerToken:
+      rates.cacheReadCostPerToken === null ? null : rates.cacheReadCostPerToken * multiple,
     cacheCreationCostPerToken: rates.cacheCreationCostPerToken * multiple,
     cacheCreation1hCostPerToken: rates.cacheCreation1hCostPerToken * multiple,
   };
@@ -159,9 +168,12 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "deepseek",
   "gemini",
   "meta",
+  "minimax",
   "mistral",
+  "moonshot",
   "openai",
   "xai",
+  "zai",
 ]);
 
 /** Drops models missing input or output rates to avoid understating cost. */
@@ -169,20 +181,47 @@ export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
 
+  const aliasTargets = new Map<string, string>();
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
-    const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
-
     const key = normalizeRateKey(name);
     if (key.length === 0) continue;
+    const standard = readTokenRates(entry, "");
+    if (standard === null) {
+      const target = entry["alias_of"];
+      if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
+      continue;
+    }
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
     });
   }
+  addBareNames(table);
 
+  // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
+  const aliases = new Map<string, ModelRate>();
+  for (const [key, target] of aliasTargets) {
+    if (table.has(key)) continue;
+    let next: string | undefined = target;
+    // Bounded so a cyclic alias_of chain cannot loop forever.
+    for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
+      const rate = table.get(next);
+      if (rate !== undefined) {
+        aliases.set(key, rate);
+        break;
+      }
+      next = aliasTargets.get(next);
+    }
+  }
+  for (const [key, rate] of aliases) table.set(key, rate);
+  addBareNames(table);
+
+  return table;
+}
+
+function addBareNames(table: Map<string, ModelRate>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
@@ -199,8 +238,6 @@ export function parseRateTable(document: unknown): RateTable {
   for (const [alias, { rate }] of aliasCandidates) {
     if (rate !== null) table.set(alias, rate);
   }
-
-  return table;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
@@ -214,18 +251,77 @@ function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
   );
 }
 
-// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
-function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
-  const fast = a.fast ?? b.fast;
-  const ultrafast = a.ultrafast ?? b.ultrafast;
+function sameSpeedRates(a: SpeedRates, b: SpeedRates): boolean {
+  return (
+    sameTokenRates(a, b) &&
+    sameTokenRates(a.fast, b.fast) &&
+    sameTokenRates(a.ultrafast, b.ultrafast)
+  );
+}
+
+function sameModelRate(a: ModelRate, b: ModelRate): boolean {
+  return (
+    sameSpeedRates(a, b) &&
+    a.contextTiers.length === b.contextTiers.length &&
+    a.contextTiers.every((tier, index) => {
+      const other = b.contextTiers[index]!;
+      return (
+        tier.thresholdTokens === other.thresholdTokens && sameSpeedRates(tier.rate, other.rate)
+      );
+    })
+  );
+}
+
+/** Whether two tables price every model, alias and speed identically, regardless of key order. */
+export function sameRateTable(a: RateTable, b: RateTable): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, rate] of a) {
+    const other = b.get(key);
+    if (other === undefined || !sameModelRate(rate, other)) return false;
+  }
+  return true;
+}
+
+// Alias merging compares effective cache read prices so an omitted rate matches an explicit input-rate entry while keeping savings unknown.
+function mergeTokenRates(a: TokenRates, b: TokenRates): TokenRates | null {
   if (
-    !sameTokenRates(a, b) ||
-    !sameTokenRates(fast, b.fast ?? fast) ||
-    !sameTokenRates(ultrafast, b.ultrafast ?? ultrafast)
+    a.inputCostPerToken !== b.inputCostPerToken ||
+    a.outputCostPerToken !== b.outputCostPerToken ||
+    (a.cacheReadCostPerToken ?? a.inputCostPerToken) !==
+      (b.cacheReadCostPerToken ?? b.inputCostPerToken) ||
+    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken ||
+    a.cacheCreation1hCostPerToken !== b.cacheCreation1hCostPerToken
   ) {
     return null;
   }
-  return { ...a, fast, ultrafast };
+  return {
+    inputCostPerToken: a.inputCostPerToken,
+    outputCostPerToken: a.outputCostPerToken,
+    cacheReadCostPerToken:
+      a.cacheReadCostPerToken === null || b.cacheReadCostPerToken === null
+        ? null
+        : a.cacheReadCostPerToken,
+    cacheCreationCostPerToken: a.cacheCreationCostPerToken,
+    cacheCreation1hCostPerToken: a.cacheCreation1hCostPerToken,
+  };
+}
+
+// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
+function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
+  const base = mergeTokenRates(a, b);
+  if (base === null) return null;
+  const fast =
+    a.fast === null ? b.fast : b.fast === null ? a.fast : mergeTokenRates(a.fast, b.fast);
+  if (a.fast !== null && b.fast !== null && fast === null) return null;
+  const ultrafast =
+    a.ultrafast === null
+      ? b.ultrafast
+      : b.ultrafast === null
+        ? a.ultrafast
+        : mergeTokenRates(a.ultrafast, b.ultrafast);
+  if (a.ultrafast !== null && b.ultrafast !== null && ultrafast === null) return null;
+  return { ...base, fast, ultrafast };
 }
 
 function mergeContextTiers(
@@ -256,8 +352,14 @@ function promptTokens(totals: UsageTokenTotals): number {
 }
 
 // A tier without the requested speed keeps the base tier's rate for that speed.
-function ratesAt(rate: ModelRate, speed: UsageSpeed, totals: UsageTokenTotals): TokenRates {
-  const prompt = promptTokens(totals);
+function ratesAt(
+  rate: ModelRate,
+  speed: UsageSpeed,
+  totals: UsageTokenTotals,
+  modelCalls?: number,
+): TokenRates {
+  // Tiers apply per request; a multi-call turn sums its calls, so compare the average.
+  const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
   const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
@@ -327,7 +429,13 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
 
 export type PricedRecord = Pick<
   UsageRecord,
-  "model" | "rateModel" | "totals" | "cacheCreation1hTokens" | "speed" | "reportedCostUsd"
+  | "model"
+  | "rateModel"
+  | "totals"
+  | "cacheCreation1hTokens"
+  | "speed"
+  | "modelCalls"
+  | "reportedCostUsd"
 >;
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
@@ -342,12 +450,16 @@ export interface PricedUsage {
   readonly speedPremiumUsd: number;
 }
 
+export interface PricedUsageWithSavings extends PricedUsage {
+  readonly cacheSavingsUsd: number | null;
+}
+
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
   const { totals } = record;
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
   return {
     input: totals.uncachedInputTokens * rates.inputCostPerToken,
-    cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
+    cacheRead: totals.cachedInputTokens * (rates.cacheReadCostPerToken ?? rates.inputCostPerToken),
     cacheWrite:
       (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
       oneHour * rates.cacheCreation1hCostPerToken,
@@ -359,36 +471,55 @@ function sumCategories(cost: UsageCategoryCost): number {
   return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
 }
 
-/** Reasoning tokens are already included in outputTokens; do not charge twice. */
-export function priceUsage(
+function recordCacheSavingsUsd(record: PricedRecord, rates: TokenRates): number | null {
+  return rates.cacheReadCostPerToken === null
+    ? null
+    : record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
+}
+
+/** Single-pass pricing and cache-savings calculation to avoid repeating rate resolution per record. */
+export function priceUsageWithCacheSavings(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
-): PricedUsage {
+): PricedUsageWithSavings {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
   const reported =
-    override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
+    override === undefined &&
+    reportedCostUsd !== null &&
+    reportedCostUsd >= 0 &&
+    Number.isFinite(reportedCostUsd)
       ? reportedCostUsd
       : null;
-  const unsplit = (costUsd: number, costSource: UsageCostSource): PricedUsage => ({
+  const unsplit = (
+    costUsd: number,
+    costSource: UsageCostSource,
+    savings: number | null,
+  ): PricedUsageWithSavings => ({
     costUsd,
     costSource,
     categoryCostUsd: null,
     speedPremiumUsd: 0,
+    cacheSavingsUsd: savings,
   });
   const rate = override ?? recordRate(table, record);
   if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals));
+  const effectiveRates = ratesAt(rate, record.speed, totals, record.modelCalls);
+  const savings = recordCacheSavingsUsd(record, effectiveRates);
+  const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
+  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported", savings);
   const premiumUsd =
     record.speed === "standard"
       ? 0
-      : listCostUsd - sumCategories(costByCategory(record, ratesAt(rate, "standard", totals)));
+      : listCostUsd -
+        sumCategories(costByCategory(record, ratesAt(rate, "standard", totals, record.modelCalls)));
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,
@@ -400,7 +531,22 @@ export function priceUsage(
       output: listCost.output * scale,
     },
     speedPremiumUsd: premiumUsd * scale,
+    cacheSavingsUsd: savings,
   };
+}
+
+/** Reasoning tokens are already included in outputTokens; do not charge twice. */
+export function priceUsage(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+): PricedUsage {
+  const { cacheSavingsUsd: _savings, ...priced } = priceUsageWithCacheSavings(
+    table,
+    record,
+    overrides,
+  );
+  return priced;
 }
 
 export function cacheSavingsUsd(
@@ -410,6 +556,8 @@ export function cacheSavingsUsd(
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
   if (rate === null) return 0;
-  const rates = ratesAt(rate, record.speed, record.totals);
-  return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
+  return (
+    recordCacheSavingsUsd(record, ratesAt(rate, record.speed, record.totals, record.modelCalls)) ??
+    0
+  );
 }

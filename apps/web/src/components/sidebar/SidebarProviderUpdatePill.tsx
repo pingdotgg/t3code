@@ -6,12 +6,15 @@ import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
-import { primaryServerProvidersAtom } from "../../state/server";
+import {
+  primaryServerProvidersAtom,
+  primaryServerProvidersIgnoringCheckedAtAtom,
+} from "../../state/server";
 import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
 } from "../ProviderUpdateLaunchNotification.logic";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Matches the pill's `duration-180` class.
 const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
@@ -47,13 +50,18 @@ export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const providers = useAtomValue(primaryServerProvidersAtom);
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [exitingKey, setExitingKey] = useState<string | null>(null);
   const [dismissAfterExitKeys, setDismissAfterExitKeys] = useState<ReadonlyArray<string>>([]);
   const [visibleAfterIso, setVisibleAfterIso] = useState<string | undefined>();
+  // Read live check times once to seed the visibility cutoff, then ignore check-time-only pushes.
+  const providers = useAtomValue(
+    visibleAfterIso === undefined
+      ? primaryServerProvidersAtom
+      : primaryServerProvidersIgnoringCheckedAtAtom,
+  );
   const effectiveVisibleAfterIso = visibleAfterIso ?? latestProviderCheckedAt(providers);
   const view = getProviderUpdateSidebarPillView(
     providers,
@@ -149,7 +157,7 @@ export function SidebarProviderUpdatePill() {
 
   return (
     <div
-      className={`group/provider-update relative flex min-h-7 w-full shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
+      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
         PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]
       } ${
         exitingKey === displayedView.key
@@ -172,49 +180,47 @@ export function SidebarProviderUpdatePill() {
         />
       ) : null}
       <div className="pointer-events-none absolute inset-0 rounded-lg transition-colors" />
-      <Tooltip>
-        <TooltipTrigger
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={displayedView.description}
+            data-provider-update-main
+            className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+            onClick={openProviderSettings}
+          >
+            {displayedView.tone === "loading" ? (
+              <Spinner size="sm" className="shrink-0" />
+            ) : displayedView.tone === "success" ? (
+              <CircleCheckIcon className="size-3.5 shrink-0" />
+            ) : displayedView.tone === "error" ? (
+              <TriangleAlertIcon className="size-3.5 shrink-0" />
+            ) : (
+              <DownloadIcon className="size-3.5 shrink-0" />
+            )}
+            <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+          </button>
+        }
+        label={displayedView.description}
+      />
+      {displayedView.dismissible && (
+        <SharedTooltipTrigger
           render={
             <button
               type="button"
-              aria-label={displayedView.description}
-              data-provider-update-main
-              className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-              onClick={openProviderSettings}
+              aria-label={gt`Dismiss provider update notice`}
+              className="relative z-[1] mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
             >
-              {displayedView.tone === "loading" ? (
-                <Spinner size="sm" className="shrink-0" />
-              ) : displayedView.tone === "success" ? (
-                <CircleCheckIcon className="size-3.5 shrink-0" />
-              ) : displayedView.tone === "error" ? (
-                <TriangleAlertIcon className="size-3.5 shrink-0" />
-              ) : (
-                <DownloadIcon className="size-3.5 shrink-0" />
-              )}
-              <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
+              <XIcon className="size-3.5 shrink-0" />
             </button>
           }
+          label={
+            <>
+              <T>Dismiss until provider status changes</T>
+            </>
+          }
         />
-        <TooltipPopup side="top">{displayedView.description}</TooltipPopup>
-      </Tooltip>
-      {displayedView.dismissible && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt("Dismiss provider update notice")}
-                className="relative z-[1] mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
-              >
-                <XIcon className="size-3.5 shrink-0" />
-              </button>
-            }
-          />
-          <TooltipPopup side="top">
-            <T>Dismiss until provider status changes</T>
-          </TooltipPopup>
-        </Tooltip>
       )}
     </div>
   );
