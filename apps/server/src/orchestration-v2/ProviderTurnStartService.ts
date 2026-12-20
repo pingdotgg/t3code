@@ -2367,10 +2367,11 @@ export const layer: Layer.Layer<
         const recovery = yield* recoveryHandoff;
         if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
         const { handoff, transferId, createdAt } = recovery;
-        const previousRun = projection.runs.findLast(
+        const previousRun = (yield* handoffRuns).findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
             candidate.ordinal < run.ordinal &&
+            candidate.status !== "rolled_back" &&
             candidate.startedAt !== null,
         );
         // Stable per run so a retried start reuses the reserved run-start position.
@@ -3225,24 +3226,33 @@ export const layer: Layer.Layer<
         },
       ];
       const moveHandoff = Effect.fnUntraced(function* (handoff: OrchestrationV2ContextHandoff) {
+        const isSwitch = handoff.id === switchHandoff?.id;
         const moved: OrchestrationV2DomainEvent[] = [];
         const prior = yield* projectionStore.getTurnItem({
           threadId,
           itemId: idAllocator.derive.runSignalTurnItem({
             runId: handoff.targetRunId,
-            signal:
-              handoff.id === switchHandoff?.id
-                ? `context-handoff:${handoff.id}`
-                : "resume-fallback-handoff",
+            signal: isSwitch ? `context-handoff:${handoff.id}` : "resume-fallback-handoff",
           }),
         });
         if (prior?.type === "handoff" && prior.contextHandoffId === handoff.id) {
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
+          // Older dividers could name a discarded run. The summary predates any deferred commands.
+          const source = isSwitch
+            ? undefined
+            : deliveryRuns.findLast(
+                (candidate) =>
+                  candidate.providerThreadId === providerThread.id &&
+                  candidate.ordinal <= handoff.coveredRunOrdinals.to &&
+                  candidate.status !== "rolled_back" &&
+                  candidate.startedAt !== null,
+              );
           const items: OrchestrationV2TurnItem[] = [
             {
               ...prior,
+              ...(source && { fromModelSelections: [source.modelSelection] }),
               summary: handoff.summaryText,
               runId,
               nodeId: rootNode.id,
@@ -3262,11 +3272,11 @@ export const layer: Layer.Layer<
           if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
             const { modelSwitch, ...userItem } = prompt;
             const { from, to } = modelSwitch;
-            // The recovery divider shows the models, but not a change in effort.
             if (
               from.model !== to.model &&
-              (handoff.id === switchHandoff?.id ||
-                modelSelectionsEqual({ ...from, model: to.model }, to))
+              (isSwitch ||
+                (source?.modelSelection.model === from.model &&
+                  modelSelectionsEqual({ ...from, model: to.model }, to)))
             ) {
               items.push(userItem);
             }
