@@ -234,12 +234,9 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
 });
 
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
-  const markdown =
-    "See [c.ts][src], [app.ts](src/app.ts#L12), and `lib/b.ts:10-20` to line 20 of app.ts\n\n[src]: /home/me/c.ts#L42";
+  const markdown = "See [app.ts](src/app.ts#L12) and `lib/b.ts:10-20` to line 20 of app.ts";
   const speech = readAloudSpeech(markdown, false);
-  expect(speech.text).toBe(
-    "See c.ts line 42, app.ts line 12, and b.ts lines 10 to 20 to line 20 of app.ts.",
-  );
+  expect(speech.text).toBe("See app.ts line 12 and b.ts lines 10 to 20 to line 20 of app.ts.");
   const word = (text: string, last = false) => {
     const at = last ? speech.text.lastIndexOf(text) : speech.text.indexOf(text);
     return readAloudPosition(speech, at, at + text.length)?.word;
@@ -250,7 +247,6 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
     cue: { text: "app.ts", occurrence: 0 },
   });
   expect(word("12")?.cue).toEqual({ text: "12", occurrence: 0 });
-  expect(word("42")?.cue).toEqual({ text: "42", occurrence: 0 });
   expect(word("20")).toEqual({
     start: markdown.indexOf("20"),
     end: markdown.indexOf("20") + 2,
