@@ -44,6 +44,43 @@ ${defaultHostOnly}`;
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "gitlab-user", active: true, authenticated: true },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+// A second login has to change `accounts`, or the registry keeps its cached "unknown" answers.
+// --all waits on every configured host, so a signed-in current host must not trigger it.
+it.effect("lists every login the plain auth status reports without asking for --all", () =>
+  Effect.gen(function* () {
+    const authCalls: Array<ReadonlyArray<string>> = [];
+    const output = `gitlab.com
+  ✓ Logged in to gitlab.com as alice (/home/user/.config/glab-cli/config.yml)
+Git.Corp.Local:8443
+  ✓ Logged in to Git.Corp.Local:8443 as bob (/home/user/.config/glab-cli/config.yml)
+failed.example.com
+  x failed.example.com: API call failed: GET https://failed.example.com/api/v4/user: 401 {message: 401 Unauthorized}
+`;
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          if (args[0] === "--version") return Effect.succeed(processOutput("glab 1.124.0\n"));
+          authCalls.push(args);
+          return Effect.succeed(
+            processOutput(output, { exitCode: ChildProcessSpawner.ExitCode(1) }),
+          );
+        },
+      },
+    });
+    assert.deepStrictEqual(authCalls, [["auth", "status"]]);
+    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
+    ]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

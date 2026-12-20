@@ -66,7 +66,13 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
 
 function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const output = combinedAuthOutput(input);
-  const authenticatedHost = findAuthenticatedGitLabHost(parseGitLabAuthStatusHosts(output));
+  const hosts = parseGitLabAuthStatusHosts(output);
+  const authenticatedHost = findAuthenticatedGitLabHost(hosts);
+  // Every login this probe happened to list. A later login on another host changes the list,
+  // which is how the registry learns to ask again about remotes it had given up on.
+  const accounts = hosts.flatMap(({ host, account }) =>
+    account === null ? [] : [{ host, account, active: true, authenticated: true }],
+  );
   const account =
     authenticatedHost?.account ??
     matchFirst(output, [
@@ -77,7 +83,10 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const host = authenticatedHost?.host ?? parseCliHost(output);
 
   if (account) {
-    return providerAuth({ status: "authenticated", account, host });
+    return {
+      ...providerAuth({ status: "authenticated", account, host }),
+      ...(accounts.length > 0 ? { accounts } : {}),
+    };
   }
 
   if (input.exitCode !== 0) {
@@ -154,7 +163,7 @@ export const discovery = {
   versionArgs: ["--version"],
   // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
   // glab lists every host and rejects --all. --all waits on every host, so ask it only after
-  // the current host reports signed out.
+  // the current host reports signed out; `accounts` holds whichever logins that left listed.
   authArgs: ["auth", "status"],
   // A probe that names no host covers every host glab has a login for, so it runs without the
   // environment token; the default host is asked with it last, by name.
