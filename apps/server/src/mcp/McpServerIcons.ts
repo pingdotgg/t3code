@@ -133,7 +133,10 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
-  /** The first icon `initialize` advertises, from a session that closes as soon as it's read. */
+  /** Cap advertised candidates so a long icon list cannot starve the lookup timeout. */
+  const MAX_ADVERTISED_ICONS = 5;
+
+  /** The first icons `initialize` advertises, from a session that closes as soon as they're read. */
   const advertised = Effect.fn("McpServerIcons.advertised")(
     function* (url: URL, headers: Readonly<Record<string, string>>) {
       const client = yield* McpClient.make({ name: "t3-code", version: "1.0.0" }).pipe(
@@ -142,14 +145,16 @@ const make = Effect.gen(function* () {
           McpClient.http({ url, protocol: McpProtocol.v2025_11_25, headers }),
         ),
       );
-      return client.serverInfo?.icons?.[0]?.src;
+      return (client.serverInfo?.icons ?? [])
+        .slice(0, MAX_ADVERTISED_ICONS)
+        .map((icon) => icon.src);
     },
     Effect.scoped,
     Effect.provideService(HttpClient.HttpClient, http),
     // The address and token are the user's; neither goes into traces.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-    Effect.orElseSucceed(() => undefined),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 
   /**
@@ -173,10 +178,10 @@ const make = Effect.gen(function* () {
   const lookUp = Effect.fn("McpServerIcons.lookUp")(
     function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
       if (headers !== undefined) {
-        const source = yield* advertised(destination, headers);
-        const icon =
-          source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
-        if (icon !== undefined) return icon;
+        for (const source of yield* advertised(destination, headers)) {
+          const icon = yield* advertisedImage(destination, source, headers);
+          if (icon !== undefined) return icon;
+        }
       }
       for (const candidate of faviconCandidates(destination)) {
         const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
