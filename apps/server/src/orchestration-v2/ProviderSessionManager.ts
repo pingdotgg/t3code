@@ -17,6 +17,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderSetupError,
   type RunId,
   type ServerSettings as ServerSettingsValue,
   ThreadId,
@@ -286,6 +287,9 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  readonly reloadUserConfig: (
+    instanceId?: ProviderInstanceId,
+  ) => Effect.Effect<void, ProviderSetupError>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3985,6 +3989,35 @@ export const layerWithOptions = (
                 }),
             ),
           ),
+        reloadUserConfig: Effect.fn("ProviderSessionManager.reloadUserConfig")(
+          function* (instanceId) {
+            const current = yield* Ref.get(sessions);
+            // A stale or unresponsive runtime must not block other sessions from reloading.
+            const [, failures] = yield* Effect.partition(
+              current.values(),
+              ({ runtime }) => {
+                if (
+                  !runtime.reloadUserConfig ||
+                  (instanceId !== undefined && runtime.instanceId !== instanceId)
+                ) {
+                  return Effect.void;
+                }
+                return runtime.reloadUserConfig.pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ProviderSetupError({
+                        instanceId: runtime.instanceId,
+                        operation: "reload-user-config",
+                        detail: error.detail,
+                      }),
+                  ),
+                );
+              },
+              { concurrency: "unbounded" },
+            );
+            if (failures[0]) return yield* failures[0];
+          },
+        ),
         closeInstance: Effect.fn("ProviderSessionManager.closeInstance")(
           function* (instanceId) {
             const active = [...(yield* Ref.get(sessions)).values()].filter(

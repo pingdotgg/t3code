@@ -1061,6 +1061,8 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
   readonly mcpApps?: ProviderAdapterMcpApps;
+  /** Reread user configuration on this live runtime without restarting its threads. */
+  readonly reloadUserConfig?: Effect.Effect<void, ProviderAdapterProtocolError>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
   readonly rollbackThread: (

@@ -47,6 +47,7 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 
 ## Features and options
 
+- After changing your Codex user hooks, select **Refresh provider status** in **Settings → Providers** to reload them in running threads without interrupting active turns. This requires provider management permission.
 - Choose **Persistent** under **Reasoning** in the model picker to let Codex work longer on a task. This can use up your limits faster. Choose another level to turn it off. Only models and accounts that offer Persistent show it.
 - **Image generation**: Supported when your Codex version, model, and account allow it. If disabled in Codex config, add `-c features.image_generation=true` to the instance's **Launch arguments** (applies to new sessions).
 - **Async questions**: Codex can ask a question while continuing to work; answer in the question panel (steers the active turn or starts a new one) or dismiss it without sending.

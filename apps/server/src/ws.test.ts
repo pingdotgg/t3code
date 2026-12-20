@@ -15,6 +15,7 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
@@ -113,6 +114,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
@@ -2233,6 +2235,63 @@ it.effect("access changes made while the snapshot loads reach the client after i
       payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
     });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("only a provider manager's full refresh reloads live sessions", () =>
+  Effect.gen(function* () {
+    const reloaded: Array<ProviderInstanceId | undefined> = [];
+    const instanceId = ProviderInstanceId.make("codex-instance");
+    const full = { refreshModels: true, reloadSecrets: true };
+    for (const manage of [false, true]) {
+      const responses = yield* Queue.unbounded<boolean>();
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit"
+              ? Queue.offer(responses, response.exit._tag === "Success")
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("refresh", [
+            AuthOrchestrationReadScope,
+            ...(manage ? [AuthProvidersManageScope] : []),
+          ]).pipe(
+            Layer.provide(layerServerConfigRpcServices("refresh")),
+            Layer.provide(
+              overrideService(ProviderSessionManager.ProviderSessionManagerV2, {
+                reloadUserConfig: (id) =>
+                  Effect.sync(() => {
+                    reloaded.push(id);
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      for (const [index, payload] of [
+        {},
+        { refreshModels: true },
+        { ...full, limitsOnly: true },
+        { ...full, modelCatalogOnly: true },
+        { ...full, instanceId, cwd: "/workspace" },
+        { ...full, instanceId },
+        full,
+      ].entries()) {
+        yield* server.write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(String(index)),
+          tag: WS_METHODS.serverRefreshProviders,
+          payload,
+          headers: Headers.empty,
+        });
+        assert.isTrue(yield* Queue.take(responses));
+      }
+      assert.deepEqual(reloaded, manage ? [instanceId, undefined] : []);
+    }
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 

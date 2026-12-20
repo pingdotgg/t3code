@@ -361,6 +361,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
         isLive: () => Effect.succeed(true),
         close: () => Effect.void,
         closeInstance: () => Effect.void,
+        reloadUserConfig: () => Effect.void,
         release: () => Effect.void,
         detach: () => Effect.void,
         otherWorkingThreads: () => Effect.succeed([]),
