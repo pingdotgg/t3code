@@ -15,11 +15,6 @@ import {
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestUnheldRun,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -33,11 +28,7 @@ import {
   sanitizeThreadErrorMessage,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import type {
-  EnvironmentThread,
-  EnvironmentThreadShell,
-  ThreadStructure,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThread, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -83,7 +74,9 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type ChatMessage,
+  isFileAttachment,
   isImageAttachment,
+  isVideoAttachment,
   type SessionPhase,
   type Thread,
   type TurnDiffSummary,
@@ -107,7 +100,7 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
   stripInlineContextReferences,
-} from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
@@ -767,7 +760,12 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (!isImageAttachment(attachment)) continue;
+    if (
+      !isImageAttachment(attachment) &&
+      !(isFileAttachment(attachment) && isVideoAttachment(attachment))
+    ) {
+      continue;
+    }
     if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
     previewUrls.push(attachment.previewUrl);
   }
@@ -1627,6 +1625,10 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
+          // The send path tracks and revokes this blob with the image previews.
+          ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
+            ? { previewUrl: URL.createObjectURL(attachment.file) }
+            : {}),
           ...(attachment.source ? { source: attachment.source } : {}),
         },
   );
@@ -1713,57 +1715,6 @@ export function presentThreadShellFromProjection(
     latestRun,
     runtime,
   };
-}
-
-// Excludes `waiting`: that is post-terminal checkpoint drain, so its agent turn is over.
-const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]);
-
-/**
- * Background work the provider still runs after an earlier run ended. It
- * stays listed while a later run is live; that live run's own items are its
- * foreground work, so they never count as background. The provider roster is
- * not run-tied, so it drops entries naming a live run's item by native id.
- */
-export function deriveThreadPendingBackgroundTasks(
-  projection: ThreadStructure | null,
-  shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null = null,
-) {
-  // The shell tracks work outside the history window but suppresses the roster during a live run.
-  if (shell !== null && shell.runtime?.activeRunId == null && shell.runtime?.status !== "queued") {
-    return shell.pendingBackgroundTasks;
-  }
-  if (projection === null) return [];
-  const sessionError =
-    projection.providerSessions.findLast(
-      (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-    )?.lastError ?? null;
-  const liveRunIds = new Set(
-    projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
-  );
-  const foregroundTaskIds = new Set<string>();
-  for (const item of projection.turnItems) {
-    if (item.runId === null || !liveRunIds.has(item.runId)) continue;
-    if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
-  }
-  const latestRun =
-    usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
-    latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
-  return derivePendingBackgroundWork({
-    latestRun,
-    providerThreads: projection.providerThreads.map((thread) => ({
-      ...thread,
-      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-        (task) => !foregroundTaskIds.has(task.taskId),
-      ),
-    })),
-    turnItems: projection.turnItems.filter(
-      (item) => item.runId === null || !liveRunIds.has(item.runId),
-    ),
-    activeProviderThreadId: projection.thread.activeProviderThreadId,
-    hasActiveRun: false,
-    runs: projection.runs,
-    pullRequests: projection.thread.pullRequests,
-  });
 }
 
 export function hasThreadStartCheckpoint(

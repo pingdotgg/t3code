@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -28,7 +29,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
@@ -96,6 +97,22 @@ export function setComposerContextImporting(draftKey: string, importing: boolean
   appAtomRegistry.set(composerContextImportsAtom, next);
 }
 
+// An imported reference replaces its captured selection only while the source text still matches.
+export function waitForComposerContextImport(draftKey: string, signal: AbortSignal) {
+  if (signal.aborted || !appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return;
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      unsubscribe();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const unsubscribe = appAtomRegistry.subscribe(composerContextImportsAtom, (imports) => {
+      if (!imports[draftKey]) finish();
+    });
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
 interface ComposerDraftSelection {
   readonly text: string;
   readonly start: number;
@@ -116,7 +133,8 @@ const NO_COMPOSER_DRAFT_SELECTION_ATOM = Atom.make<ComposerDraftSelection | null
 // sees a later reset numbered below one it already applied.
 let lastComposerDraftReset = 0;
 const composerDraftResetAtom = Atom.family((_draftKey: string) =>
-  Atom.make(0).pipe(Atom.withLabel("mobile:composer-draft-reset")),
+  // A recording can outlive every editor for this draft. Losing the stamp would look like a reset.
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel("mobile:composer-draft-reset")),
 );
 const NO_COMPOSER_DRAFT_RESET_ATOM = Atom.make(0);
 
@@ -455,7 +473,7 @@ function draftWithInsertedContext(
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
-  const insertion = `${before.length > 0 && !/\s$/.test(before) && !/^\s/.test(content.text) ? " " : ""}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
+  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(before + after, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -1508,7 +1526,7 @@ export function appendComposerDraftAttachments(
     readonly appendReference?: boolean;
     readonly skipImageReferencesWithoutText?: boolean;
     readonly insertion?: ComposerDraftInsertion;
-    readonly maxAttachments?: number;
+    readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
   },
@@ -1540,11 +1558,12 @@ export function appendComposerDraftAttachments(
       if (options?.restore) {
         return { unique, accepted: unique };
       }
+      const limit = options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
       let slots = Math.max(
         0,
         Math.min(
           PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+          typeof limit === "number" ? limit : limit(retained),
         ) - retained.attachments.length,
       );
       let contextSlots = allowReferences
@@ -1743,10 +1762,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
   const unsubscribeDrafts = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) =>
     input.registry.set(draftsAtom, drafts),
   );
-  const threadKeysAtom = Atom.map(
-    input.threadRefsAtom,
-    (refs) => new Set(refs.map(scopedThreadKey)),
-  );
+  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
   const matchesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
     const matches: Array<readonly [string, ComposerDraft]> = [];
@@ -1794,6 +1810,34 @@ export function subscribeComposerDraftModelReconciliation(input: {
     unsubscribeMatches();
     unsubscribeDrafts();
   };
+}
+
+/** Drafts holding something the user wrote, which a thread's move takes along. */
+export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
+  Object.entries(drafts).flatMap(([key, draft]) =>
+    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
+  ),
+);
+
+/**
+ * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
+ * attachment uploaded to `from`'s machine uploads again when sent from `to`.
+ */
+export function moveComposerDraftContent(from: string, to: string): void {
+  updateComposerDrafts((current) => {
+    const source = current[from];
+    const destination = normalizeDraft(current[to]);
+    if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
+      return current;
+    }
+    const moved = withComposerDraft(current, to, {
+      ...destination,
+      text: source.text,
+      attachments: source.attachments,
+      ...(source.context === undefined ? {} : { context: source.context }),
+    });
+    return clearComposerDraftContentState(moved, from);
+  });
 }
 
 export function clearComposerDraftContentState(

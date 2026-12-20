@@ -22,6 +22,7 @@ import {
   createVoiceInputTarget,
   VoiceInputSession,
   type VoiceInputSessionDependencies,
+  type VoiceInputTarget,
   type VoiceRecordingSample,
 } from "./voiceInputSession";
 
@@ -133,10 +134,14 @@ describe("global voice input", () => {
         createVoiceInputTarget("second", () => "other prompt", vi.fn(), { start: 12, end: 12 }),
       );
       await session.controller.stop();
-      expect(commit).toHaveBeenCalledWith(expected, {
-        start: cursor,
-        end: cursor,
-      });
+      expect(commit).toHaveBeenCalledWith(
+        expected,
+        {
+          start: cursor,
+          end: cursor,
+        },
+        expect.any(Function),
+      );
     },
   );
 
@@ -187,6 +192,77 @@ describe("global voice input", () => {
       expect(session.controller.currentState.error).toContain("draft changed");
     },
   );
+
+  it.each([false, true])("keeps edits made during dictation (draft reset: %s)", async (reset) => {
+    const { session } = createSession();
+    let text = "";
+    let generation = 0;
+    const commit = vi.fn<VoiceInputTarget["commitDraft"]>();
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        commit,
+        () => ({
+          start: text.length,
+          end: text.length,
+        }),
+      ),
+      readResetGeneration: () => generation,
+    });
+    text = "typed";
+    if (reset) generation++;
+    await session.controller.stop();
+    if (reset) expect(commit).not.toHaveBeenCalled();
+    else {
+      expect(commit).toHaveBeenCalledWith(
+        "typed spoken text",
+        { start: 17, end: 17 },
+        expect.any(Function),
+      );
+      const rebase = commit.mock.calls[0]![2]!;
+      expect(
+        rebase({ ownerKey: "first", text: "typed!", selection: { start: 1, end: 6 } }),
+      ).toEqual({
+        kind: "commit",
+        text: "typed! spoken text",
+        selection: { start: 1, end: 6 },
+      });
+    }
+  });
+
+  it("reconciles a native edit from the reopened draft until native acknowledges the transcript", async () => {
+    const { session } = createSession();
+    let text = "";
+    session.setOwnerFocused("first", true);
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        (next) => {
+          text = next;
+        },
+        { start: 0, end: 0 },
+      ),
+      readResetGeneration: () => 4,
+    });
+    session.setOwnerFocused("first", false);
+    session.setOwnerFocused("first", true);
+    const editor = session.dictationEditFor("first");
+    text = "typed";
+    await session.controller.stop();
+    expect(text).toBe("typed spoken text");
+    const id = editor.idFor(text);
+    expect(id).toBeDefined();
+    const edit = { value: "typed!", selection: { start: 6, end: 6 }, dictationId: 0 };
+    expect(session.dictationEditFor("other").rebase(edit)).toBeUndefined();
+    const merged = editor.rebase(edit);
+    expect(merged?.value).toBe("typed! spoken text");
+    text = merged!.value;
+    expect(editor.idFor(text)).toBe(id);
+    expect(editor.rebase({ ...edit, value: text + "!", dictationId: id! })).toBeUndefined();
+    expect(editor.idFor(text)).toBeUndefined();
+  });
 
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {
     let enabled = true;
@@ -267,7 +343,11 @@ describe("global voice input", () => {
       error: null,
       url: recorder.uri,
     });
-    expect(commit).toHaveBeenCalledWith("first spoken text", { start: 17, end: 17 });
+    expect(commit).toHaveBeenCalledWith(
+      "first spoken text",
+      { start: 17, end: 17 },
+      expect.any(Function),
+    );
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
