@@ -114,17 +114,20 @@ vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null 
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
+    rowAccessibilityLabel,
     value,
     disabled,
     onValueChange,
   }: {
     label: string;
+    rowAccessibilityLabel?: string;
     value: boolean | null;
     disabled?: boolean;
     onValueChange: (value: boolean) => void;
   }) => (
     <button
       role="switch"
+      aria-label={rowAccessibilityLabel}
       aria-checked={value ?? "mixed"}
       disabled={disabled}
       onClick={() => onValueChange(!value)}
@@ -197,6 +200,7 @@ function environment(environmentId: string, label: string) {
           projectSettingsOverrides: true,
           threadAutoSettlement: true,
           settingsSync: false,
+          settingsSyncItems: false,
         },
       },
     },
@@ -259,8 +263,14 @@ describe("SettingsServerControlsRouteScreen", () => {
       );
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
     expect(itemHosts()).toEqual([]);
-    const toggles = buttons("Sync settings across environments");
+    const toggles = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].filter(
+      (button) => ["Studio", "Guest", "Old"].includes(button.textContent ?? ""),
+    );
     expect(toggles).toHaveLength(2);
+    expect(toggles.map((toggle) => toggle.getAttribute("aria-label"))).toEqual([
+      "Sync settings across environments, Studio",
+      "Sync settings across environments, Guest",
+    ]);
     expect(toggles[1]?.disabled).toBe(true);
     await act(async () => toggles[0]!.click());
     expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
@@ -270,6 +280,8 @@ describe("SettingsServerControlsRouteScreen", () => {
     const synced = environment(id, "Studio");
     synced.serverConfig.environment.capabilities.settingsSync = true;
     synced.serverConfig.settings.syncSettingsEnabled = true;
+    synced.serverConfig.environment.capabilities.settingsSyncItems = true;
+    guest.serverConfig.settings.syncSettingsEnabled = true;
     synced.serverConfig.settings.syncedSettings = {
       [hostOverrideEntryKey(id, "defaultAutoPull")]: {
         value: false,
@@ -280,7 +292,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="enabled" />));
     expect(itemHosts()).toEqual([id]);
     expect(container.textContent).toContain("Use synced value");
-    const rejoin = buttons("Automatically pull Use synced value")[0]!;
+    const rejoin = buttons("Automatically pull Use synced value · Studio")[0]!;
     mocks.readOnly.add(id);
     await act(async () => rejoin.click());
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
@@ -293,7 +305,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.projectSelected = true;
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="project" />));
     expect(itemHosts()).toEqual([]);
-    expect(buttons("Sync settings across environments")).toHaveLength(0);
+    expect(buttons("Studio")).toHaveLength(0);
   });
 
   it("sends a draft saved during a pending write once that write settles", async () => {

@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -54,7 +54,8 @@ import {
   planMobileScopedSettingsPatch,
   planMobileScopedSettingsClear,
   settingsWriteScope,
-  settingsSyncControls,
+  settingsSyncTargets,
+  SETTINGS_SYNC_DESCRIPTION,
   SETTINGS_SYNC_TITLE,
   alwaysAllowedCount,
   projectToolApprovals,
@@ -213,6 +214,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
   const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const syncTargets =
+    props.page === "maintenance" && !projectSelected ? settingsSyncTargets(selectedTargets) : [];
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const write = (patch: ServerSettingsPatch) => {
@@ -630,6 +633,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         icon="server.rack"
                         label={target.label}
                         value={gt`Server and provider updates`}
+                        valuePosition="below"
                         onPress={() =>
                           navigation.navigate("SettingsEnvironmentDetail", {
                             environmentId: target.environmentId,
@@ -639,18 +643,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ))}
                   </SettingsSection>
                 ) : null}
-                {!projectSelected &&
-                  selectedTargets.map(({ environmentId, label, serverConfig }) => {
-                    const sync = settingsSyncControls(environmentId, serverConfig);
-                    if (!sync) return null;
-                    const busy = pendingWrites > 0 || !writableEnvironments.has(environmentId);
-                    return (
-                      <Fragment key={environmentId}>
-                        <SettingsSection title={label}>
+                {syncTargets.length > 0 ? (
+                  <SettingsSection
+                    title={m(SETTINGS_SYNC_TITLE)}
+                    footer={m(SETTINGS_SYNC_DESCRIPTION)}
+                  >
+                    {syncTargets.map(({ environmentId, label, sync }, index) => {
+                      const busy = pendingWrites > 0 || !writableEnvironments.has(environmentId);
+                      return (
+                        <View
+                          key={environmentId}
+                          className={index > 0 ? "border-t border-border-subtle" : undefined}
+                        >
                           <SettingsSwitchRow
                             icon="arrow.clockwise"
-                            label={m(SETTINGS_SYNC_TITLE)}
-                            subtitle={m(sync.description)}
+                            label={label}
+                            rowAccessibilityLabel={[m(SETTINGS_SYNC_TITLE), label].join(", ")}
+                            {...(sync.managedNote ? { subtitle: m(sync.managedNote) } : {})}
                             value={sync.enabled}
                             disabled={busy || sync.managed}
                             onValueChange={(syncSettingsEnabled) =>
@@ -662,17 +671,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                               key={key}
                               icon="arrow.uturn.forward"
                               label={m(title)}
-                              value={m(detail)}
+                              value={[m(detail), label].join(" · ")}
                               valuePosition="below"
                               disabled={busy || !patch}
                               onPress={() => patch && writeSyncSetting(environmentId, patch)}
                             />
                           ))}
-                        </SettingsSection>
-                        {sync.enabled ? <SyncedItemsSection environmentId={environmentId} /> : null}
-                      </Fragment>
-                    );
-                  })}
+                        </View>
+                      );
+                    })}
+                  </SettingsSection>
+                ) : null}
+                {syncTargets.map(({ environmentId, sync }) =>
+                  sync.itemsEnabled ? (
+                    <SyncedItemsSection key={environmentId} environmentId={environmentId} />
+                  ) : null,
+                )}
                 <SettingsSection title={gt`Updates`}>
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
