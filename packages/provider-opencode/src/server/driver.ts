@@ -71,6 +71,7 @@ import {
   type ProbedOpenCode,
 } from "./versionProbe.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import * as OpenCodeSessionServers from "./OpenCodeSessionServers.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
 import {
@@ -378,6 +379,11 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
+    const sessionServers = yield* OpenCodeSessionServers.make({
+      binaryPath: effectiveConfig.binaryPath,
+      directory: host.paths.cwd,
+      ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
+    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime));
     const openCodeV1Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -392,7 +398,9 @@ export const OpenCodeDriver: ProviderDriver<
           environment,
           enabled,
           config: effectiveConfig,
-        }),
+        }).pipe(
+          Effect.provideService(OpenCodeSessionServers.OpenCodeSessionServers, sessionServers),
+        ),
     });
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
@@ -1001,12 +1009,15 @@ export const OpenCodeDriver: ProviderDriver<
             ),
       listsWorkspaceModels: true,
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
-      invalidateCaches: openCode2Server.forget,
-      // On Windows a running server locks the executable the installer must replace.
-      beforeUpdate: Effect.all([serverOwner.closeIdle, openCode2Server.closeIdle], {
-        concurrency: "unbounded",
+      // A refresh may follow an update made outside T3; new sessions must start the binary installed now.
+      invalidateCaches: Effect.all([openCode2Server.forget, sessionServers.retire], {
         discard: true,
       }),
+      // On Windows a running server locks the executable the installer must replace.
+      beforeUpdate: Effect.all(
+        [serverOwner.closeIdle, openCode2Server.closeIdle, sessionServers.retire],
+        { concurrency: "unbounded", discard: true },
+      ),
       afterUpdate,
       orchestrationAdapter,
       textGeneration,

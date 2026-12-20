@@ -72,7 +72,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import * as OpenCodeSessionServers from "./OpenCodeSessionServers.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -550,6 +550,7 @@ export interface OpenCodeAdapterOptions {
   readonly settings: OpenCodeSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
+  readonly sessionServers: OpenCodeSessionServers.OpenCodeSessionServers["Service"];
 }
 
 export interface OpenCodeProtocolLogEvent {
@@ -1157,10 +1158,6 @@ function unwrapData<A>(operation: string, result: { readonly data?: A }): NonNul
   return result.data as NonNullable<A>;
 }
 
-// One OpenCode process runs its sessions on a single JavaScript thread; past a few busy
-// sessions, a shared server slows each one down more than starting another costs.
-const OPENCODE_SESSIONS_PER_SERVER = 4;
-
 export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   options: OpenCodeAdapterOptions,
 ) {
@@ -1185,16 +1182,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
     return openCodePermissionRules(policy, tools?.disabledSkills);
   });
 
-  // OpenCode 1.x keeps MCP servers and its event stream per directory, so a server T3 starts
-  // hosts at most one session per directory. Workspace variables reach the whole process, so
-  // servers are not shared across different ones.
-  const adapterScope = yield* Effect.scope;
-  const serverPoolLock = yield* Semaphore.make(1);
-  const serverPool: Array<{
-    readonly environmentKey: string;
-    readonly owner: OpenCodeServerOwner.OpenCodeServerOwner["Service"];
-    readonly directories: Set<string>;
-  }> = [];
   const serverPassword = settingsSecretLiteral(options.settings.serverPassword);
   const connectToServer = Effect.fn("OpenCodeAdapter.connectToServer")(function* (
     directory: string,
@@ -1214,38 +1201,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         environment,
       });
     }
-    const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(policy);
-    const entry = yield* serverPoolLock.withPermit(
-      Effect.gen(function* () {
-        let entry = serverPool.find(
-          (candidate) =>
-            candidate.environmentKey === environmentKey &&
-            candidate.directories.size < OPENCODE_SESSIONS_PER_SERVER &&
-            !candidate.directories.has(directory),
-        );
-        if (entry === undefined) {
-          entry = {
-            environmentKey,
-            directories: new Set(),
-            owner: yield* OpenCodeServerOwner.make({
-              binaryPath: options.settings.binaryPath,
-              directory: host.paths.cwd,
-              ...(serverPassword ? { serverPassword } : {}),
-              environment,
-            }).pipe(
-              Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
-              Effect.provideService(Scope.Scope, adapterScope),
-            ),
-          };
-          serverPool.push(entry);
-        }
-        const reserved = entry;
-        reserved.directories.add(directory);
-        yield* Effect.addFinalizer(() => Effect.sync(() => reserved.directories.delete(directory)));
-        return reserved;
-      }),
-    );
-    const server = yield* entry.owner.borrow;
+    const server = yield* options.sessionServers.borrow({
+      directory,
+      environmentKey: ProviderAdapter.runtimePolicyEnvironmentKey(policy),
+      environment,
+    });
     return {
       url: server.url,
       ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
@@ -3626,15 +3586,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
         }
 
-        // The server outlives this session, so drop what the session added to its directory.
-        if (!connection.external) {
-          yield* Scope.addFinalizer(
-            scope,
-            OpenCodeRuntime.runOpenCodeSdk("instance.dispose", (signal) =>
-              client.instance.dispose({}, { signal }),
-            ).pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true })),
-          );
-        }
         // Every server outlives the session, so stop the work it started.
         yield* Scope.addFinalizer(
           scope,
@@ -5456,7 +5407,19 @@ export const OpenCodeAdapterDriver: ProviderAdapterDriver<
     function* (input: ProviderAdapterDriverCreateInput<OpenCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+      // The driver shares its pool so updates can retire the servers; a standalone adapter owns one.
+      const shared = yield* Effect.serviceOption(OpenCodeSessionServers.OpenCodeSessionServers);
+      const sessionServers = Option.isSome(shared)
+        ? shared.value
+        : yield* OpenCodeSessionServers.make({
+            binaryPath: input.config.binaryPath,
+            directory: (yield* ProviderHost.ProviderHost).paths.cwd,
+            ...(settingsSecretLiteral(input.config.serverPassword)
+              ? { serverPassword: settingsSecretLiteral(input.config.serverPassword) }
+              : {}),
+          });
       return yield* makeOpenCodeAdapter({
+        sessionServers,
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
