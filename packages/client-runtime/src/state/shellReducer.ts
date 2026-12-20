@@ -70,7 +70,12 @@ function findIndexById<T extends { readonly id: unknown }>(
   return -1;
 }
 
-function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
+/** Copies `items` with `item` at `index` and records the replacement for derived atoms. */
+export function replaceShellArrayAt<T>(
+  items: ReadonlyArray<T>,
+  index: number,
+  item: T,
+): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
   let transitions = shellArrayReplacements.get(items);
@@ -199,7 +204,7 @@ function applyActiveThreadPatch(
   }
   return {
     ...snapshot,
-    threads: replaceAt(snapshot.threads, existingIndex, patched),
+    threads: replaceShellArrayAt(snapshot.threads, existingIndex, patched),
     archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
     snapshotSequence: event.sequence,
   };
@@ -230,7 +235,7 @@ export function applyShellStreamEvent(
         projects:
           previousIndex === -1
             ? [...snapshot.projects, project]
-            : replaceAt(snapshot.projects, previousIndex, project),
+            : replaceShellArrayAt(snapshot.projects, previousIndex, project),
         snapshotSequence: event.sequence,
       };
     }
@@ -253,7 +258,7 @@ export function applyShellStreamEvent(
           event.location === "active"
             ? existingIndex === -1
               ? [...snapshot.threads, event.thread]
-              : replaceAt(snapshot.threads, existingIndex, event.thread)
+              : replaceShellArrayAt(snapshot.threads, existingIndex, event.thread)
             : removeById(snapshot.threads, event.thread.id),
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal

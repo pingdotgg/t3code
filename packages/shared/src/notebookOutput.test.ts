@@ -4,6 +4,7 @@ import { notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["NOT READY\r\u001b[4P", "READY"],
   ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   [
@@ -50,6 +51,17 @@ it.each([
   expect(notebookStreamText(`Status: ${save}10%\n${restore}20%\n`)).toBe("Status: 10%\n20%\n");
 });
 
+it("hides a terminal reset in a saved notebook stream, as it hides a screen clear", () => {
+  // Python scripts clear the console with print("\033c"); the rows before it stay.
+  expect(notebookStreamText("Epoch 1: loss 0.52\n\u001bcEpoch 2: loss 0.31\n")).toBe(
+    "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
+  );
+  expect(notebookStreamText("\u001bcStatus: 10%\r\u001b[KStatus: done\n")).toBe("Status: done\n");
+  // A reset's ESC also ends an open control string or CSI, so the text after it stays.
+  expect(notebookStreamText("A\n\u001bPp\u001bcText\u001b[K\n")).toBe("A\nText\n");
+  expect(notebookStreamText("A\n\u001b[\u001bcPASS\u001b[K\n")).toBe("A\nPASS\n");
+});
+
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);
   const output = notebookStreamText(input);
@@ -61,4 +73,12 @@ it("bounds cursor padding across many short notebook lines", () => {
       .map((line) => line.trimStart()),
   ).toEqual(Array.from({ length: 200 }, () => ["b", "c"]).flat());
   expect(notebookStreamText("\u001b[999999999Id")).toBe(" ".repeat(256) + "d");
+});
+
+it("strips terminal control strings in a notebook stream without line edits", () => {
+  expect(notebookStreamText("a\u001bPpayload\u001b\\b\n")).toBe("ab\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\rbar\u001b\\b\n")).toBe("ab\n");
+  expect(
+    notebookStreamText("a\u0090dcs\u009cb\u0098sos\u009c\u009epm\u009c\u009fapc\u009cc\n"),
+  ).toBe("abc\n");
 });
