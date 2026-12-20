@@ -192,6 +192,7 @@ export const CustomSnoozeDialog = Html.component({
     const m = messagesFor(locale);
     const today = DateTime.makeUnsafe(`${localSnoozeDate(new Date())}T00:00:00Z`);
     const dateLabel = new Date(`${model.date}T00:00:00`).toLocaleDateString(locale, {
+      calendar: "gregory",
       month: "short",
       day: "numeric",
       year: "numeric",

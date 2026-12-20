@@ -25,7 +25,6 @@ import {
   CircleDot,
   Clock,
   FolderGit2,
-  GitPullRequestArrow,
   Layers,
   MessageSquare,
   PenLine,
@@ -1227,8 +1226,8 @@ export const IssuesView = Html.component({
           ? ListGhost(h, { label: m(msg("Loading issues")) })
           : Option.isNone(held) && listError !== null
             ? Empty(h, {
-                icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
-                title: m(msg("Could not load pull requests")),
+                icon: LucideIcon(h, CircleDot, { size: 18 }),
+                title: m(msg("Could not load issues")),
                 description: listError,
                 children: [
                   Button(h, {

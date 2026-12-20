@@ -11,16 +11,18 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { FolderX } from "lucide";
+import { FolderX, MessageSquareDashed } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { asText, messagesFor, storedMessages } from "../../i18n/messages.ts";
 import { ProjectItem } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import {
@@ -36,6 +38,7 @@ import {
   Toast,
 } from "../../ui/index.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
+import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 
 /** What moving a thread's workspace needs from its machine: the server's support and this session's scope. */
@@ -229,6 +232,8 @@ const ThreadWorkspaceDialogModel = Schema.Struct({
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   scratchRoot: Schema.NullOr(Schema.String),
+  /** Each project's icon file, by id, as the palette shows them. */
+  favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
 });
 
 const ThreadWorkspaceDialogMessage = UiSchema.TaggedEnum({
@@ -237,6 +242,7 @@ const ThreadWorkspaceDialogMessage = UiSchema.TaggedEnum({
   PressedSubmit: {},
   RequestedCloseDialog: {},
   ReceivedScratchRoot: { root: Schema.NullOr(Schema.String) },
+  ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   Settled: { result: ThreadWorkspaceMoveResult },
 });
 
@@ -296,6 +302,7 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
     pending: false,
     error: null,
     scratchRoot: null,
+    favicons: {},
   }),
   update: {
     Selected: ($, { value }) => $.evolve({ selection: value }),
@@ -312,6 +319,7 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
     RequestedCloseDialog: ($) =>
       $.model.pending ? $.model : $.emit(ThreadWorkspaceDialogEvents.RequestedClose()),
     ReceivedScratchRoot: ($, { root }) => $.evolve({ scratchRoot: root }),
+    ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     Settled: ($, { result }) => {
       if (result._tag === "Failed") return $.evolve({ pending: false, error: result.message });
       const m = messagesFor($.reads.i18n.locale);
@@ -334,6 +342,34 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
           ThreadWorkspaceDialogMessage.ReceivedScratchRoot({ root: access.scratchRoot }),
         ),
       ),
+    ),
+    Subscription.make(
+      "favicons",
+      props.projects.map((p) => `${p.environmentId}:${p.id}:${p.workspaceRoot}`),
+      () =>
+        Stream.unwrap(
+          // Optional: hosts without the favicon service (play tests) show monograms.
+          Effect.map(Effect.serviceOption(ProjectFavicons.ProjectFavicons), (service) =>
+            Option.match(service, {
+              onNone: () => Stream.empty,
+              onSome: (favicons) =>
+                favicons
+                  .stream(
+                    props.projects.map((p) => ({
+                      id: p.id,
+                      environmentId: p.environmentId,
+                      cwd: p.workspaceRoot,
+                      faviconPath: p.faviconPath ?? null,
+                    })),
+                  )
+                  .pipe(
+                    Stream.map((found) =>
+                      ThreadWorkspaceDialogMessage.ReceivedFavicons({ favicons: found }),
+                    ),
+                  ),
+            }),
+          ),
+        ),
     ),
   ],
   view: (h, model) => {
@@ -404,8 +440,24 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                       value: project.id as string,
                       label: project.title,
                       description: project.workspaceRoot,
+                      icon: ProjectAvatar(h, {
+                        title: project.title,
+                        icon: project.icon ?? null,
+                        faviconUrl: model.favicons[project.id] ?? null,
+                      }),
                     })),
-                    ...(offersScratch ? [{ value: SCRATCH, label: m(msg("No project")) }] : []),
+                    ...(offersScratch
+                      ? [
+                          {
+                            value: SCRATCH,
+                            label: m(msg("No project")),
+                            icon: LucideIcon(h, MessageSquareDashed, { size: 16 }).attr(
+                              "class",
+                              "size-4 shrink-0 text-icon-muted",
+                            ),
+                          },
+                        ]
+                      : []),
                   ],
                   onChange: (value) => ThreadWorkspaceDialogMessage.Selected({ value }),
                 }),

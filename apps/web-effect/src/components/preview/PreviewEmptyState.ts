@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { DiscoveredLocalServer } from "@t3tools/contracts";
 import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
@@ -55,16 +56,15 @@ const recentRow = <Msg>(
         )
         .children(
           pageIcon(h, options.faviconFor(entry.url)),
-          h.div
-            .class("flex min-w-0 flex-1 flex-col")
-            .children(
-              h.span
-                .class("truncate text-sm font-medium text-foreground")
-                .children(entry.title ?? label),
-              h.span
-                .class("truncate text-xs text-muted-foreground")
-                .children(entry.title === undefined ? visitedAt : `${label} · ${visitedAt}`),
-            ),
+          h.div.class("flex min-w-0 flex-1 flex-col").children(
+            h.span
+              .class("truncate text-sm font-medium text-foreground")
+              .attr("dir", entry.title ? textDirection(entry.title) : undefined)
+              .children(entry.title ?? label),
+            h.span
+              .class("truncate text-xs text-muted-foreground")
+              .children(entry.title === undefined ? visitedAt : `${label} · ${visitedAt}`),
+          ),
         ),
       PlainButton(h, { onPress: options.onRemove(entry.url) })
         .attr("aria-label", options.m(msg`Remove ${{ url: label }} from history`))

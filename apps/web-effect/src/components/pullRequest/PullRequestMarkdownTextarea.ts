@@ -153,7 +153,11 @@ const PullRequestMarkdownTextareaBase = Html.component({
       const trigger = triggerOf($.props, $.model);
       if (trigger === null) return $;
       const next = insertPullRequestCompletion($.props.value, trigger, token);
-      return $.evolve({ caret: next.cursor })
+      // Before `)` the caret stays where the mention still triggers; keep the list closed there.
+      return $.evolve({
+        caret: next.cursor,
+        dismissedAt: next.stillTriggers ? trigger.rangeStart : $.model.dismissedAt,
+      })
         .emit(PullRequestMarkdownTextareaEvents.ChangedValue({ value: next.text }))
         .run(HtmlCommand.select(TextareaRef, () => Component.noop, { start: next.cursor }));
     },

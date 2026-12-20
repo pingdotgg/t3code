@@ -9,6 +9,7 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 
 import { AppNoDeps } from "./components/App.ts";
+import { AppMessage } from "./components/app/appSchema.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute, threadRoute } from "./routes.ts";
@@ -259,6 +260,23 @@ const twoMachines = LayersFixtures.makeTest({
   },
   server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
 });
+
+it.effect("the sidebar offers Show all environments when the filter hides every thread", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const thread = HtmlLocator.role("button", { name: /^Local thread/ });
+    yield* play.expect(thread).toExist();
+    play.root.send(
+      AppMessage.ChangedSidebarEnvironmentFilter({
+        excluded: [memoryEnvironmentId, EnvironmentId.make("remote-env")],
+      }),
+    );
+    yield* play.expect(Locator.text("No threads in the selected environments")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Show all environments" }));
+    yield* play.expect(thread).toExist();
+    yield* play.expect(Locator.text("No threads in the selected environments")).toBeAbsent();
+  }).pipe(Effect.provide(twoMachines)),
+);
 
 it.effect("pinning an environment in a picker leaves the picked one as it was", () =>
   Effect.gen(function* () {

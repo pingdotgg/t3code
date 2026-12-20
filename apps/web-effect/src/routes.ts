@@ -130,7 +130,7 @@ export const AppRoute = Route.union({
       /** What is open beside the run: apps/web's JSON array of tabs, and which one shows. */
       pane: Schema.optional(Schema.String),
       tab: Schema.optional(Schema.String),
-      definitions: Schema.optional(Schema.Literal("true")),
+      definitions: Schema.optional(Schema.Literals(["true", "all"])),
       file: Schema.optional(Schema.String),
       /** Only what needs you, worked through as a queue, instead of every run. */
       view: Schema.optional(Schema.Literal("queue")),

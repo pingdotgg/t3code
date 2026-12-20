@@ -351,7 +351,7 @@ export function assigneeSearchQuery(typed: string): string {
 
 /**
  * apps/web's issueFilterLabelChoices / issueFilterAssigneeChoices: picks the tracker didn't offer
- * lead, so they can still be seen and cleared; then what matches the submenu's search, 30 at most.
+ * lead, so they can still be seen and cleared; then every choice that matches the submenu's search.
  * What a tracker's own search `found` matches whatever was typed, such as an email.
  */
 export function issueFilterChoices<A>(
@@ -372,12 +372,10 @@ export function issueFilterChoices<A>(
       .map(missing),
     ...known,
     ...found.filter((choice) => !knownKeys.has(keyOf(choice))),
-  ]
-    .filter(
-      (choice) =>
-        needle.length === 0 ||
-        foundKeys.has(keyOf(choice)) ||
-        fieldsOf(choice).some((field) => field != null && foldSearchText(field).includes(needle)),
-    )
-    .slice(0, 30);
+  ].filter(
+    (choice) =>
+      needle.length === 0 ||
+      foundKeys.has(keyOf(choice)) ||
+      fieldsOf(choice).some((field) => field != null && foldSearchText(field).includes(needle)),
+  );
 }

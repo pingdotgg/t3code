@@ -125,6 +125,29 @@ it.effect("pull requests: a stacked row's Merge quick action stays hoverable for
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: a missed Shift release hides the immediate quick actions", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
+
+    yield* play.press("Shift", { shift: true, editable: false });
+    const close = HtmlLocator.role("button", { name: "Close #142" });
+    yield* play.expect(close).toExist();
+    yield* play.fire(HtmlLocator.role("heading", { name: "Authored" }), "pointermove", {
+      button: 0,
+      x: 10,
+      y: 10,
+      pointerId: 1,
+      pointerType: "mouse",
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+    });
+    yield* play.expect(close).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stacks", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
@@ -606,6 +629,43 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
   ),
 );
 
+it.effect("issues: a list that cannot load names issues, not pull requests, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.expect(Locator.text("Could not load issues")).toExist();
+    yield* play.expect(Locator.text("Could not load pull requests")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.mergeAll(
+          ListIssues.layer.pipe(
+            Layer.provideMerge(
+              Layer.effect(
+                SourceControlApi.SourceControlApi,
+                Effect.map(SourceControlApi.SourceControlApi, (api) =>
+                  SourceControlApi.SourceControlApi.of({
+                    ...api,
+                    listIssues: () =>
+                      Effect.fail(
+                        new SourceControlApi.SourceControlRequestError({
+                          operation: "listIssues",
+                          cause: new Error("tracker offline"),
+                        }),
+                      ),
+                  }),
+                ),
+              ).pipe(Layer.provide(SourceControlApiFixtures.layerMemory)),
+            ),
+          ),
+          ImageLightbox.layer,
+          Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
+        ),
+      ),
+    ),
+  ),
+);
+
 // The memory host, where the viewer lacks write access, so an approval is only advisory.
 const advisoryApproval = Layer.effect(
   SourceControlApi.SourceControlApi,
@@ -749,6 +809,21 @@ it.effect(
         .toHaveAttribute("dir", "ltr");
       yield* play.click(option);
       yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 ");
+
+      // A mention completes inside parentheses, and the list stays closed after it.
+      const inParens = "Thanks @theo, see #138 (@th)";
+      yield* play.fire(comment, "input", {
+        value: inParens,
+        selectionStart: inParens.length - 1,
+        selectionEnd: inParens.length - 1,
+        composing: false,
+        inputType: "insertText",
+      });
+      yield* TestClock.adjust("200 millis");
+      yield* play.keydown(comment, "Enter");
+      yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 (@theo)");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /theo/ })).toBeAbsent();
 
       // Escape closes the list for the token being typed, without leaving the box.
       yield* typed("Thanks @theo, see #138 and @");

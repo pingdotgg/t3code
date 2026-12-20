@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import type { IssueListEntry } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -56,7 +57,10 @@ export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m
                 .children(LucideIcon(h, ExternalLink, { size: 14 })),
             ),
             // Leaves room for the edit button, so the title wraps the same once loaded.
-            h.h2.class("pr-7 text-base font-semibold leading-snug").children(seed.title),
+            h.h2
+              .class("pr-7 text-base font-semibold leading-snug")
+              .attr("dir", textDirection(seed.title))
+              .children(seed.title),
             h.span
               .class(META_LINE_CLASS, "text-xs text-muted-foreground")
               .children(
