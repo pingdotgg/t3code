@@ -1289,22 +1289,28 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     Effect.result,
   );
 
-  if (Result.isFailure(probeResult)) {
-    const error = probeResult.failure;
-    const installed = !isCodexAppServerSpawnError(error);
-    const version = installed
-      ? yield* probeCodexCliVersion({
-          binaryPath: codexSettings.binaryPath,
-          homePath: codexSettings.homePath,
-          cwd: process.cwd(),
-          environment: resolvedEnvironment,
-        })
-      : null;
-    return buildServerProvider({
+  const previous = yield* PreviousModelCatalog;
+  const cached = previous && discovery ? yield* Ref.get(discovery) : undefined;
+  // Usage refreshes can change the current workspace without discovering its models.
+  const sameAccount = previous && cached && sameCodexCatalog(cached.auth, previous.auth, null);
+
+  if (Result.isFailure(probeResult) || Option.isNone(probeResult.success)) {
+    const error = Result.isFailure(probeResult) ? probeResult.failure : undefined;
+    const installed = !error || !isCodexAppServerSpawnError(error);
+    const version =
+      error && installed
+        ? yield* probeCodexCliVersion({
+            binaryPath: codexSettings.binaryPath,
+            homePath: codexSettings.homePath,
+            cwd: process.cwd(),
+            environment: resolvedEnvironment,
+          })
+        : null;
+    const failed = buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
-      models: emptyModels,
+      models: installed && sameAccount ? previous.models : emptyModels,
       skills: [],
       slashCommands: CODEX_SLASH_COMMANDS,
       probe: {
@@ -1312,32 +1318,17 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version,
         status: "error",
         auth: { status: "unknown" },
-        message: installed
-          ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
-            (codexSettings.binaryPath === "codex"
-              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
-              : " Make sure the configured executable exists and can be run."),
+        message: !error
+          ? "Timed out while checking Codex app-server provider status."
+          : installed
+            ? `Codex app-server provider probe failed: ${error.message}.`
+            : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+              (codexSettings.binaryPath === "codex"
+                ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+                : " Make sure the configured executable exists and can be run."),
       },
     });
-  }
-
-  if (Option.isNone(probeResult.success)) {
-    return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
-      enabled: codexSettings.enabled,
-      checkedAt,
-      models: emptyModels,
-      skills: [],
-      slashCommands: CODEX_SLASH_COMMANDS,
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Timed out while checking Codex app-server provider status.",
-      },
-    });
+    return previous && installed ? { ...failed, modelsRetained: !!sameAccount } : failed;
   }
 
   const snapshot = probeResult.success.value;
@@ -1349,19 +1340,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
-  // The adapter reads this snapshot directly, before the registry restores missing models.
-  const previous = snapshot.models === undefined ? yield* PreviousModelCatalog : undefined;
-  const cached = previous && discovery ? yield* Ref.get(discovery) : undefined;
   const sameCatalog =
-    previous &&
-    cached &&
-    sameCodexCatalog(cached.auth, previous.auth) &&
-    sameCodexCatalog(previous.auth, accountStatus.auth, snapshot.endpoint);
+    snapshot.models === undefined &&
+    sameAccount &&
+    sameCodexCatalog(cached.auth, accountStatus.auth, snapshot.endpoint) &&
+    sameCodexCatalog(previous.auth, accountStatus.auth, null);
   const endpoint =
-    sameCatalog && snapshot.endpoint === null ? previous.auth.endpoint : snapshot.endpoint;
+    sameCatalog && snapshot.endpoint === null ? cached.auth.endpoint : snapshot.endpoint;
   const auth = endpoint ? { ...accountStatus.auth, endpoint } : accountStatus.auth;
-  // Configured defaults overwrite the CLI defaults, including Blue-only and priority models.
-  if (discovery && snapshot.models) yield* Ref.set(discovery, { auth, models: snapshot.models });
+  // Show a successful list, but only replace the fallback when its route is known.
+  if (discovery && snapshot.models && snapshot.endpoint !== null) {
+    yield* Ref.set(discovery, { auth, models: snapshot.models });
+  }
   const models = snapshot.models ?? (sameCatalog ? cached.models : []);
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
@@ -1408,7 +1398,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
-  return sameCatalog ? { ...provider, modelsRetained: true } : provider;
+  return previous && snapshot.models === undefined
+    ? { ...provider, modelsRetained: !!sameCatalog }
+    : provider;
 });
 
 // Each check starts a codex app-server whose startup work outlives the probe. Healthy and

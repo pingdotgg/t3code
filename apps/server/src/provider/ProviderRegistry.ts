@@ -439,18 +439,23 @@ export const mergeProviderSnapshot = (
   if (
     !previousProvider ||
     previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing ||
+    // A picker probe already chose the adapter's fallback using the discovery identity.
+    nextProvider.modelsRetained === false ||
     // A timed-out CLI catalog can still identify a different account or endpoint.
     (nextProvider.driver === ProviderDriverKind.make("codex") &&
       !nextProvider.auth.subscriptionSharing &&
       nextProvider.installed &&
       nextProvider.status === "warning" &&
+      !nextProvider.modelsRetained &&
       !sameCodexCatalog(previousProvider.auth, nextProvider.auth))
   ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const models = nextProvider.modelsRetained
+    ? nextProvider.models
+    : mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
