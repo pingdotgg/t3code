@@ -1050,13 +1050,20 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+/**
+ * As Words' `windowsPaths` reads it, a drive path's backslash with `folderGroups` is a separator
+ * that escapes no parenthesis, so `C:\app\(group)\a.ts` stays whole. A `\)` with none open is
+ * still an escape.
+ */
+export function bareMarkdownLinkDestinationEnd(
+  markdown: string,
+  start: number,
+  folderGroups = true,
+): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
-  // As Words' `windowsPaths` reads it, a drive path's backslash is a separator that escapes no
-  // parenthesis, so `C:\app\(group)\a.ts` stays whole. A `\)` with none open is still an escape.
-  const drive = isWindowsDrivePath(markdown.slice(start, start + 3));
+  const drive = folderGroups && isWindowsDrivePath(markdown.slice(start, start + 3));
   let depth = 0;
   while (true) {
     const index = delimiter.exec(markdown)?.index ?? markdown.length;
@@ -1076,6 +1083,12 @@ export function bareMarkdownLinkDestinationEnd(markdown: string, start: number):
   }
 }
 
+/** Where a bare destination at `start` ends with its folder groups, when they close the link. */
+export function groupedDriveDestinationEnd(markdown: string, start: number): number | null {
+  const end = bareMarkdownLinkDestinationEnd(markdown, start);
+  return end !== null && markdownLinkTailScanner(markdown)(end) !== null ? end : null;
+}
+
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
@@ -1092,10 +1105,15 @@ export function markdownLinkDestinationScanner(markdown: string) {
         if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
       }
     }
-    const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
-    return end === null ? null : { hrefStart, hrefEnd, end };
+    const grouped = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
+    const groupedEnd = grouped === null ? null : bareTail(grouped);
+    if (grouped !== null && groupedEnd !== null)
+      return { hrefStart, hrefEnd: grouped, end: groupedEnd };
+    // A folder group that cannot close the link reads `\(` as an escape, as in `C:\a\(b.txt)`.
+    if (!isWindowsDrivePath(markdown.slice(hrefStart, hrefStart + 3))) return null;
+    const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart, false);
+    const end = hrefEnd === null ? null : bareTail(hrefEnd);
+    return hrefEnd === null || end === null ? null : { hrefStart, hrefEnd, end };
   };
 }
 
@@ -1227,7 +1245,7 @@ export function markdownWithAngledWindowsGroupDestinations(
   let cursor = 0;
   visitLinkTails(text, (href, _from, _to, _start, _image, hrefStart) => {
     if (text[hrefStart - 1] === "<" || !href.includes("\\(") || /[<>]/.test(href)) return;
-    if (!isWindowsDrivePath(href.slice(0, 3))) return;
+    if (bareMarkdownLinkDestinationEnd(href, 0, false) === href.length) return;
     const destination = escapeBackslashes ? href.replaceAll("\\", "\\\\") : href;
     out += `${text.slice(cursor, hrefStart)}<${destination}>`;
     cursor = hrefStart + href.length;

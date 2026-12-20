@@ -225,20 +225,22 @@ describe("extractMarkdownLinkHrefs", () => {
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
     [String.raw`[a](C:\app\(a)\page.tsx) [b](C:\b\)`, [String.raw`C:\app\(a)\page.tsx`]],
+    // A folder group that cannot close the link leaves `\(` an escape, as before.
+    [String.raw`[draft](C:\app\(draft.txt)`, [String.raw`C:\app\(draft.txt`]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
 });
 
 describe("markdownWithAngledWindowsGroupDestinations", () => {
-  const markdown = String.raw`[a](C:\app\(g)\a.ts:4) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`;
+  const markdown = String.raw`[a](C:\app\(g)\a.ts:4) [b](</x/\(y\)>) [c](/x/(y)/c.ts) [d](C:\a\(d.txt)`;
 
   it("angles a drive path destination a native parser would cut at its folder group", () => {
     expect(markdownWithAngledWindowsGroupDestinations(markdown, true)).toBe(
-      String.raw`[a](<C:\\app\\(g)\\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`,
+      String.raw`[a](<C:\\app\\(g)\\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) [d](C:\a\(d.txt)`,
     );
     expect(markdownWithAngledWindowsGroupDestinations(markdown, false)).toBe(
-      String.raw`[a](<C:\app\(g)\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`,
+      String.raw`[a](<C:\app\(g)\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) [d](C:\a\(d.txt)`,
     );
   });
 });

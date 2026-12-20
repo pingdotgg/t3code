@@ -7,6 +7,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  markdownLinkDestinationScanner,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -435,78 +436,15 @@ function parseMarkdownImageAt(
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
-    pos += 1;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-    if (pos >= text.length) return null;
-
-    let url = "";
-    let destStart = pos;
-    let destEnd = pos;
-    let angled = false;
-    if (text[pos] === "<") {
-      angled = true;
-      pos += 1;
-      destStart = pos;
-      while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== ">") return null;
-      destEnd = pos;
-      url = text.slice(destStart, destEnd).trim();
-      pos += 1;
-    } else {
-      destStart = pos;
-      let parenDepth = 0;
-      while (pos < text.length) {
-        const ch = text[pos]!;
-        if (ch === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        if (ch === "(") {
-          parenDepth += 1;
-        } else if (ch === ")") {
-          if (parenDepth === 0) break;
-          parenDepth -= 1;
-        } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-          break;
-        }
-        pos += 1;
-      }
-      destEnd = pos;
-      url = text.slice(destStart, destEnd);
-    }
-
+    const destination = markdownLinkDestinationScanner(text)(pos);
+    if (destination === null) return null;
+    const { hrefStart: destStart, hrefEnd: destEnd } = destination;
+    const angled = text[destStart - 1] === "<" && text[destEnd] === ">";
+    const url = angled ? text.slice(destStart, destEnd).trim() : text.slice(destStart, destEnd);
     if (url.length === 0) return null;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-
-    // Optional title: "..." or '...' or (...)
-    if (pos < text.length && text[pos] !== ")") {
-      const openQuote = text[pos]!;
-      const closeQuote =
-        openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
-      if (closeQuote === null) return null;
-      pos += 1;
-      while (pos < text.length && text[pos] !== closeQuote) {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== closeQuote) return null;
-      pos += 1;
-      while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-    }
-
-    if (text[pos] !== ")") return null;
     return {
       start,
-      end: pos + 1,
+      end: destination.end,
       destStart,
       destEnd,
       angled,

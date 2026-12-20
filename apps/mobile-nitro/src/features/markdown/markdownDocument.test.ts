@@ -50,6 +50,17 @@ describe("markdownWithNativeAutolinks", () => {
 });
 
 describe("markdownParts", () => {
+  it("keeps a parenthesized folder in a drive path image, as Words reads it", () => {
+    const url = String.raw`C:\a\(b)\c.png`;
+    const markdown = `Intro\n\n![shot](${url})\n\n- item ![s](${url}) here`;
+    expect(markdownParts(markdown)[1]).toEqual({
+      kind: "image",
+      line: 2,
+      image: { alt: "shot", url },
+    });
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual([url]);
+  });
+
   it("splits out images alone on a line, but not ones in code or lists", () => {
     const markdown = [
       "Before",

@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
-  bareMarkdownLinkDestinationEnd,
+  groupedDriveDestinationEnd,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
@@ -674,7 +674,7 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
     const start = token.start.offset;
     const angled = source[start - 1] === "<";
     // micromark ends `C:\app\(group)\a.ts` at the `)` after `group`, where web keeps the path.
-    const grouped = angled ? null : bareMarkdownLinkDestinationEnd(source, start);
+    const grouped = angled ? null : groupedDriveDestinationEnd(source, start);
     const end = Math.max(token.end.offset, grouped ?? 0);
     const authored = source.slice(start, end);
     if (!isWindowsAbsolutePath(authored) || !authored.includes("\\") || /[<>]/.test(authored))

@@ -249,6 +249,7 @@ describe("Windows paths in native Markdown", () => {
     const link = String.raw`\\server\share\.t3\notes.md`;
     const ampLeaf = String.raw`C:\work\&report.pdf`;
     const group = String.raw`C:\app\(group)\page.tsx`;
+    const unclosedGroup = String.raw`C:\app\(draft.txt`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
     const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
     const markdown = [
@@ -257,6 +258,7 @@ describe("Windows paths in native Markdown", () => {
       `[notes](<${link}>)`,
       `[Report](${ampLeaf})`,
       `[page](${group})`,
+      `[draft](${unclosedGroup})`,
       `<img src="${image}">`,
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
@@ -283,6 +285,7 @@ describe("Windows paths in native Markdown", () => {
       link,
       ampLeaf,
       group,
+      unclosedGroup,
       image,
       amp,
       htmlAmp,
