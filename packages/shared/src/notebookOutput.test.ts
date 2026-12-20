@@ -51,6 +51,17 @@ it.each([
   expect(notebookStreamText(`Status: ${save}10%\n${restore}20%\n`)).toBe("Status: 10%\n20%\n");
 });
 
+it("hides a terminal reset in a saved notebook stream, as it hides a screen clear", () => {
+  // Python scripts clear the console with print("\033c"); the rows before it stay, as for ESC[2J.
+  expect(notebookStreamText("Epoch 1: loss 0.52\n\u001b[H\u001b[2JEpoch 2: loss 0.31\n")).toBe(
+    "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
+  );
+  expect(notebookStreamText("Epoch 1: loss 0.52\n\u001bcEpoch 2: loss 0.31\n")).toBe(
+    "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
+  );
+  expect(notebookStreamText("\u001bcStatus: 10%\r\u001b[KStatus: done\n")).toBe("Status: done\n");
+});
+
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);
   const output = notebookStreamText(input);
