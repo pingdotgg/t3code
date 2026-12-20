@@ -160,6 +160,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
+        ...(options?.webSocketTicket === true ? { webSocketTicket: true } : {}),
       });
       return { ...authorized, target } satisfies PreparedConnection;
     }
@@ -198,9 +199,10 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
 
   return Effect.fnUntraced(
-    function* (target: RelayConnectionTarget) {
+    function* (target: RelayConnectionTarget, options?: ConnectionPrepareOptions) {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
+        ...(options?.webSocketTicket === true ? { webSocketTicket: true } : {}),
       });
       return {
         ...authorized,
@@ -308,7 +310,7 @@ export const make = Effect.gen(function* () {
         case "BearerConnectionTarget":
           return bearer({ ...entry, target }, options);
         case "RelayConnectionTarget":
-          return relay(target);
+          return relay(target, options);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
       }

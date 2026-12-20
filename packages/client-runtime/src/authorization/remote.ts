@@ -303,11 +303,11 @@ export const resolveDirectBearerWebSocketConnection = Effect.fn(
 });
 
 /**
- * A direct DPoP socket that authenticates its upgrade with headers, as an HTTP request does,
- * so it needs no ticket. The proof names the socket URL as the HTTP request the server sees.
+ * A DPoP socket that authenticates its upgrade with headers, as an HTTP request does, so it
+ * needs no ticket. The proof names the socket URL as the HTTP request the server sees.
  */
-export const resolveDirectDpopWebSocketConnection = Effect.fn(
-  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+export const resolveDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDpopWebSocketConnection",
 )(function* <E>(input: {
   readonly wsBaseUrl: string;
   readonly accessToken: string;

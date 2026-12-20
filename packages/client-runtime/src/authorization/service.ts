@@ -14,7 +14,7 @@ import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
-  resolveDirectDpopWebSocketConnection,
+  resolveDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -67,7 +67,7 @@ export interface AuthorizedRemoteEnvironment {
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Send Bearer and direct DPoP authorization on the WebSocket upgrade instead of minting a ticket first.
+   * Send Bearer and DPoP authorization on the WebSocket upgrade instead of minting a ticket first.
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
@@ -98,6 +98,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
        * environment's LAN or tailnet address.
        */
       readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      /** Use a WebSocket ticket even when the socket can send headers. */
+      readonly webSocketTicket?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
@@ -304,31 +306,50 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
   );
 
-  const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
+  const createDpopSocket = Effect.fn("clientRuntime.connection.remote.createDpopSocket")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
+      webSocketTicket: boolean,
       timeoutMs?: number,
       directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
     ) {
       const endpoint = directEndpoint ?? token.endpoint;
-      return yield* resolveRemoteDpopWebSocketConnectionUrl({
+      const createProof = (proof: {
+        readonly method: "GET" | "POST";
+        readonly url: string;
+        readonly accessToken: string;
+      }) =>
+        signer.createProof(proof).pipe(
+          Effect.mapError(
+            () =>
+              new ConnectionBlockedError({
+                reason: "configuration",
+                ...translatableDetail(msg("Could not create the websocket authorization proof.")),
+              }),
+          ),
+        );
+      const connectionMethod = directEndpoint === undefined ? "relay" : "direct";
+      // The host checks the token at the upgrade; a refusal surfaces as a transport error,
+      // and the driver then retries this route with a ticket, which reports a refused token.
+      if (options.directWebSocketHeaders === true && !webSocketTicket) {
+        return yield* resolveDpopWebSocketConnection({
+          wsBaseUrl: endpoint.wsBaseUrl,
+          accessToken: token.accessToken,
+          createProof,
+          clientMetadata: presentation.metadata,
+          connectionMethod,
+        });
+      }
+      const socketUrl = yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
-        createProof: (proof) =>
-          signer.createProof(proof).pipe(
-            Effect.mapError(
-              () =>
-                new ConnectionBlockedError({
-                  reason: "configuration",
-                  ...translatableDetail(msg("Could not create the websocket authorization proof.")),
-                }),
-            ),
-          ),
+        createProof,
         clientMetadata: presentation.metadata,
-        connectionMethod: directEndpoint === undefined ? "relay" : "direct",
+        connectionMethod,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       });
+      return { socketUrl };
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
@@ -656,7 +677,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const credential = yield* directDpopToken(connection);
         // The host checks the token at the upgrade; a refusal surfaces as a transport error,
         // and the driver then retries this route with a ticket, which renews a refused token.
-        const socket = yield* resolveDirectDpopWebSocketConnection({
+        const socket = yield* resolveDpopWebSocketConnection({
           wsBaseUrl: input.wsBaseUrl,
           accessToken: credential.accessToken,
           createProof: (proof) =>
@@ -754,9 +775,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           });
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
-      socketUrl: string,
+      socket: { readonly socketUrl: string; readonly socketHeaders?: Record<string, string> },
       descriptor: ExecutionEnvironmentDescriptor,
-    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), ...socket, descriptor });
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
@@ -769,10 +790,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
-      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
+      const socket = createDpopSocket(
+        issued.token,
+        input.webSocketTicket === true,
+        timeoutMs,
+        endpoint,
+      ).pipe(Effect.result);
       const known = directDescriptor ?? issued.descriptor;
       if (known !== undefined) {
-        return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
+        return Result.map(yield* socket, (opened) => authorized(issued.token, opened, known));
       }
       const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
