@@ -138,6 +138,7 @@ export function usePullRequestScope(
     scopedProject,
     scopedProjectId,
     projectsKnown,
+    search.projectScopes,
   );
   const unreachable = new Set(
     environments.flatMap((environment) =>

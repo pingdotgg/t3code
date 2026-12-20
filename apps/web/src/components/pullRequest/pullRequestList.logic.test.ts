@@ -16,6 +16,7 @@ import {
   pullRequestQuickActions,
   filterPullRequestsByInvolvement,
   findProjectForRepository,
+  resolveQueryEnvironmentIds,
   matchesPullRequestFilters,
   samePullRequestListCursors,
   pullRequestEntryKey,
@@ -722,5 +723,20 @@ describe("isPullRequestSearchShortcut", () => {
     ],
   ] as const)("%s", (_, event, expected) => {
     expect(isPullRequestSearchShortcut(event)).toBe(expected);
+  });
+});
+
+describe("servers a project-scoped list reads", () => {
+  it("reads only the servers that hold a selected project", () => {
+    const servers = ["env-a", "env-b", "env-c"];
+    const projects = servers.map((environmentId) => ({ id: "project", environmentId }));
+    const scopes = [{ environmentId: "env-c" }, { environmentId: "env-a" }];
+
+    expect(
+      resolveQueryEnvironmentIds(servers, projects, undefined, undefined, true, scopes),
+    ).toEqual(["env-a", "env-c"]);
+    expect(resolveQueryEnvironmentIds(servers, projects, undefined, undefined, true)).toEqual(
+      servers,
+    );
   });
 });
