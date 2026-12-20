@@ -249,14 +249,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       ? antigravityCliTarget(platform, releaseArch) !== null
       : options.releaseAsset !== null;
   const cliExecutableName = platform === "win32" ? "agy.exe" : "antigravity";
+  type ManagedRoot = {
+    readonly directory: string;
+    readonly versionsDirectory: string;
+    readonly activePath: string;
+  };
+  const makeManagedRoot = (directory: string): ManagedRoot => ({
+    directory,
+    versionsDirectory: path.join(directory, "versions"),
+    activePath: path.join(directory, "active.json"),
+  });
   const managedDirectory = path.join(
     options.baseDir,
     "tools",
     "antigravity-acp",
     `${platform}-${releaseArch}`,
   );
-  const versionsDirectory = path.join(managedDirectory, "versions");
-  const activePath = path.join(managedDirectory, "active.json");
+  const primaryRoot = makeManagedRoot(managedDirectory);
+  const versionsDirectory = primaryRoot.versionsDirectory;
+  const activePath = primaryRoot.activePath;
+  const legacyRoot =
+    releaseArch === arch
+      ? null
+      : makeManagedRoot(
+          path.join(options.baseDir, "tools", "antigravity-acp", `${platform}-${arch}`),
+        );
+  const managedRoots: ReadonlyArray<ManagedRoot> =
+    legacyRoot === null ? [primaryRoot] : [primaryRoot, legacyRoot];
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
   // Keep the probe cache outside managedDirectory so PATH-only installs leave canRemove false.
   const localProbeCache = makeLocalBinaryProbeCache<ProbedExternalAntigravity>({
@@ -290,8 +309,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const gate = yield* Semaphore.make(1);
   const refreshLock = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
-  // Only the detached root falls outside future removals. Never sweep another server's trees.
-  let pendingRootRemoval: Effect.Effect<void, PlatformError> | undefined;
+  // Only detached roots fall outside future removals. Never sweep another server's trees.
+  const pendingRootRemovals = new Map<string, Effect.Effect<void, PlatformError>>();
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   const state = yield* SubscriptionRef.make<ProviderInstallState>({
     driver: DRIVER,
@@ -436,27 +455,34 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
-  const hasSymlinkedManagedRoot = Effect.gen(function* () {
-    return (yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory));
-  });
+  const hasSymlinkedManagedRoot = Effect.fn("AntigravityInstallation.hasSymlinkedManagedRoot")(
+    function* (root: ManagedRoot = primaryRoot) {
+      return (yield* isSymlink(root.directory)) || (yield* isSymlink(root.versionsDirectory));
+    },
+  );
 
   // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
   // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
   const holdsManagedRuntime = Effect.gen(function* () {
-    if (pendingRootRemoval) return true;
-    if (yield* hasSymlinkedManagedRoot) return true;
-    if (!(yield* fs.exists(managedDirectory))) return false;
-    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
-    if (Option.isNone(entries)) return true;
-    if (entries.value.some((entry) => entry !== "versions")) return true;
-    if (!(yield* fs.exists(versionsDirectory))) return false;
-    const versions = yield* fs.readDirectory(versionsDirectory).pipe(Effect.option);
-    return Option.isNone(versions) || versions.value.length > 0;
+    for (const root of managedRoots) {
+      if (pendingRootRemovals.has(root.directory) || (yield* hasSymlinkedManagedRoot(root))) {
+        return true;
+      }
+      if (!(yield* fs.exists(root.directory))) continue;
+      const entries = yield* fs.readDirectory(root.directory).pipe(Effect.option);
+      if (Option.isNone(entries) || entries.value.some((entry) => entry !== "versions")) {
+        return true;
+      }
+      if (!(yield* fs.exists(root.versionsDirectory))) continue;
+      const versions = yield* fs.readDirectory(root.versionsDirectory).pipe(Effect.option);
+      if (Option.isNone(versions) || versions.value.length > 0) return true;
+    }
+    return false;
   });
 
   const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
-    function* (operation: "install" | "activate" | "resolve") {
-      if (yield* hasSymlinkedManagedRoot) {
+    function* (operation: "install" | "activate" | "resolve", root: ManagedRoot = primaryRoot) {
+      if (yield* hasSymlinkedManagedRoot(root)) {
         return yield* installationError(
           operation,
           "The managed Antigravity directory is a symbolic link. Remove it and reinstall.",
@@ -479,16 +505,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     executablePath: string,
     ensureLockHeld: LockGuard,
     strict: boolean,
+    root: ManagedRoot = primaryRoot,
   ) {
     if (platform === "win32") return;
     const recordPath = path.join(directory, RELEASE_RECORD);
     const apply = Effect.gen(function* () {
       if (
-        (yield* hasSymlinkedManagedRoot) ||
+        (yield* hasSymlinkedManagedRoot(root)) ||
         (yield* isSymlink(directory)) ||
         (yield* isSymlink(executablePath)) ||
         (yield* isSymlink(recordPath)) ||
-        !(yield* isInsideDirectory(directory, versionsDirectory)) ||
+        !(yield* isInsideDirectory(directory, root.versionsDirectory)) ||
         !(yield* isInsideDirectory(executablePath, directory)) ||
         !(yield* isInsideDirectory(recordPath, directory))
       ) {
@@ -514,12 +541,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const unlockDirectoryTree = Effect.fn("AntigravityInstallation.unlockDirectoryTree")(function* (
     directory: string,
     ensureLockHeld: LockGuard,
+    root: ManagedRoot = primaryRoot,
   ): Effect.fn.Return<void, AntigravityInstallationError> {
     if (platform === "win32") return;
     if (
-      (yield* hasSymlinkedManagedRoot) ||
+      (yield* hasSymlinkedManagedRoot(root)) ||
       (yield* isSymlink(directory)) ||
-      !(yield* isInsideDirectory(directory, managedDirectory))
+      !(yield* isInsideDirectory(directory, root.directory))
     ) {
       return;
     }
@@ -530,7 +558,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []));
     for (const { name, type } of entries) {
       if (type === "Directory" || type === "Unknown")
-        yield* unlockDirectoryTree(path.join(directory, name), ensureLockHeld);
+        yield* unlockDirectoryTree(path.join(directory, name), ensureLockHeld, root);
     }
   });
 
@@ -543,15 +571,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     const removeDetached = fs
       .remove(detached, { recursive: true, force: true })
       .pipe(retryWhileWindowsHoldsHandles);
+    const isManagedRoot = managedRoots.some((root) => root.directory === directory);
     const restoreForRetry = Effect.gen(function* () {
-      if (directory === managedDirectory) {
-        pendingRootRemoval = removeDetached;
+      if (isManagedRoot) {
+        pendingRootRemovals.set(directory, removeDetached);
         yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
       }
       if ((yield* fs.exists(directory)) || (yield* isSymlink(directory))) return;
       yield* ensureLockHeld;
       yield* fs.rename(detached, directory);
-      if (directory === managedDirectory) pendingRootRemoval = undefined;
+      if (isManagedRoot) pendingRootRemovals.delete(directory);
     });
     yield* ensureLockHeld.pipe(
       Effect.andThen(fs.rename(directory, detached)),
@@ -579,6 +608,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const withManagedLock = <A, E, R>(
     operation: "activate" | "remove" | "resolve",
     effect: (ensureLockHeld: LockGuard) => Effect.Effect<A, E, R>,
+    root: ManagedRoot = primaryRoot,
   ): Effect.Effect<A, E | AntigravityInstallationError, R> =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -592,7 +622,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         yield* Effect.acquireRelease(
           Effect.tryPromise({
             try: () =>
-              lock(managedDirectory, {
+              lock(root.directory, {
                 realpath: false,
                 stale: 30_000,
                 update: 10_000,
@@ -624,6 +654,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       }),
     );
 
+  const withManagedLocks = <A, E, R>(
+    operation: "activate" | "remove" | "resolve",
+    roots: ReadonlyArray<ManagedRoot>,
+    effect: (ensureLockHeld: LockGuard) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | AntigravityInstallationError, R> => {
+    const [first, ...rest] = roots;
+    if (first === undefined) return effect(Effect.void);
+    return withManagedLock(
+      operation,
+      (ensureFirstHeld) =>
+        withManagedLocks(operation, rest, (ensureRestHeld) =>
+          effect(ensureFirstHeld.pipe(Effect.andThen(ensureRestHeld))),
+        ),
+      first,
+    );
+  };
+
   const inspectManagedFile = Effect.fn("AntigravityInstallation.inspectManagedFile")(function* (
     filePath: string,
     expectedBytes: number,
@@ -647,6 +694,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const inspectRelease = Effect.fn("AntigravityInstallation.inspectRelease")(function* (
     releaseId: string,
+    root: ManagedRoot = primaryRoot,
   ) {
     const incomplete = () =>
       ({
@@ -665,8 +713,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           cause,
         ),
       }) as const;
-    if (yield* hasSymlinkedManagedRoot) return incomplete();
-    const directory = path.join(versionsDirectory, releaseId);
+    if (yield* hasSymlinkedManagedRoot(root)) return incomplete();
+    const directory = path.join(root.versionsDirectory, releaseId);
     if (yield* isSymlink(directory)) return incomplete();
     const directoryInfo = yield* fs.stat(directory).pipe(
       Effect.catchIf(
@@ -746,21 +794,24 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const completedRelease = Effect.fn("AntigravityInstallation.completedRelease")(function* (
     releaseId: string,
+    root: ManagedRoot = primaryRoot,
   ) {
-    const inspected = yield* inspectRelease(releaseId);
+    const inspected = yield* inspectRelease(releaseId, root);
     if (inspected._tag === "repairable") return yield* inspected.error;
     return inspected.executable;
   });
 
-  const isManagedVersionCandidate = Effect.fn("AntigravityInstallation.isManagedVersionCandidate")(
+  const findManagedVersionRoot = Effect.fn("AntigravityInstallation.findManagedVersionRoot")(
     function* (executablePath: string) {
-      const realVersions = yield* fs.realPath(versionsDirectory).pipe(Effect.option);
       const directory = path.dirname(executablePath);
-      return (
-        Option.isSome(realVersions) &&
-        path.dirname(directory) === realVersions.value &&
-        /^[a-f0-9]{64}$/u.test(path.basename(directory))
-      );
+      if (!/^[a-f0-9]{64}$/u.test(path.basename(directory))) return null;
+      for (const root of managedRoots) {
+        const realVersions = yield* fs.realPath(root.versionsDirectory).pipe(Effect.option);
+        if (Option.isSome(realVersions) && path.dirname(directory) === realVersions.value) {
+          return root;
+        }
+      }
+      return null;
     },
   );
 
@@ -893,9 +944,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const isInsideManagedDirectory = Effect.fn("AntigravityInstallation.isInsideManagedDirectory")(
     function* (realExecutablePath: string) {
-      const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
-      const root = Option.getOrElse(realManaged, () => managedDirectory);
-      return realExecutablePath.startsWith(`${root}${path.sep}`);
+      for (const root of managedRoots) {
+        const realManaged = yield* fs.realPath(root.directory).pipe(Effect.option);
+        const rootPath = Option.getOrElse(realManaged, () => root.directory);
+        if (realExecutablePath.startsWith(`${rootPath}${path.sep}`)) return true;
+      }
+      return false;
     },
   );
 
@@ -939,14 +993,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   });
 
   const resolveManagedUnlocked = Effect.fn("AntigravityInstallation.resolveManagedUnlocked")(
-    function* () {
-      if (!(yield* fs.exists(activePath))) {
-        yield* syncManagedState(null);
+    function* (root: ManagedRoot = primaryRoot) {
+      if (!(yield* fs.exists(root.activePath))) {
         return null;
       }
-      yield* ensureRealManagedRoot("resolve");
-      const active = yield* readRecord(activePath, ActiveRelease);
-      const installed = yield* completedRelease(active.releaseId);
+      yield* ensureRealManagedRoot("resolve", root);
+      const active = yield* readRecord(root.activePath, ActiveRelease);
+      const installed = yield* completedRelease(active.releaseId, root);
       yield* syncManagedState(installed);
       if (yield* isWithdrawn(installed.version))
         return yield* installationError(
@@ -958,11 +1011,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   const resolveManaged = Effect.fn("AntigravityInstallation.resolveManaged")(function* () {
-    if (!(yield* fs.exists(managedDirectory)) || !(yield* fs.exists(activePath))) {
-      yield* syncManagedState(null);
-      return null;
+    for (const root of managedRoots) {
+      if (!(yield* fs.exists(root.directory)) || !(yield* fs.exists(root.activePath))) {
+        continue;
+      }
+      const installed = yield* withManagedLock("resolve", () => resolveManagedUnlocked(root), root);
+      if (installed !== null) return installed;
     }
-    return yield* withManagedLock("resolve", () => resolveManagedUnlocked());
+    yield* syncManagedState(null);
+    return null;
   });
 
   const resolveOverrideUnlocked = Effect.fn("AntigravityInstallation.resolveOverrideUnlocked")(
@@ -970,9 +1027,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       for (const candidate of yield* commandCandidates(override, processEnvironment)) {
         if (!(yield* executableFile(candidate))) continue;
         const realExecutablePath = yield* fs.realPath(candidate);
-        if (yield* isManagedVersionCandidate(realExecutablePath)) {
+        const managedRoot = yield* findManagedVersionRoot(realExecutablePath);
+        if (managedRoot !== null) {
           const releaseId = path.basename(path.dirname(realExecutablePath));
-          const installed = yield* completedRelease(releaseId);
+          const installed = yield* completedRelease(releaseId, managedRoot);
           return { ...installed, source: "override" as const } satisfies AntigravityExecutable;
         }
         // Keep launcher symlinks intact: version-manager shims dispatch by their invoked name.
@@ -1001,7 +1059,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (!(yield* executableFile(candidate))) continue;
       const realExecutablePath = yield* fs.realPath(candidate).pipe(Effect.option);
       if (Option.isNone(realExecutablePath)) continue;
-      if (yield* isManagedVersionCandidate(realExecutablePath.value)) break;
+      if ((yield* findManagedVersionRoot(realExecutablePath.value)) !== null) break;
       if (!isAntigravityCli(candidate, realExecutablePath.value)) continue;
       return {
         executablePath: candidate,
@@ -1012,8 +1070,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     }
     // Wait on the managed lock before concluding an override into versions/ is missing,
     // because a concurrent repair temporarily displaces the release directory.
-    if (yield* fs.exists(managedDirectory)) {
-      return yield* withManagedLock("resolve", () =>
+    const existingRoots: Array<ManagedRoot> = [];
+    for (const root of managedRoots) {
+      if (yield* fs.exists(root.directory)) existingRoots.push(root);
+    }
+    if (existingRoots.length > 0) {
+      return yield* withManagedLocks("resolve", existingRoots, () =>
         resolveOverrideUnlocked(override, processEnvironment),
       );
     }
@@ -1894,47 +1956,67 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
             );
           }
-          if (pendingRootRemoval) {
-            yield* pendingRootRemoval;
-            pendingRootRemoval = undefined;
+          for (const [rootDirectory, pendingRemoval] of pendingRootRemovals) {
+            yield* pendingRemoval;
+            pendingRootRemovals.delete(rootDirectory);
           }
-          if ((yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory))) {
+          const existingRoots: Array<ManagedRoot> = [];
+          for (const root of managedRoots) {
+            if ((yield* fs.exists(root.directory)) || (yield* isSymlink(root.directory))) {
+              existingRoots.push(root);
+            }
+          }
+          if (existingRoots.length > 0) {
             const homeDirectory = yield* HostProcess.HomeDirectory;
-            yield* withManagedLock("remove", (ensureLockHeld) =>
+            yield* withManagedLocks("remove", existingRoots, (ensureLockHeld) =>
               Effect.gen(function* () {
-                const managedIsSymlink = yield* isSymlink(managedDirectory);
-                if (!managedIsSymlink) {
-                  const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
+                const nonSymlinkRoots: Array<ManagedRoot> = [];
+                const realRootPaths: Array<string> = [];
+                for (const root of existingRoots) {
+                  if (yield* isSymlink(root.directory)) continue;
+                  nonSymlinkRoots.push(root);
+                  const realManaged = yield* fs.realPath(root.directory).pipe(Effect.option);
                   if (Option.isSome(realManaged)) {
-                    for (const binaryPath of protectedBinaryPaths) {
-                      const trimmed = binaryPath.trim();
-                      if (!trimmed) continue;
-                      const expanded = expandHomePath(trimmed, homeDirectory);
-                      // Check protected managed paths without spawning external CLIs under the lock.
-                      const selected = yield* resolveOverrideUnlocked(expanded, environment).pipe(
-                        Effect.option,
-                      );
-                      if (Option.isSome(selected) && selected.value.managedVersionDirectory) {
-                        return yield* installationError(
-                          "remove",
-                          "A provider instance has a custom path inside this managed runtime. Clear that path before removing it.",
-                        );
-                      }
-                      const resolved = yield* fs.realPath(expanded).pipe(Effect.option);
-                      const candidate = Option.getOrElse(resolved, () => path.resolve(expanded));
-                      if (candidate.startsWith(`${realManaged.value}${path.sep}`)) {
-                        return yield* installationError(
-                          "remove",
-                          "A provider instance has a custom path inside this managed runtime. Clear that path before removing it.",
-                        );
-                      }
-                    }
-                  }
-                  if (!(yield* isSymlink(versionsDirectory))) {
-                    yield* unlockDirectoryTree(versionsDirectory, ensureLockHeld);
+                    realRootPaths.push(realManaged.value);
                   }
                 }
-                yield* removeManagedTree(managedDirectory, ensureLockHeld);
+                if (realRootPaths.length > 0) {
+                  for (const binaryPath of protectedBinaryPaths) {
+                    const trimmed = binaryPath.trim();
+                    if (!trimmed) continue;
+                    const expanded = expandHomePath(trimmed, homeDirectory);
+                    // Check protected managed paths without spawning external CLIs under the lock.
+                    const selected = yield* resolveOverrideUnlocked(expanded, environment).pipe(
+                      Effect.option,
+                    );
+                    if (Option.isSome(selected) && selected.value.managedVersionDirectory) {
+                      return yield* installationError(
+                        "remove",
+                        "A provider instance has a custom path inside this managed runtime. Clear that path before removing it.",
+                      );
+                    }
+                    const resolved = yield* fs.realPath(expanded).pipe(Effect.option);
+                    const candidate = Option.getOrElse(resolved, () => path.resolve(expanded));
+                    if (
+                      realRootPaths.some((realManaged) =>
+                        candidate.startsWith(`${realManaged}${path.sep}`),
+                      )
+                    ) {
+                      return yield* installationError(
+                        "remove",
+                        "A provider instance has a custom path inside this managed runtime. Clear that path before removing it.",
+                      );
+                    }
+                  }
+                }
+                for (const root of nonSymlinkRoots) {
+                  if (!(yield* isSymlink(root.versionsDirectory))) {
+                    yield* unlockDirectoryTree(root.versionsDirectory, ensureLockHeld, root);
+                  }
+                }
+                for (const root of [...existingRoots].reverse()) {
+                  yield* removeManagedTree(root.directory, ensureLockHeld);
+                }
               }),
             );
           }
@@ -1968,48 +2050,59 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   yield* Effect.gen(function* () {
     const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
-    if (!(yield* fs.exists(activePath))) return;
-    yield* gate.withPermit(
-      withManagedLock("activate", (ensureLockHeld) =>
-        Effect.gen(function* () {
-          if (!(yield* fs.exists(activePath))) {
-            const canRemove = yield* holdsManagedRuntime;
-            yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
-            return;
-          }
-          yield* ensureRealManagedRoot("activate");
-          const active = yield* readRecord(activePath, ActiveRelease);
-          const inspected = yield* inspectRelease(active.releaseId);
-          if (inspected._tag === "repairable") {
-            // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
-            if ("legacyVersion" in inspected && inspected.legacyVersion !== undefined) {
-              const installedVersion = inspected.legacyVersion;
-              yield* SubscriptionRef.update(state, (current) => ({ ...current, installedVersion }));
-            }
-            return yield* inspected.error;
-          }
-          const installed = inspected.executable;
-          if (installed.managedVersionDirectory !== null) {
-            yield* lockReleaseDirectory(
-              installed.managedVersionDirectory,
-              installed.executablePath,
-              ensureLockHeld,
-              false,
-            );
-          }
-          yield* SubscriptionRef.update(
-            state,
-            (current) =>
-              ({
-                ...current,
-                source: "managed",
-                installedVersion: installed.version,
-                executablePath: installed.executablePath,
-              }) satisfies ProviderInstallState,
-          );
-        }),
-      ),
-    );
+    for (const root of managedRoots) {
+      if (!(yield* fs.exists(root.activePath))) continue;
+      const activated = yield* gate.withPermit(
+        withManagedLock(
+          "activate",
+          (ensureLockHeld) =>
+            Effect.gen(function* () {
+              if (!(yield* fs.exists(root.activePath))) {
+                const canRemove = yield* holdsManagedRuntime;
+                yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
+                return false;
+              }
+              yield* ensureRealManagedRoot("activate", root);
+              const active = yield* readRecord(root.activePath, ActiveRelease);
+              const inspected = yield* inspectRelease(active.releaseId, root);
+              if (inspected._tag === "repairable") {
+                // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
+                if ("legacyVersion" in inspected && inspected.legacyVersion !== undefined) {
+                  const installedVersion = inspected.legacyVersion;
+                  yield* SubscriptionRef.update(state, (current) => ({
+                    ...current,
+                    installedVersion,
+                  }));
+                }
+                return yield* inspected.error;
+              }
+              const installed = inspected.executable;
+              if (installed.managedVersionDirectory !== null) {
+                yield* lockReleaseDirectory(
+                  installed.managedVersionDirectory,
+                  installed.executablePath,
+                  ensureLockHeld,
+                  false,
+                  root,
+                );
+              }
+              yield* SubscriptionRef.update(
+                state,
+                (current) =>
+                  ({
+                    ...current,
+                    source: "managed",
+                    installedVersion: installed.version,
+                    executablePath: installed.executablePath,
+                  }) satisfies ProviderInstallState,
+              );
+              return true;
+            }),
+          root,
+        ),
+      );
+      if (activated) return;
+    }
   }).pipe(
     Effect.catch((cause) =>
       isLockContentionError(cause)

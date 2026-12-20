@@ -443,6 +443,75 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   it.effect(
+    "discovers, updates, and explicitly removes a legacy win32-x64 runtime on Windows ARM64",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        const legacyDir = path.join(baseDir, "tools", "antigravity-acp", "win32-x64");
+        const legacyExecutable = path.join(legacyDir, "versions", previousReleaseId, "agy.exe");
+        yield* writeRelease(legacyDir, {
+          releaseId: previousReleaseId,
+          version: "1.5.7",
+          name: "agy.exe",
+        });
+        const legacyActiveBefore = yield* fs.readFileString(path.join(legacyDir, "active.json"));
+        const wow64Env = { PROCESSOR_ARCHITEW6432: "ARM64", PROCESSOR_ARCHITECTURE: "AMD64" };
+        const { installation } = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+
+        expect(yield* installation.state).toMatchObject({
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+        });
+        expect((yield* installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        yield* installation.start;
+        const afterUpdate = yield* terminalState(installation);
+        expect(afterUpdate.phase).toBe("succeeded");
+        expect(afterUpdate.executablePath).toContain(path.join("win32-arm64", "versions"));
+        expect((yield* installation.resolve()).executablePath).toBe(afterUpdate.executablePath);
+        expect(yield* fs.readFileString(path.join(legacyDir, "active.json"))).toBe(
+          legacyActiveBefore,
+        );
+        expect(yield* fs.exists(legacyExecutable)).toBe(true);
+
+        const nativeArm64 = yield* makeHarness({
+          baseDir,
+          platform: "win32",
+          arch: "arm64",
+        });
+        expect((yield* nativeArm64.installation.resolve()).executablePath).toBe(
+          afterUpdate.executablePath,
+        );
+
+        const protectedRemoval = yield* installation.remove([legacyExecutable]).pipe(Effect.flip);
+        expect(protectedRemoval.detail).toContain("custom path inside this managed runtime");
+        expect(yield* fs.exists(installation.managedDirectory)).toBe(true);
+        expect(yield* fs.exists(legacyDir)).toBe(true);
+
+        yield* installation.remove();
+        expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
+        expect(yield* fs.exists(legacyDir)).toBe(false);
+        expect(yield* installation.state).toMatchObject({
+          installedVersion: null,
+          canRemove: false,
+        });
+        expect((yield* installation.resolve().pipe(Effect.flip)).detail).toContain("not installed");
+      }),
+  );
+
+  it.effect(
     "offers no removal when the managed directory holds only an empty versions folder",
     () =>
       Effect.gen(function* () {
