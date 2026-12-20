@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -101,30 +102,85 @@ const make = Effect.gen(function* () {
 
   // The identity keeps a remote's URL from before `url.<base>.insteadOf`, but a remote rewritten
   // to a proxy or mirror is read from the rewritten host, so its pull requests carry that host.
-  const rewrittenRepositories = (
-    workspaceRoot: string,
-    identity: RepositoryIdentity | null | undefined,
-  ) =>
-    identity == null
-      ? Effect.succeed([])
-      : git
+  const rewrittenRepositories = Effect.fn("PullRequestReviewGuideService.rewrittenRepositories")(
+    function* (
+      workspaceRoot: string,
+      identity: RepositoryIdentity | null | undefined,
+      ownRepositories: ReadonlyArray<{ readonly locator: RepositoryIdentity["locator"] }>,
+    ) {
+      if (identity == null || ownRepositories.length === 0) return [];
+      const names = yield* git
+        .execute({
+          operation: "PullRequestReviewGuideService.listRemotes",
+          cwd: workspaceRoot,
+          args: ["remote"],
+        })
+        .pipe(
+          Effect.map((result) => result.stdout.split("\n").filter((name) => name.length > 0)),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        );
+      const readRemoteUrl = (args: ReadonlyArray<string>) =>
+        git
           .execute({
             operation: "PullRequestReviewGuideService.rewrittenRemoteUrl",
             cwd: workspaceRoot,
-            args: ["remote", "get-url", "--", identity.locator.remoteName],
+            args,
           })
           .pipe(
-            Effect.map((result) => {
-              const url = withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? "");
-              if (url.length === 0 || url === identity.locator.remoteUrl) return [];
-              const { origin: _origin, ...primary } = identity;
-              return ownPullRequestRepositories({
-                ...primary,
-                canonicalKey: sourceControlDefinitions.repositoryKeyFromRemote(url),
-              }).map((candidate) => ({ ...candidate, locator: identity.locator }));
-            }),
-            Effect.orElseSucceed(() => []),
+            Effect.map((result) =>
+              withoutRemoteUrlCredentials(result.stdout.split("\n")[0]?.trim() ?? ""),
+            ),
+            Effect.orElseSucceed(() => ""),
           );
+      const {
+        origin: _origin,
+        displayName: _displayName,
+        owner: _owner,
+        name: _name,
+        webUrl: _webUrl,
+        ...primary
+      } = identity;
+      const rewritten = yield* Effect.forEach(
+        ownRepositories,
+        ({ locator }) =>
+          Effect.gen(function* () {
+            const candidates = names.includes(locator.remoteName)
+              ? [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)]
+              : names;
+            const remote = yield* Effect.findFirst(candidates, (name) =>
+              readRemoteUrl(["config", "--get-all", `remote.${name}.url`]).pipe(
+                Effect.map((configured) => configured === locator.remoteUrl),
+              ),
+            ).pipe(Effect.map(Option.getOrUndefined));
+            if (remote === undefined) return [];
+            const url = yield* readRemoteUrl(["remote", "get-url", "--", remote]);
+            if (
+              url.length === 0 ||
+              url === locator.remoteUrl ||
+              parseGitRemoteRepository(url) === null
+            ) {
+              return [];
+            }
+            const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(url);
+            const [host, ...pathSegments] = canonicalKey.split("/");
+            if (!host || pathSegments.length === 0) return [];
+            const displayName = pathSegments.join("/");
+            const [owner] = pathSegments;
+            const name = pathSegments.at(-1);
+            return ownPullRequestRepositories({
+              ...primary,
+              canonicalKey,
+              displayName,
+              ...(owner ? { owner } : {}),
+              ...(name ? { name } : {}),
+              locator,
+            }).map((candidate) => ({ ...candidate, locator }));
+          }),
+        { concurrency: "unbounded" },
+      );
+      return rewritten.flat();
+    },
+  );
 
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
     function* (
@@ -135,9 +191,10 @@ const make = Effect.gen(function* () {
       const matches = (candidate: {
         readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
       }) => candidate.key.host === key.host && candidate.key.repository === key.repository;
+      const ownRepositories = ownPullRequestRepositories(identity);
       const own =
-        ownPullRequestRepositories(identity).find(matches) ??
-        (yield* rewrittenRepositories(workspaceRoot, identity)).find(matches);
+        ownRepositories.find(matches) ??
+        (yield* rewrittenRepositories(workspaceRoot, identity, ownRepositories)).find(matches);
       if (own === undefined) {
         return yield* new PullRequestOperationError({
           operation: "generateReviewGuide",
