@@ -17,7 +17,7 @@ const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
-const INITIAL_FILE_COUNT = 4;
+const FILE_BATCH_SIZE = 4;
 
 export function useReviewFilePatches({
   enabled = true,
@@ -52,26 +52,42 @@ export function useReviewFilePatches({
     ignoreWhitespace,
   ]);
   const files = sortedReviewFiles(source);
-  const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
+  const automaticPaths = files.slice(0, FILE_BATCH_SIZE).map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
-  const paths = [...new Set([...previousPaths, ...automaticPaths])];
-  if (requested.scope !== scope || paths.length !== previousPaths.length) {
-    setRequested({ scope, paths });
+  const paths = new Set([...previousPaths, ...automaticPaths]);
+  if (requested.scope !== scope || paths.size !== previousPaths.length) {
+    setRequested({ scope, paths: [...paths] });
   }
-  const queries = enabled
-    ? reviewFileQueries({
-        files,
-        environmentId,
-        cwd,
-        source,
-        baseRef,
-        ignoreWhitespace,
-        previewInput,
-        scope,
-        requested,
-      })
-    : [];
+  const queryAt = (index: number) => {
+    const file = files[index];
+    if (!enabled || !environmentId || !cwd || !source || !file) return null;
+    const target: ReviewPatchTarget = {
+      environmentId,
+      input: {
+        cacheKey: scope,
+        ...(previewInput ? { preview: previewInput } : {}),
+        request: {
+          cwd,
+          ...(baseRef ? { baseRef } : {}),
+          ...(source.kind === "commit" ? { commitSha: source.id } : {}),
+          ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
+          ignoreWhitespace,
+          file: {
+            path: file.path,
+            previousPath: file.previousPath,
+            ...(file.changeType ? { changeType: file.changeType } : {}),
+            sourceKind: source.kind,
+          },
+        },
+      },
+    };
+    return { index, target, query: reviewEnvironment.diffFilePatch(target) };
+  };
+  const queries = files.flatMap((file, index) => {
+    const query = paths.has(file.path) ? queryAt(index) : null;
+    return query ? [query] : [];
+  });
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
@@ -108,22 +124,35 @@ export function useReviewFilePatches({
     : preview?.kind === "files"
       ? preview.files.length
       : 0;
-  const requestFiles = (indices: number[]) =>
+  const requestFiles = (added: string[]) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
-      const added = indices.flatMap((index) => {
-        const path = files[index]?.path;
-        return path !== undefined && !previous.includes(path) ? [path] : [];
-      });
-      return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
+      const next = new Set([...previous, ...added]);
+      return next.size === previous.length ? current : { scope, paths: [...next] };
     });
   // The first unsettled file already requested means a batch is in flight; wait for it.
-  const loadNextFiles = useStableCallback(() => {
+  const loadNextFiles = useStableCallback((mode?: "restore") => {
     if (queries.some(({ index }) => index === settledFileCount)) return;
-    requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
+    let end = settledFileCount + FILE_BATCH_SIZE;
+    if (mode === "restore") {
+      // Post-render restore requests are synchronous. Double the loaded prefix while patches
+      // are cached, or a deep scroll can exhaust React's update depth four files at a time.
+      end = settledFileCount;
+      while (end < settledFileCount * 2) {
+        const next = queryAt(end);
+        if (!next) break;
+        if (registry.get(next.query)._tag === "Initial") {
+          end += FILE_BATCH_SIZE;
+          break;
+        }
+        end++;
+      }
+    }
+    if (end > settledFileCount)
+      requestFiles(files.slice(settledFileCount, end).map((file) => file.path));
   });
   const requestFile = useStableCallback((path: string) => {
-    requestFiles([files.findIndex((file) => file.path === path)]);
+    if (files.some((file) => file.path === path)) requestFiles([path]);
   });
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
@@ -184,62 +213,6 @@ export function useReviewFilePatches({
     remainingFileCount: source ? files.length - settledFileCount : 0,
     loadNextFiles,
   };
-}
-
-function reviewFileQueries({
-  files,
-  environmentId,
-  cwd,
-  source,
-  baseRef,
-  ignoreWhitespace,
-  previewInput,
-  scope,
-  requested,
-}: {
-  files: ReturnType<typeof sortedReviewFiles>;
-  environmentId: EnvironmentId | undefined;
-  cwd: string | undefined;
-  source: ReviewDiffPreviewSource | null;
-  baseRef: string | null;
-  ignoreWhitespace: boolean;
-  previewInput: ReviewDiffPreviewInput | undefined;
-  scope: string;
-  requested: { scope: string; paths: string[] };
-}) {
-  const paths = new Set([
-    ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
-    ...(requested.scope === scope ? requested.paths : []),
-  ]);
-  const queries =
-    !environmentId || !cwd || !source
-      ? []
-      : files
-          .flatMap((file, index) => (paths.has(file.path) ? [{ file, index }] : []))
-          .map(({ file, index }) => {
-            const target: ReviewPatchTarget = {
-              environmentId,
-              input: {
-                cacheKey: scope,
-                ...(previewInput ? { preview: previewInput } : {}),
-                request: {
-                  cwd,
-                  ...(baseRef ? { baseRef } : {}),
-                  ...(source.kind === "commit" ? { commitSha: source.id } : {}),
-                  ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
-                  ignoreWhitespace,
-                  file: {
-                    path: file.path,
-                    previousPath: file.previousPath,
-                    ...(file.changeType ? { changeType: file.changeType } : {}),
-                    sourceKind: source.kind,
-                  },
-                },
-              },
-            };
-            return { index, target, query: reviewEnvironment.diffFilePatch(target) };
-          });
-  return queries;
 }
 
 function sortedReviewFiles(source: ReviewDiffPreviewSource | null) {
