@@ -134,7 +134,7 @@ function nonEmptyTitle(value: string | null | undefined): string | null {
 function formatCompactPreview(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = raw
-    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^.\n]+\.\s*/i, "")
+    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
     .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
     .replace(/[*`#]+/g, "")
     .trim();
@@ -475,7 +475,7 @@ function SubagentRowItem(props: {
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
-      modelSelection: childSelection ?? childShell?.modelSelection,
+      modelSelection: childSelection ?? (subagent?.model ? undefined : childShell?.modelSelection),
       provider,
       parentThread: ctx.currentThread,
       childThread: childShell,
@@ -868,6 +868,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     shells: descendantShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    childShellsComplete: familyReadState === "settled",
     resolve: m,
   });
 

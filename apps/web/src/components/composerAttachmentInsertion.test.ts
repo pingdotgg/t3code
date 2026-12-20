@@ -104,6 +104,9 @@ it.each([
     });
     expect(chips).toBe(chip ? 1 : 0);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
+    expect(editor.state.selection.empty).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
   } finally {
     editor.destroy();
   }
