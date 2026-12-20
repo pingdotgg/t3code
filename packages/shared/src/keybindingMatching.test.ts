@@ -32,6 +32,13 @@ describe("resolveEventKeys", () => {
     expect(keys.has("w")).toBe(true);
   });
 
+  it("keeps the physical letter for Hebrew's apostrophe on the W key", () => {
+    const hebrewCtrlW = event("'", { code: "KeyW", ctrlKey: true });
+    expect(
+      matchesKeybindingShortcut(hebrewCtrlW, { ...shortcut("w"), modKey: true }, "Win32"),
+    ).toBe(true);
+  });
+
   it("does not add the physical letter for a named key from a layout's navigation layer", () => {
     const keys = resolveEventKeys(
       event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),

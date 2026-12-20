@@ -832,6 +832,22 @@ describe("PreviewManager", () => {
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
 
+        // Dvorak types "," on KeyW: Cmd+, reaches the Settings menu item, not rightPanel.close.
+        yield* manager.setForwardedShortcuts([
+          { command: "rightPanel.close", shortcut: parseKeybindingShortcut("mod+w")! },
+        ]);
+        const dvorakComma = vi.fn();
+        beforeInput(
+          { preventDefault: dvorakComma } as never,
+          { ...key, key: ",", code: "KeyW", shift: false } as never,
+        );
+        expect(
+          (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+        ).toHaveBeenLastCalledWith(false);
+        expect(dvorakComma).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+
         const preventDefault = vi.fn();
         beforeInput({ preventDefault } as never, { ...key, key: "T", shift: true } as never);
         expect(preventDefault).toHaveBeenCalledOnce();
