@@ -151,6 +151,19 @@ jobs:
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
 
+      # `build:desktop` always compiles the Linux browser-secret helper on a
+      # Linux host, which needs libsecret-1-dev. The Windows installer does not
+      # ship that helper; official releases build the JS with
+      # `build:desktop:bundle` and package with `--skip-build`.
+      - name: Build JS bundle
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: |
+          set -euo pipefail
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp run build:desktop:bundle
+
       - name: Build Windows installer
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
@@ -163,6 +176,7 @@ jobs:
             --target nsis \
             --arch x64 \
             --build-version "$VERSION" \
+            --skip-build \
             --verbose
 
       - name: Collect release assets
