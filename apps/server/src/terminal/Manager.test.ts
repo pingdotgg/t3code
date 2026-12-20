@@ -1015,10 +1015,11 @@ it.layer(
     "holds scripts during startup but passes through user input (%s)",
     (outcome) =>
       Effect.gen(function* () {
-        let busy = outcome === "busy";
+        let busy = false;
         const { manager, ptyAdapter } = yield* createManager(5, {
           shellResolver: () => (outcome === "quiet" ? "/bin/bash" : "/bin/fish"),
           canonicalInput: () => Effect.succeed(true),
+          subprocessPollIntervalMs: 60_000,
           processTable: Effect.sync(() =>
             busy ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }] : [],
           ),
@@ -1046,7 +1047,10 @@ it.layer(
           .write({ ...target, data: "test\r", afterShellStartup: true })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         if (outcome === "busy") {
-          yield* TestClock.adjust("7 seconds");
+          // A startup child appears after the initial idle snapshot, before the next poll.
+          yield* TestClock.adjust("1 second");
+          busy = true;
+          yield* TestClock.adjust("6 seconds");
           expect(shell.writes).toEqual(["y\r"]);
           busy = false;
           shell.emitData("ready> ");

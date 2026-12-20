@@ -10,17 +10,18 @@ export function lineEditorReading(text: string, previous: boolean): boolean {
   return on === off ? previous : on > off;
 }
 
-// Give subprocess polling time to notice a startup program waiting for input.
 export const waitForShellQuiet = Effect.fnUntraced(function* (
   activity: () => number,
-  busy: () => boolean,
+  busy: Effect.Effect<boolean>,
   onStartupPrompt: Effect.Effect<void> = Effect.void,
 ) {
   while (true) {
     const seen = activity();
     yield* Effect.sleep("3 seconds");
     if (activity() !== seen) continue;
-    if (!busy()) return "quiet" as const;
+    const running = yield* busy;
+    if (activity() !== seen) continue;
+    if (!running) return "quiet" as const;
     yield* onStartupPrompt;
   }
 });

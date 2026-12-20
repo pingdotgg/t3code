@@ -2495,6 +2495,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             queryElapsedMs,
           }),
         );
+  // A silent startup child can appear between polls. Only a fresh, successful check rules it out.
+  const startupShellBusy = (pid: number, shell: string | null) =>
+    acquireSubprocessInspector(PROCESS_TABLE_QUERY_TIMEOUT).pipe(
+      Effect.flatMap(({ inspector }) => Effect.fromResult(inspector)),
+      Effect.flatMap((inspect) => inspect(pid, shell)),
+      Effect.map((result) => result.hasRunningSubprocess),
+      Effect.orElseSucceed(() => true),
+    );
   const subprocessPollIntervalMs =
     options.subprocessPollIntervalMs ?? DEFAULT_SUBPROCESS_POLL_INTERVAL_MS;
   const processKillGraceMs = options.processKillGraceMs ?? DEFAULT_PROCESS_KILL_GRACE_MS;
@@ -4839,7 +4847,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         startup.waiting++ === 0
           ? waitForShellQuiet(
               () => terminalActivityMark(session),
-              () => session.hasRunningSubprocess,
+              startupShellBusy(process.pid, session.shell),
             ).pipe(
               Effect.raceFirst(ready),
               Effect.map((result) => {

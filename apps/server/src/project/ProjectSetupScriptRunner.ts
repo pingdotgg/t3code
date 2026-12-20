@@ -436,7 +436,7 @@ export const make = Effect.gen(function* () {
       });
       const quiet = waitForShellQuiet(
         () => activity,
-        () => busy,
+        Effect.sync(() => busy),
         input.onStartupPrompt,
       );
       // Restored history can hold a previous shell's line editor state, so only live output counts.
