@@ -13,10 +13,9 @@ export function useActionRegistry() {
 
 // React reads external-store snapshots even on unrelated renders. Hold the
 // last snapshot as well as releasing subscriptions while a run is offscreen.
-export function pausableRegistry(parent: AtomRegistry.AtomRegistry) {
+export function pausableRegistry(parent: AtomRegistry.AtomRegistry, paused = false) {
   const snapshots = new WeakMap<object, unknown>();
   const subscriptions = new Set<(paused: boolean) => void>();
-  let paused = false;
   const registry: AtomRegistry.AtomRegistry = Object.create(parent);
   const overrides: Pick<AtomRegistry.AtomRegistry, "get" | "subscribe" | "ensureNode"> = {
     ensureNode: parent.ensureNode.bind(parent),

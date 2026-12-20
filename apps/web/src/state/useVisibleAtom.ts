@@ -27,6 +27,13 @@ export function useReadOnThreadShow(atom: Atom.Atom<unknown> | null) {
   }, [onShow, atom, registry]);
 }
 
+// One read-only atom per cached result. A new result replaces it without
+// retaining earlier responses or mounting the query that produced it.
+const snapshots = new WeakMap<
+  Atom.Atom<unknown>,
+  { value: unknown; snapshot: Atom.Atom<unknown> }
+>();
+
 // Both reading and mounting a query can start a request. A prepared chat may
 // paint the last answer, but only the visible chat should start a new read.
 export function useVisibleAtom<A>(atom: Atom.Atom<A> | null, idle: Atom.Atom<A>): Atom.Atom<A> {
@@ -35,5 +42,10 @@ export function useVisibleAtom<A>(atom: Atom.Atom<A> | null, idle: Atom.Atom<A>)
   if (atom === null) return idle;
   if (!hidden) return atom;
   const cached: Option.Option<A> | undefined = registry.getNodes().get(atom)?.valueOption();
-  return cached && Option.isSome(cached) ? Atom.readable(() => cached.value) : idle;
+  if (!cached || Option.isNone(cached)) return idle;
+  const previous = snapshots.get(atom);
+  if (previous && Object.is(previous.value, cached.value)) return previous.snapshot as Atom.Atom<A>;
+  const snapshot = Atom.readable(() => cached.value);
+  snapshots.set(atom, { value: cached.value, snapshot });
+  return snapshot;
 }

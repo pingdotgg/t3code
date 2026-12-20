@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   createContext,
+  memo,
   use,
   useInsertionEffect,
   useLayoutEffect,
@@ -69,7 +70,9 @@ export function TerminalDrawerHost({ children }: { children: ReactNode }) {
   );
 }
 
-export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
+export const ChatTerminalDrawers = memo(function ChatTerminalDrawers(
+  props: ChatTerminalDrawersProps,
+) {
   const host = use(DrawerContext);
   const key = props.activeThreadKey;
   const hidden = use(HiddenThreadContext);
@@ -94,7 +97,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       }}
     />
   );
-}
+});
 
 function TerminalPortal({ threadKey, children }: { threadKey: string; children: ReactNode }) {
   const host = use(DrawerContext);

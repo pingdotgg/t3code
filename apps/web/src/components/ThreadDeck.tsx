@@ -4,7 +4,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { createStore, useStore } from "zustand";
 import { shallow } from "zustand/vanilla/shallow";
-import { use, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { memo, use, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { flushSync } from "react-dom";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -166,7 +166,7 @@ export function ThreadDeck({ background, ...chat }: Chat & { background: boolean
   );
 }
 
-function ThreadSlot({
+const ThreadSlot = memo(function ThreadSlot({
   chat,
   active,
   preparing,
@@ -178,15 +178,15 @@ function ThreadSlot({
   background: boolean;
 }) {
   const parent = use(RegistryContext);
-  const [atoms] = useState(() => pausableRegistry(parent));
+  const [atoms] = useState(() => pausableRegistry(parent, !active || background));
   const missing = useQuietThreadShellSelector(
     !active && chat.routeKind === "server" ? chat : null,
     (shell) => !shell || !!shell.archivedAt || !!shell.deletedAt,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release atom subscriptions until the next intent or navigation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release atom subscriptions until the chat is visible
   useLayoutEffect(() => {
-    atoms.setPaused(!active && !preparing);
-  }, [active, preparing, atoms]);
+    atoms.setPaused(!active || background);
+  }, [active, background, atoms]);
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unreachable = useAtomValue(environmentUnreachableAtom(chat.environmentId));
   const poppedOut = useThreadPopout(chat);
@@ -222,7 +222,9 @@ function ThreadSlot({
       />
     </RegistryContext>
   );
-}
+});
+
+const SlotChat = memo(ChatView);
 
 function SlotContent({
   chat,
@@ -301,7 +303,7 @@ function SlotContent({
           <ComposerHandleContext value={active ? composer : null}>
             <ThreadShowContext value={inactive ? onShow : null}>
               <PortalContainerContext value={portals}>
-                <ChatView {...chat} />
+                <SlotChat {...chat} />
               </PortalContainerContext>
             </ThreadShowContext>
           </ComposerHandleContext>

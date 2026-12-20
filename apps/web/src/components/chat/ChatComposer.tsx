@@ -8,6 +8,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
+import { useComposerHandleContext } from "../../composerHandleContext";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
@@ -4789,6 +4790,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeComposerPasteStable,
     ],
   );
+
+  // Async work keeps the local handle. Window shortcuts follow the shown composer.
+  const windowComposer = useComposerHandleContext();
+  useImperativeHandle(hiddenThread ? null : windowComposer, () => composerRef.current!);
 
   // Built outside the form's JSX so typing, which rebuilds that JSX, leaves them cached.
   const composerAttachmentMediaRow =
