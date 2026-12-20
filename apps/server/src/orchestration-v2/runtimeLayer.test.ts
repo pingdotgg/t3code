@@ -4520,6 +4520,200 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       }),
   );
+
+  it.effect("[#61319] a restart keeps a delegated task's open question answerable", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("delegate-question-restart");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:create`),
+        threadId: parentThreadId,
+        projectId: ProjectId.make(`${parentThreadId}:project`),
+        title: "Delegating parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:message`),
+        threadId: parentThreadId,
+        messageId: MessageId.make(`${parentThreadId}:message`),
+        text: "Ask me which fruit in a background task",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`${parentThreadId}:delegate`),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Ask which fruit, apple or pear, and write the answer to a file",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const threadId = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
+        .childThreadId!;
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const attempt = before.attempts.find((row) => row.id === run.activeAttemptId)!;
+      const rootNode = before.nodes.find((row) => row.id === run.rootNodeId)!;
+      const now = yield* DateTime.now;
+      const requestId = RuntimeRequestId.make(`${threadId}:fruit`);
+      const nodeId = NodeId.make(`${threadId}:fruit-node`);
+      // The child is running and its provider is waiting on AskUserQuestion.
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:running:run`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:running:attempt`),
+            type: "run-attempt.updated",
+            threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            occurredAt: now,
+            payload: { ...attempt, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:running:node`),
+            type: "node.updated",
+            threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            occurredAt: now,
+            payload: { ...rootNode, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:fruit:node`),
+            type: "node.updated",
+            threadId,
+            runId: run.id,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId,
+              runId: run.id,
+              parentNodeId: rootNode.id,
+              rootNodeId: rootNode.id,
+              kind: "user_input_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:fruit:request`),
+            type: "runtime-request.updated",
+            threadId,
+            runId: run.id,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: ProviderSessionId.make(`${threadId}:session`),
+              },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:fruit:item`),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:fruit-item`),
+              type: "user_input_request",
+              threadId,
+              runId: run.id,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              requestId,
+              questions: [
+                {
+                  id: "fruit",
+                  header: "Fruit",
+                  question: "Which fruit, apple or pear?",
+                  options: [
+                    { label: "apple", description: "Apple" },
+                    { label: "pear", description: "Pear" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const expectAnswerable = Effect.fnUntraced(function* (after: string) {
+        const child = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepInclude(
+          child.runtimeRequests.find((request) => request.id === requestId),
+          { status: "pending", responseCapability: { type: "message" } },
+          after,
+        );
+      });
+      yield* recovery.reconcile("shutdown");
+      yield* expectAnswerable("after shutdown");
+      yield* TestClock.adjust("1 second");
+      yield* recovery.reconcile("startup");
+      yield* orchestrator.recoverDelegatedTasks;
+
+      yield* expectAnswerable("after startup");
+      assert.notInclude(
+        ["cancelled", "interrupted", "failed", "completed"],
+        (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.status,
+      );
+    }),
+  );
 });
 
 const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
