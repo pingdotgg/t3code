@@ -1331,7 +1331,7 @@ describe("document preview contents", () => {
           <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
           <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
           <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
-        </ol></nav><span id="north">North</span><span id="route" aria-hidden="true">Route</span>
+        </ol></nav><span id="north">North</span><img id="route" aria-hidden="true" alt="Route"/>
         <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
       )
       .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
