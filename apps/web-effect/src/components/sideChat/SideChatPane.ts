@@ -14,6 +14,8 @@ import {
 import { textDirection } from "@t3tools/shared/textDirection";
 import { readableReplies } from "../thread/ReadAloud.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { replyWorkingDirectories } from "../../lib/markdown/fileLinkLookup.ts";
+import { citingReply, FindChatFileLink } from "../thread/FindChatFileLink.ts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
@@ -244,7 +246,13 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
   PressedAttachment: { attachment: AttachmentTarget },
-  PressedFileLink: { path: Schema.String, line: Schema.Number, directory: Schema.Boolean },
+  PressedFileLink: {
+    path: Schema.String,
+    line: Schema.Number,
+    directory: Schema.Boolean,
+    /** A relative link as written and its row, looked up as the thread's own chat does. */
+    lookup: Schema.optional(Schema.Struct({ path: Schema.String, rowId: Schema.String })),
+  },
   /** A pull request, issue or commit link pressed in a message. */
   PressedChangeRequestLink: { url: Schema.String },
   ResolvedChangeRequestLink: { resolution: LinkResolution },
@@ -812,8 +820,33 @@ const SideChatPaneBase = Html.component({
       );
     },
     // The parent's panel reads relative paths from its own folder; a side chat's can be another.
-    PressedFileLink: ($, { path, line, directory }) => {
-      const cwd = snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd;
+    PressedFileLink: ($, { path, line, directory, lookup }) => {
+      const snapshot = snapshotOf($.queries.thread);
+      const cwd = snapshot?.meta.worktreePath ?? $.props.cwd;
+      if (lookup !== undefined && cwd.length > 0) {
+        return $.run(
+          FindChatFileLink.make({
+            environmentId: $.props.environmentId,
+            threadId: $.props.threadId,
+            cwd,
+            lookupPath: lookup.path,
+            agentDirectories: replyWorkingDirectories(
+              snapshot?.detail.items ?? [],
+              lookup.rowId,
+              cwd,
+            ),
+            ...citingReply(
+              snapshot,
+              Option.getOrNull(AsyncResult.value($.queries.config))?.shellThreadFamilies,
+              lookup.rowId,
+            ),
+          }).pipe(
+            Command.map((found) =>
+              SideChatPaneMessage.PressedFileLink({ path: found ?? path, line, directory }),
+            ),
+          ),
+        );
+      }
       return $.emit(
         SideChatPaneEvents.RequestedPanelAsk({
           ask: PanelAsk.OpenFile({
@@ -1348,6 +1381,9 @@ const SideChatPaneBase = Html.component({
                                   path: event.path,
                                   line: event.line ?? 1,
                                   directory: event.isDirectory,
+                                  ...(event.lookupPath === undefined || event.rowId === undefined
+                                    ? {}
+                                    : { lookup: { path: event.lookupPath, rowId: event.rowId } }),
                                 });
                               case "RequestedOpenChangeRequest":
                                 return SideChatPaneMessage.PressedChangeRequestLink({
@@ -1625,6 +1661,7 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(StopPaneSubagent.layer),
   Component.provide(UpdateQueuedRun.layer),
   Component.provide([
+    FindChatFileLink.layer,
     ResolveChangeRequestLink.layer,
     LookupCommitLink.layer,
     OpenUnavailableCommitLink.layer,

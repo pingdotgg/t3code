@@ -23,6 +23,7 @@ import {
   ResolveChangeRequestLink,
 } from "../panel/openChangeRequest.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
+import { FindChatFileLink } from "../thread/FindChatFileLink.ts";
 import { entryIdOf } from "../thread/threadFind.ts";
 import {
   DeleteSideChat,
@@ -498,4 +499,49 @@ it.effect("opens a side chat's own file under its folder in the parent's panel, 
         }),
       );
   }),
+);
+
+it.effect(
+  "looks up a side chat's partial file link before the parent's panel opens it, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const own = snapshot("Side chat", []);
+      const s = yield* Story.make(SideChatPane, props);
+      s.keepPending("config")
+        .keepPending("client")
+        .keepPending("shells")
+        .loaded("thread", { ...own, meta: { ...own.meta, worktreePath: "/scratch/side" } })
+        .emitted(
+          SideChatPaneEvents.ChangedTab({
+            title: "Side chat",
+            state: null,
+            used: false,
+            readOnly: false,
+          }),
+        )
+        .send(
+          SideChatPaneMessage.PressedFileLink({
+            path: "user.ts",
+            line: 3,
+            directory: false,
+            lookup: { path: "user.ts", rowId: "row-1" },
+          }),
+        )
+        .expectExact(
+          FindChatFileLink.make({
+            environmentId: memoryEnvironmentId,
+            threadId,
+            cwd: "/scratch/side",
+            lookupPath: "user.ts",
+            agentDirectories: [],
+            families: false,
+          }),
+        )
+        .resolve(FindChatFileLink, "/scratch/side/src/models/user.ts")
+        .emitted(
+          SideChatPaneEvents.RequestedPanelAsk({
+            ask: PanelAsk.OpenFile({ path: "/scratch/side/src/models/user.ts", line: 3 }),
+          }),
+        );
+    }),
 );
