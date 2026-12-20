@@ -28,6 +28,7 @@ import type {
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import {
   compareUpdateTimestamps,
+  sortPullRequestsByRecency,
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
 } from "@t3tools/client-runtime/pull-request-list-merge";
@@ -531,15 +532,6 @@ export function retainVisiblePullRequestStatsBatches(
   });
 }
 
-function sortByRecency<Entry extends PullRequestListEntry>(
-  entries: ReadonlyArray<Entry>,
-): Array<Entry> {
-  return entries
-    .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
-    .sort((left, right) => compareUpdateTimestamps(left.updated, right.updated))
-    .map(({ entry }) => entry);
-}
-
 /** Recency pagination can introduce older priority rows; grouping pages would reorder read rows. */
 export function partitionPullRequestsWithPriority<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
@@ -568,11 +560,11 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
     [
       {
         key: "authored",
-        entries: sortByRecency([...authoredByKey.values()]),
+        entries: sortPullRequestsByRecency([...authoredByKey.values()]),
       },
       {
         key: "reviewRequested",
-        entries: sortByRecency([...reviewByKey.values()]),
+        entries: sortPullRequestsByRecency([...reviewByKey.values()]),
       },
       { key: "others", entries: others },
     ] as const

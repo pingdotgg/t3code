@@ -305,6 +305,7 @@ describe("sorting a large list", () => {
         },
       );
       const parses = parse.mock.calls.length;
+      expect(group!.entries, sort).toHaveLength(rows.length);
       expect(
         group!.entries.every((row, index) => row === expected[sort][index]),
         sort,

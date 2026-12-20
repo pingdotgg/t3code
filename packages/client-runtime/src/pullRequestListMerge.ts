@@ -42,6 +42,16 @@ export function compareUpdateTimestamps(left: number | null, right: number | nul
   return right - left;
 }
 
+/** Same order as sorting with `comparePullRequestsByRecency`, parsing each row's time once. */
+export function sortPullRequestsByRecency<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+): Array<Entry> {
+  return entries
+    .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort((left, right) => compareUpdateTimestamps(left.updated, right.updated))
+    .map(({ entry }) => entry);
+}
+
 export interface MergedPullRequestList {
   /** Each environment's viewer per host, keyed `${environmentId} ${host}`. */
   readonly viewers: Readonly<Record<string, string>>;
