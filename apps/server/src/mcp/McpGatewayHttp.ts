@@ -211,14 +211,6 @@ const makeHandler = Effect.gen(function* () {
       );
     };
 
-    // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
-    const handshake = body === undefined || isHandshake(body);
-    const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
-      Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
-      Effect.as(
-        refuse(401, "mcp_sign_in_required", `Sign in to ${name} in T3 Code, then try again.`),
-      ),
-    );
     /**
      * Authorization as of now, checked right before anything goes upstream: the credential still
      * resolves to this session, the route is still current, and settings still allow it.
@@ -243,6 +235,21 @@ const makeHandler = Effect.gen(function* () {
         ),
         route.ended.pipe(Effect.as(undefined)),
       );
+
+    const signInRequired = whileRouted(
+      Effect.gen(function* () {
+        route.setSignInRequired(true);
+        // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
+        if (body !== undefined && !isHandshake(body)) {
+          yield* notices.announce(scope.thread.threadId, name);
+        }
+        return refuse(
+          401,
+          "mcp_sign_in_required",
+          `Sign in to ${name} in T3 Code, then try again.`,
+        );
+      }),
+    ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
