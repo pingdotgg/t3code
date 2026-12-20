@@ -1785,7 +1785,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const joinedLine = withoutStraySpacers(
     (["top", "middle", "bottom"] as const)
       .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
+      // A spacer only separates items that draw on its own line, so each line drops its strays first.
+      .flatMap((line) =>
+        withoutStraySpacers(
+          withoutFolderItems(props.layout[line]).filter((token) => nodeFor(token) !== null),
+        ),
+      )
       .concat(outlineEnd),
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
