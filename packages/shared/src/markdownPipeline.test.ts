@@ -397,6 +397,46 @@ it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approv
   ]);
 });
 
+it("ignores HTML comments when marking standalone images inside block elements", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = {
+    tagName?: string;
+    properties?: { src?: string; dataStandalone?: boolean };
+    children?: Node[];
+  };
+  const images = (node: Node): Node[] => [
+    ...(node.tagName === "img" ? [node] : []),
+    ...(node.children ?? []).flatMap(images),
+  ];
+  const standaloneFlags = (markdown: string) =>
+    images(processor.runSync(processor.parse(markdown)) as Node).map((node) => ({
+      src: node.properties?.src,
+      dataStandalone: node.properties?.dataStandalone,
+    }));
+
+  expect(standaloneFlags('<p><!-- note --><img src="p.png"></p>')).toEqual([
+    { src: "p.png", dataStandalone: true },
+  ]);
+  expect(standaloneFlags('<figure><!-- note --><img src="fig.png"></figure>')).toEqual([
+    { src: "fig.png", dataStandalone: true },
+  ]);
+  expect(
+    standaloneFlags(
+      '<p><!-- note --><a href="https://example.com"><!-- inner --><img src="linked.png"></a></p>',
+    ),
+  ).toEqual([{ src: "linked.png", dataStandalone: true }]);
+  expect(standaloneFlags("[![alt](md-linked.png)](https://example.com)<!-- note -->")).toEqual([
+    { src: "md-linked.png", dataStandalone: true },
+  ]);
+  expect(standaloneFlags('<p><!-- note -->text<img src="inline.png"></p>')).toEqual([
+    { src: "inline.png", dataStandalone: undefined },
+  ]);
+});
+
 it("keeps raw and percent-encoded Windows drive file links through the shared Markdown sanitizer", () => {
   const processor = unified()
     .use(remarkParse)
