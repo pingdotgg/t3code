@@ -89,4 +89,7 @@ it("keeps the start of a guarded, unanchored or duration military range", () => 
   );
   expect(format("1830 to 1930")).toBe("1830 to 1930");
   expect(format("1800 to 1900 hours")).toBe("1800 to 1900 hours");
+  expect(format("Limit connections to 1500 until 1930 UTC.")).toBe(
+    "Limit connections to 1500 until 19:30 UTC.",
+  );
 });

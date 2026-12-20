@@ -176,6 +176,13 @@ const RANGE_JOINERS = new Map([
   ["between", ["and"]],
 ]);
 
+function opensRange(lead: string, next: string) {
+  const joiner = next === "-" || next === "–" ? "-" : norm(next);
+  // A lead of punctuation alone normalizes to "" but does not open the sentence.
+  const opener = lead === "" ? "" : norm(lead) || undefined;
+  return opener !== undefined && RANGE_JOINERS.get(opener)?.includes(joiner) === true;
+}
+
 /**
  * The start of "from 2.30 to 3.45 pm" is timed by the meridiem of its end. Without an opener the
  * meridiem may belong to a deadline instead: "keep the price at 2.30 through 5.15 pm".
@@ -187,11 +194,7 @@ function dottedRangeStart(
   [next = "", end = "", ...afterEnd]: ReadonlyArray<string>,
   terms: ProtectedTerms,
 ) {
-  const joiner = next === "-" || next === "–" ? "-" : norm(next);
-  // A lead of punctuation alone normalizes to "" but does not open the sentence.
-  const opener = lead === "" ? "" : norm(lead) || undefined;
-  return opener !== undefined &&
-    RANGE_JOINERS.get(opener)?.includes(joiner) &&
+  return opensRange(lead, next) &&
     CLOCK_DOT.exec(word)?.[5] === "" &&
     !terms.contains(end) &&
     clockTime("", "", end, afterEnd) !== undefined
@@ -230,7 +233,8 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       !/\d(?:am|pm)\b/i.test(word)
     )
       return;
-    const military = timeContext(beforeLead, lead, ahead, anchored)
+    // Only a range opener lets the start borrow the end's zone: not "limit it to 1500 until 1930 UTC".
+    const military = timeContext(beforeLead, lead, ahead, anchored && opensRange(lead, next))
       ? militaryTime(word, anchored)
       : undefined;
     const written = military ?? rangeStart ?? clockTime(beforeLead, lead, word, ahead);
