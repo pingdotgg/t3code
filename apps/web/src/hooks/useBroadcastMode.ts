@@ -222,6 +222,7 @@ export function maskBroadcastText(doc: Document) {
     root.adoptedStyleSheets = root.adoptedStyleSheets.filter((value) => value !== sheet);
     root.removeEventListener("input", input, true);
     root.removeEventListener("focusout", input);
+    root.removeEventListener("pointerdown", focusHiddenEditor, true);
     for (const field of root.querySelectorAll("[data-broadcast-mask]"))
       field.removeAttribute("data-broadcast-mask");
   }
