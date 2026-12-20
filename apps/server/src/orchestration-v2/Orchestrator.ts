@@ -12357,20 +12357,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    // Delivery planning reads only this task and the undelivered tasks of the queued delivery;
-    // the task's own node and turn item are all it updates besides.
     const parentProjection = yield* projectionStore
-      .getThreadRecords(
-        command.parentThreadId,
-        ["runs", "messages", "subagents", "providerTurns", "nodes", "turnItems"],
-        {
-          turnItemTypes: ["subagent"],
-          messageRoles: ["user"],
-          omitSettledSubagents: { except: [command.taskId] },
-          nodeIds: [command.taskId],
-          turnItemNodeIds: [command.taskId],
-        },
-      )
+      .getThreadRecords(command.parentThreadId, ["subagents", "nodes", "turnItems"], {
+        subagentIds: [command.taskId],
+        turnItemTypes: ["subagent"],
+        nodeIds: [command.taskId],
+        turnItemNodeIds: [command.taskId],
+      })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
@@ -12436,21 +12429,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       remoteChild,
       status: command.status,
       result: command.result,
+      ...(command.resultRun === undefined || command.resultRun.shared
+        ? {}
+        : { remoteResultRunId: command.resultRun.runId }),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
       completedAt: now,
       updatedAt: now,
     };
-    const parentRun =
-      task.runId === null
-        ? undefined
-        : parentProjection.runs.find((candidate) => candidate.id === task.runId);
-    const plan = yield* planDelegatedCompletionDelivery({
-      parentProjection,
-      parentRun,
-      task,
-      updatedTask,
-      now,
-    }).pipe(mapDispatchError(command));
+    const plan = command.resultRun?.shared
+      ? {
+          task: {
+            ...updatedTask,
+            completionDelivery: { state: "disposed" as const, observedByRunId: null },
+          },
+          parentRun: undefined,
+          message: undefined,
+        }
+      : yield* readDelegatedCompletionPlanRecords(command.parentThreadId, task).pipe(
+          Effect.flatMap(({ parentRun, ...records }) =>
+            planDelegatedCompletionDelivery({
+              parentProjection: records,
+              parentRun,
+              task,
+              updatedTask,
+              now,
+            }),
+          ),
+          mapDispatchError(command),
+        );
     const emitEvent = emit(events, command);
     yield* emitEvent({
       type: "subagent.updated",
@@ -19643,7 +19649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "delegated_task.wake-policy" ||
-      command.type === "delegated_task.remote.complete" ||
+      (command.type === "delegated_task.remote.complete" && !command.resultRun?.shared) ||
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
