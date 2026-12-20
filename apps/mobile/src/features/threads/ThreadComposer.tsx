@@ -1060,6 +1060,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 type="monochrome"
               />
               <Text
+                selectable
                 accessibilityRole="alert"
                 className="min-w-0 flex-1 text-xs text-warning-foreground"
               >

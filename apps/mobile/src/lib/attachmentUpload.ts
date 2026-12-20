@@ -37,6 +37,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { uuidv4 } from "./uuid";
 import {
   attachmentUploadAdvice,
+  attachmentUploadStatusAdvice,
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -286,16 +287,18 @@ async function uploadFileBytes(
     }
     if (result.status < 200 || result.status >= 300) {
       const detail = msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;
-      if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
-        throw new ConnectionTransientError({
-          reason: "remote-unavailable",
-          httpStatus: result.status,
-          ...translatableDetail(detail),
-        });
-      }
-      const advice = attachmentUploadAdvice[result.status];
-      if (advice) throw attachmentUploadError(translatableError(detail, advice), advice);
-      throw translatableError(detail);
+      const advice = attachmentUploadStatusAdvice(result.status);
+      const error = RETRYABLE_UPLOAD_STATUSES.has(result.status)
+        ? new ConnectionTransientError({
+            reason: "remote-unavailable",
+            httpStatus: result.status,
+            ...translatableDetail(detail),
+          })
+        : translatableError(
+            detail,
+            attachmentUploadAdvice[result.status] ?? msg("Retry or remove the failed attachment"),
+          );
+      throw attachmentUploadError(error, advice);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();

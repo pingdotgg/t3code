@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
-  attachmentUploadAdvice,
+  attachmentUploadStatusAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -218,6 +218,17 @@ async function transfer(
     );
   } catch (cause) {
     if (signal.aborted) throw cause;
+    // A native rejection can also mean the OS evicted the cached recording.
+    let size: number | undefined;
+    try {
+      size = await t3Platform().cacheFilesSize(attachment.path);
+    } catch {
+      // A failed stat cannot establish that the file is missing.
+    }
+    if (size === 0 && attachment.sizeBytes > 0) {
+      const advice = msg("The local file is unavailable. Attach it again.");
+      throw attachmentUploadError(new Error(mNow(advice)), advice);
+    }
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
     const error = new Error(
@@ -230,12 +241,12 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    const advice = attachmentUploadAdvice[status];
-    if (advice) throw attachmentUploadError(new Error(mNow(advice)), advice);
-    const detail = `Upload failed for '${attachment.name}' (${status}).`;
-    throw RETRYABLE_UPLOAD_STATUSES.has(status)
+    const advice = attachmentUploadStatusAdvice(status);
+    const detail = mNow(advice);
+    const error = RETRYABLE_UPLOAD_STATUSES.has(status)
       ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
       : new Error(detail);
+    throw attachmentUploadError(error, advice);
   }
 }
 
@@ -451,7 +462,9 @@ export function takeDraftAttachments(
 export function attachmentSendBlockReason(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<{ readonly id: string }>,
-  statuses: Readonly<Record<string, AttachmentUploadStatus>>,
+  statuses: Readonly<Record<string, AttachmentUploadStatus>> = appAtomRegistry.get(
+    uploadStatusesAtom,
+  ),
   resolve: MessageResolver = mNow,
 ): string | null {
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {

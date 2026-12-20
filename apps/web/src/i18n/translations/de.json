@@ -3175,6 +3175,11 @@
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "5fb7334533a92221": "Datei zu groß. Versuche es mit einer kleineren Datei.",
   "34a48077ac17fa02": "Nicht genug Speicherplatz. Gib auf dem Server Speicherplatz frei und versuche es erneut.",
+  "c84b0caa66de24e4": [
+    "Upload fehlgeschlagen (",
+    ["status"],
+    "). Versuche es erneut oder entferne den Anhang."
+  ],
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
   "355422b3b11276a5": [["size"], " KB"],

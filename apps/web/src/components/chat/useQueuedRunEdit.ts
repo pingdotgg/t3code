@@ -48,8 +48,6 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   awaitAttachmentUploads,
-  getUploadedAttachments,
-  refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
@@ -73,6 +71,7 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { prepareTurnAttachments } from "./chatViewSend";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
   environmentFileAttachmentBytes,
@@ -159,11 +158,13 @@ async function submitQueuedRunEdit(input: {
     validateFiles();
     for (const file of files) startAttachmentUpload({ environmentId, image: file, draftTarget });
     await awaitAttachmentUploads(files.map((file) => file.id));
-    await refreshExpiredAttachmentUploads({ environmentId, images: files, draftTarget });
+    const uploaded = await prepareTurnAttachments({
+      environmentId,
+      attachments: files,
+      usesAttachmentUploads: true,
+      draftTarget,
+    });
     validateFiles();
-    const uploaded = getUploadedAttachments({ environmentId, images: files });
-    if (uploaded === null)
-      throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
     return uploaded;
   };
   try {

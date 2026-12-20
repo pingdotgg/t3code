@@ -200,10 +200,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async {
       let url = try Self.cacheURL(path)
       let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-      guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else {
-        let values = try? url.resourceValues(forKeys: keys)
-        return Double(values?.totalFileAllocatedSize ?? 0)
+      if let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true {
+        return Double(values.totalFileAllocatedSize ?? 0)
       }
+      guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return 0 }
       var total = 0
       for case let file as URL in files {
         let values = try? file.resourceValues(forKeys: keys)

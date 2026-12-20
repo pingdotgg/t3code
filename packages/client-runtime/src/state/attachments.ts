@@ -125,6 +125,7 @@ export type AttachmentUploadCycleResult =
   | {
       readonly status: "failed";
       readonly step: "mint" | "resolve-url" | "transfer";
+      readonly interrupted?: boolean;
       readonly attachmentId: string | null;
       readonly error: unknown;
     };
@@ -156,6 +157,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
         return {
           status: "failed",
           step: "mint",
+          interrupted: Cause.hasInterruptsOnly(minted.cause),
           attachmentId: null,
           error: Cause.squash(minted.cause),
         } as const;

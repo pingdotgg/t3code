@@ -20,6 +20,7 @@ import {
   verifyPersistedAttachmentUpload,
   type PersistedAttachmentVerification,
 } from "@t3tools/client-runtime/state/attachments";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { create } from "zustand";
 import * as Effect from "effect/Effect";
@@ -337,10 +338,12 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   return yield* failUpload(
     job,
     result.step === "mint"
-      ? msg("Upload could not start")
+      ? result.interrupted || shouldRetryThreadOutboxDelivery(result.error)
+        ? msg("Check the connection and try again.")
+        : msg("Upload could not start")
       : result.step === "resolve-url"
         ? canOperate(job.environmentId)
-          ? msg("Not connected")
+          ? msg("Check the connection and try again.")
           : msg("This connection cannot upload attachments.")
         : (errorI18nMessage(result.error)?.[0] ?? msg("Upload failed")),
     result.attachmentId ?? undefined,

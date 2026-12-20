@@ -3135,6 +3135,7 @@
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
   "5fb7334533a92221": "Arquivo muito grande. Tente usar um arquivo menor.",
   "34a48077ac17fa02": "Espaço em disco insuficiente. Libere espaço no servidor e tente novamente.",
+  "c84b0caa66de24e4": ["Falha no envio (", ["status"], "). Tente novamente ou remova o anexo."],
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],

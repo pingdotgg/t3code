@@ -1,5 +1,10 @@
 import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import {
+  Marked,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -16,19 +21,26 @@ export const attachmentUploadAdvice: Readonly<Partial<Record<number, string>>> =
   507: msg("Not enough disk space. Free up space on the server and retry."),
 };
 
+export function attachmentUploadStatusAdvice(status: number) {
+  return (
+    attachmentUploadAdvice[status] ??
+    msg`Upload failed (${{ status }}). Retry or remove the attachment.`
+  );
+}
+
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
   {
     message: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
-    advice: Schema.optionalKey(Schema.String),
+    advice: Schema.optionalKey(Marked),
     cause: Schema.Defect(),
   },
 ) {}
 
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
-export function attachmentUploadError(cause: unknown, advice?: string): AttachmentUploadError {
+export function attachmentUploadError(cause: unknown, advice?: Marked): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
   return new AttachmentUploadError({
     ...(cause instanceof Error
@@ -47,7 +59,7 @@ export type AttachmentUploadStatus =
       readonly status: "failed";
       readonly reason: string;
       readonly i18nMessage?: MarkedText;
-      readonly advice?: string;
+      readonly advice?: Marked;
     };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>

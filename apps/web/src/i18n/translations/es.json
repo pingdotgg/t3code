@@ -3141,6 +3141,11 @@
   "e64a058cde21bcdc": "Actualiza el cliente y el servidor a versiones compatibles.",
   "5fb7334533a92221": "El archivo es demasiado grande. Prueba con uno más pequeño.",
   "34a48077ac17fa02": "No hay suficiente espacio en disco. Libera espacio en el servidor y vuelve a intentarlo.",
+  "c84b0caa66de24e4": [
+    "Error al subir el archivo (",
+    ["status"],
+    "). Vuelve a intentarlo o elimina el adjunto."
+  ],
   "2682ac8c9cb59733": "Error al subir. Toca para reintentar.",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
