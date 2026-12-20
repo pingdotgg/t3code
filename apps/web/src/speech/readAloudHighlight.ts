@@ -454,7 +454,7 @@ function spokenParts(node: Text, block: HTMLElement) {
   const chip = parent?.closest<HTMLElement>(FILE_CHIP_SELECTOR);
   if (chip && block.contains(chip))
     return "spokenFile" in chip.dataset && parent?.matches(FILE_LABEL_SELECTOR)
-      ? fileLinkLabelParts(node.data)
+      ? (readAloudFileParts(node.data) ?? fileLinkLabelParts(node.data))
       : [];
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];

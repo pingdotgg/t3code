@@ -71,7 +71,7 @@ it("tells apart same-named files cited in a footnote's continuation paragraph", 
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description. inline-example.ts · L42"]);
+  ).toEqual(["important description. /tmp/inline-example.ts:42"]);
   expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
     "important description",
   ]);
@@ -90,7 +90,7 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
     " second",
   ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
-    "See index.ts · L42.",
+    "See ./src/index.ts:42.",
   ]);
   expect(
     assistantSegments(
@@ -175,7 +175,7 @@ it.each([
     source: "assistant",
     cwd: "/workspace/repo",
     text: "[src/notes.ts](src/notes.ts:42-64) and `test/notes.ts:42-64`",
-    expected: ["notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
+    expected: ["notes.ts · repo/src · L42–64 and test/notes.ts:42-64"],
   },
   {
     source: "assistant",
@@ -240,8 +240,7 @@ it.each([
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
 
-// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
-it("labels home-relative chips against the host's home folder", () => {
+it("indexes authored home-relative and absolute paths", () => {
   expect(
     searchableMessageSegments(
       { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
@@ -251,7 +250,7 @@ it("labels home-relative chips against the host's home folder", () => {
       undefined,
       "/home/acme/alice",
     ),
-  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
+  ).toEqual(["~/docs/notes.md /tmp/docs/notes.md"]);
 });
 
 it("searches skill chip labels inside table cells as the chat renders them", () => {
@@ -330,9 +329,9 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
     streaming: false,
   } as const;
   expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
-    "Open C:\\work\\app.ts:42, C:\\work\\.t3\\a.md and app.ts.",
+    "Open C:\\work\\app.ts:42, C:\\work\\.t3\\a.md and src/app.ts.",
   ]);
   expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
-    "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
+    "Open C:\\work\\app.ts:42, a.md and src/app.ts.",
   ]);
 });

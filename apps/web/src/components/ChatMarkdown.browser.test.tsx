@@ -1762,11 +1762,10 @@ describe("ChatMarkdown inline code paths of another OS", () => {
   });
 
   it.each([
-    // Unlinked `C:\…` code does not make a chip with the same name show its folder.
-    { host: "host-linux", labels: ["app.ts"] },
-    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
-    { host: "host-older", labels: ["app.ts · ci/src", "app.ts · project/src"] },
-  ])("names chips on $host: $labels", async ({ host, labels }) => {
+    { host: "host-linux", labels: ["src/app.ts"] },
+    { host: "host-windows", labels: ["C:\\ci\\src\\app.ts", "src/app.ts"] },
+    { host: "host-older", labels: ["C:\\ci\\src\\app.ts", "src/app.ts"] },
+  ])("preserves authored inline-code text on $host: $labels", async ({ host, labels }) => {
     setup();
     await using screen = await renderText("See `C:\\ci\\src\\app.ts` and `src/app.ts`.", {
       cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
@@ -1779,6 +1778,23 @@ describe("ChatMarkdown inline code paths of another OS", () => {
         ),
       ).toEqual(labels),
     );
+  });
+
+  it("shows authored paths in inline-code file chips", async () => {
+    setup();
+    const text =
+      "Compare `/assets/hero-a1b2c3d4.jpg`, `/hero.jpg`, `public/hero.jpg`, `dist/hero.jpg`, and [public/hero.jpg](public/hero.jpg).";
+    await using screen = await renderText(text, { cwd: "/tmp/project" });
+    await vi.waitFor(() => {
+      const chips = [...screen.container.querySelectorAll(".chat-markdown-file-link")];
+      expect(chips.map((chip) => chip.textContent)).toEqual([
+        "/assets/hero-a1b2c3d4.jpg",
+        "/hero.jpg",
+        "public/hero.jpg",
+        "dist/hero.jpg",
+        "hero.jpg · project/public",
+      ]);
+    });
   });
 });
 
