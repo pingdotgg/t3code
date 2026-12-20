@@ -1315,15 +1315,16 @@ export default function Sidebar({
     select: applyProjectScope,
   }));
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
+    sidebarSwipe?.settle();
+    const committedKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
       environmentIds: environments.map((environment) => environment.environmentId),
-      keys: persistedProjectScopeKeys,
+      keys: committedKeys,
       settings: projectGroupingSettings,
       excludedEnvironmentIds: next,
     });
-    if (keys.length !== persistedProjectScopeKeys.length) sidebarSwipe?.pick(keys);
-    else sidebarSwipe?.settle();
+    if (keys.length !== committedKeys.length) sidebarSwipe?.pick(keys);
     clearSelection();
     setSearchHighlightKey(null);
     scrollSidebarToTop(sidebarContentRef.current);
