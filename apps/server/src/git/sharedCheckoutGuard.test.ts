@@ -553,7 +553,7 @@ describe("assertCheckoutIdle", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each(["symlink"])(
+  it.effect.each(["direct", "symlink"])(
     "refuses a switch when a running project tracks the checkout via %s path",
     (spelling) =>
       Effect.gen(function* () {
