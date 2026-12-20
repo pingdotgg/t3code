@@ -1,7 +1,7 @@
 # Run scheduled tasks with Trogon
 
 T3 Code uses local timers by default. To keep time while a server is offline, you can
-run [the external scheduler](https://github.com/TrogonStack/trogonai/blob/50c851f7803e9979808e952cafb65c3eefd238e0/docs/how-to/run-t3code-scheduler.md)
+run [the external scheduler](https://github.com/TrogonStack/trogonai/blob/e3a3474a102243cf506de83820a3bb7ec973b63e/docs/how-to/run-t3code-scheduler.md)
 and opt in on the T3 Code server that owns the tasks. Clients need no configuration.
 The server still launches the work and records outcomes. Webhooks stay local.
 

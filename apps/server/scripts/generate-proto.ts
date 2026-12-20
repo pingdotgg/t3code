@@ -33,8 +33,8 @@ class GenerationError extends Schema.TaggedError<GenerationError>()("GenerationE
   }
 }
 
-// The proto tree from TrogonStack/trogonai at 50c851f7803e9979808e952cafb65c3eefd238e0.
-const protoTree = "c792dd1db2f967bd2ec60cdc508ee161cdcf7965";
+// The proto tree from TrogonStack/trogonai at e3a3474a102243cf506de83820a3bb7ec973b63e.
+const protoTree = "0b136f440dee5ea24cc9df0e08e756c641405013";
 const schemas = [
   "google/rpc/status",
   "trogonai/decider/v1/decide_request",
