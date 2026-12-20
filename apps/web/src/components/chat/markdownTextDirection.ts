@@ -48,7 +48,7 @@ function proseText(node: HastNode, skipMath: boolean): string {
 
 function isolateInlineCode(node: HastNode): void {
   if (node.tagName === "pre") return;
-  if (node.tagName === "code" || node.properties?.dataMarkdownMath !== undefined) {
+  if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
     return;
   }
