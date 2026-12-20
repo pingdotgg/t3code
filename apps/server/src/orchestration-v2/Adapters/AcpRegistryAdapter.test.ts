@@ -2374,7 +2374,10 @@ describe("AcpRegistryAdapter", () => {
             id: "q0",
             header: "Safety-hook false positive",
             question: "Approve this exact code-only commit?",
-            options: [qOpt("Approve", "Approve", "Commit the verified fix."), qOpt("Hold")],
+            options: [
+              qOpt("Approve", "Approve", "Agent default · Commit the verified fix."),
+              qOpt("Hold"),
+            ],
             required: false,
           },
         ],

@@ -44,14 +44,17 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-/** All of `entries` as options, or undefined when any entry cannot be one. */
-function choiceOptions(
-  entries: unknown,
-  toOption: (entry: unknown) => Option | undefined,
-): Option[] | undefined {
-  if (!Array.isArray(entries) || entries.length === 0) return undefined;
-  const options = entries.map(toOption);
-  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+function choiceOptions(options: ReadonlyArray<Option>, initial: unknown) {
+  if (initial === undefined || initial === null || options.length === 0) return options;
+  const defaults = new Set(Array.isArray(initial) ? initial : [String(initial)]);
+  return options.map((option) => {
+    if (!defaults.has(optionValue(option))) return option;
+    const description =
+      option.description === option.label
+        ? "Agent default"
+        : `Agent default · ${option.description}`;
+    return { ...option, description };
+  });
 }
 
 function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
@@ -99,11 +102,16 @@ function enumOptions(entries: unknown): Option[] | undefined {
 }
 
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
-function titledOption(entry: unknown): Option | undefined {
-  const option = unknownRecord(entry);
-  if (typeof option?.const !== "string") return undefined;
-  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
-  return { label, description: text(option.description) ?? label, value: option.const };
+function titledOptions(entries: unknown): Option[] | undefined {
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  const options: Option[] = [];
+  for (const entry of entries) {
+    const option = unknownRecord(entry);
+    if (typeof option?.const !== "string") return undefined;
+    const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+    options.push({ label, description: text(option.description) ?? label, value: option.const });
+  }
+  return distinctLabels(options);
 }
 
 function parseField(
@@ -117,7 +125,7 @@ function parseField(
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
-        ? choiceOptions(property.oneOf, titledOption)
+        ? titledOptions(property.oneOf)
         : enumOptions(property.enum);
       return options === undefined
         ? undefined
@@ -133,7 +141,7 @@ function parseField(
         items?.type === "string"
           ? enumOptions(items.enum)
           : items !== undefined && items.type === undefined
-            ? choiceOptions(items.anyOf, titledOption)
+            ? titledOptions(items.anyOf)
             : undefined;
       if (options === undefined) return undefined;
       // The schema decode already limits counts to non-negative integers.
@@ -257,15 +265,17 @@ export function withOptionalChoices(
   const properties = unknownRecord(schema?.properties) ?? {};
   const required = requiredIds(schema);
   return {
-    questions: form.questions.map((question) =>
-      question.required === undefined &&
+    questions: form.questions.map((question) => ({
+      ...question,
+      options: choiceOptions(question.options, unknownRecord(properties[question.id])?.default),
+      ...(question.required === undefined &&
       question.multiSelect !== true &&
       question.options.length > 0 &&
       Object.hasOwn(properties, question.id) &&
       !required.has(question.id)
-        ? { ...question, required: false }
-        : question,
-    ),
+        ? { required: false }
+        : {}),
+    })),
     respond: (answers) =>
       form.questions.some(
         (question) => required.has(question.id) && !Object.hasOwn(answers, question.id),
@@ -317,11 +327,15 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
+    const initial = field && typedAnswer(field, property.default);
     questions.push({
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
       question: text(property.description) ?? message,
-      options,
+      options: choiceOptions(options, initial),
+      ...(initial !== undefined && (kind === "text" || kind === "number")
+        ? { initialAnswer: String(initial) }
+        : {}),
       ...(kind === "text" ||
       kind === "number" ||
       companions.has(id) ||
