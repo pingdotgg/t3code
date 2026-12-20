@@ -1,21 +1,14 @@
 import {
   canonicalJsonDigest,
   CommandId,
-  isRuntimeModeAbove,
   MessageId,
   type OrchestrationMessageContext,
-  type RuntimeMode,
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { presentThreadShell } from "./state/models.ts";
-import type { createOrchestrationEnvironmentAtoms } from "./state/orchestration.ts";
-import { awaitAtomResult } from "./state/runtime.ts";
 
 const UnconfirmedSideChatFork = Schema.fromJsonString(
   Schema.Struct({
@@ -53,36 +46,9 @@ export const sideChatTurnKey = (message: {
     remapComposerContextAttachments(message.context, message.attachments, message.draftAttachments),
   ]);
 
-// Another client could lower permissions further between a retry's read and its write.
-export function sideChatRuntimeMode(selected: RuntimeMode, current: RuntimeMode, retry: boolean) {
-  if (!retry) return selected;
-  return isRuntimeModeAbove(current, selected) ? null : current;
-}
-
-/** A fresh family read gives the current permissions even when the local shell is partial or stale. */
-export const readSideChatForRetry = <E>(
-  registry: AtomRegistry.AtomRegistry,
-  orchestration: Pick<
-    ReturnType<typeof createOrchestrationEnvironmentAtoms<never, E>>,
-    "threadFamily"
-  >,
-  { environmentId, threadId }: ScopedThreadRef,
-) =>
-  awaitAtomResult(registry, orchestration.threadFamily({ environmentId, input: { threadId } }), {
-    refresh: true,
-  }).pipe(
-    Effect.map(({ threads }) => {
-      const target = threads.find((thread) => thread.id === threadId && thread.archivedAt === null);
-      return target ? presentThreadShell(environmentId, target) : ("removed" as const);
-    }),
-    Effect.timeout(2_000),
-    Effect.orElseSucceed(() => null),
-    Effect.runPromise,
-  );
-
 /**
  * Fork-only retries share the parent's original key. Each unanswered turn has its own key so
- * sending an edited draft cannot evict the command and message ids needed to replay the original.
+ * sending an edited draft cannot evict the ids needed to confirm the original.
  */
 export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatForkStorage) {
   const written = new Map<string, UnconfirmedSideChatFork | null>();

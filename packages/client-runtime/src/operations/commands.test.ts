@@ -49,6 +49,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
+  confirmSideChatTurn,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -575,6 +576,12 @@ describe("V2 environment commands", () => {
       const error = yield* Fiber.join(sendFiber);
       expect(error._tag).toBe("EnvironmentRpcUnavailableError");
       expect(isAtomCommandOutcomeUnknown(AsyncResult.fail(error))).toBe(true);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+      const confirmed = yield* confirmSideChatTurn({
+        threadId: v2ThreadId,
+        messageId: MessageId.make("message-unanswered"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(confirmed).toBe(false);
       expect(commands.map((command) => command.commandId)).toEqual(["command-unanswered"]);
     }).pipe(Effect.provide(layerTestRandom)),
   );

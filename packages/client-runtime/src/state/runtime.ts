@@ -17,6 +17,7 @@ import {
   type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
+  OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -41,7 +42,6 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
-  isAuthorizationFailure,
   isLostTransportCause,
   request,
   requestGuarded,
@@ -52,6 +52,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * Holds back the unavailable failure of a query whose session went away. The
@@ -411,18 +412,16 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** Losing the session or permission before a retry can dispatch leaves the original command unanswered. */
-export function isAtomCommandOutcomeUnknown(
-  result: AtomCommandResult<unknown, unknown>,
-  previouslyUnanswered = false,
-): boolean {
+/** A transport failure or a failure after commit leaves the command unanswered. */
+export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
   if (result._tag !== "Failure") return false;
-  if (isLostTransportCause(result.cause)) return true;
-  if (previouslyUnanswered && isAuthorizationFailure(result.cause)) return true;
+  if (isLostTransportCause(result.cause) || Cause.hasDies(result.cause)) return true;
   const error = Cause.squash(result.cause);
-  return (
-    isEnvironmentRpcUnavailable(error) && (previouslyUnanswered || error.outcomeUnknown === true)
-  );
+  if (isDispatchError(error) && error.commandType === "message.dispatch") {
+    // The RPC carries the server's cause as a defect. Its name survives the wire, its tag does not.
+    return !(error.cause instanceof Error) || error.cause.name === "OrchestratorDispatchError";
+  }
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
 }
 
 export function squashAtomCommandFailure(result: {
