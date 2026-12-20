@@ -7,6 +7,7 @@ import {
   AuthRelayWriteScope,
   type AuthSessionState,
   type EnvironmentId,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -20,15 +21,17 @@ import {
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { environmentCatalog } from "~/connection/catalog";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
 import { isHostedStaticApp } from "~/hostedPairing";
 import {
+  useEnvironmentCatalogReady,
   useEnvironments,
-  usePrimaryEnvironment,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { primaryServerConfigAtom } from "~/state/server";
 import {
   environmentSession,
   readEnvironmentCanConfigureRelay,
@@ -62,6 +65,14 @@ type OnboardingStep = "publish" | "devices";
 
 const EMPTY_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>());
 
+function selectHasEnvironments(catalog: { readonly entries: { readonly size: number } }): boolean {
+  return catalog.entries.size > 0;
+}
+
+function selectRequireConnectDeviceApproval(config: ServerConfig | null): boolean {
+  return config?.settings.requireConnectDeviceApproval === true;
+}
+
 function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
   return (
     id !== null &&
@@ -82,10 +93,10 @@ function ConfiguredConnectOnboardingDialog() {
     ConnectOnboardingOptOutSchema,
   );
 
-  const { environments, isReady: environmentsReady } = useEnvironments();
+  const environmentsReady = useEnvironmentCatalogReady();
+  const hasEnvironments = useAtomValue(environmentCatalog.catalogValueAtom, selectHasEnvironments);
   // The empty hosted home already adds account computers after sign-in.
-  const homeScreenAddsComputers =
-    isHostedStaticApp() && environmentsReady && environments.length === 0;
+  const homeScreenAddsComputers = isHostedStaticApp() && environmentsReady && !hasEnvironments;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primarySessionState = useAtomValue(
     primaryEnvironmentId === null
@@ -100,8 +111,10 @@ function ConfiguredConnectOnboardingDialog() {
   const canWriteRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
   const canManageRelay = canReadRelay && canWriteRelay && canConfigureRelay && connectAllowed;
   const canRequireDeviceApproval = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
-  const deviceApprovalRequired =
-    usePrimaryEnvironment()?.serverConfig?.settings.requireConnectDeviceApproval === true;
+  const deviceApprovalRequired = useAtomValue(
+    primaryServerConfigAtom,
+    selectRequireConnectDeviceApproval,
+  );
   const updatePrimarySettings = useUpdatePrimarySettings();
   const sessionScopesKnown =
     primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
@@ -449,7 +462,7 @@ function OnboardingToggleRow({
 
 function DevicesStep() {
   const { environments } = useEnvironments();
-  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const savedEnvironments = environments.filter(
     (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
   );
@@ -458,7 +471,7 @@ function DevicesStep() {
   return (
     <div className="overflow-hidden rounded-lg border">
       <CloudEnvironmentConnectRows
-        primaryEnvironmentId={primaryEnvironment?.environmentId ?? null}
+        primaryEnvironmentId={primaryEnvironmentId}
         savedEnvironments={savedEnvironments}
         showSavedEnvironments
         refreshWhileEmpty
