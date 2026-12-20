@@ -24,9 +24,9 @@ const MAX_DISPATCHED_KEYS = 200;
 export const BotHaState = Schema.Struct({
   version: Schema.Literal(1),
   peerEnvironmentId: EnvironmentId,
-  preferredPrimaryId: EnvironmentId,
-  role: BotFailoverRole,
-  primaryEnvironmentId: EnvironmentId,
+  preferredPrimaryId: Schema.NullOr(EnvironmentId),
+  role: Schema.NullOr(BotFailoverRole),
+  primaryEnvironmentId: Schema.NullOr(EnvironmentId),
   epoch: NonNegativeInt,
   lastPeerContactAt: Schema.NullOr(IsoDateTime),
   lastSyncAt: Schema.NullOr(IsoDateTime),
@@ -48,9 +48,30 @@ const encodeHaState = Schema.encodeEffect(Schema.fromJsonString(BotHaState));
 export function initialHaState(input: {
   readonly localId: EnvironmentId;
   readonly peerId: EnvironmentId;
-  readonly preferredPrimaryId: EnvironmentId;
+  readonly preferredPrimaryId: EnvironmentId | null;
   readonly nowIso: string;
 }): BotHaState {
+  if (input.preferredPrimaryId === null) {
+    return {
+      version: 1,
+      peerEnvironmentId: input.peerId,
+      preferredPrimaryId: null,
+      role: null,
+      primaryEnvironmentId: null,
+      epoch: 0,
+      lastPeerContactAt: input.nowIso,
+      lastSyncAt: null,
+      lastSyncError: null,
+      lastGitPushAt: null,
+      lastGitPushError: null,
+      gitAheadCount: null,
+      takeoverAt: null,
+      diverged: false,
+      pendingRuns: [],
+      dispatchedFailoverRunKeys: [],
+      activeRunNotice: null,
+    };
+  }
   const isPrimary = input.preferredPrimaryId === input.localId;
   return {
     version: 1,
@@ -194,7 +215,7 @@ export function detectWakeJump(
 /** Determines whether a standby node should promote itself to primary now. */
 export function shouldAutoPromote(input: {
   readonly autoFailover: boolean;
-  readonly role: BotFailoverRole;
+  readonly role: BotFailoverRole | null;
   readonly nowMs: number;
   readonly lastPeerContactMs: number | null;
   readonly silenceFloorMs: number;
@@ -215,25 +236,36 @@ export function shouldAutoPromote(input: {
 export function shouldAutoFailback(input: {
   readonly autoFailback: boolean;
   readonly localId: EnvironmentId;
-  readonly preferredPrimaryId: EnvironmentId;
-  readonly role: BotFailoverRole;
+  readonly preferredPrimaryId: EnvironmentId | null;
+  readonly role: BotFailoverRole | null;
   readonly peerConnected: boolean;
   readonly cleanSyncStreak: number;
   readonly localBotIdleMs: number;
 }): boolean {
-  if (!input.autoFailback) return false;
+  if (!input.autoFailback || input.preferredPrimaryId === null) return false;
   if (input.role !== "primary" || input.localId === input.preferredPrimaryId) return false;
   if (!input.peerConnected || input.cleanSyncStreak < 2) return false;
   return input.localBotIdleMs >= 60_000;
 }
 
-/** Primary overwrites passive standby cleanly; split-brain recovery uses three-way conflict-safe merge. */
-export function reconcileModeForHa(role: BotFailoverRole, diverged: boolean): ReconcileMode {
-  if (diverged) return "three-way";
+/** Primary overwrites passive standby cleanly; legacy or split-brain recovery uses three-way merge. */
+export function reconcileModeForHa(role: BotFailoverRole | null, diverged: boolean): ReconcileMode {
+  if (diverged || role === null) return "three-way";
   return role === "primary" ? "prefer-local" : "prefer-remote";
 }
 
-export function toHaSummary(state: BotHaState, botBusy: boolean, accepted?: boolean): BotHaSummary {
+export function toHaSummary(
+  state: BotHaState,
+  botBusy: boolean,
+  accepted?: boolean,
+): BotHaSummary | undefined {
+  if (
+    state.role === null ||
+    state.primaryEnvironmentId === null ||
+    state.preferredPrimaryId === null
+  ) {
+    return undefined;
+  }
   return {
     epoch: state.epoch,
     role: state.role,

@@ -1248,3 +1248,152 @@ it.live(
       expect(yield* fs.exists(hostB.file(BOT_SQLITE_PATH))).toBe(true);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.live(
+  "keeps legacy outbound-to-inbound policies without preferredPrimary in safe sync-only mode without inverting leadership or pausing schedules",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-legacy-a");
+      const scratchB = ProjectId.make("scratch-legacy-b");
+      const botTaskId = ScheduledTaskId.make("scheduled-task:legacy-primary");
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      // A is the real active host (inbound only in legacy policy); B initiates outbound sync.
+      const schedulesA = makeInMemoryScheduledTasks([
+        {
+          id: botTaskId,
+          title: "Primary live schedule",
+          prompt: "Run routine",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 300_000 },
+          projectId: scratchA,
+          threadId: botThreadId(a.environmentId),
+          threadMode: "continue",
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-20T01:00:00.000Z",
+          updatedAt: "2026-12-20T01:00:00.000Z",
+          nextRunAt: "2026-12-21T01:00:00.000Z",
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        },
+      ]);
+      const schedulesB = makeInMemoryScheduledTasks();
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+      const linksCtxA = yield* Layer.build(layerLinkingEnvironment(a));
+      const linksCtxB = yield* Layer.build(layerLinkingEnvironment(b));
+      const linksB = Context.get(linksCtxB, PeerLinks.PeerLinks);
+
+      const serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostB.context),
+            Layer.succeedContext(linksCtxB),
+            schedulesB.layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serverCtxA = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerA = yield* servePeer(
+        a,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceA))),
+      ).pipe(Effect.provide(serverCtxA));
+      yield* linkTo(linksB, peerA, "full-access");
+      const sessionOnA = (yield* peerA.linkedSessions)[0]!.sessionId;
+
+      // Write legacy policies WITHOUT preferredPrimary: B outbound -> A inbound.
+      yield* fs.writeFileString(
+        path.join(hostB.stateDir, "bot-sync.jsonc"),
+        encodePolicy({ folder: hostB.root, outbound: [a.environmentId], inbound: [] }),
+      );
+      yield* fs.writeFileString(
+        path.join(hostA.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostA.root,
+          outbound: [],
+          inbound: [{ environmentId: b.environmentId, sessionId: sessionOnA }],
+        }),
+      );
+
+      // Seed A with live SQLite data and B with an older local SQLite copy.
+      yield* fs.makeDirectory(hostA.file("workspace"), { recursive: true });
+      yield* fs.makeDirectory(hostB.file("workspace"), { recursive: true });
+      const dbA = new NodeSqlite.DatabaseSync(hostA.file(BOT_SQLITE_PATH));
+      dbA.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE todos(id TEXT PRIMARY KEY, text TEXT); INSERT INTO todos VALUES ('live-a', 'keep me');",
+      );
+      dbA.close();
+      const dbB = new NodeSqlite.DatabaseSync(hostB.file(BOT_SQLITE_PATH));
+      dbB.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE todos(id TEXT PRIMARY KEY, text TEXT); INSERT INTO todos VALUES ('stale-b', 'old copy');",
+      );
+      dbB.close();
+
+      yield* serviceA.runMonitorTick();
+      yield* serviceB.runMonitorTick();
+
+      const statusA = yield* serviceA.getStatus();
+      const statusB = yield* serviceB.getStatus();
+      expect(statusA.enabled).toBe(true);
+      expect(statusA.role).toBeNull();
+      expect(statusA.autoFailover).toBe(false);
+      expect(statusB.enabled).toBe(true);
+      expect(statusB.role).toBeNull();
+      expect(statusB.autoFailover).toBe(false);
+
+      // A's live schedule stays enabled; B mirrors it paused so it never double-fires.
+      expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(false);
+
+      // A's live SQLite was NOT overwritten by B's stale copy; B pulled A's snapshot cleanly.
+      const dbAAfter = new NodeSqlite.DatabaseSync(hostA.file(BOT_SQLITE_PATH), { readOnly: true });
+      const dbBAfter = new NodeSqlite.DatabaseSync(hostB.file(BOT_SQLITE_PATH), { readOnly: true });
+      try {
+        expect(dbAAfter.prepare("SELECT id FROM todos").all()).toEqual([{ id: "live-a" }]);
+        expect(dbBAfter.prepare("SELECT id FROM todos").all()).toEqual([{ id: "live-a" }]);
+      } finally {
+        dbAAfter.close();
+        dbBAfter.close();
+      }
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

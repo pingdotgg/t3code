@@ -78,6 +78,7 @@ function badgeVariantFor(
 function BadgeIcon({ kind }: { readonly kind: BotSyncPresentation["kind"] }) {
   switch (kind) {
     case "off":
+    case "failover-off":
     case "stale":
     case "error":
       return <AlertTriangleIcon aria-hidden />;
@@ -161,6 +162,8 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
     switch (presentation.kind) {
       case "off":
         return gt`Sync off`;
+      case "failover-off":
+        return gt`Failover off`;
       case "fencing":
         return gt`Checking primary…`;
       case "peer-offline":
@@ -184,10 +187,11 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
       ? selectedPeerId
       : (eligibleCandidates[0]?.environmentId ?? null);
 
+  const needsSetup = !status.enabled || status.role === null;
   const loadPairingData = () => {
     setActionError(null);
     void runRefresh(environmentId);
-    if (!status.enabled && canConfigurePair) {
+    if (needsSetup && canConfigurePair) {
       setLoadingCandidates(true);
       void runLoadCandidates(environmentId).then((result) => {
         setLoadingCandidates(false);
@@ -311,7 +315,7 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
             </Badge>
           </div>
 
-          {!status.enabled ? (
+          {needsSetup ? (
             <BotSyncSetupPanel
               status={status}
               canConfigurePair={canConfigurePair}
@@ -400,7 +404,9 @@ function BotSyncSetupPanel(props: {
   return (
     <div className="flex flex-col gap-3">
       <div className="rounded-md bg-warning/10 px-2.5 py-2 text-warning-foreground">
-        {gt`Automatic bot sync and failover are currently off. Pair with a trusted full-access machine so your bot keeps running if this machine goes offline.`}
+        {props.status.enabled
+          ? gt`File sync is active, but automatic failover is not configured yet. Choose a preferred primary below to enable bidirectional failover.`
+          : gt`Automatic bot sync and failover are currently off. Pair with a trusted full-access machine so your bot keeps running if this machine goes offline.`}
       </div>
 
       {!props.canConfigurePair ? (

@@ -194,15 +194,17 @@ export function FloatingBotMenu({
             <span className="truncate text-xs">
               {syncPresentation.kind === "off"
                 ? gt`Bot sync off: configure in main window`
-                : syncPresentation.kind === "peer-offline"
-                  ? gt`Bot sync peer offline`
-                  : syncPresentation.kind === "stale"
-                    ? gt`Bot sync stale`
-                    : syncPresentation.kind === "failover-active"
-                      ? gt`Failover primary active`
-                      : syncPresentation.kind === "healthy-primary"
-                        ? gt`Bot sync: Primary`
-                        : gt`Bot sync: Standby`}
+                : syncPresentation.kind === "failover-off"
+                  ? gt`Bot failover off: configure in main window`
+                  : syncPresentation.kind === "peer-offline"
+                    ? gt`Bot sync peer offline`
+                    : syncPresentation.kind === "stale"
+                      ? gt`Bot sync stale`
+                      : syncPresentation.kind === "failover-active"
+                        ? gt`Failover primary active`
+                        : syncPresentation.kind === "healthy-primary"
+                          ? gt`Bot sync: Primary`
+                          : gt`Bot sync: Standby`}
             </span>
           </MenuItem>
         ) : null}
