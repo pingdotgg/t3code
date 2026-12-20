@@ -261,8 +261,11 @@ describe("update restart reconnect nudges", () => {
       yield* TestClock.adjust("30 seconds");
       expect(yield* Ref.get(retries)).toBe(18);
       yield* Ref.set(failAgain, true);
+      yield* TestClock.adjust("2 seconds");
       yield* Queue.offer(states, { phase: "backoff" });
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Ref.get(retries)).toBe(18);
+      yield* TestClock.adjust("500 millis");
       expect(yield* Ref.get(retries)).toBe(19);
     }),
   );

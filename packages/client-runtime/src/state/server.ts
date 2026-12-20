@@ -275,7 +275,7 @@ export function nudgeReconnectDuringUpdateRestart(input: {
     // new state replaces it, measured from the last nudge rather than from the state.
     const waiting = yield* FiberHandle.make();
     let pause = firstPause;
-    let pacedFrom = yield* Clock.currentTimeMillis;
+    let pacedFrom: number | undefined;
     const nudge = Effect.uninterruptible(
       Effect.gen(function* () {
         pacedFrom = yield* Clock.currentTimeMillis;
@@ -290,7 +290,7 @@ export function nudgeReconnectDuringUpdateRestart(input: {
           const now = yield* Clock.currentTimeMillis;
           if (state.phase === "connected") {
             pause = firstPause;
-            pacedFrom = now;
+            pacedFrom = undefined;
             return;
           }
           if (
@@ -299,6 +299,7 @@ export function nudgeReconnectDuringUpdateRestart(input: {
           ) {
             return;
           }
+          pacedFrom ??= now;
           const wait = pacedFrom + Duration.toMillis(pause) - now;
           if (wait <= 0) return yield* nudge;
           yield* FiberHandle.run(waiting, Effect.sleep(wait).pipe(Effect.andThen(nudge)));
