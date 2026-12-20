@@ -79,6 +79,13 @@ export function useSubagentStop(props: {
           return;
         }
       }
+      const childRunId =
+        props.subagent?.origin === "provider_native" ? null : props.childShell?.activeRunId;
+      const input = !childRunId
+        ? target.input
+        : target.kind === "thread"
+          ? { ...target.input, runId: childRunId }
+          : { ...target.input, childRunId };
       const result =
         target.kind === "workflow"
           ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {
@@ -87,7 +94,7 @@ export function useSubagentStop(props: {
             })
           : await runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
               environmentId: props.environmentId,
-              input: target.input,
+              input,
             });
       if (result._tag === "Failure") {
         void showAlert(

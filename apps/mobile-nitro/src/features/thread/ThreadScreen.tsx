@@ -500,8 +500,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     : sync.shellLive && threadRuntimeHasInterruptibleRun(shell?.runtime)
       ? (shell?.runtime?.activeRunId ?? null)
       : null;
+  const questionChanged =
+    shell?.source.pendingRuntimeRequest?.id !== requests?.userInputs[0]?.requestId;
   const userInput =
-    !sync.live && stopRunId !== null && stopRunId !== runControls.interruptibleRunId
+    !sync.live &&
+    sync.shellLive &&
+    shell !== null &&
+    (questionChanged || (stopRunId !== null && stopRunId !== runControls.interruptibleRunId))
       ? null
       : (requests?.userInputs[0] ?? null);
   const guestShare = useThreadGuestShare(threadRef);

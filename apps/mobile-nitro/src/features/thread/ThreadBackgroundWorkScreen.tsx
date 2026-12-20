@@ -96,6 +96,7 @@ function backgroundWorkSections(input: {
   readonly environmentId: EnvironmentId;
   readonly items: ReadonlyArray<PendingBackgroundWorkItem>;
   readonly tasks: ReadonlyArray<PendingBackgroundWorkTask>;
+  readonly detailLive: boolean;
   readonly turnItems: ReadonlyArray<ThreadStructureTurnItem>;
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly requests: ReadonlyArray<EnvironmentThreadShell>;
@@ -118,16 +119,17 @@ function backgroundWorkSections(input: {
     .map((item) => {
       const pending = byTask.get(item.taskId);
       const itemKey = pending?.nativeItemId ?? item.taskId;
-      const turnItem = input.turnItems.findLast((candidate) =>
+      const matched = input.turnItems.findLast((candidate) =>
         pending?.itemId === undefined
           ? candidate.id === itemKey ||
             candidate.nativeItemRef?.nativeId === itemKey ||
             (candidate.type === "subagent" && candidate.subagentId === item.taskId)
           : candidate.id === pending.itemId,
       );
+      const turnItem = input.detailLive ? matched : undefined;
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
-      const remoteChild = agent?.remoteChild;
+      const remoteChild = matched?.type === "subagent" ? matched.remoteChild : undefined;
       const request = input.requests.find(
         (child) =>
           child.environmentId === (remoteChild?.environmentId ?? input.environmentId) &&
@@ -558,8 +560,9 @@ export function ThreadBackgroundWorkScreen() {
   );
   // The quiet thread holds through streamed text, so a reply in progress re-renders nothing here.
   const turnItems =
-    useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef), (thread) =>
-      detailLive ? thread?.projection.turnItems : undefined,
+    useAtomValue(
+      environmentThreadDetails.quietThreadAtom(threadRef),
+      (thread) => thread?.projection.turnItems,
     ) ?? NO_TURN_ITEMS;
   const requests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
   const streams = useAtomValue(
@@ -575,12 +578,13 @@ export function ThreadBackgroundWorkScreen() {
         environmentId,
         items: items ?? [],
         tasks,
+        detailLive,
         turnItems,
         links,
         requests,
       }),
     };
-  }, [environmentId, tasks, m, turnItems, links, requests]);
+  }, [environmentId, tasks, m, detailLive, turnItems, links, requests]);
   const reach = useLinkedThreadReach(environmentId, agents);
 
   const openThread = (target: SubagentThreadTarget, title: string) => {

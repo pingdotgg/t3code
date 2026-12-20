@@ -249,6 +249,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
+  readonly childRunId?: RunId;
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
@@ -1063,7 +1064,9 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   }
   // A run named by the caller belongs to the parent, not the rerouted child.
   let runId =
-    threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
+    threadId === input.threadId
+      ? (input.runId ?? (input.turnId as RunId | undefined))
+      : input.childRunId;
   if (runId === undefined) {
     const config = yield* getInitialServerConfig();
     if (config.environment.capabilities.threadStop === true) {

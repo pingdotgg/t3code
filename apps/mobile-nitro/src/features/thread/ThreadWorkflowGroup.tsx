@@ -107,8 +107,9 @@ export function ThreadWorkflowGroup(props: {
             }}
           >
             {rail.map((item) => {
+              const syncing = !props.live && item.tone === "working";
               const count =
-                item.tone === "working" || item.tone === "failed"
+                (props.live && item.tone === "working") || item.tone === "failed"
                   ? `${item.completedCount}/${item.members.length}`
                   : null;
               const isSelected = item.key === selected;
@@ -132,7 +133,7 @@ export function ThreadWorkflowGroup(props: {
                   }}
                 >
                   <Icon
-                    name={RAIL_ICON[item.tone]}
+                    name={syncing ? "circle" : RAIL_ICON[item.tone]}
                     size={12}
                     color={isSelected ? theme.primaryForeground : theme.iconMuted}
                   />

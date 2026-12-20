@@ -78,7 +78,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     (state) => state.status === "live" && !state.resuming,
   );
   const pendingTasks = checking ? [] : confirmedTasks;
-  const turnItems = detailLive ? (detail?.projection.turnItems ?? []) : [];
+  const turnItems = detail?.projection.turnItems ?? [];
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
   const requests = useChildThreadInputs(threadRef);
   const streams = useCommandOutputStreaming(target.environmentId);
@@ -107,16 +107,17 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .map((item) => {
       const pending = byTask.get(item.taskId);
       const itemKey = pending?.nativeItemId ?? item.taskId;
-      const turnItem = turnItems.findLast((candidate) =>
+      const matched = turnItems.findLast((candidate) =>
         pending?.itemId === undefined
           ? candidate.id === itemKey ||
             candidate.nativeItemRef?.nativeId === itemKey ||
             (candidate.type === "subagent" && candidate.subagentId === item.taskId)
           : candidate.id === pending.itemId,
       );
+      const turnItem = detailLive ? matched : undefined;
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
-      const remoteChild = agent?.remoteChild;
+      const remoteChild = matched?.type === "subagent" ? matched.remoteChild : undefined;
       const request = requests.find(
         (child) =>
           child.environmentId === (remoteChild?.environmentId ?? target.environmentId) &&

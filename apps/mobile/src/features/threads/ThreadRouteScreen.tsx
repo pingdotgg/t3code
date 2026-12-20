@@ -1354,6 +1354,8 @@ function ThreadRouteContent(
       : null;
   const stopRunId =
     detailLive || selectedThreadCreation !== null ? composer.interruptibleRunId : shellRunId;
+  const questionChanged =
+    selectedThread?.source.pendingRuntimeRequest?.id !== requests.activePendingUserInput?.requestId;
   const showSetup =
     !staleWork ||
     (shellRunId !== null &&
@@ -1709,7 +1711,9 @@ function ThreadRouteContent(
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={
-          !detailLive && stopRunId !== null && stopRunId !== composer.interruptibleRunId
+          !detailLive &&
+          shellLive &&
+          (questionChanged || (stopRunId !== null && stopRunId !== composer.interruptibleRunId))
             ? null
             : requests.activePendingUserInput
         }

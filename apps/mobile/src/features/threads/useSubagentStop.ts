@@ -75,10 +75,17 @@ export function useSubagentStop(props: {
       }
     }
     setPhase("stopping");
+    const childRunId =
+      props.subagent?.origin === "provider_native" ? null : props.childShell?.activeRunId;
+    const input = !childRunId
+      ? target.input
+      : target.kind === "thread"
+        ? { ...target.input, runId: childRunId }
+        : { ...target.input, childRunId };
     const result = await (
       target.kind === "workflow"
         ? stopWorkflow({ environmentId: props.environmentId, input: target.input })
-        : interruptTurn({ environmentId: props.environmentId, input: target.input })
+        : interruptTurn({ environmentId: props.environmentId, input })
     ).finally(() => setPhase("idle"));
     if (result._tag === "Failure") {
       Dialog.alert(workflow ? gt`Could not stop workflow` : gt`Could not stop agent`);

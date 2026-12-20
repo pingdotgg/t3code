@@ -117,14 +117,15 @@ export function ThreadWorkflowGroup(props: {
           contentContainerStyle={{ paddingLeft: TREE_TEXT_INSET }}
         >
           {rail.map((item) => {
+            const syncing = !props.live && item.tone === "working";
             const count =
-              item.tone === "working" || item.tone === "failed"
+              (props.live && item.tone === "working") || item.tone === "failed"
                 ? `${item.completedCount}/${item.members.length}`
                 : null;
             return (
               <Chip
                 key={item.key}
-                icon={RAIL_ICON[item.tone]}
+                icon={syncing ? "circle" : RAIL_ICON[item.tone]}
                 label={count ? `${count} ${item.title}` : item.title}
                 selected={item.key === selected}
                 accessibilityLabel={
@@ -139,16 +140,18 @@ export function ThreadWorkflowGroup(props: {
                           other: "queued",
                         },
                       )}, ${{ count }} completed`
-                    : gt`${{ title: item.title }} phase, ${select(
-                        { tone: item.tone },
-                        {
-                          working: "working",
-                          completed: "completed",
-                          failed: "failed",
-                          stopped: "stopped",
-                          other: "queued",
-                        },
-                      )}`
+                    : syncing
+                      ? item.title
+                      : gt`${{ title: item.title }} phase, ${select(
+                          { tone: item.tone },
+                          {
+                            working: "working",
+                            completed: "completed",
+                            failed: "failed",
+                            stopped: "stopped",
+                            other: "queued",
+                          },
+                        )}`
                 }
                 onPress={() => setSelected(nextWorkflowSelection(rail, selected, item.key))}
               />
