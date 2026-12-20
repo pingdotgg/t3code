@@ -29,6 +29,10 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import {
+  layerThreadWorktreeRestore,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
@@ -142,7 +146,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       ),
     ),
   ).pipe(Layer.provideMerge(base));
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(
+    // Fresh, so restoring a checkout resolves the project this fixture stands in.
+    Layer.provideMerge(Layer.fresh(layerThreadWorktreeRestore)),
+    Layer.provideMerge(overrides),
+  );
   return {
     setupCalls,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
@@ -164,7 +172,8 @@ const makeGitRepo = Effect.fn("launchTest.makeGitRepo")(function* (prefix: strin
   ]) {
     yield* git.execute({ operation: "launch-test", cwd: repo, args });
   }
-  return { tmp, repo, git };
+  const { worktreesDir } = yield* ServerConfig.ServerConfig;
+  return { tmp, repo, git, worktreesDir };
 });
 
 const withGitRepo = <A, E>(
@@ -173,6 +182,8 @@ const withGitRepo = <A, E>(
     readonly tmp: string;
     readonly repo: string;
     readonly git: GitVcsDriver.GitVcsDriver["Service"];
+    /** Where this repository's worktrees are created. */
+    readonly worktreesDir: string;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
 ) =>
   Effect.gen(function* () {
@@ -669,6 +680,121 @@ it.live(
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
+);
+
+it.live("retrying setup after the checkout was removed restores it and runs setup once", () =>
+  withGitRepo("launch-retry-removed-", ({ repo, git, worktreesDir }) => {
+    let setupOutcome: "exits-1" | "terminal-fails" | "succeeds" = "exits-1";
+    const checkedOutAtSetup: Array<boolean> = [];
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      // Only a checkout in a worktrees folder the server manages is restored.
+      serverSettings: { worktreesDirectory: worktreesDir },
+      runSetup: (input) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          checkedOutAtSetup.push(yield* fs.exists(path.join(input.worktreePath, ".git")));
+          if (setupOutcome === "terminal-fails")
+            return yield* new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
+              threadId: input.threadId,
+              worktreePath: input.worktreePath,
+              operation: "openTerminal",
+              cause: "no pty",
+            });
+          const exitCode = setupOutcome === "succeeds" ? 0 : 1;
+          return {
+            status: "started" as const,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "mkdir .setup-once",
+            terminalId: "setup-setup",
+            cwd: input.worktreePath,
+            async: false,
+            // As the real runner: nobody watches a script whose completion was not asked for.
+            ...(input.observeCompletion === undefined
+              ? {}
+              : { completion: Effect.succeed({ exitCode, durationMs: 0 }) }),
+          };
+        }).pipe(
+          Effect.provide(NodeServices.layer),
+          Effect.catchTags({ PlatformError: Effect.die }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const restore = yield* ThreadWorktreeRestore;
+      const removeCheckout = Effect.fn("launchTest.removeCheckout")(function* (checkout: string) {
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["worktree", "remove", "--force", checkout],
+        });
+        // What `git worktree remove` leaves behind on Windows.
+        yield* fs.makeDirectory(path.join(checkout, "node_modules"), { recursive: true });
+      });
+      const retry = Effect.fn("launchTest.retry")(function* (threadId: ThreadId, command: string) {
+        const failed = yield* preparationSettled(threadId);
+        assert.equal(failed.runs[0]?.status, "failed");
+        const worktreePath = failed.thread.worktreePath;
+        assert(worktreePath !== null);
+        yield* removeCheckout(worktreePath);
+        setupOutcome = "succeeds";
+        const calls = fixture.setupCalls.length;
+        const afterSequence = yield* threads.getThreadEventSequence(threadId);
+        yield* launches.retryPreparation({
+          commandId: CommandId.make(command),
+          threadId,
+          runId: failed.runs[0]!.id,
+        });
+        // The run's earlier failure is in the log too, so wait only on what the retry wrote.
+        yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              (stored.event.payload.status === "starting" ||
+                stored.event.payload.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        const retried = yield* threads.getThreadProjection(threadId);
+        assert.equal(retried.runs[0]?.status, "starting");
+        assert.equal(retried.thread.branch, "feature/retry");
+        // One run, inside the restored checkout, with nothing left for the agent's start to rerun.
+        assert.equal(fixture.setupCalls.length, calls + 1);
+        assert.isTrue(checkedOutAtSetup.at(-1));
+        assert.isUndefined(yield* restore.pendingSetup(retried.thread));
+        return worktreePath;
+      });
+
+      const created = yield* launches.launch(
+        launchInput({
+          command: "launch:retry-created",
+          thread: "thread:retry-created",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/retry" },
+        }),
+      );
+      const worktreePath = yield* retry(created.threadId, "retry:created");
+
+      // A checkout chosen by path alone is not progress-tracked, and its setup must still be
+      // awaited: left pending, the agent's start would run the same script again.
+      setupOutcome = "terminal-fails";
+      const selected = yield* launches.launch(
+        launchInput({
+          command: "launch:retry-selected",
+          thread: "thread:retry-selected",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath },
+        }),
+      );
+      yield* retry(selected.threadId, "retry:selected");
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 const launchInExistingTaskFolder = <E>(

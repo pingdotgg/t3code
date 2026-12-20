@@ -75,6 +75,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -363,6 +364,7 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const worktreeRestore = yield* ThreadWorktreeRestore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -792,6 +794,22 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      // A retry reuses the checkout the thread recorded, which may have been removed since.
+      // Restore it before its branch is read or setup runs in a folder Git no longer knows.
+      if (worktreePath !== null) {
+        const recorded = yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          recorded !== null &&
+          recorded.worktreePath !== null &&
+          path.resolve(recorded.worktreePath) === path.resolve(worktreePath)
+        ) {
+          yield* worktreeRestore
+            .restore(recorded)
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+        }
+      }
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
         reused === undefined &&
@@ -1202,90 +1220,118 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
-      const setup =
-        worktreePath === null || (yield* projectCommandsNow) !== "permitted"
-          ? ({ status: "no-script" } as const)
-          : yield* setupScripts
-              .runForThread({
-                threadId,
-                projectId: input.projectId,
-                projectCwd: project.workspaceRoot,
-                worktreePath,
-                canWriteCommand: projectCommandsNow.pipe(
-                  Effect.map((policy) => policy === "permitted"),
-                ),
-                ...(tracked
-                  ? {
-                      observeCompletion: {
-                        onOutputLine: (line: string) =>
-                          setupTracker.appendTail(threadId, "setup-script", line),
-                      },
-                    }
-                  : {}),
-                project: {
-                  id: project.id,
-                  workspaceRoot: project.workspaceRoot,
-                  scripts: project.scripts,
-                },
-              })
-              .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
-
       let awaitAsyncSetup = Effect.void;
-      if (setup.status === "started") {
-        setupTerminalId = setup.terminalId;
-        yield* setupTracker.update(threadId, (snapshot) => ({
-          ...snapshot,
-          setupScript: {
-            name: setup.scriptName,
-            command: setup.scriptCommand,
-            terminalId: setup.terminalId,
-          },
-        }));
-        if (setup.completion) {
-          const awaitCompletion = Effect.gen(function* () {
-            const completion = yield* setup.completion!;
-            if (completion.skipped) {
-              yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-              return;
-            }
-            // A composer may have scanned the worktree before the script linked its skills.
-            yield* providerRegistry.rescanWorkspace(setup.cwd);
-            yield* setupTracker.stageStatus(
-              threadId,
-              "setup-script",
-              completion.exitCode === 0 ? "done" : "failed",
-              `exited with ${completion.exitCode ?? "no exit code"}`,
+      const setupCwd =
+        worktreePath !== null && (yield* projectCommandsNow) === "permitted" ? worktreePath : null;
+      // A restored checkout owes its setup once to every thread on it. Running it here settles
+      // that, so the agent's start does not run it a second time.
+      const setupOwed =
+        setupCwd !== null &&
+        (yield* worktreeRestore.pendingSetup({
+          projectId: input.projectId,
+          worktreePath: setupCwd,
+        })) !== undefined;
+      const settleOwedSetup = setupOwed
+        ? worktreeRestore
+            .setupDone(setupCwd)
+            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)))
+        : Effect.void;
+      // The claim covers a synchronous script until it ends, so another thread on the checkout
+      // neither starts the same script beside it nor finds it still pending.
+      const setupRan =
+        setupCwd === null
+          ? undefined
+          : yield* worktreeRestore.runSetupOnce(
+              setupCwd,
+              Effect.gen(function* () {
+                const setup = yield* setupScripts
+                  .runForThread({
+                    threadId,
+                    projectId: input.projectId,
+                    projectCwd: project.workspaceRoot,
+                    worktreePath: setupCwd,
+                    canWriteCommand: projectCommandsNow.pipe(
+                      Effect.map((policy) => policy === "permitted"),
+                    ),
+                    ...(tracked || setupOwed
+                      ? {
+                          observeCompletion: {
+                            onOutputLine: (line: string) =>
+                              setupTracker.appendTail(threadId, "setup-script", line),
+                          },
+                        }
+                      : {}),
+                    project: {
+                      id: project.id,
+                      workspaceRoot: project.workspaceRoot,
+                      scripts: project.scripts,
+                    },
+                  })
+                  .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+                if (setup.status !== "started") {
+                  if (setup.status === "no-script") yield* settleOwedSetup;
+                  return false;
+                }
+                setupTerminalId = setup.terminalId;
+                yield* setupTracker.update(threadId, (snapshot) => ({
+                  ...snapshot,
+                  setupScript: {
+                    name: setup.scriptName,
+                    command: setup.scriptCommand,
+                    terminalId: setup.terminalId,
+                  },
+                }));
+                const { completion } = setup;
+                if (completion === undefined) {
+                  yield* setupTracker.stageStatus(threadId, "setup-script", "done");
+                  return true;
+                }
+                const awaitCompletion = Effect.gen(function* () {
+                  const completed = yield* completion;
+                  if (completed.skipped) {
+                    yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+                    return false;
+                  }
+                  // A composer may have scanned the worktree before the script linked its skills.
+                  yield* providerRegistry.rescanWorkspace(setup.cwd);
+                  yield* setupTracker.stageStatus(
+                    threadId,
+                    "setup-script",
+                    completed.exitCode === 0 ? "done" : "failed",
+                    `exited with ${completed.exitCode ?? "no exit code"}`,
+                  );
+                  if (completed.exitCode !== 0 && !setup.async)
+                    return yield* mapError(
+                      input,
+                      "run-setup-script",
+                      threadId,
+                    )(`Setup script exited with ${completed.exitCode ?? "no exit code"}.`);
+                  return true;
+                });
+                if (setup.async) {
+                  // Record the result when the script ends, not after the agent starts.
+                  const asyncSetup = yield* awaitCompletion.pipe(
+                    Effect.catchCause((cause) =>
+                      setupTracker.stageStatus(
+                        threadId,
+                        "setup-script",
+                        "failed",
+                        failureDetail(Cause.squash(cause)),
+                      ),
+                    ),
+                    Effect.forkChild,
+                  );
+                  awaitAsyncSetup = Effect.asVoid(Fiber.join(asyncSetup));
+                  // Nothing waits for a background script, so starting it is all that was owed.
+                  yield* settleOwedSetup;
+                } else if (yield* awaitCompletion) {
+                  yield* settleOwedSetup;
+                }
+                return true;
+              }),
+              { recreated: true },
             );
-            if (completion.exitCode !== 0 && !setup.async)
-              return yield* mapError(
-                input,
-                "run-setup-script",
-                threadId,
-              )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
-          });
-          if (setup.async) {
-            // Record the result when the script ends, not after the agent starts.
-            const asyncSetup = yield* awaitCompletion.pipe(
-              Effect.catchCause((cause) =>
-                setupTracker.stageStatus(
-                  threadId,
-                  "setup-script",
-                  "failed",
-                  failureDetail(Cause.squash(cause)),
-                ),
-              ),
-              Effect.forkChild,
-            );
-            awaitAsyncSetup = Fiber.join(asyncSetup);
-          } else {
-            yield* awaitCompletion;
-          }
-        } else {
-          yield* setupTracker.stageStatus(threadId, "setup-script", "done");
-        }
-      } else {
-        yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-      }
+      if (setupRan !== true) yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);
