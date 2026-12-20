@@ -44,8 +44,23 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function choiceOptions(options: ReadonlyArray<Option>, initial: unknown) {
-  if (initial === undefined || initial === null || options.length === 0) return options;
+/** All of `entries` as options, or undefined when any entry cannot be one. */
+function choiceOptions(
+  entries: unknown,
+  toOption: (entry: unknown) => Option | undefined,
+): Option[] | undefined {
+  if (!Array.isArray(entries) || entries.length === 0) return undefined;
+  const options = entries.map(toOption);
+  return options.every((option) => option !== undefined) ? options : undefined;
+}
+
+export function withChoiceDefaults(
+  choices: Option[],
+  initial: EffectAcpSchema.ElicitationContentValue | undefined,
+) {
+  if (choices.length === 0) return choices;
+  const options = distinctLabels(choices);
+  if (initial === undefined) return options;
   const defaults = new Set(Array.isArray(initial) ? initial : [String(initial)]);
   return options.map((option) => {
     if (!defaults.has(optionValue(option))) return option;
@@ -102,16 +117,11 @@ function enumOptions(entries: unknown): Option[] | undefined {
 }
 
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
-function titledOptions(entries: unknown): Option[] | undefined {
-  if (!Array.isArray(entries) || entries.length === 0) return undefined;
-  const options: Option[] = [];
-  for (const entry of entries) {
-    const option = unknownRecord(entry);
-    if (typeof option?.const !== "string") return undefined;
-    const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
-    options.push({ label, description: text(option.description) ?? label, value: option.const });
-  }
-  return distinctLabels(options);
+function titledOption(entry: unknown): Option | undefined {
+  const option = unknownRecord(entry);
+  if (typeof option?.const !== "string") return undefined;
+  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+  return { label, description: text(option.description) ?? label, value: option.const };
 }
 
 function parseField(
@@ -125,7 +135,7 @@ function parseField(
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const options = Array.isArray(property.oneOf)
-        ? titledOptions(property.oneOf)
+        ? choiceOptions(property.oneOf, titledOption)
         : enumOptions(property.enum);
       return options === undefined
         ? undefined
@@ -141,7 +151,7 @@ function parseField(
         items?.type === "string"
           ? enumOptions(items.enum)
           : items !== undefined && items.type === undefined
-            ? titledOptions(items.anyOf)
+            ? choiceOptions(items.anyOf, titledOption)
             : undefined;
       if (options === undefined) return undefined;
       // The schema decode already limits counts to non-negative integers.
@@ -265,17 +275,15 @@ export function withOptionalChoices(
   const properties = unknownRecord(schema?.properties) ?? {};
   const required = requiredIds(schema);
   return {
-    questions: form.questions.map((question) => ({
-      ...question,
-      options: choiceOptions(question.options, unknownRecord(properties[question.id])?.default),
-      ...(question.required === undefined &&
+    questions: form.questions.map((question) =>
+      question.required === undefined &&
       question.multiSelect !== true &&
       question.options.length > 0 &&
       Object.hasOwn(properties, question.id) &&
       !required.has(question.id)
-        ? { required: false }
-        : {}),
-    })),
+        ? { ...question, required: false }
+        : question,
+    ),
     respond: (answers) =>
       form.questions.some(
         (question) => required.has(question.id) && !Object.hasOwn(answers, question.id),
@@ -332,7 +340,7 @@ export function parseElicitationForm(
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
       question: text(property.description) ?? message,
-      options: choiceOptions(options, initial),
+      options: withChoiceDefaults(options, initial),
       ...(initial !== undefined && (kind === "text" || kind === "number")
         ? { initialAnswer: String(initial) }
         : {}),

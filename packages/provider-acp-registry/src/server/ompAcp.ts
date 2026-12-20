@@ -1,5 +1,6 @@
 import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@t3tools/contracts";
 import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
+import { withChoiceDefaults } from "@t3tools/provider-acp/server/elicitationForm";
 import * as Schema from "effect/Schema";
 
 const isForm = Schema.is(
@@ -16,6 +17,7 @@ const isQuestion = Schema.is(
     description: Schema.optional(Schema.String),
     type: Schema.Literal("string"),
     oneOf: Schema.Array(choice),
+    default: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
 const isCompanion = Schema.is(
@@ -38,11 +40,14 @@ export const extractOmpElicitationForm: NonNullable<AcpAdapterFlavor["extractEli
       id,
       header: field.description?.trim() || `Question ${questions.length + 1}`,
       question: field.title,
-      options: choices.map((option) => ({
-        label: option.title,
-        value: option.const,
-        description: option.description?.trim() || option.title,
-      })),
+      options: withChoiceDefaults(
+        choices.map((option) => ({
+          label: option.title,
+          value: option.const,
+          description: option.description?.trim() || option.title,
+        })),
+        field.default ?? undefined,
+      ),
     });
   }
   // Do not hide unknown fields or partially reinterpret a different form.
