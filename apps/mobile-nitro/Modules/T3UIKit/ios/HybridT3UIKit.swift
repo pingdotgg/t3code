@@ -1114,6 +1114,17 @@ final class ComposeTab: UIView, UITabBarDelegate {
     current?.applyPlacement(animated: changed)
   }
 
+  /// The top of the visible floating tab bar's glass (8 pt above its tab row, as in
+  /// `extraTabRootBottomInset`) in `view`'s coordinates; nil on the rail, while the bar is hidden
+  /// (a pushed screen, a hidden sidebar) or outside `view`.
+  static func floatingBarTop(in view: UIView) -> CGFloat? {
+    guard let bar = current, bar.window != nil, bar.alpha > 0.01, !bar.usesRail,
+      !bar.lastTabRowFrameInBar.isNull
+    else { return nil }
+    let row = bar.tabBar.convert(bar.lastTabRowFrameInBar, to: view)
+    return row.intersects(view.bounds) ? row.minY - 8 : nil
+  }
+
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
   static func refreshTabRootInsets() {
     current?.applyPlacement()
