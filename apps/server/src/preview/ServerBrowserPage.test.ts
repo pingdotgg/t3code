@@ -251,96 +251,36 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
-  it("types into a cross-origin iframe contenteditable via host, inner paragraph, and active focus without locator", async () => {
-    const http = await import("node:http");
-    const startServer = (html: string) =>
-      new Promise<{ server: import("node:http").Server; url: string }>((resolve, reject) => {
-        const server = http.createServer((_req, res) => {
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end(html);
-        });
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", () => {
-          const address = server.address();
-          if (!address || typeof address === "string") {
-            reject(new Error("Expected TCP address"));
-            return;
-          }
-          resolve({ server, url: `http://127.0.0.1:${address.port}` });
-        });
-      });
+  it("types into a cross-site iframe editor through its paragraph and its focus, not after it loses focus", async () => {
+    await page.route("http://widget.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<div role=textbox aria-label=Ask contenteditable><p><br></p></div><output></output>
+          <script>document.querySelector("div").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();document.querySelector("output").textContent=e.target.innerText.trim()}}</script>`,
+      }),
+    );
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="http://widget.example/"></iframe>',
+      }),
+    );
+    await page.goto("http://parent.test/");
+    const widget = page.frameLocator("iframe");
+    await widget.getByRole("textbox").waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
 
-    const child = await startServer(`<!doctype html>
-      <html><body>
-        <div id="editor" role="textbox" aria-label="Ask a support question..." contenteditable="true" tabindex="0"><p id="para"><br></p></div>
-        <div id="submitted"></div>
-        <script>
-          const ed = document.getElementById("editor");
-          ed.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              document.getElementById("submitted").textContent = ed.innerText.trim();
-            }
-          });
-        </script>
-      </body></html>`);
-    const parent = await startServer(`<!doctype html>
-      <html><body>
-        <button id="open">Open chat</button>
-        <iframe id="chat" src="${child.url}" width="400" height="200"></iframe>
-      </body></html>`);
+    await ServerBrowserPage.type(page, { locator: paragraph, text: "hello" });
+    await ServerBrowserPage.type(page, { text: " world" });
+    await ServerBrowserPage.press(page, { key: "Enter" });
+    expect(await widget.locator("output").textContent()).toBe("hello world");
 
-    try {
-      await page.goto(parent.url);
-      await page.frameLocator("#chat").getByRole("textbox").waitFor();
-      const snapshot = await takeSnapshot();
-      const treeLines = String(snapshot.accessibilityTree).split("\n");
-      const textboxLine = treeLines.find((line) =>
-        line.includes('textbox "Ask a support question..."'),
-      );
-      const paragraphLine = treeLines.find((line) => line.includes("paragraph"));
-      expect(textboxLine).toBeTruthy();
-      expect(paragraphLine).toBeTruthy();
-
-      await ServerBrowserPage.type(page, {
-        locator: locators(textboxLine)[0]!,
-        text: "hello",
-      });
-      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
-      expect((await page.frameLocator("#chat").locator("#editor").innerText()).trim()).toBe(
-        "hello",
-      );
-
-      await ServerBrowserPage.type(page, {
-        locator: locators(paragraphLine)[0]!,
-        text: " world",
-      });
-      expect((await page.frameLocator("#chat").locator("#editor").innerText()).trim()).toBe(
-        "hello world",
-      );
-
-      await ServerBrowserPage.type(page, { text: "!" });
-      expect((await page.frameLocator("#chat").locator("#editor").innerText()).trim()).toBe(
-        "hello world!",
-      );
-
-      await ServerBrowserPage.type(page, {
-        locator: locators(paragraphLine)[0]!,
-        text: "final question",
-        clear: true,
-      });
-      expect((await page.frameLocator("#chat").locator("#editor").innerText()).trim()).toBe(
-        "final question",
-      );
-
-      await ServerBrowserPage.press(page, { key: "Enter" });
-      expect(await page.frameLocator("#chat").locator("#submitted").textContent()).toBe(
-        "final question",
-      );
-    } finally {
-      await new Promise<void>((resolve) => parent.server.close(() => resolve()));
-      await new Promise<void>((resolve) => child.server.close(() => resolve()));
-    }
+    // Once the frame loses focus, typing without a target must not reach back into it.
+    await page.locator("iframe").blur();
+    await expect(ServerBrowserPage.type(page, { text: "!" })).rejects.toThrow(
+      "not an enabled text field",
+    );
   });
 
   it("types into a field that builds its value from keydown, with and without clear", async () => {

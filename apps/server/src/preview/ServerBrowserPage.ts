@@ -1019,7 +1019,7 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
       .activeElement;
   if (target === null) {
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-    // Focus inside a frame is resolved by traversing child frames in Node.
+    // focusedTextTarget looks inside frames; an editable frame would pass as contentEditable here.
     if (element && ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName))
       return null;
   }
@@ -1040,18 +1040,13 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   const textControl =
     element.tagName === "TEXTAREA" ||
     (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
-  if (textControl) {
-    if (element.disabled || element.readOnly) return null;
-    element.focus?.();
-    const active = element.getRootNode().activeElement;
-    return active != null && (active === element || element.contains(active)) ? active : null;
-  }
-  if (!element.isContentEditable) return null;
-  const host = editingHost(element);
+  if (!(textControl || element.isContentEditable)) return null;
+  const host = textControl ? element : editingHost(element);
   if (host.disabled || host.readOnly) return null;
   host.focus?.();
   const active = host.getRootNode().activeElement;
   if (active == null || !(active === host || host.contains(active))) return null;
+  if (textControl) return active;
   const doc = host.ownerDocument;
   const selection = doc?.defaultView?.getSelection?.();
   if (
@@ -1069,14 +1064,12 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   return active;
 };
 
-const MAX_ACTIVE_FRAME_DEPTH = 16;
-
 // Focusing an element inside a cross-origin OOPIF in a hidden desktop tab does not always move
 // the parent document's activeElement onto the <iframe>; focusing the frame chain top-down keeps
 // main-frame focus aligned so CDP key routing reaches the child frame.
 const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number) => {
   const chain: Array<Frame> = [];
-  for (let current: Frame | null = frame; current && current !== page.mainFrame(); ) {
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
     chain.push(current);
     current = current.parentFrame();
   }
@@ -1092,66 +1085,43 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
   }
 };
 
-const resolveActiveFrameTextTarget = async (page: Page, remaining: () => number) => {
-  let frame = page.mainFrame();
-  for (let depth = 0; depth < MAX_ACTIVE_FRAME_DEPTH; depth++) {
-    await using handle = await pageAnswer(
-      frame.evaluateHandle(() => {
-        let active: unknown = (
-          globalThis as unknown as { document: { activeElement: unknown } }
-        ).document.activeElement;
-        while (
-          active &&
-          typeof active === "object" &&
-          "shadowRoot" in active &&
-          (active as { shadowRoot?: { activeElement?: unknown } | null }).shadowRoot?.activeElement
-        ) {
-          active = (active as { shadowRoot: { activeElement: unknown } }).shadowRoot.activeElement;
-        }
-        return active;
-      }),
-      remaining(),
-    );
-    const activeElement = handle.asElement();
-    const tag = activeElement
-      ? await pageAnswer(activeElement.evaluate((node) => node.tagName), remaining())
-      : null;
-    if (activeElement && (tag === "IFRAME" || tag === "FRAME")) {
-      const child = await pageAnswer(activeElement.contentFrame(), remaining());
-      if (!child) return null;
-      frame = child;
-      continue;
-    }
-    if (frame !== page.mainFrame() || (tag !== "BODY" && tag !== "HTML")) {
-      const resolved = await pageAnswer(frame.evaluateHandle(textTarget, null), remaining());
-      if (resolved.asElement()) {
-        if (frame !== page.mainFrame()) {
-          await focusFrameChain(page, frame, remaining);
-          await resolved.dispose().catch(constVoid);
-          return await pageAnswer(frame.evaluateHandle(textTarget, null), remaining());
-        }
-        return resolved;
-      }
-      await resolved.dispose().catch(constVoid);
-      if (frame !== page.mainFrame()) return null;
-    }
-    break;
-  }
-  // In a hidden desktop tab, a routed click inside a cross-origin OOPIF can focus the inner
-  // editor without updating mainFrame.document.activeElement; check child frames as well.
-  for (const child of page.frames()) {
-    if (child === page.mainFrame() || child.isDetached()) continue;
-    const candidate = await pageAnswer(child.evaluateHandle(textTarget, null), remaining()).catch(
-      () => null,
-    );
-    if (candidate?.asElement()) {
-      await focusFrameChain(page, child, remaining);
-      await candidate.dispose().catch(constVoid);
-      return await pageAnswer(child.evaluateHandle(textTarget, null), remaining());
-    }
-    await candidate?.dispose().catch(constVoid);
-  }
-  return null;
+const activeTagName = (frame: Frame, remaining: () => number) =>
+  pageAnswer(
+    frame.evaluate(
+      () =>
+        (
+          globalThis as unknown as {
+            document: { activeElement: { readonly tagName: string } | null };
+          }
+        ).document.activeElement?.tagName ?? null,
+    ),
+    remaining(),
+  ).catch(() => null);
+
+const holdsFocus = (tagName: string | null) =>
+  tagName !== null && tagName !== "BODY" && tagName !== "HTML";
+
+// In a hidden desktop tab, a routed click into a cross-origin OOPIF can focus its editor without
+// moving the parent's activeElement onto the <iframe>, so ask the frames. Chromium resets a frame's
+// activeElement to <body> when the frame loses focus.
+const focusedChildFrame = async (page: Page, remaining: () => number) => {
+  const children = page
+    .frames()
+    .filter((frame) => frame !== page.mainFrame() && !frame.isDetached());
+  const tags = await Promise.all(children.map((frame) => activeTagName(frame, remaining)));
+  const focused = children.filter((_, index) => holdsFocus(tags[index] ?? null));
+  // The focused frame's ancestors report its <iframe> as their activeElement.
+  return focused.find((frame) => !focused.some((other) => other.parentFrame() === frame)) ?? null;
+};
+
+const focusedTextTarget = async (page: Page, remaining: () => number) => {
+  const main = await pageAnswer(page.evaluateHandle(textTarget, null), remaining());
+  if (main.asElement() || page.frames().length === 1) return main;
+  await main.dispose().catch(constVoid);
+  const frame = await focusedChildFrame(page, remaining);
+  if (frame === null) return null;
+  await focusFrameChain(page, frame, remaining);
+  return await pageAnswer(frame.evaluateHandle(textTarget, null), remaining());
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
@@ -1236,7 +1206,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   await using field =
     locator === null
       ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
-        await resolveActiveFrameTextTarget(page, remaining)
+        await focusedTextTarget(page, remaining)
       : await pageAnswer(locator.evaluateHandle(textTarget, input.clear, { timeout }), timeout);
   const element = field?.asElement() ?? null;
   if (!field || !element) {
@@ -1250,7 +1220,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     if (ownerFrame && ownerFrame !== page.mainFrame()) {
       await focusFrameChain(page, ownerFrame, remaining);
       if (!input.clear) {
-        await pageAnswer(element.evaluate((node) => (node as unknown as { focus?: () => void }).focus?.()), remaining());
+        await pageAnswer(element.focus(), remaining());
       }
     }
   }
@@ -1428,38 +1398,11 @@ export const setInputFiles = async (page: Page, input: PreviewAutomationUploadIn
 };
 
 export const press = async (page: Page, input: PreviewAutomationPressInput) => {
-  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
   const remaining = () => Math.max(1, deadline - Date.now());
-  const mainTag = await pageAnswer(
-    page.evaluate(
-      () =>
-        (
-          globalThis as unknown as {
-            document: { activeElement: { readonly tagName: string } | null };
-          }
-        ).document.activeElement?.tagName ?? null,
-    ),
-    remaining(),
-  ).catch(() => null);
-  if (mainTag === null || mainTag === "BODY" || mainTag === "HTML") {
-    for (const child of page.frames()) {
-      if (child === page.mainFrame() || child.isDetached()) continue;
-      const childTag = await pageAnswer(
-        child.evaluate(
-          () =>
-            (
-              globalThis as unknown as {
-                document: { activeElement: { readonly tagName: string } | null };
-              }
-            ).document.activeElement?.tagName ?? null,
-        ),
-        remaining(),
-      ).catch(() => null);
-      if (childTag !== null && childTag !== "BODY" && childTag !== "HTML") {
-        await focusFrameChain(page, child, remaining);
-        break;
-      }
-    }
+  if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
+    const frame = await focusedChildFrame(page, remaining);
+    if (frame !== null) await focusFrameChain(page, frame, remaining);
   }
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
