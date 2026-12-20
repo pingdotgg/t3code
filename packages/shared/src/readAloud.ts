@@ -513,7 +513,7 @@ export function readAloudSpeech(
   const tree =
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree);
+  remarkGithubAlerts()(tree, markdown);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named, escapes };

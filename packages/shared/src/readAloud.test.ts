@@ -432,6 +432,18 @@ it("matches the words beside a formula drawn as math", () => {
     readAloudPosition(alertSpeech, and, and + 3)!,
   ).word;
   expect(found && alertShown.slice(found.start, found.end)).toBe("and");
+  for (const [sample, shownSample, target] of [
+    ["> [!NOTE]\n> Hi $x$\n> and $y$.", "Hi \uFFFC\nand \uFFFC.", "Hi"],
+    ["- item\n\n  > [!NOTE]\n  > Hi $x$\n  > and $y$.", "item\nHi \uFFFC\nand \uFFFC.", "Hi"],
+    ["> [!NOTE]\n> Check &amp; $x$\n> and $y$.", "Check & \uFFFC\nand \uFFFC.", "and"],
+  ] as const) {
+    const sampleSpeech = readAloudSpeech(sample, true, { math: (tex) => tex });
+    const start = sampleSpeech.text.indexOf(target);
+    const word = readAloudShownText(sample, shownSample, { math: true })(
+      readAloudPosition(sampleSpeech, start, start + target.length)!,
+    ).word;
+    expect(word && shownSample.slice(word.start, word.end)).toBe(target);
+  }
   // Without drawn math, the TeX words take the matches next to them.
   const word = readAloudShownText(
     markdown,
