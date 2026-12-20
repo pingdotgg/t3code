@@ -19,8 +19,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+import { msg } from "gt-i18n";
 
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
@@ -29,6 +31,7 @@ import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
+import { m } from "../i18n/messages.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -384,6 +387,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
     }) as const;
 
+  let stagedFailure: { readonly reason: string; readonly timedOut?: boolean } | undefined;
   const resolveMountedAppRoot = Effect.gen(function* () {
     const serverTree = yield* wslServerTree.ensure;
     if (!serverTree.ok) {
@@ -400,17 +404,22 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         fatal: true,
       } as const;
     }
-    const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
-    return Option.isNone(mountedAppRoot)
-      ? ({
-          ok: false,
-          reason: `wslpath conversion failed for ${serverTree.root}`,
-          fatal: false,
-        } as const)
-      : ({ ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.value } as const);
+    const mountedAppRoot = yield* wslEnv
+      .windowsToWslPath(runningDistro, serverTree.root)
+      .pipe(Effect.result);
+    if (Result.isSuccess(mountedAppRoot) && Option.isSome(mountedAppRoot.success)) {
+      return { ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.success.value } as const;
+    }
+    const reason = Result.isFailure(mountedAppRoot)
+      ? m(msg("wslpath timed out waiting for WSL to respond."))
+      : `wslpath conversion failed for ${serverTree.root}`;
+    return {
+      ok: false,
+      reason: stagedFailure?.timedOut ? `${stagedFailure.reason}\n${reason}` : reason,
+      fatal: false,
+    } as const;
   });
 
-  let stagedFailure: { readonly reason: string } | undefined;
   const failedStaged = (failure: { readonly reason: string }) =>
     ({
       _tag: "Failed",
@@ -450,7 +459,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         "The staged WSL runtime probe failed; retrying from the mounted server tree.",
         { reason: stagedProbe.reason },
       );
-      stagedFailure = { reason: stagedProbe.reason };
+      stagedFailure = stagedProbe;
     }
   }
 
