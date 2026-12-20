@@ -4,6 +4,7 @@ import { notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["NOT READY\r\u001b[4P", "READY"],
   ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   [
