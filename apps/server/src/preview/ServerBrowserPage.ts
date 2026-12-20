@@ -91,13 +91,28 @@ export const toOperationError = (
 
 /** Playwright puts why an element was not actionable in its call log, below the first line. */
 const withActionabilityReason = (message: string, cause: Error) => {
-  // Playwright dims call-log lines with ANSI escapes when colour is on.
-  const reason = NodeUtil.stripVTControlCharacters(cause.message)
-    .split("\n")
-    .map((line) => line.trim())
-    .findLast((line) => line.startsWith("- element is "))
-    ?.slice(2);
-  return reason === undefined ? message : `${message} Playwright last saw: ${reason}.`;
+  // Call logs can include page text, markup and URLs. Only pass through known wait states.
+  const lines = NodeUtil.stripVTControlCharacters(cause.message).split("\n");
+  for (const entry of lines.reverse()) {
+    const line = entry.trim().replace(/^(?:-|\d+ ×) /, "");
+    if (line.endsWith(" intercepts pointer events")) {
+      return `${message} Playwright last saw: another element intercepts pointer events.`;
+    }
+    if (
+      /^element is (?:not (?:visible|enabled|stable|editable)|outside of the viewport)$/.test(
+        line,
+      ) ||
+      line === "waiting for scheduled navigations to finish" ||
+      line === "element was detached from the DOM, retrying"
+    ) {
+      return `${message} Playwright last saw: ${line}.`;
+    }
+    if (line.startsWith("locator resolved to ")) break;
+    if (line.startsWith("waiting for locator(")) {
+      return `${message} Playwright was waiting for the locator to match.`;
+    }
+  }
+  return message;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -900,7 +915,7 @@ export const click = async (
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
-    throw locator === null ? cause : await namedTargetTimeout(locator, input, cause);
+    throw locator === null ? cause : await namedTargetTimeout("click", locator, input, cause);
   }
 };
 
@@ -911,6 +926,7 @@ export const click = async (
  * navigation it started.
  */
 const namedTargetTimeout = async (
+  action: "click" | "hover",
   locator: Locator,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
   cause: unknown,
@@ -930,13 +946,15 @@ const namedTargetTimeout = async (
       timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
+  const warning =
+    action === "click" ? "Click dispatch is unknown. Check the page before retrying. " : "";
   const reason =
     matches === undefined
-      ? `The click may have happened; check the page before retrying. Whether ${target} still matches an element is unknown.`
+      ? `Whether ${target} still matches an element is unknown.`
       : matches === 0
-        ? `The click may have happened and removed its target or navigated; check the page before retrying. No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
-        : `The click may have happened; check the page before retrying. ${target} still matches an element after the timeout.`;
-  const message = withActionabilityReason(reason, cause);
+        ? `No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
+        : `${target} still matches an element after the timeout.`;
+  const message = withActionabilityReason(warning + reason, cause);
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message,
@@ -1214,12 +1232,16 @@ export const hover = async (
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  await pointer(await targetPoint(page, locator, input, remaining), "move");
-  if (locator === null) {
-    await page.mouse.move(input.x ?? 0, input.y ?? 0);
-    return;
+  try {
+    await pointer(await targetPoint(page, locator, input, remaining), "move");
+    if (locator === null) {
+      await page.mouse.move(input.x ?? 0, input.y ?? 0);
+      return;
+    }
+    await locator.hover({ timeout: remaining() });
+  } catch (cause) {
+    throw locator === null ? cause : await namedTargetTimeout("hover", locator, input, cause);
   }
-  await locator.hover({ timeout: remaining() });
 };
 
 export const select = async (
