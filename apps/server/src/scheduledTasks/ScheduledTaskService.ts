@@ -1357,6 +1357,7 @@ export const layer = Layer.effect(
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
+      let persistedWebhook = false;
       const run = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
         const found = yield* findTaskWithOutcome(task.id);
@@ -1510,7 +1511,10 @@ export const layer = Layer.effect(
               Effect.gen(function* () {
                 yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
-                yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${webhook.deliveryId}`;
+                const pending =
+                  yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running'
+                  WHERE delivery_id = ${webhook.deliveryId} RETURNING delivery_id`;
+                persistedWebhook = pending.length > 0;
               }),
             )
             .pipe(
@@ -1706,9 +1710,9 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          // Only a server stop interrupts a timed run. It stays running so startup
-          // recovery checks its receipt, as after a crash, and resends an unsent prompt.
-          trigger === "scheduled" && Cause.hasInterruptsOnly(cause)
+          // Leave timed runs and persisted webhook windows running on shutdown so
+          // startup can recover their receipts and any missing first thread binding.
+          (trigger === "scheduled" || persistedWebhook) && Cause.hasInterruptsOnly(cause)
             ? Effect.void
             : releaseStuckRun(
                 task,
