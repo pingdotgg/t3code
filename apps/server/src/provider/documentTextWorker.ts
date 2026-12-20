@@ -2586,8 +2586,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level && (!xhtmlHeading || hasVisibleText(child)))
-        yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && hasVisibleText(child)) yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
@@ -3250,6 +3249,30 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
+interface RtfCharacterStyle {
+  basedOn?: number;
+  // null caches a chain with no setting. An explicit false overrides the enclosing style.
+  hiddenText?: boolean | null;
+  deleted?: boolean | null;
+}
+
+function rtfStyleFlag(
+  styles: Map<number, RtfCharacterStyle>,
+  id: number,
+  flag: "hiddenText" | "deleted",
+): boolean | null {
+  let style = styles.get(id);
+  if (!style || style[flag] !== undefined) return style?.[flag] ?? null;
+  const visited = new Set<RtfCharacterStyle>();
+  while (style && style[flag] === undefined && !visited.has(style)) {
+    visited.add(style);
+    style = style.basedOn === undefined ? undefined : styles.get(style.basedOn);
+  }
+  const value = style?.[flag] ?? null;
+  for (const entry of visited) entry[flag] = value;
+  return value;
+}
+
 function* rtfParts(
   source: string,
 ): Generator<
@@ -3260,29 +3283,41 @@ function* rtfParts(
   const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
     skip: false,
-    deleted: false,
-    hiddenText: false,
+    deleted: undefined as boolean | undefined,
+    hiddenText: undefined as boolean | undefined,
+    styleHidden: false,
+    styleDeleted: false,
+    inheritedHidden: false,
+    inheritedDeleted: false,
     inTable: false,
     uc: 1,
     font: 0,
     fontTable: false,
     fontFile: false,
+    stylesheet: false,
+    definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
     script: false as OdfScript,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
+    state.definedStyle = undefined;
+    state.inheritedHidden = state.styleHidden;
+    state.inheritedDeleted = state.styleDeleted;
     if (stack.length > MAX_RTF_DEPTH) throw new Truncation("RTF depth limit");
   };
   // A font's \cpg, else its \fcharset, not the document code page, encodes the bytes written in
   // that font. A \cpg inside \fontfile encodes the font's file name instead.
   const fontCharsets = new Map<number, RtfDecoder>();
   const fontCodePages = new Map<number, RtfDecoder>();
+  // LibreOffice writes Symbol-font text as U+F020 to U+F0FF, as Word and Writer store it.
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
-  const hidden = () => state.skip || state.deleted || state.hiddenText;
+  const hidden = (run = state) =>
+    run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
   let encoded: Uint8Array | undefined;
   let encodedLength = 0;
   function* flushBytes(): Generator<string, void> {
@@ -3312,6 +3347,8 @@ function* rtfParts(
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
+  const characterStyle = /\*[\r\n]*\\cs-?\d/y;
+  const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
@@ -3401,11 +3438,24 @@ function* rtfParts(
               source.slice(i + 1, i + 4097),
             );
           const field = stack.at(-1);
-          if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
           }
         }
+        if (control === "stylesheet") state.stylesheet = true;
+        else if (control === "cs" && Number.isSafeInteger(value)) {
+          if (state.stylesheet) {
+            state.definedStyle = {};
+            characterStyles.set(value, state.definedStyle);
+          } else {
+            state.styleHidden =
+              rtfStyleFlag(characterStyles, value, "hiddenText") ?? state.inheritedHidden;
+            state.styleDeleted =
+              rtfStyleFlag(characterStyles, value, "deleted") ?? state.inheritedDeleted;
+          }
+        } else if (state.definedStyle && control === "sbasedon" && Number.isSafeInteger(value))
+          state.definedStyle.basedOn = value;
         if (control === "fonttbl") state.fontTable = true;
         else if (control === "fontfile") state.fontFile = true;
         else if (control === "deff") state.font = defaultFont = value;
@@ -3414,6 +3464,11 @@ function* rtfParts(
           if (state.fontTable) {
             fontCharsets.delete(value);
             fontCodePages.delete(value);
+            // The entry's name is its own text before ";", outside groups such as {\*\panose}.
+            const entry = /^(?:\{[^{}]*\}|[^{};])*;/.exec(source.slice(i + 1, i + 400))?.[0] ?? "";
+            const name = entry.replaceAll(/\{[^{}]*\}|\\[a-z]+-?\d* ?/gi, "").trim();
+            if (name.toLowerCase() === "symbol;") symbolFonts.add(value);
+            else symbolFonts.delete(value);
           }
         } else if (control === "fcharset" && state.fontTable) {
           const codePage = FONT_CODE_PAGES.get(value);
@@ -3435,11 +3490,17 @@ function* rtfParts(
                 : "superscript"
               : false;
         else if (control === "nosupersub") state.script = false;
-        if (control === "deleted") state.deleted = value !== 0;
-        else if (control === "v") state.hiddenText = value !== 0;
+        const visibility = state.definedStyle ?? state;
+        if (control === "deleted") visibility.deleted = value !== 0;
+        else if (control === "v") visibility.hiddenText = value !== 0;
         else if (control === "plain") {
-          state.deleted = false;
-          state.hiddenText = false;
+          if (state.definedStyle) {
+            state.definedStyle.deleted = false;
+            state.definedStyle.hiddenText = false;
+          }
+          state.deleted = state.hiddenText = undefined;
+          state.styleDeleted = state.inheritedDeleted = false;
+          state.styleHidden = state.inheritedHidden = false;
           state.font = defaultFont;
           state.script = false;
         }
@@ -3455,7 +3516,9 @@ function* rtfParts(
             throw new Error("Invalid RTF fallback count");
           state.uc = value;
         } else if (control === "u") {
-          if (!hidden()) yield textCharacter(value < 0 ? value + 65536 : value);
+          const code = value < 0 ? value + 65536 : value;
+          const glyph = symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16));
+          if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
           // A cell's paragraphs share its column, as in DOCX and ODT tables.
@@ -3473,9 +3536,11 @@ function* rtfParts(
           yield* emitByte(rest[0]!.charCodeAt(0));
         else {
           yield* flushBytes();
-          // Shape instructions are an optional destination, but a text box keeps its text there.
+          // Shape instructions can contain a text box. OpenOffice also stars character styles in body runs.
           shapeInstructions.lastIndex = i;
-          if (rest[0] === "*" && !shapeInstructions.test(source)) state.skip = true;
+          characterStyle.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
+            state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";

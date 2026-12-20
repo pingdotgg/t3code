@@ -496,8 +496,12 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
     const sentence = [
-      ...part.matchAll(/[.!?]["'”’)\]]*(?:\s|$)|[؟۔।॥](?:\s|$)|[。！？]["'”’）」』]?[”’）」』]*/gu),
-    ].at(-1);
+      ...rest
+        .slice(0, limit + 1)
+        .matchAll(/[.!?]["'”’)\]]*(?=\s)|[؟۔।॥](?=\s)|[。！？]["'”’）」』]?[”’）」』]*/gu),
+    ]
+      .filter((match) => match.index + match[0].length <= limit)
+      .at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;

@@ -332,16 +332,31 @@ function buildCaseInsensitiveRegexQuery(query: string): string {
   return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
 }
 
+// fff trims and joins search words with one space before compiling a regex. Encode significant
+// spaces and tabs, but not in extended mode, escapes or braced syntax like a{1, 2}.
+function preserveRegexWhitespace(query: string): string {
+  if (!/^ | $|  |\t/.test(query) || !query.trim()) return query;
+  if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  // Joining words could consume an existing filter or create a new one (e.g. a glob).
+  if (query.split(/\s+/).some((word) => isGrepFilterWord(word) || /^\\[*!/]/.test(word))) {
+    return query;
+  }
+  const pattern = query.replaceAll(" ", "\\x20").replaceAll("\t", "\\x09");
+  return isGrepFilterWord(pattern) ? query : pattern;
+}
+
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
   readonly searchQuery: string;
   readonly regexMode: boolean;
 } {
-  if (input.caseSensitive) {
-    return { searchQuery: input.query, regexMode: input.useRegex };
-  }
   if (input.useRegex) {
-    return { searchQuery: buildCaseInsensitiveRegexQuery(input.query), regexMode: true };
+    const query = preserveRegexWhitespace(input.query);
+    return {
+      searchQuery: input.caseSensitive ? query : buildCaseInsensitiveRegexQuery(query),
+      regexMode: true,
+    };
   }
+  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
   return foldsCase(input.query)
     ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
@@ -2640,8 +2655,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           timeBudgetMs: remainingTimeBudgetMs,
         }),
       );
-      // fff searches an invalid pattern as a literal, which would keep the `(?i)` prefix.
-      retryPage = regexMode && !input.caseSensitive && result.regexFallbackError !== undefined;
+      // fff searches an invalid pattern as a literal, which would keep our flags or escapes.
+      retryPage =
+        regexMode &&
+        (!input.caseSensitive || searchQuery !== searchInput.query) &&
+        result.regexFallbackError !== undefined;
       if (retryPage) {
         regexFallbackError = result.regexFallbackError;
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));

@@ -87,7 +87,7 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v28.txt");
+      expect(sidecar).toBe(path + "-v29.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -155,7 +155,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v12.txt");
+      expect(sidecar).toBe(path + "-v13.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -386,6 +386,15 @@ describe("DocumentText", () => {
           "The fee is $700.",
         ],
         [
+          "character-style",
+          String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}` +
+            String.raw`{\*\cs10\sbasedon8\i Draft;}{\*\cs11\sbasedon10\v0 Published;}}` +
+            String.raw`Status: {\b\*\cs7 Ready{\cs10 comment}{\cs9 old}}{\*\cs8 draft{\cs7 note}{\cs11  to}}` +
+            String.raw`{\v0\cs10  send}{\deleted0\cs9  now}` +
+            String.raw`{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
+          "Status: Ready to send now.",
+        ],
+        [
           "codepages",
           String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2 {\ansicpg1252 \'e9} \'cc\'ee\'f1\'ea\'e2\'e0}`,
           "Привет é Москва",
@@ -438,6 +447,13 @@ describe("DocumentText", () => {
           String.raw`{\rtf1\ansi 10}{\super\insrsid1\charrsid1 \u8722\'2d}{\super 3}{, SO}{\sub 4}{\super 2\u8722\'2d}{, 10}{\super\loch\af59\hich\af59\dbch\af11\insrsid2490633\charrsid2490633 \loch\af59\dbch\af11\hich\f59 \u8722\'2d}{\super 6}{, 10}{\super\uc2\u8722\'81\'7c9}{, 10}{\super\uc0\u8722 7}{, x}{\super\u8722\'2dn}{, 10}{\super\uc0\u8722\'b5}{, 10}{\super\uc0\u8722\f0 3}{, 10}{\sub\uc0\u8722\b 3}{, 5 \u8722\'2d 3\par}`,
           "10⁻³, SO₄²⁻, 10⁻⁶, 10⁻⁹, 10⁻⁷, x−n, 10−µ, 10⁻³, 10₋₃, 5 − 3",
         ],
+        [
+          "libreoffice-symbol-font",
+          // LibreOffice writes Symbol-font text as U+F020 to U+F0FF; Wingdings, OpenSymbol and unmapped U+F080 keep theirs.
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fprq2\fcharset0 Times New Roman;}{\f1\froman\fprq2\fcharset2{\*\panose 05050102010706020507}Symbol;}{\f5\fnil\fprq0\fcharset2 Symbol;}{\f6\fnil\fprq2\fcharset2 Wingdings;}{\f7\fnil\fprq2\fcharset2 OpenSymbol;}}` +
+            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
+          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
@@ -446,6 +462,16 @@ describe("DocumentText", () => {
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
+        if (name === "libreoffice-symbol-font") {
+          const stale = path + "-v11.txt";
+          NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12 \uf061\uf061");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        if (name === "character-style") {
+          const stale = path + "-v10.txt";
+          NodeFS.writeFileSync(stale, "Status: .");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
@@ -757,7 +783,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v28.txt" : "-v25.txt");
+        const current = path + (word ? "-v29.txt" : "-v25.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1309,9 +1335,9 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v12.txt"
+              ? path + "-v13.txt"
               : item.ext === "docx"
-                ? path + "-v28.txt"
+                ? path + "-v29.txt"
                 : item.ext === "pptx"
                   ? path + "-v25.txt"
                   : item.ext === "epub"
@@ -1485,5 +1511,67 @@ describe("DocumentText", () => {
         "## Chapter 1\nHarbor opens at dawn.",
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "omits empty Word and OpenDocument heading markers while keeping visible headings",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const documents = yield* DocumentText.DocumentText;
+        const picture = (descr: string) =>
+          '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+          `<wp:docPr descr="${descr}"/>` +
+          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr descr=""/></pic:nvPicPr></pic:pic>' +
+          "</a:graphicData></a:graphic></wp:inline></w:drawing>";
+        const docxPath = NodePath.join(config.attachmentsDir, "empty-headings.docx");
+        const docx = buildZip({
+          "word/document.xml":
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+            "<w:body>" +
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>' +
+            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden draft</w:t></w:r></w:p>' +
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>IF 1 = 1 "</w:instrText></w:r></w:p>' +
+            '<w:p><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Visible body</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report</w:t></w:r></w:p>' +
+            '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r>' +
+            picture("Diagram") +
+            "</w:r></w:p>" +
+            "<w:p><w:r><w:t>Summary.</w:t></w:r></w:p>" +
+            "</w:body></w:document>",
+        });
+        NodeFS.writeFileSync(docxPath, Buffer.concat([...docx.local, ...docx.central, docx.end]));
+        const staleDocx = docxPath + "-v28.txt";
+        NodeFS.writeFileSync(staleDocx, "# \nVisible body");
+        const expectedDocx = "Visible body\n## Report\n## Diagram\nSummary.";
+        expect(yield* Effect.promise(() => extractDocumentText(docxPath, ".docx"))).toBe(
+          expectedDocx,
+        );
+        const docxSidecar = yield* documents.ensure(docxPath);
+        expect(docxSidecar).toBe(docxPath + "-v29.txt");
+        expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
+        expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
+
+        const odtPath = NodePath.join(config.attachmentsDir, "empty-headings.odt");
+        const odt = buildZip({
+          "content.xml":
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+            "<office:body><office:text>" +
+            '<text:h text:outline-level="1"/>' +
+            '<text:h text:outline-level="2">Revenue</text:h>' +
+            "<text:p>Q4 summary.</text:p>" +
+            "</office:text></office:body></office:document-content>",
+        });
+        NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
+        const staleOdt = odtPath + "-v12.txt";
+        NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
+        const expectedOdt = "## Revenue\nQ4 summary.";
+        expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
+        const odtSidecar = yield* documents.ensure(odtPath);
+        expect(odtSidecar).toBe(odtPath + "-v13.txt");
+        expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
+        expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
+      }).pipe(Effect.provide(layer)),
   );
 });
