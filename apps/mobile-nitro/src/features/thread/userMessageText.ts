@@ -1,3 +1,4 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
@@ -35,6 +36,17 @@ export function inlineReferencedAttachmentIds(message: {
       "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
     ),
   );
+}
+
+/** A saved key reads as its name, as the bubble shows other context chips by their labels. */
+export function withSecretNames(text: string): string {
+  const secrets = pastedSecretReferenceFiles(text);
+  let named = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    named = named.slice(0, start) + name + named.slice(end);
+  }
+  return named;
 }
 
 const cache = new Map<string, string>();
