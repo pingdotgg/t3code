@@ -139,20 +139,12 @@ export function withShownPullRequestStats(
 }
 
 function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
-  entries: Array<T>,
+  entries: ReadonlyArray<T>,
 ): Array<T> {
-  if (entries.length < 2) return entries;
-  const decorated = new Array<{ readonly entry: T; readonly updatedAtMs: number }>(entries.length);
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i]!;
-    const parsed = Date.parse(entry.updatedAt);
-    decorated[i] = { entry, updatedAtMs: Number.isNaN(parsed) ? 0 : parsed };
-  }
-  decorated.sort((left, right) => right.updatedAtMs - left.updatedAtMs);
-  for (let i = 0; i < entries.length; i += 1) {
-    entries[i] = decorated[i]!.entry;
-  }
-  return entries;
+  return entries
+    .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
+    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
+    .map(({ entry }) => entry);
 }
 
 export function mergePullRequestListEntries(
