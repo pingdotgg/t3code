@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import type { GuestShareAccess, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -24,6 +24,7 @@ import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 
@@ -83,6 +84,7 @@ export function ThreadGuestShareScreen() {
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [access, setAccess] = useState<GuestShareAccess>("propose");
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
   const copied = copiedAt !== null && !copyEnded;
@@ -98,7 +100,7 @@ export function ThreadGuestShareScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.createGuestShare,
-      { environmentId, input: { threadId } },
+      { environmentId, input: { threadId, access } },
       { reportFailure: false },
     );
     if (result._tag === "Success") {
@@ -152,6 +154,20 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 4 }}>
                 {m(msg("Send it to one person. It works once and expires in 24 hours."))}
               </Text>
+              {access === "view" && createdLink.share.access !== "view" ? (
+                <Text
+                  fontSize={12}
+                  color={theme.muted}
+                  numberOfLines={0}
+                  layout={{ paddingLeft: 4 }}
+                >
+                  {m(
+                    msg(
+                      "This machine runs an older T3 Code, so the guest can also propose messages; each waits for you.",
+                    ),
+                  )}
+                </Text>
+              ) : null}
             </View>
             <View key="actions" layout={{ flexDirection: "row", gap: 12 }}>
               <View layout={{ flex: 1 }}>
@@ -194,9 +210,32 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={14} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
                 {m(
                   msg(
-                    "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
+                    "The guest sees the thread as you do, including command output and the agent's reasoning. Only you can change who it is shared with or stop sharing.",
                   ),
                 )}
+              </Text>
+            </View>
+            <View key="access" layout={{ gap: 8 }}>
+              <SegmentedControl
+                options={[
+                  {
+                    value: "propose" as const,
+                    label: m(msg({ context: "guest link access level" })`Can propose`),
+                  },
+                  {
+                    value: "view" as const,
+                    label: m(msg({ context: "guest link access level" })`Can view`),
+                  },
+                ]}
+                selected={access}
+                onSelect={(value) => {
+                  if (!creating) setAccess(value);
+                }}
+              />
+              <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ paddingLeft: 4 }}>
+                {access === "propose"
+                  ? m(msg("Each message they send waits for you to send or dismiss."))
+                  : m(msg("Watches the thread live. They cannot send messages."))}
               </Text>
             </View>
             <View key="status" layout={{ gap: 6 }}>
