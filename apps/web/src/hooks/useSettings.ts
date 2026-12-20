@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useRef, useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   AuthSettingsWriteScope,
@@ -46,7 +46,7 @@ import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
@@ -626,7 +626,7 @@ export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
 
 /** Hosted clients have no primary: usePrimarySettings reads defaults and cannot write. */
 export function usePrimarySettingsAvailable(): boolean {
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   return primaryEnvironmentId !== null || !isHostedStaticApp();
 }
 
@@ -724,7 +724,7 @@ export function useUpdateEnvironmentSettings(environmentId: EnvironmentId | null
 }
 
 export function useUpdatePrimarySettings() {
-  return useUpdateSettingsTarget(useAtomValue(primaryEnvironmentIdAtom));
+  return useUpdateSettingsTarget(usePrimaryEnvironmentId());
 }
 
 export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> {
