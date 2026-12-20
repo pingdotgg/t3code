@@ -55,6 +55,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -250,7 +251,6 @@ export function BotQuestionCards({
   readonly floating?: boolean;
 }) {
   const gt = useGT();
-  const titleId = useId();
   const botShell = useQuietThreadShell(botRef);
   const { groups } = useBotQuestionGroups(botRef);
   const answers = useBotQuestionAnswers({
@@ -259,9 +259,26 @@ export function BotQuestionCards({
     pending: groups?.pending ?? NO_QUESTIONS,
   });
   const messageLinkOf = useBotQuestionMessageLinks(botRef);
+  // The floating bot's dock opens folded, so its conversation keeps the panel's room.
+  const [expanded, setExpanded] = useState(!floating);
   const questions = [...answers.open, ...answers.sent];
   if (questions.length === 0) return null;
-  const title = answers.open.length > 0 ? gt`Waiting for your answer` : gt`Sent to the bot`;
+  const waiting = answers.open.length > 0;
+  const title = waiting ? gt`Waiting for your answer` : gt`Sent to the bot`;
+  const header = (
+    <CollapsibleSectionHeader
+      expanded={expanded}
+      variant="panel"
+      accessory={
+        <span className="shrink-0 text-2xs tabular-nums">
+          {waiting ? answers.open.length : answers.sent.length}
+        </span>
+      }
+      onClick={() => setExpanded(!expanded)}
+    >
+      {title}
+    </CollapsibleSectionHeader>
+  );
   const rows = (
     <ul
       className={cn(
@@ -305,19 +322,18 @@ export function BotQuestionCards({
         // A short panel takes its room from the questions before the composer.
         className="floating-bot-glass-island floating-bot-pending-card pointer-events-auto flex max-h-56 min-h-0 shrink-[999] flex-col rounded-xl p-1 text-2xs"
       >
-        {rows}
-        {footer}
+        {header}
+        {expanded ? rows : null}
+        {expanded ? footer : null}
       </section>
     );
   }
   return (
-    <section aria-labelledby={titleId} className="chat-content-lane my-1.5">
+    <section aria-label={title} className="chat-content-lane my-1.5">
       <div className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1">
-        <p id={titleId} className="px-2 pt-1 pb-0.5 text-sm font-medium text-foreground">
-          {title}
-        </p>
-        {rows}
-        {footer}
+        {header}
+        {expanded ? rows : null}
+        {expanded ? footer : null}
       </div>
     </section>
   );
