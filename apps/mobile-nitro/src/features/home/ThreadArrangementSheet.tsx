@@ -15,14 +15,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createThreadMovePlanner,
+  threadArrangementPreviewTops,
   threadDragAction,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  sortPinnedThreadsByOrderKey,
-  sortSettledThreads,
-} from "@t3tools/client-runtime/state/thread-sort";
+import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -88,7 +86,7 @@ type Drag = {
   readonly thread: EnvironmentThreadShell;
   readonly startY: number;
   destination: Destination | null;
-  pinKeys?: ReadonlyMap<string, string> | undefined;
+  orderKeys?: ReadonlyMap<string, string> | undefined;
 };
 
 const SECTION_LABELS = {
@@ -407,11 +405,10 @@ export function ThreadArrangementSheet() {
       current.destination?.placement !== destination?.placement
     ) {
       current.destination = destination;
-      const pinKeys =
-        destination?.section === "pinned" && assignments
-          ? new Map(assignments.map(({ id, orderKey }) => [id, orderKey]))
-          : undefined;
-      setPreview({ ...current, pinKeys });
+      const orderKeys = assignments
+        ? new Map(assignments.map(({ id, orderKey }) => [id, orderKey]))
+        : undefined;
+      setPreview({ ...current, orderKeys });
     }
   };
 
@@ -455,23 +452,24 @@ export function ThreadArrangementSheet() {
           row.key === (destination.targetId ?? destination.section),
       )
     : undefined;
-  // Pins that look adjacent can have other groups' keys between them. Preview the actual writes.
-  const pinKeys = visiblePreview?.pinKeys;
-  let pinnedTops: Map<string, number> | undefined;
-  if (pinKeys && sourceRow?.thread) {
-    const pins = [...sections.arrangeablePinned];
-    if (sourceRow.section !== "pinned") pins.push(sourceRow.thread);
-    const ordered = sortPinnedThreadsByOrderKey(
-      pins.map((thread) => {
-        const pinOrderKey = pinKeys.get(keyOf(thread));
-        return pinOrderKey === undefined ? thread : { ...thread, pinOrderKey };
-      }),
-    );
-    const grouped = adjacentGroupMembers([...ordered, ...sections.followers]);
-    pinnedTops = new Map(
-      grouped.map((thread, index) => [keyOf(thread), HEADER_HEIGHT + index * ROW_HEIGHT]),
-    );
-  }
+  const previewTops =
+    sourceRow?.thread &&
+    (destination?.section === "pinned" ||
+      (sourceRow.section === "pinned" && destination?.section === "active"))
+      ? threadArrangementPreviewTops({
+          sections,
+          threads,
+          source: sourceRow.thread,
+          section: destination.section,
+          keys: visiblePreview?.orderKeys ?? new Map(),
+          now,
+          boringSidebarEnabled,
+          workingShelfEnabled,
+          returnedAt: threadListInboxReturns.returnedAt,
+          headerHeight: HEADER_HEIGHT,
+          rowHeight: ROW_HEIGHT,
+        })
+      : undefined;
   const insertionOffset = targetRow
     ? targetRow.offset +
       (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
@@ -571,10 +569,11 @@ export function ThreadArrangementSheet() {
                 }
               }
 
-              const pinnedTop = item.key === sourceRow?.key ? undefined : pinnedTops?.get(item.key);
+              const previewTop =
+                item.key === sourceRow?.key ? undefined : previewTops?.get(item.key);
               const gapOffset =
-                pinnedTop !== undefined
-                  ? pinnedTop - item.offset
+                previewTop !== undefined
+                  ? previewTop - item.offset
                   : sourceRow && insertionOffset !== undefined
                     ? threadDragGapOffset(
                         item.offset,
