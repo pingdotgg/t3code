@@ -365,7 +365,12 @@ export async function startNewChat(input: {
     input.isGitRepo !== false &&
     (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
   // Context chips added to the draft, such as the pull request it starts from.
-  const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
+  const chips = takeReviewComments(
+    { environmentId, threadId: draft.threadId },
+    text,
+    undefined,
+    input.mentions?.records.length,
+  );
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
   const title = newChatTitle(text, input.attachments);
   const outcome = await enqueueNewChat({
@@ -393,11 +398,16 @@ export async function startNewChat(input: {
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),
+  }).catch((error: unknown) => {
+    // setOutbox publishes before writing, so a write rejection leaves this chat in memory.
+    chips.commit();
+    throw error;
   });
   if (outcome === null) {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
+  chips.commit();
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,
