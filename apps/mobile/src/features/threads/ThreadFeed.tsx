@@ -142,6 +142,7 @@ import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/n
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
@@ -1379,6 +1380,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
@@ -1430,7 +1432,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   Dialog.alert(
                     gt("Quote is too long"),
                     gt("Select up to {max} characters to cite.", {
-                      max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(),
+                      max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale),
                     }),
                   );
                   return;
