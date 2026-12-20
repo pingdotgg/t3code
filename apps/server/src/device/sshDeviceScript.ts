@@ -10,8 +10,8 @@ if [ -z "$ANDROID_HOME" ]; then
   elif [ -d "$HOME/Android/Sdk" ]; then export ANDROID_HOME="$HOME/Android/Sdk"; fi
 fi
 if [ -n "$ANDROID_HOME" ]; then export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"; fi
-if [ -z "$JAVA_HOME" ] && ! command -v java >/dev/null 2>&1; then
-  for device_java_home in "$HOME/.local/opt/android-studio/jbr" /opt/android-studio/jbr /Applications/Android\\ Studio.app/Contents/jbr "$HOME/Applications/Android Studio.app/Contents/jbr"; do
+if [ -z "$JAVA_HOME" ] && ! java -version >/dev/null 2>&1; then
+  for device_java_home in "$HOME/.local/opt/android-studio/jbr" /opt/android-studio/jbr /Applications/Android\\ Studio.app/Contents/jbr/Contents/Home "$HOME/Applications/Android Studio.app/Contents/jbr/Contents/Home"; do
     if [ -x "$device_java_home/bin/java" ]; then export JAVA_HOME="$device_java_home"; break; fi
   done
 fi
@@ -70,12 +70,20 @@ const versions = () => {
   };
   return result.hub && result.agent ? result : undefined;
 };
-const stopHub = hub => {
+const running = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+// Callers delete or replace the hub's record next, so a hub still running after stop could never be found again.
+// One that ignores or outlasts SIGTERM is killed; one that outlasts SIGKILL fails the stop and keeps its record.
+const stopHub = async hub => {
   if (!hub || hub.owner !== owner) return;
   const command = run('ps', ['-p', String(hub.pid), '-o', 'command=']).stdout || '';
-  if (command.includes(hub.entryPath) && command.includes(String(hub.port))) {
-    try { process.kill(hub.pid, 'SIGTERM'); } catch {}
+  if (!command.includes(hub.entryPath) || !command.includes(String(hub.port))) return;
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    try { process.kill(hub.pid, signal); } catch {}
+    const deadline = Date.now() + 2000;
+    while (running(hub.pid) && Date.now() < deadline) await sleep(50);
+    if (!running(hub.pid)) return;
   }
+  throw Error('Device hub ' + hub.pid + ' is still running after SIGKILL.');
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const healthy = async (port, route) => { try { return (await fetch('http://127.0.0.1:' + port + route, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
@@ -179,11 +187,12 @@ async function install(name, version, entry) {
   };
   if (mode === 'stop' || mode === 'stop-agent') {
     const hub = read(hubFile);
-    if (mode === 'stop' && hub && hub.owner === owner) {
-      stopHub(hub);
-      fs.rmSync(hubFile, { force: true });
-    }
-    stopAgent();
+    try {
+      if (mode === 'stop' && hub && hub.owner === owner) {
+        await stopHub(hub);
+        fs.rmSync(hubFile, { force: true });
+      }
+    } finally { stopAgent(); }
     return;
   }
   // A start without agent tools means the server holds no claims, so a daemon still here is
@@ -209,7 +218,7 @@ async function install(name, version, entry) {
   let hub = read(hubFile);
   // A hub recorded without a token predates --require-token and is replaced.
   if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || !await healthy(hub.port, '/readyz')) {
-    stopHub(hub);
+    await stopHub(hub);
     for (let attempt = 0; attempt < 5; attempt++) {
       const hubPort = await port();
       // The hub prints the session token it generates, so its log is private and read from here on.
@@ -218,7 +227,8 @@ async function install(name, version, entry) {
       const log = fs.openSync(logFile, 'a', 0o600);
       fs.fchmodSync(log, 0o600);
       const logStart = fs.fstatSync(log).size;
-      const announcedToken = () => /\btoken=([\w.~-]+)/.exec(fs.readFileSync(logFile, 'utf8').slice(logStart))?.[1];
+      // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
+      const announcedToken = () => /\btoken=([\w.~-]+)/.exec(fs.readFileSync(logFile).subarray(logStart).toString('utf8'))?.[1];
       const child = spawn(process.execPath, [hubEntry, '--port', String(hubPort), '--host', '127.0.0.1', '--require-token', '--hide-sidebar', '--hide-boot-device', ...(hubPlatform ? ['--platform', hubPlatform] : [])], {
         cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...process.env, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },
       });
@@ -231,7 +241,7 @@ async function install(name, version, entry) {
       let listening = false;
       while (child.exitCode === null && child.signalCode === null) {
         if (await healthy(hub.port, '/readyz') && (hub.token = announcedToken())) { write(hubFile, hub); listening = true; break; }
-        if (Date.now() > deadline) { stopHub(hub); throw Error('Device hub did not become ready. See ' + path.join(state, 'hub.log')); }
+        if (Date.now() > deadline) { await stopHub(hub); throw Error('Device hub did not become ready. See ' + path.join(state, 'hub.log')); }
         await sleep(200);
       }
       if (listening) break;

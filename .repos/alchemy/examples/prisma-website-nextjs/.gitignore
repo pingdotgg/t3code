@@ -1,0 +1,16 @@
+node_modules/
+.alchemy/
+dist/
+dist-static/
+build/
+.output/
+.next/
+.nuxt/
+.svelte-kit/
+.astro/
+.vocs/
+.waku/
+*.tsbuildinfo
+serve-node.mjs
+# Written by `next dev`
+AGENTS.md
