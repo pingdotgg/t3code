@@ -3489,44 +3489,52 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   // regression: #60618 one thread's slow resume held every other thread's rename and turn/start
-  it.effect("defers renames while another thread's resume is in flight", () =>
+  it.effect("sends renames made during another thread's resume once it ends", () =>
     Effect.gen(function* () {
       const resumeSent = yield* Deferred.make<void>();
       const releaseResume = yield* Deferred.make<void>();
+      const renameSent = yield* Deferred.make<void>();
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "rename-during-slow-resume",
         client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "thread/resume"
-              ? Deferred.succeed(resumeSent, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseResume)),
-                  Effect.andThen(fallback()),
-                )
-              : fallback(),
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/resume") {
+              return Deferred.succeed(resumeSent, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseResume)),
+                Effect.andThen(fallback()),
+              );
+            }
+            if (method === "thread/name/set") {
+              return Deferred.succeed(renameSent, undefined).pipe(Effect.andThen(fallback()));
+            }
+            return fallback();
+          },
         },
       });
       const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
-      const otherNativeId = other.currentProviderThread().nativeThreadRef?.nativeId;
       const renames = () =>
         controller
           .requests()
-          .filter(
-            (request) =>
-              request.method === "thread/name/set" &&
-              (request.params as { readonly threadId: string }).threadId === otherNativeId,
-          ).length;
+          .filter((request) => request.method === "thread/name/set")
+          .map((request) => request.params);
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
       const resuming = yield* thread.resume().pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(resumeSent);
 
       const { terminal } = yield* other.turn("work");
       assert.equal(terminal.status, "completed");
-      assert.equal(renames(), 0);
+      yield* other.applyTitle("New title");
+      assert.deepEqual(renames(), []);
 
       yield* Deferred.succeed(releaseResume, undefined);
       yield* Fiber.join(resuming);
-      yield* other.turn("more work");
-      assert.equal(renames(), 1);
+      yield* Deferred.await(renameSent);
+      assert.deepEqual(renames(), [
+        {
+          threadId: other.currentProviderThread().nativeThreadRef?.nativeId,
+          name: "New title",
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
