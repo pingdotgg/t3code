@@ -364,12 +364,14 @@ function boundedWorksheet(
     } else if (depth === 4 && tag.local === "c") {
       const ref = attribute("r");
       const position = ref ? coordinate(ref) : { col: column + 1, line: row };
+      // Checked at the first cell so rows holding only formatting past the limit are ignored.
+      if (column === 0 && row > OFFICE_PREVIEW_MAX_ROWS)
+        throw new PreviewError({ code: "workbook-too-many-rows" });
       if (!explicitRow && column === 0) row = position.line;
       column = position.col;
       if (row < 1 || position.line !== row)
         throw new PreviewError({ code: "workbook-inconsistent-rows" });
-      if (row > OFFICE_PREVIEW_MAX_ROWS) throw new PreviewError({ code: "workbook-too-many-rows" });
-      if (column > OFFICE_PREVIEW_MAX_COLUMNS) {
+      if (row > OFFICE_PREVIEW_MAX_ROWS || column > OFFICE_PREVIEW_MAX_COLUMNS) {
         truncated = true;
         return;
       }

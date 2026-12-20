@@ -314,9 +314,14 @@ describe("Worksheet bounding", () => {
     await expect(
       prepareOffice(await file('<row r="300000"><c r="A300000"><v>1</v></c></row>'), "xlsx"),
     ).rejects.toMatchObject({ code: "workbook-too-many-rows" });
-    await expect(
-      prepareOffice(await file('<row><c r="A300000"><v>1</v></c></row>'), "xlsx"),
-    ).rejects.toMatchObject({ code: "workbook-too-many-rows" });
+    const inferred = await prepareOffice(
+      await file('<row><c r="A300000"><v>1</v></c></row>'),
+      "xlsx",
+    );
+    expect(inferred.truncated).toBe(true);
+    expect(await (await JSZip.loadAsync(inferred.bytes)).file(path)?.async("string")).toContain(
+      '<c r="A1"><v>42</v></c>',
+    );
   });
 });
 
