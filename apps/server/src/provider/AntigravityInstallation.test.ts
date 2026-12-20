@@ -1394,10 +1394,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           externalSpawns += 1;
           return Effect.die("remove() must not spawn external CLIs while checking protected paths");
         });
-        const { installation, fs, path, baseDir } = yield* makeHarness({
-          previous: true,
-          spawner: trackingSpawner,
-        });
+        // The first startup can run icacls. Neither a restart nor removal should need it again.
+        const { fs, path, baseDir } = yield* makeHarness({ previous: true });
+        const { installation } = yield* makeHarness({ baseDir, spawner: trackingSpawner });
         const managed = yield* installation.resolve();
         const externalDirectory = path.join(baseDir, "external");
         const profileDirectory = path.join(baseDir, "providers", "antigravity", "profile");
@@ -1475,7 +1474,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   it.effect(
-    "locks CLI releases on POSIX, detects on-disk changes, and recovers on same-releaseId reinstall",
+    "blocks CLI update staging, detects on-disk changes, and recovers on same-releaseId reinstall",
     () =>
       Effect.gen(function* () {
         const { installation, fs, path, baseDir, stagingReleased } = yield* makeHarness({
@@ -1492,7 +1491,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const releaseDir = installed.managedVersionDirectory!;
         const recordPath = path.join(releaseDir, ".install-complete.json");
 
-        if (hostPlatform !== "win32") {
+        const expectWindowsStagingBlocked = Effect.gen(function* () {
+          const stage = yield* fs
+            .writeFileString(path.join(releaseDir, ".new"), "update", { flag: "wx" })
+            .pipe(Effect.result);
+          expect(stage).toMatchObject({
+            _tag: "Failure",
+            failure: { reason: { _tag: "PermissionDenied" } },
+          });
+          const stagingDir = yield* fs
+            .makeDirectory(path.join(releaseDir, "auto-update-staging"))
+            .pipe(Effect.result);
+          expect(stagingDir).toMatchObject({
+            _tag: "Failure",
+            failure: { reason: { _tag: "PermissionDenied" } },
+          });
+        });
+
+        if (hostPlatform === "win32") {
+          yield* expectWindowsStagingBlocked;
+        } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(installed.executablePath)).mode & 0o777).toBe(0o555);
           expect((yield* fs.stat(recordPath)).mode & 0o777).toBe(0o400);
@@ -1547,7 +1565,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const repaired = yield* restarted.installation.resolve();
         expect(repaired.version).toBe("1.5.7");
         expect(yield* fs.readFileString(repaired.executablePath)).toBe(serverContents);
-        if (hostPlatform !== "win32") {
+        if (hostPlatform === "win32") {
+          yield* expectWindowsStagingBlocked;
+        } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(repaired.executablePath)).mode & 0o777).toBe(0o555);
         }
