@@ -208,6 +208,23 @@ describe("thread links", () => {
     ]);
   });
 
+  it.each([
+    [
+      "<details>",
+      "<summary>Log</summary>",
+      "```",
+      "</details>",
+      "",
+      "See https://app.t3.codes/threads/local/t1",
+    ],
+    ["<div>", "```", "</div>", "", "See <t3-thread://v2/local/t1>"],
+    ["<pre>", "~~~", "</pre>", "", "See <t3-thread://v2/local/t1>"],
+    ["<!--", "```", "-->", "", "See <t3-thread://v2/local/t1>"],
+    ["> <details>", "> ```", "> </details>", ">", "> See <t3-thread://v2/local/t1>"],
+  ])("keeps thread links after an HTML block with a fence marker: %s", (...lines) => {
+    expect(threadLinkRefs(lines.join("\n"), local)).toEqual([ref("local", "t1")]);
+  });
+
   it("lists the threads a message's links can name, outside code", () => {
     expect(
       threadLinkRefs(
