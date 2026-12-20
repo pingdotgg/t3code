@@ -626,7 +626,9 @@ export function usePendingThreadRequests(input: {
           ...existing[activePendingRequestKey],
           [questionId]: togglePendingUserInputOptionSelection(
             question,
-            existing[activePendingRequestKey]?.[questionId],
+            seedUserInputDraftAnswers([question], existing[activePendingRequestKey] ?? {})[
+              questionId
+            ],
             optionValue,
           ),
         },

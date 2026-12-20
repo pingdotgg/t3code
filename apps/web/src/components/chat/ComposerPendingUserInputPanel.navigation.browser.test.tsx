@@ -6,6 +6,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
@@ -44,7 +45,11 @@ const prompt = {
   })),
 };
 
-function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]) {
+function questionProjection(
+  threadId: ThreadId,
+  requestIds = ["first", "second"],
+  questions: ReadonlyArray<OrchestrationV2UserInputQuestion> = prompt.questions,
+) {
   const projection = makeThreadProjectionFixture();
   return {
     ...projection,
@@ -77,7 +82,7 @@ function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]
       updatedAt: projection.updatedAt,
       type: "user_input_request" as const,
       requestId: RuntimeRequestId.make(id),
-      questions: prompt.questions,
+      questions,
     })),
   } satisfies OrchestrationV2ThreadProjection;
 }
@@ -156,6 +161,53 @@ it("retains answers, selections and question position after leaving chat, includ
   expect(requests.activePendingUserInput).toBeNull();
   await screen.rerender(probe());
   expect(requests).toMatchObject(expected);
+});
+
+it("toggles preselected answers from what the user sees", async () => {
+  const option = (label: string) => ({ label, description: label });
+  const projection = questionProjection(
+    threadRef.threadId,
+    ["first"],
+    [
+      {
+        id: "tags",
+        header: "Tags",
+        question: "Which tags?",
+        options: [option("a"), option("b"), option("c")],
+        multiSelect: true,
+        allowCustomAnswer: false,
+        initialSelections: ["a", "c"],
+      },
+      {
+        id: "store",
+        header: "Store",
+        question: "Which store?",
+        options: [option("sqlite"), option("redis")],
+        allowCustomAnswer: false,
+        required: false,
+        initialSelections: ["sqlite"],
+      },
+    ],
+  );
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={EnvironmentId.make("preselected-environment")}
+      projection={projection}
+    />,
+  );
+  expect(requests.activePendingDraftAnswers).toMatchObject({
+    tags: { selectedOptionValues: ["a", "c"] },
+    store: { selectedOptionValues: ["sqlite"] },
+  });
+
+  await act(() => requests.onSelectActivePendingUserInputOption("tags", "a"));
+  await act(() => requests.onSelectActivePendingUserInputOption("store", "sqlite"));
+
+  expect(requests.activePendingDraftAnswers).toMatchObject({
+    tags: { customAnswer: "", selectedOptionValues: ["c"] },
+    store: { customAnswer: "" },
+  });
+  expect(requests.activePendingDraftAnswers.store?.selectedOptionValues).toBeUndefined();
 });
 
 function QuestionPositionProbe(props: ProbeProps) {

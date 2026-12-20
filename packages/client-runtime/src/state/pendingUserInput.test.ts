@@ -7,6 +7,7 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "./pendingUserInput.ts";
+import { seedUserInputDraftAnswers } from "./threadRequests.ts";
 
 const singleSelectQuestion = {
   id: "scope",
@@ -158,5 +159,57 @@ describe("buildPendingUserInputAnswers", () => {
         scope,
       }),
     ).toBeNull();
+  });
+});
+
+describe("preselected answers", () => {
+  const option = (label: string) => ({ label, description: label });
+
+  it("toggles a checkbox from the preselected options, not from an empty selection", () => {
+    const question = {
+      id: "tags",
+      options: [option("a"), option("b"), option("c")],
+      multiSelect: true,
+      initialSelections: ["a", "c"],
+    };
+    const seeded = () => seedUserInputDraftAnswers([question], {})[question.id];
+    expect(togglePendingUserInputOptionSelection(question, seeded(), "a")).toEqual({
+      customAnswer: "",
+      selectedOptionValues: ["c"],
+    });
+    expect(togglePendingUserInputOptionSelection(question, seeded(), "b")).toEqual({
+      customAnswer: "",
+      selectedOptionValues: ["a", "c", "b"],
+    });
+  });
+
+  it("lets an optional preselected choice be cleared and skipped", () => {
+    const question = {
+      id: "store",
+      options: [option("sqlite"), option("redis")],
+      allowCustomAnswer: false,
+      required: false,
+      initialSelections: ["sqlite"],
+    };
+    const seeded = seedUserInputDraftAnswers([question], {});
+    expect(buildPendingUserInputAnswers([question], seeded)).toEqual({ store: "sqlite" });
+
+    const cleared = togglePendingUserInputOptionSelection(question, seeded.store, "sqlite");
+    expect(cleared).toEqual({ customAnswer: "" });
+    expect(
+      buildPendingUserInputAnswers(
+        [question],
+        seedUserInputDraftAnswers([question], { store: cleared }),
+      ),
+    ).toEqual({});
+  });
+
+  it("keeps a required choice selected when its option is clicked again", () => {
+    const question = { id: "store", options: [option("sqlite")], allowCustomAnswer: false };
+    const draft = { selectedOptionValues: ["sqlite"] };
+    expect(togglePendingUserInputOptionSelection(question, draft, "sqlite")).toEqual({
+      customAnswer: "",
+      selectedOptionValues: ["sqlite"],
+    });
   });
 });

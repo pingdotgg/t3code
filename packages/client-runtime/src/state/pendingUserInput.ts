@@ -163,6 +163,14 @@ export function togglePendingUserInputOptionSelection(
     };
   }
 
+  // Clicking the chosen option of an optional question clears it, so a preselected one can be skipped.
+  if (
+    question.required === false &&
+    isPendingUserInputOptionSelected(question, draft, resolvedOptionValue)
+  ) {
+    return { customAnswer: "" };
+  }
+
   return {
     customAnswer: "",
     selectedOptionValues: [resolvedOptionValue],

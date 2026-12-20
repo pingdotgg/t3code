@@ -149,7 +149,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect) {
+    const clearsOptionalChoice =
+      activeQuestion?.required === false &&
+      activeQuestion.options.some(
+        (option, index) =>
+          (option.value ?? option.label) === optionValue && draftSelectedOptions?.[index],
+      );
+    if (activeQuestion?.multiSelect || clearsOptionalChoice) {
       onToggleOption(questionId, optionValue);
       return;
     }

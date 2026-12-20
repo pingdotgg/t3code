@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -239,4 +239,46 @@ it("shows the next question from the top after the previous one was scrolled", a
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
+});
+
+it("clears a selected optional choice without advancing past it", async () => {
+  const onToggleOption = vi.fn(() => true);
+  const onAdvance = vi.fn();
+  const optional: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        id: "store",
+        header: "Store",
+        question: "Which store?",
+        options: [
+          { label: "SQLite", description: "Embedded", value: "sqlite" },
+          { label: "Redis", description: "Server", value: "redis" },
+        ],
+        multiSelect: false,
+        allowCustomAnswer: false,
+        required: false,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[optional]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{ store: { selectedOptionValues: ["sqlite"] } }}
+      questionIndex={0}
+      onToggleOption={onToggleOption}
+      onAdvance={onAdvance}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  using _timers = fakeTimers();
+  await userEvent.click(screen.getByRole("button", { name: /SQLite/ }));
+  await act(() => vi.advanceTimersByTime(200));
+
+  expect(onToggleOption.mock.calls).toEqual([["store", "sqlite"]]);
+  expect(onAdvance).not.toHaveBeenCalled();
 });
