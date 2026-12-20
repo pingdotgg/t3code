@@ -2,8 +2,9 @@
 const RTF_FIELD_TOKEN = /[{}]|\\(?:([a-z]+)(-?\d+)? ?|[^])|[^{}\\\r\n ]+/gi;
 // Word stores this \ffres until someone picks an entry; the field then shows \ffdefres.
 const RTF_UNSET_CHOICE = 25;
-// Both readers print the run of a starred character style, {\*\cs7 text}, and these named characters.
-const RTF_STARRED_STYLE = /[\r\n]*\\cs-?\d/y;
+// Both readers print a starred character style's run, {\*\cs7 text}, a shape's text box under
+// {\*\shpinst, and these named characters.
+const RTF_KEPT_STARRED = /[\r\n]*\\(?:cs-?\d|shpinst(?![a-z]))/iy;
 const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|qmspace)$/;
 
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
@@ -53,8 +54,8 @@ export function rtfDropDownChoices(source: string) {
       else if (match[0] === "}") {
         if (--depth < (ignoredFrom ?? 0)) ignoredFrom = undefined;
       } else if (match[0] === "\\*") {
-        RTF_STARRED_STYLE.lastIndex = token.lastIndex;
-        if (!RTF_STARRED_STYLE.test(source)) ignoredFrom ??= depth;
+        RTF_KEPT_STARRED.lastIndex = token.lastIndex;
+        if (!RTF_KEPT_STARRED.test(source)) ignoredFrom ??= depth;
       } else if (match[1] === "fldinst") return;
       else if (
         ignoredFrom === undefined &&

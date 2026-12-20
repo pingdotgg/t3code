@@ -28,6 +28,7 @@ describe("RTF drop-down form fields", () => {
       String.raw`\~`,
       String.raw`\emdash`,
       String.raw`{\*\cs7 Green}`,
+      String.raw`{\shp{\*\shpinst{\shptxt Green}}}`,
     ])
       expect(shown(String.raw`\ffres1`, result)).toBeUndefined();
   });
