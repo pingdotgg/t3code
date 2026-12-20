@@ -375,6 +375,7 @@ function sameQuietThreadShell(
   return (
     previous.environmentId === next.environmentId &&
     previous.connectionPhase === next.connectionPhase &&
+    previous.settledOverride === next.settledOverride &&
     previous.pendingSubagentRequest === next.pendingSubagentRequest &&
     previous.remoteWorking === next.remoteWorking &&
     sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime))
@@ -532,6 +533,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     Map<string, EnvironmentThreadShell>
   >();
   const scopedThread = (
+    get: Atom.AtomContext,
     environmentId: EnvironmentId,
     thread: OrchestrationV2ThreadShell,
     subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
@@ -548,7 +550,16 @@ export function createEnvironmentThreadShellAtoms(input: {
       remoteWork !== undefined &&
       remoteWork.size > 0 &&
       remoteWork.has(threadKey({ environmentId, threadId: thread.id }));
-    const key = `${environmentId}:${request ?? ""}:${remote}`;
+    // Keep a missing continuation's read-only copy reachable in Settled. A project filter
+    // that excludes a listed continuation should still show the source as it was.
+    const handoff = thread.handoff;
+    const fallback =
+      handoff?.state === "departed" &&
+      thread.settledOverride === null &&
+      thread.pinnedAt == null &&
+      get(input.catalogValueAtom).entries.get(handoff.environmentId)?.enabled === true &&
+      !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId);
+    const key = `${environmentId}:${request ?? ""}:${remote}:${fallback}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
       const shell = presentThreadShell(environmentId, thread, request);
@@ -557,7 +568,11 @@ export function createEnvironmentThreadShellAtoms(input: {
         threadRuntimeIsActive(shell.runtime) ||
         shell.runtime?.status === "idle" ||
         shell.runtime?.status === "failed";
-      value = { ...shell, remoteWorking: remote && !ownState };
+      value = {
+        ...shell,
+        settledOverride: fallback ? "settled" : shell.settledOverride,
+        remoteWorking: remote && !ownState,
+      };
       byEnvironment.set(key, value);
     }
     // A reconnect flips the phase of every environment at once. Idle rows keep their
@@ -921,6 +936,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       return source === null
         ? null
         : scopedThread(
+            get,
             ref.environmentId,
             source,
             get(pendingSubagentRequestsAtom(ref.environmentId)),
@@ -1020,6 +1036,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           if (asksParent(thread)) {
             next.push(
               scopedThread(
+                get,
                 environmentId,
                 thread,
                 get(pendingSubagentRequestsAtom(environmentId)),
@@ -1062,6 +1079,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       const subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
       const next = sideChats.map((thread) =>
         scopedThread(
+          get,
           ref.environmentId,
           thread,
           subagentRequests,
@@ -1112,7 +1130,14 @@ export function createEnvironmentThreadShellAtoms(input: {
           const thread = threads.get(ref.threadId);
           if (thread !== undefined) {
             next.push(
-              scopedThread(ref.environmentId, thread, subagentRequests, connectionPhase, remote),
+              scopedThread(
+                get,
+                ref.environmentId,
+                thread,
+                subagentRequests,
+                connectionPhase,
+                remote,
+              ),
             );
           }
         }
@@ -1145,7 +1170,9 @@ export function createEnvironmentThreadShellAtoms(input: {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       const connectionPhase = get(input.connectionPhaseAtom(environmentId));
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        next.push(
+          scopedThread(get, environmentId, thread, subagentRequests, connectionPhase, remote),
+        );
       }
     }
     return next;
@@ -1314,7 +1341,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         ) {
           continue;
         }
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        next.push(
+          scopedThread(get, environmentId, thread, subagentRequests, connectionPhase, remote),
+        );
       }
     }
     const movedCopies = movedThreadCopyKeys(next);
