@@ -254,6 +254,21 @@ describe("floatingBotSpring", () => {
       waitMs: null,
     });
     expect(at(20_100, { contentHeight: 400 }).height).toBe(400);
+
+    // An edge drag holds the fit height and move timestamp steady so wrapping text settles in one
+    // move after release instead of stepping mid-drag and again on the growth timer.
+    expect(at(30_000, { contentHeight: 420, resizing: true })).toEqual({
+      height: 400,
+      waitMs: null,
+    });
+    expect(at(30_100, { contentHeight: 460, resizing: true })).toEqual({
+      height: 400,
+      waitMs: null,
+    });
+    expect(at(30_120, { contentHeight: 460, resizing: false })).toEqual({
+      height: 460,
+      waitMs: null,
+    });
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {

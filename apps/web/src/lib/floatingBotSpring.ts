@@ -268,6 +268,8 @@ export interface FloatingBotFitInput {
   readonly active: boolean;
   /** Older history is loading in: the window keeps its height until it is in. */
   readonly loadingHistory: boolean;
+  /** An edge drag is under way: the window waits until release instead of stepping mid-drag. */
+  readonly resizing?: boolean;
   readonly now: number;
 }
 
@@ -295,7 +297,7 @@ export function nextFloatingBotFit(
       : now;
   const shown = previous.height;
   let height = shown;
-  if (input.loadingHistory || contentHeight === shown) {
+  if (input.loadingHistory || input.resizing === true || contentHeight === shown) {
     height = shown;
   } else if (shown !== null && contentHeight > shown) {
     if (active) height = null;
@@ -313,7 +315,14 @@ export function floatingBotFitWaitMs(
   input: FloatingBotFitInput,
 ): number | null {
   const { contentHeight, height } = fit;
-  if (contentHeight === null || contentHeight === height || input.loadingHistory) return null;
+  if (
+    contentHeight === null ||
+    contentHeight === height ||
+    input.loadingHistory ||
+    input.resizing === true
+  ) {
+    return null;
+  }
   if (input.active) return null;
   if (height !== null && contentHeight > height) {
     return Math.max(0, fit.movedAt + FLOATING_BOT_FIT_GROW_INTERVAL_MS - input.now);

@@ -27,7 +27,17 @@ export interface FloatingBotViewSize {
 
 export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
+  readonly canBridgeTopResize: boolean;
   readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
+  readonly beginTopResizeBridge: (input: {
+    readonly png: Buffer;
+    readonly applyBounds: () => {
+      readonly layerFrame: FloatingBotRect;
+      readonly shiftedFrame: FloatingBotGlassFrame | null;
+      readonly viewSize: FloatingBotViewSize;
+    };
+  }) => boolean;
+  readonly endTopResizeBridge: () => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
   readonly isOnActiveSpace: () => boolean | null;
   readonly dispose: () => void;
@@ -168,11 +178,136 @@ export function floatingBotFrameFitsWindow(
 /**
  * The headroom that shows only the bottom `fitHeight` of the islands' box: negative, the box's top
  * cut off above the window. Zero when the box is no taller than that or nothing is fitted.
+ * `minFitHeight`, set by a manual height drag, keeps the window at least as tall as dragged.
  */
-export function floatingBotFitHeadroom(box: FloatingBotViewSize, fitHeight: number | null): number {
+export function floatingBotFitHeadroom(
+  box: FloatingBotViewSize,
+  fitHeight: number | null,
+  minFitHeight: number | null = null,
+): number {
   if (fitHeight === null) return 0;
-  const cut = box.height - INSET_HEIGHT - Math.ceil(fitHeight);
+  const shown = minFitHeight === null ? fitHeight : Math.max(fitHeight, minFitHeight);
+  const cut = box.height - INSET_HEIGHT - Math.ceil(shown);
   return cut > 0 ? -cut : 0;
+}
+
+/**
+ * Resolves the resting box, saved target size, headroom, and manual height floor when an edge
+ * resize finishes. A drag that changed height keeps the window at the dragged height instead of
+ * snapping back to a short conversation's content height.
+ */
+export function finishFloatingBotResize(input: {
+  readonly kind: FloatingBotGesture;
+  readonly dragged: FloatingBotRect;
+  readonly startBox: FloatingBotRect;
+  readonly fitHeight: number | null;
+  readonly minFitHeight: number | null;
+  readonly platform: NodeJS.Platform;
+}): {
+  readonly box: FloatingBotRect;
+  readonly targetSize: FloatingBotContentSize;
+  readonly headroom: number;
+  readonly minFitHeight: number | null;
+} {
+  const box = floatingBotBoxWithMinimumHeight(input.dragged);
+  const targetSize = floatingBotContentSize(box);
+  const nextMinFitHeight =
+    floatingBotGestureResizesHeight(input.kind) && input.dragged.height !== input.startBox.height
+      ? input.dragged.height - INSET_HEIGHT
+      : input.minFitHeight;
+  const headroom =
+    input.platform === "darwin"
+      ? floatingBotFitHeadroom(box, input.fitHeight, nextMinFitHeight)
+      : 0;
+  return { box, targetSize, headroom, minFitHeight: nextMinFitHeight };
+}
+
+export interface FloatingBotResizeSnapshot {
+  /** Region of `current` window (CSS top-down DIPs) that overlaps `next`. */
+  readonly captureRect: FloatingBotRect;
+  /** Where that captured region sits in `next` (AppKit bottom-up DIPs, `y = 0` at bottom). */
+  readonly layerFrame: FloatingBotRect;
+  readonly deltaCssY: number;
+}
+
+/**
+ * Overlap between `current` and `next` window bounds in screen DIPs, used to hold the live web
+ * image over a top-edge resize without hiding the window.
+ */
+export function computeFloatingBotResizeSnapshot(
+  current: FloatingBotRect,
+  next: FloatingBotRect,
+): FloatingBotResizeSnapshot | null {
+  const left = Math.max(current.x, next.x);
+  const top = Math.max(current.y, next.y);
+  const right = Math.min(current.x + current.width, next.x + next.width);
+  const bottom = Math.min(current.y + current.height, next.y + next.height);
+  const width = Math.round(right - left);
+  const height = Math.round(bottom - top);
+  if (width <= 0 || height <= 0) return null;
+  return {
+    captureRect: {
+      x: Math.round(left - current.x),
+      y: Math.round(top - current.y),
+      width,
+      height,
+    },
+    layerFrame: {
+      x: Math.round(left - next.x),
+      y: Math.round(next.y + next.height - bottom),
+      width,
+      height,
+    },
+    deltaCssY: current.y - next.y,
+  };
+}
+
+// Keep in step with `BOX_OUTLINE_INSET_PX` in FloatingBotHost.tsx.
+const BOX_OUTLINE_INSET_PX = 6;
+
+/**
+ * Shifts a previously measured glass frame into a window whose top edge moved by `-deltaCssY`
+ * (`current.y - next.y`), keeping every native glass view pinned to its screen position atomically
+ * with `setBounds`.
+ */
+export function shiftFloatingBotGlassFrame(
+  frame: FloatingBotGlassFrame,
+  deltaCssY: number,
+  nextHeadroom: number,
+): FloatingBotGlassFrame {
+  const shiftRect = (rect: FloatingBotGlassRect): FloatingBotGlassRect => ({
+    ...rect,
+    y: rect.y + deltaCssY,
+  });
+  let backdrop = frame.backdrop;
+  if (backdrop !== null) {
+    const bottom = backdrop.y + backdrop.height + deltaCssY;
+    const top = Math.max(0, nextHeadroom) + FLOATING_BOT_CONTENT_INSETS.top - BOX_OUTLINE_INSET_PX;
+    backdrop = {
+      ...backdrop,
+      y: top,
+      height: Math.max(0, bottom - top),
+    };
+  }
+  return {
+    ...frame,
+    rects: frame.rects.map(shiftRect),
+    feedRects: frame.feedRects.map(shiftRect),
+    feedMask:
+      frame.feedMask === null
+        ? null
+        : {
+            fadeInStart: frame.feedMask.fadeInStart + deltaCssY,
+            fadeInEnd: frame.feedMask.fadeInEnd + deltaCssY,
+            fadeOutStart: frame.feedMask.fadeOutStart + deltaCssY,
+            fadeOutEnd: frame.feedMask.fadeOutEnd + deltaCssY,
+          },
+    interactiveRect:
+      frame.interactiveRect === null
+        ? null
+        : { ...frame.interactiveRect, y: frame.interactiveRect.y + deltaCssY },
+    backdrop,
+  };
 }
 
 /**
@@ -721,14 +856,30 @@ interface CGRectValue {
 
 interface MacObjcRuntime {
   readonly objcGetClass: (name: string) => unknown;
+  readonly objectGetClassName: (obj: unknown) => string;
   readonly sel: (name: string) => unknown;
   readonly msgSendPtr: (target: unknown, sel: unknown) => unknown;
   readonly msgSendPtr1: (target: unknown, sel: unknown, arg1: unknown) => unknown;
+  readonly msgSendPtr3: (
+    target: unknown,
+    sel: unknown,
+    arg1: unknown,
+    arg2: unknown,
+    arg3: unknown,
+  ) => unknown;
   readonly msgSendPtrCStr: (target: unknown, sel: unknown, arg1: string) => unknown;
   readonly msgSendPtrDouble: (target: unknown, sel: unknown, arg1: number) => unknown;
   readonly msgSendPtrRect: (target: unknown, sel: unknown, rect: CGRectValue) => unknown;
+  readonly msgSendPtrUInt64: (target: unknown, sel: unknown, arg1: bigint) => unknown;
+  readonly msgSendPtrBytesLen: (
+    target: unknown,
+    sel: unknown,
+    bytes: Uint8Array,
+    length: bigint,
+  ) => unknown;
   readonly msgSendBool: (target: unknown, sel: unknown) => boolean;
   readonly msgSendBoolPtr: (target: unknown, sel: unknown, arg1: unknown) => boolean;
+  readonly msgSendDouble: (target: unknown, sel: unknown) => number;
   readonly msgSendPtrUInt64UInt64: (
     target: unknown,
     sel: unknown,
@@ -872,6 +1023,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         "void* method_setImplementation(void* method, void* imp)",
       );
       const objectGetClass = objc.func("void* object_getClass(void* obj)");
+      const objectGetClassName = objc.func("const char* object_getClassName(void* obj)");
       const classGetSuperclass = objc.func("void* class_getSuperclass(void* cls)");
       // ElectronNSPanel adds CanJoinAllSpaces to every collection behavior it is given
       // (shell/browser/ui/cocoa/electron_ns_panel.mm). The class gets its superclass's setter back
@@ -895,16 +1047,25 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
 
       return {
         objcGetClass,
+        objectGetClassName,
         sel,
         msgSendPtr,
         msgSendPtr1: objc.func("void* objc_msgSend(void* target, void* sel, void* arg1)"),
+        msgSendPtr3: objc.func(
+          "void* objc_msgSend(void* target, void* sel, void* arg1, void* arg2, void* arg3)",
+        ),
         msgSendPtrCStr,
         msgSendPtrDouble: objc.func("void* objc_msgSend(void* target, void* sel, double arg1)"),
         msgSendPtrRect: objc.func(
           "void* objc_msgSend(void* target, void* sel, T3FloatingBotCGRect rect)",
         ),
+        msgSendPtrUInt64: objc.func("void* objc_msgSend(void* target, void* sel, uint64_t arg1)"),
+        msgSendPtrBytesLen: objc.func(
+          "void* objc_msgSend(void* target, void* sel, const uint8_t* bytes, uint64_t length)",
+        ),
         msgSendBool: objc.func("bool objc_msgSend(void* target, void* sel)"),
         msgSendBoolPtr: objc.func("bool objc_msgSend(void* target, void* sel, void* arg1)"),
+        msgSendDouble: objc.func("double objc_msgSend(void* target, void* sel)"),
         msgSendPtrUInt64UInt64: objc.func(
           "void* objc_msgSend(void* target, void* sel, uint64_t arg1, uint64_t arg2)",
         ),
@@ -933,7 +1094,10 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
 function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass {
   return {
     kind,
+    canBridgeTopResize: false,
     updateFrame: () => {},
+    beginTopResizeBridge: () => false,
+    endTopResizeBridge: () => {},
     isPrimaryMouseButtonDown: () => null,
     isOnActiveSpace: () => null,
     dispose: () => {},
@@ -1034,12 +1198,15 @@ export async function attachFloatingBotNativeGlass(
     followPanelCursor(window, rt, nsWindow);
 
     const nsColorClass = rt.objcGetClass("NSColor");
+    const nsDataClass = rt.objcGetClass("NSData");
+    const nsImageClass = rt.objcGetClass("NSImage");
     const nsStringClass = rt.objcGetClass("NSString");
     const nsNumberClass = rt.objcGetClass("NSNumber");
     const nsMutableArrayClass = rt.objcGetClass("NSMutableArray");
     const nsViewClass = rt.objcGetClass("NSView");
     const nsAppearanceClass = rt.objcGetClass("NSAppearance");
     const nsEventClass = rt.objcGetClass("NSEvent");
+    const caLayerClass = rt.objcGetClass("CALayer");
     const caTransactionClass = rt.objcGetClass("CATransaction");
     const nsAnimationContextClass = rt.objcGetClass("NSAnimationContext");
     const nsWorkspaceClass = rt.objcGetClass("NSWorkspace");
@@ -1203,6 +1370,39 @@ export async function attachFloatingBotNativeGlass(
       releaseFeedViews();
       return makeNoopGlass("none");
     }
+    // Chromium's web compositor view sits directly inside contentView. Holding a snapshot CALayer
+    // above it while hiding only that subview bridges a top-edge resize without fading the window.
+    let compositorView: unknown = null;
+    const contentSubviews = rt.msgSendPtr(contentView, rt.sel("subviews"));
+    if (contentSubviews) {
+      const subviewCount = Number(rt.msgSendUInt64(contentSubviews, rt.sel("count")));
+      for (let i = 0; i < subviewCount; i += 1) {
+        const subview = rt.msgSendPtrUInt64(contentSubviews, rt.sel("objectAtIndex:"), BigInt(i));
+        if (subview && rt.objectGetClassName(subview) === "ViewsCompositorSuperview") {
+          compositorView = subview;
+          break;
+        }
+      }
+    }
+    let snapshotLayer: unknown = null;
+    const contentLayer = rt.msgSendPtr(contentView, rt.sel("layer"));
+    if (
+      compositorView &&
+      contentLayer &&
+      caLayerClass &&
+      nsDataClass &&
+      nsImageClass &&
+      caTransactionClass
+    ) {
+      const layer = rt.msgSendPtr(rt.msgSendPtr(caLayerClass, rt.sel("alloc")), rt.sel("init"));
+      if (layer) {
+        rt.msgSendVoidBool(layer, rt.sel("setHidden:"), true);
+        rt.msgSendVoidDouble(layer, rt.sel("setZPosition:"), 1000);
+        rt.msgSendVoidPtr(contentLayer, rt.sel("addSublayer:"), layer);
+        snapshotLayer = layer;
+      }
+    }
+    let topResizeBridged = false;
     // A plain blur, not glass, so the glass islands never sit on glass. It stays below them all.
     let backdropView: unknown = null;
     if (visualClass) {
@@ -1363,61 +1563,83 @@ export async function attachFloatingBotNativeGlass(
       rt.msgSendVoid(nsAnimationContextClass, rt.sel("endGrouping"));
     };
 
+    const applyFrameGeometry = (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => {
+      const appearanceChanged = frame.isDark !== lastIsDark;
+      const chromeNeeded = Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
+      const feedVisible = frame.feedMask !== null && frame.feedRects.length > 0;
+      const feedNeeded = feedVisible
+        ? Math.min(frame.feedRects.length, MAX_FLOATING_BOT_GLASS_RECTS)
+        : 0;
+      // Resolve autoreleased NSAppearance fresh within the current runloop turn rather than caching raw pointers.
+      const appearance =
+        appearanceChanged || chromePool.length < chromeNeeded || feedPool.length < feedNeeded
+          ? resolveAppearance(frame.isDark)
+          : null;
+      if (appearanceChanged) {
+        lastIsDark = frame.isDark;
+      }
+
+      growPool(chromePool, chromeNeeded, appearance, false);
+      growPool(feedPool, feedNeeded, appearance, true);
+
+      const changedAppearance = appearanceChanged ? appearance : null;
+      applyRects(
+        chromePool,
+        frame.rects,
+        chromeNeeded,
+        viewSize.height,
+        isFlipped,
+        changedAppearance,
+      );
+      rt.msgSendVoidBool(feedContainer, rt.sel("setHidden:"), !feedVisible);
+      if (frame.feedMask !== null && feedVisible) {
+        applyFeedMask(frame.feedMask, viewSize);
+      }
+      applyRects(
+        feedPool,
+        frame.feedRects,
+        feedNeeded,
+        viewSize.height,
+        feedIsFlipped,
+        changedAppearance,
+      );
+      if (backdropView && changedAppearance) {
+        rt.msgSendVoidPtr(backdropView, rt.sel("setAppearance:"), changedAppearance);
+      }
+      if (backdropView && frame.backdrop !== null) {
+        placeBackdrop(frame.backdrop, viewSize.height);
+      }
+    };
+
+    const endTopResizeBridge = () => {
+      if (!topResizeBridged || !compositorView || !snapshotLayer) return;
+      topResizeBridged = false;
+      if (caTransactionClass) {
+        rt.msgSendVoid(caTransactionClass, rt.sel("begin"));
+        rt.msgSendVoidBool(caTransactionClass, rt.sel("setDisableActions:"), true);
+      }
+      try {
+        rt.msgSendVoidDouble(compositorView, rt.sel("setAlphaValue:"), 1);
+        rt.msgSendVoidBool(snapshotLayer, rt.sel("setHidden:"), true);
+        rt.msgSendVoidPtr(snapshotLayer, rt.sel("setContents:"), null);
+      } finally {
+        if (caTransactionClass) {
+          rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
+        }
+      }
+    };
+
     return {
       kind,
+      canBridgeTopResize: Boolean(snapshotLayer && compositorView),
       updateFrame: (frame, viewSize) => {
         if (disposed || window.isDestroyed()) return;
-        const appearanceChanged = frame.isDark !== lastIsDark;
-        const chromeNeeded = Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
-        const feedVisible = frame.feedMask !== null && frame.feedRects.length > 0;
-        const feedNeeded = feedVisible
-          ? Math.min(frame.feedRects.length, MAX_FLOATING_BOT_GLASS_RECTS)
-          : 0;
-        // Resolve autoreleased NSAppearance fresh within the current runloop turn rather than caching raw pointers.
-        const appearance =
-          appearanceChanged || chromePool.length < chromeNeeded || feedPool.length < feedNeeded
-            ? resolveAppearance(frame.isDark)
-            : null;
-        if (appearanceChanged) {
-          lastIsDark = frame.isDark;
-        }
-
-        growPool(chromePool, chromeNeeded, appearance, false);
-        growPool(feedPool, feedNeeded, appearance, true);
-
         if (caTransactionClass) {
           rt.msgSendVoid(caTransactionClass, rt.sel("begin"));
           rt.msgSendVoidBool(caTransactionClass, rt.sel("setDisableActions:"), true);
         }
-
         try {
-          const changedAppearance = appearanceChanged ? appearance : null;
-          applyRects(
-            chromePool,
-            frame.rects,
-            chromeNeeded,
-            viewSize.height,
-            isFlipped,
-            changedAppearance,
-          );
-          rt.msgSendVoidBool(feedContainer, rt.sel("setHidden:"), !feedVisible);
-          if (frame.feedMask !== null && feedVisible) {
-            applyFeedMask(frame.feedMask, viewSize);
-          }
-          applyRects(
-            feedPool,
-            frame.feedRects,
-            feedNeeded,
-            viewSize.height,
-            feedIsFlipped,
-            changedAppearance,
-          );
-          if (backdropView && changedAppearance) {
-            rt.msgSendVoidPtr(backdropView, rt.sel("setAppearance:"), changedAppearance);
-          }
-          if (backdropView && frame.backdrop !== null) {
-            placeBackdrop(frame.backdrop, viewSize.height);
-          }
+          applyFrameGeometry(frame, viewSize);
         } finally {
           if (caTransactionClass) {
             rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
@@ -1425,6 +1647,67 @@ export async function attachFloatingBotNativeGlass(
         }
         if (backdropView) fadeBackdrop(frame.backdrop !== null);
       },
+      beginTopResizeBridge: ({ png, applyBounds }) => {
+        if (
+          disposed ||
+          window.isDestroyed() ||
+          !snapshotLayer ||
+          !compositorView ||
+          !nsDataClass ||
+          !nsImageClass ||
+          !caTransactionClass ||
+          png.length === 0
+        ) {
+          return false;
+        }
+        const nsData = rt.msgSendPtrBytesLen(
+          nsDataClass,
+          rt.sel("dataWithBytes:length:"),
+          png,
+          BigInt(png.length),
+        );
+        if (!nsData) return false;
+        const nsImg = rt.msgSendPtr1(
+          rt.msgSendPtr(nsImageClass, rt.sel("alloc")),
+          rt.sel("initWithData:"),
+          nsData,
+        );
+        if (!nsImg) return false;
+        try {
+          const cgImg = rt.msgSendPtr3(
+            nsImg,
+            rt.sel("CGImageForProposedRect:context:hints:"),
+            null,
+            null,
+            null,
+          );
+          if (!cgImg) return false;
+          const scale = rt.msgSendDouble(nsWindow, rt.sel("backingScaleFactor"));
+          rt.msgSendVoid(caTransactionClass, rt.sel("begin"));
+          rt.msgSendVoidBool(caTransactionClass, rt.sel("setDisableActions:"), true);
+          try {
+            rt.msgSendVoidDouble(snapshotLayer, rt.sel("setContentsScale:"), scale > 0 ? scale : 2);
+            rt.msgSendVoidPtr(snapshotLayer, rt.sel("setContents:"), cgImg);
+            rt.msgSendVoidBool(snapshotLayer, rt.sel("setHidden:"), false);
+            rt.msgSendVoidDouble(compositorView, rt.sel("setAlphaValue:"), 0);
+            topResizeBridged = true;
+            const placed = applyBounds();
+            rt.msgSendVoidRect(snapshotLayer, rt.sel("setFrame:"), {
+              origin: { x: placed.layerFrame.x, y: placed.layerFrame.y },
+              size: { width: placed.layerFrame.width, height: placed.layerFrame.height },
+            });
+            if (placed.shiftedFrame !== null) {
+              applyFrameGeometry(placed.shiftedFrame, placed.viewSize);
+            }
+          } finally {
+            rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
+          }
+          return true;
+        } finally {
+          rt.msgSendVoid(nsImg, rt.sel("release"));
+        }
+      },
+      endTopResizeBridge,
       isPrimaryMouseButtonDown: () => {
         if (disposed || !nsEventClass) return null;
         try {
@@ -1439,6 +1722,15 @@ export async function attachFloatingBotNativeGlass(
       dispose: () => {
         if (disposed) return;
         disposed = true;
+        try {
+          endTopResizeBridge();
+          if (snapshotLayer) {
+            rt.msgSendVoid(snapshotLayer, rt.sel("removeFromSuperlayer"));
+            rt.msgSendVoid(snapshotLayer, rt.sel("release"));
+          }
+        } catch {
+          // Window teardown may already have released native layers.
+        }
         for (const view of [...chromePool, ...feedPool, feedContainer, backdropView]) {
           if (!view) continue;
           try {
@@ -1456,4 +1748,470 @@ export async function attachFloatingBotNativeGlass(
   } catch {
     return makeNoopGlass("none");
   }
+}
+
+const FLOATING_BOT_OPACITY_REVEAL_DELAY_MS = 17;
+const FLOATING_BOT_BRIDGE_SWAP_DELAY_MS = 34;
+const FLOATING_BOT_TRANSITION_TIMEOUT_MS = 300;
+
+export interface FloatingBotPanelWindowLike {
+  readonly isDestroyed: () => boolean;
+  readonly isVisible: () => boolean;
+  readonly isResizable: () => boolean;
+  readonly setResizable: (resizable: boolean) => void;
+  readonly getBounds: () => FloatingBotRect;
+  readonly setBounds: (bounds: FloatingBotRect, animate?: boolean) => void;
+  readonly setPosition: (x: number, y: number, animate?: boolean) => void;
+  readonly setOpacity: (opacity: number) => void;
+  readonly getContentSize: () => readonly number[];
+  readonly capturePagePng: (rect: FloatingBotRect) => Promise<Buffer | null>;
+}
+
+export function wrapElectronFloatingBotWindow(
+  panel: Electron.BrowserWindow,
+): FloatingBotPanelWindowLike {
+  return {
+    isDestroyed: () => panel.isDestroyed(),
+    isVisible: () => panel.isVisible(),
+    isResizable: () => panel.isResizable(),
+    setResizable: (resizable) => panel.setResizable(resizable),
+    getBounds: () => panel.getBounds(),
+    setBounds: (bounds, animate) => panel.setBounds(bounds, animate),
+    setPosition: (x, y, animate) => panel.setPosition(x, y, animate),
+    setOpacity: (opacity) => panel.setOpacity(opacity),
+    getContentSize: () => panel.getContentSize(),
+    capturePagePng: (rect) =>
+      panel.isDestroyed()
+        ? Promise.resolve(null)
+        : panel.webContents
+            .capturePage(rect)
+            .then((image) => image.toPNG())
+            .catch(() => null),
+  };
+}
+
+export interface FloatingBotPlacementControllerOptions {
+  readonly platform: NodeJS.Platform;
+  readonly getGlass: () => FloatingBotNativeGlass | null;
+  readonly sendHeadroom: (headroom: number) => void;
+  readonly scheduleAfter: (delayMs: number, fn: () => void) => void;
+}
+
+interface PendingFloatingBotPlacement {
+  readonly panel: FloatingBotPanelWindowLike;
+  readonly box: FloatingBotRect;
+  readonly headroom: number;
+  readonly onLanded?: ((landed: FloatingBotRect) => void) | undefined;
+}
+
+function applyPanelBounds(panel: FloatingBotPanelWindowLike, next: FloatingBotRect): void {
+  const resizable = panel.isResizable();
+  if (!resizable) panel.setResizable(true);
+  panel.setBounds(next, false);
+  if (!resizable) panel.setResizable(false);
+}
+
+function panelViewSize(panel: FloatingBotPanelWindowLike): FloatingBotViewSize {
+  const [width = 0, height = 0] = panel.getContentSize();
+  return { width, height };
+}
+
+/**
+ * Owns the floating bot panel's box, headroom, short-conversation fit floor, and zero-flash
+ * top-edge resize transitions so upstream `DesktopWindow.ts` stays thin.
+ */
+export function createFloatingBotPlacementController(
+  options: FloatingBotPlacementControllerOptions,
+) {
+  let box: FloatingBotRect | null = null;
+  let headroom = 0;
+  let fitHeight: number | null = null;
+  let minFitHeight: number | null = null;
+  let fitHeldForStash = false;
+  let lastFrame: FloatingBotGlassFrame | null = null;
+
+  let transitionMode: "none" | "bridge" | "opacity" = "none";
+  let transitionHeadrooms: Set<number> | null = null;
+  let transitionGeneration = 0;
+  let transitionRevealScheduled = false;
+  let transitionPanel: FloatingBotPanelWindowLike | null = null;
+
+  let captureGeneration = 0;
+  let capturing = false;
+  let pendingPlacement: PendingFloatingBotPlacement | null = null;
+  let deferredPlacement: PendingFloatingBotPlacement | null = null;
+  let warmed = false;
+
+  const syncHeadroom = (nextHeadroom: number) => {
+    if (nextHeadroom === headroom) return;
+    headroom = nextHeadroom;
+    options.sendHeadroom(nextHeadroom);
+  };
+
+  const landBoxFromPanel = (panel: FloatingBotPanelWindowLike, appliedHeadroom: number) => {
+    const placed = panel.getBounds();
+    const landed: FloatingBotRect = {
+      x: placed.x,
+      y: placed.y + appliedHeadroom,
+      width: placed.width,
+      height: placed.height - appliedHeadroom,
+    };
+    box = landed;
+    return landed;
+  };
+
+  const cancelCapture = () => {
+    captureGeneration += 1;
+    capturing = false;
+    pendingPlacement = null;
+  };
+
+  const endTransition = () => {
+    const mode = transitionMode;
+    const panel = transitionPanel;
+    if (mode === "none") return;
+    transitionMode = "none";
+    transitionHeadrooms = null;
+    transitionRevealScheduled = false;
+    transitionPanel = null;
+    if (mode === "bridge") {
+      options.getGlass()?.endTopResizeBridge();
+    } else if (mode === "opacity" && panel && !panel.isDestroyed()) {
+      panel.setOpacity(1);
+    }
+    const nextDeferred = deferredPlacement;
+    deferredPlacement = null;
+    if (nextDeferred && !nextDeferred.panel.isDestroyed()) {
+      place(nextDeferred.panel, nextDeferred.box, nextDeferred.headroom, {
+        onLanded: nextDeferred.onLanded,
+      });
+    }
+  };
+
+  const scheduleTransitionEnd = (delayMs: number) => {
+    const generation = transitionGeneration;
+    options.scheduleAfter(delayMs, () => {
+      if (generation === transitionGeneration) endTransition();
+    });
+  };
+
+  const placeSynchronously = (
+    panel: FloatingBotPanelWindowLike,
+    nextBox: FloatingBotRect,
+    nextHeadroom: number,
+    allowOpacityMask: boolean,
+  ): FloatingBotRect => {
+    const next = {
+      x: nextBox.x,
+      y: nextBox.y - nextHeadroom,
+      width: nextBox.width,
+      height: nextBox.height + nextHeadroom,
+    };
+    const current = panel.getBounds();
+    if (current.width !== next.width || current.height !== next.height) {
+      if (
+        allowOpacityMask &&
+        options.platform === "darwin" &&
+        current.y !== next.y &&
+        panel.isVisible()
+      ) {
+        if (transitionMode === "bridge") options.getGlass()?.endTopResizeBridge();
+        if (transitionMode !== "opacity") panel.setOpacity(0);
+        transitionMode = "opacity";
+        transitionPanel = panel;
+        transitionHeadrooms = new Set();
+        transitionGeneration += 1;
+        transitionRevealScheduled = false;
+        scheduleTransitionEnd(FLOATING_BOT_TRANSITION_TIMEOUT_MS);
+      }
+      applyPanelBounds(panel, next);
+    } else if (current.x !== next.x || current.y !== next.y) {
+      panel.setPosition(next.x, next.y, false);
+    }
+    transitionHeadrooms?.add(nextHeadroom);
+    syncHeadroom(nextHeadroom);
+    return landBoxFromPanel(panel, nextHeadroom);
+  };
+
+  const place = (
+    panel: FloatingBotPanelWindowLike,
+    nextBox: FloatingBotRect,
+    nextHeadroom: number,
+    placeOptions?: { readonly onLanded?: ((landed: FloatingBotRect) => void) | undefined },
+  ): FloatingBotRect => {
+    const next = {
+      x: nextBox.x,
+      y: nextBox.y - nextHeadroom,
+      width: nextBox.width,
+      height: nextBox.height + nextHeadroom,
+    };
+    const current = panel.getBounds();
+    const topEdgeResizesVisibleMac =
+      options.platform === "darwin" &&
+      panel.isVisible() &&
+      (current.width !== next.width || current.height !== next.height) &&
+      current.y !== next.y;
+
+    if (capturing) {
+      if (!topEdgeResizesVisibleMac) {
+        cancelCapture();
+        const landed = placeSynchronously(panel, nextBox, nextHeadroom, false);
+        placeOptions?.onLanded?.(landed);
+        return landed;
+      }
+      pendingPlacement = {
+        panel,
+        box: nextBox,
+        headroom: nextHeadroom,
+        onLanded: placeOptions?.onLanded,
+      };
+      return nextBox;
+    }
+
+    if (topEdgeResizesVisibleMac) {
+      const glass = options.getGlass();
+      if (transitionMode === "bridge") {
+        // Wait for the active bridge to finish painting before taking a fresh capture.
+        deferredPlacement = {
+          panel,
+          box: nextBox,
+          headroom: nextHeadroom,
+          onLanded: placeOptions?.onLanded,
+        };
+        return nextBox;
+      }
+      const snapshot = computeFloatingBotResizeSnapshot(current, next);
+      if (glass?.canBridgeTopResize && snapshot !== null) {
+        capturing = true;
+        pendingPlacement = {
+          panel,
+          box: nextBox,
+          headroom: nextHeadroom,
+          onLanded: placeOptions?.onLanded,
+        };
+        const gen = ++captureGeneration;
+        const capturedScreenX = current.x + snapshot.captureRect.x;
+        const capturedScreenBottom =
+          current.y + snapshot.captureRect.y + snapshot.captureRect.height;
+        const capturedWidth = snapshot.captureRect.width;
+        const capturedHeight = snapshot.captureRect.height;
+        void panel.capturePagePng(snapshot.captureRect).then((png) => {
+          if (gen !== captureGeneration) return;
+          const target = pendingPlacement;
+          capturing = false;
+          pendingPlacement = null;
+          if (!target || target.panel.isDestroyed()) return;
+          if (!target.panel.isVisible()) {
+            const landed = placeSynchronously(target.panel, target.box, target.headroom, false);
+            target.onLanded?.(landed);
+            return;
+          }
+          const latestCurrent = target.panel.getBounds();
+          const latestNext = {
+            x: target.box.x,
+            y: target.box.y - target.headroom,
+            width: target.box.width,
+            height: target.box.height + target.headroom,
+          };
+          if (
+            latestCurrent.width === latestNext.width &&
+            latestCurrent.height === latestNext.height
+          ) {
+            const landed = placeSynchronously(target.panel, target.box, target.headroom, false);
+            target.onLanded?.(landed);
+            return;
+          }
+          const activeGlass = options.getGlass();
+          let landed: FloatingBotRect | null = null;
+          const bridged =
+            png !== null &&
+            activeGlass !== null &&
+            activeGlass.beginTopResizeBridge({
+              png,
+              applyBounds: () => {
+                applyPanelBounds(target.panel, latestNext);
+                const placed = target.panel.getBounds();
+                const deltaCssY = latestCurrent.y - placed.y;
+                const viewSize = panelViewSize(target.panel);
+                const shiftedFrame =
+                  lastFrame === null
+                    ? null
+                    : shiftFloatingBotGlassFrame(lastFrame, deltaCssY, target.headroom);
+                if (shiftedFrame !== null) lastFrame = shiftedFrame;
+                return {
+                  layerFrame: {
+                    x: Math.round(capturedScreenX - placed.x),
+                    y: Math.round(placed.y + placed.height - capturedScreenBottom),
+                    width: capturedWidth,
+                    height: capturedHeight,
+                  },
+                  shiftedFrame,
+                  viewSize,
+                };
+              },
+            });
+          if (bridged) {
+            transitionMode = "bridge";
+            transitionPanel = target.panel;
+            transitionHeadrooms = new Set([target.headroom]);
+            transitionGeneration += 1;
+            transitionRevealScheduled = false;
+            scheduleTransitionEnd(FLOATING_BOT_TRANSITION_TIMEOUT_MS);
+            syncHeadroom(target.headroom);
+            landed = landBoxFromPanel(target.panel, target.headroom);
+          } else {
+            landed = placeSynchronously(target.panel, target.box, target.headroom, true);
+          }
+          target.onLanded?.(landed);
+        });
+        return nextBox;
+      }
+    }
+
+    const landed = placeSynchronously(panel, nextBox, nextHeadroom, true);
+    placeOptions?.onLanded?.(landed);
+    return landed;
+  };
+
+  const fitHeadroomFor = (targetBox: FloatingBotViewSize): number =>
+    options.platform === "darwin" ? floatingBotFitHeadroom(targetBox, fitHeight, minFitHeight) : 0;
+
+  const fitShown = (panel: FloatingBotPanelWindowLike, gestureActive: boolean) => {
+    if (panel.isDestroyed() || !panel.isVisible() || box === null) return;
+    if (gestureActive || capturing || deferredPlacement !== null) return;
+    const nextHeadroom = fitHeadroomFor(box);
+    if (nextHeadroom !== headroom) place(panel, box, nextHeadroom);
+  };
+
+  return {
+    getBox: () => pendingPlacement?.box ?? deferredPlacement?.box ?? box,
+    getLandedBox: () => box,
+    getHeadroom: () => headroom,
+    getLastFrame: () => lastFrame,
+    getFitHeight: () => fitHeight,
+    getMinFitHeight: () => minFitHeight,
+    isTransitioning: () => transitionMode !== "none" || capturing,
+    fitHeadroomFor,
+    draggedHeadroom: (from: FloatingBotRect, to: FloatingBotRect, area: FloatingBotRect) => {
+      if (options.platform !== "darwin") return 0;
+      const windowTop = from.y - headroom;
+      return to.y >= windowTop ? to.y - windowTop : Math.max(0, to.y - area.y);
+    },
+    place,
+    fitShown,
+    finishResizeGesture: (
+      panel: FloatingBotPanelWindowLike,
+      kind: FloatingBotGesture,
+      startBox: FloatingBotRect,
+    ): FloatingBotContentSize | null => {
+      const dragged = pendingPlacement?.box ?? deferredPlacement?.box ?? box;
+      if (kind === "move" || panel.isDestroyed() || dragged === null) return null;
+      const finished = finishFloatingBotResize({
+        kind,
+        dragged,
+        startBox,
+        fitHeight,
+        minFitHeight,
+        platform: options.platform,
+      });
+      minFitHeight = finished.minFitHeight;
+      const activeBox = pendingPlacement?.box ?? deferredPlacement?.box ?? box;
+      const activeHeadroom = pendingPlacement?.headroom ?? deferredPlacement?.headroom ?? headroom;
+      if (finished.box !== activeBox || finished.headroom !== activeHeadroom) {
+        place(panel, finished.box, finished.headroom);
+      }
+      return finished.targetSize;
+    },
+    onFrame: (
+      panel: FloatingBotPanelWindowLike,
+      frame: FloatingBotGlassFrame,
+      gestureActive: boolean,
+    ) => {
+      const viewSize = panelViewSize(panel);
+      const fits =
+        transitionHeadrooms !== null &&
+        floatingBotFrameFitsWindow(frame, viewSize.height, transitionHeadrooms);
+      // Skip stale mismatched frames while a snapshot bridge holds the aligned live glass views.
+      if (transitionMode === "bridge" && !fits) return;
+
+      lastFrame = frame;
+      options.getGlass()?.updateFrame(frame, viewSize);
+
+      if (fits && !transitionRevealScheduled) {
+        transitionRevealScheduled = true;
+        const delayMs =
+          transitionMode === "bridge"
+            ? gestureActive
+              ? FLOATING_BOT_OPACITY_REVEAL_DELAY_MS
+              : FLOATING_BOT_BRIDGE_SWAP_DELAY_MS
+            : FLOATING_BOT_OPACITY_REVEAL_DELAY_MS;
+        scheduleTransitionEnd(delayMs);
+      }
+      // A closing panel's empty frames keep the height its next show starts from.
+      if (frame.interactiveRect !== null) {
+        if (frame.fitHeight === null) fitHeldForStash = false;
+        if (!fitHeldForStash) {
+          fitHeight = frame.fitHeight;
+          fitShown(panel, gestureActive);
+        }
+      }
+    },
+    warmUp: (panel: FloatingBotPanelWindowLike) => {
+      if (options.platform !== "darwin" || warmed || panel.isDestroyed()) return;
+      warmed = true;
+      void panel.capturePagePng({ x: 0, y: 0, width: 1, height: 1 });
+    },
+    beginGesture: () => {
+      fitHeldForStash = false;
+      cancelCapture();
+      deferredPlacement = null;
+      if (transitionMode === "bridge") endTransition();
+    },
+    holdForThrow: () => {
+      fitHeldForStash = true;
+      minFitHeight = null;
+    },
+    clearManualFitFloor: () => {
+      minFitHeight = null;
+    },
+    cancelTransitionForQuit: () => {
+      cancelCapture();
+      deferredPlacement = null;
+      transitionGeneration += 1;
+      transitionHeadrooms = null;
+      transitionRevealScheduled = false;
+      if (transitionMode === "bridge") options.getGlass()?.endTopResizeBridge();
+      transitionMode = "none";
+      transitionPanel = null;
+    },
+    resetForNewWindow: (initialBounds: FloatingBotRect) => {
+      cancelCapture();
+      deferredPlacement = null;
+      endTransition();
+      box = initialBounds;
+      headroom = 0;
+      fitHeight = null;
+      minFitHeight = null;
+      fitHeldForStash = false;
+      lastFrame = null;
+      warmed = false;
+    },
+    resetOnHide: () => {
+      cancelCapture();
+      deferredPlacement = null;
+      fitHeldForStash = false;
+      minFitHeight = null;
+      endTransition();
+    },
+    resetOnClosed: () => {
+      cancelCapture();
+      deferredPlacement = null;
+      endTransition();
+      box = null;
+      headroom = 0;
+      minFitHeight = null;
+      lastFrame = null;
+      warmed = false;
+    },
+  };
 }

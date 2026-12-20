@@ -502,12 +502,17 @@ function FloatingBotAirFloatShell({
   /** How much of the box, from its bottom, the window shows; null for the whole box. */
   const fitWindowHeight = useStableCallback((stack: HTMLElement): number | null => {
     if (!useFloatingBotStore.getState().open) return fitRef.current?.height ?? null;
+    // A window resize can arrive before its headroom IPC, briefly collapsing the box to 0px.
+    if (boxRef.current !== null && boxRef.current.offsetHeight <= 0) {
+      return fitRef.current?.height ?? null;
+    }
     const content = stack.querySelector<HTMLElement>("[data-floating-bot-feed-content]");
     const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
     const input = {
       contentHeight: content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
       active,
       loadingHistory: content?.hasAttribute("data-loading-history") === true,
+      resizing: gestureRef.current !== null && gestureRef.current !== "move",
       now: performance.now(),
     };
     const fit = nextFloatingBotFit(fitRef.current, input);
@@ -539,18 +544,6 @@ function FloatingBotAirFloatShell({
       errorTimerRef.current = null;
       setHudError(null);
     }, 5000);
-  });
-
-  const endGesture = useStableCallback(() => {
-    const gesture = gestureRef.current;
-    if (gesture === null) return;
-    gestureRef.current = null;
-    stackRef.current?.removeAttribute("data-moving");
-    window.desktopBridge?.setFloatingBotGesture?.(null);
-    if (gesture !== "move") void commitFloatingBotResize(resizeStartSizeRef.current);
-    const landed = landedStashRef.current;
-    landedStashRef.current = null;
-    if (landed !== null) stashFloatingBot(landed);
   });
 
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
@@ -707,6 +700,21 @@ function FloatingBotAirFloatShell({
       geometryRafIdRef.current = null;
       syncGlassFrameNow(openSpringRef.current.x);
     });
+  });
+
+  const endGesture = useStableCallback(() => {
+    const gesture = gestureRef.current;
+    if (gesture === null) return;
+    gestureRef.current = null;
+    stackRef.current?.removeAttribute("data-moving");
+    window.desktopBridge?.setFloatingBotGesture?.(null);
+    if (gesture !== "move") {
+      void commitFloatingBotResize(resizeStartSizeRef.current);
+      scheduleGeometrySync();
+    }
+    const landed = landedStashRef.current;
+    landedStashRef.current = null;
+    if (landed !== null) stashFloatingBot(landed);
   });
 
   const setPointerInside = useStableCallback((inside: boolean) => {
