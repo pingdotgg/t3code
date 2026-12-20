@@ -20,7 +20,15 @@ const canonicalizeLeaseKey = async (cwd: string) => {
   let links = 0;
   while (true) {
     try {
-      return NodePath.resolve(await NodeFSP.realpath(candidate), ...missingSuffix);
+      const ancestor = await NodeFSP.realpath(candidate);
+      // After missing/.. the next component may be a symlink. Resolve it before any later "..".
+      const up = missingSuffix.indexOf("..");
+      const rest = up < 0 ? [] : missingSuffix.splice(up + 1);
+      const resolved = NodePath.resolve(ancestor, ...missingSuffix);
+      if (rest.length === 0) return resolved;
+      candidate = [resolved, ...rest].join(NodePath.sep);
+      missingSuffix.length = 0;
+      continue;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         break;
