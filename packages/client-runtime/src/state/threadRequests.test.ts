@@ -547,6 +547,22 @@ it("names the characters of an approval that a screen would not draw", () => {
   expect(message("a ** b")).toBe("a ** b");
   expect(message("*\u2060*")).toBe("**");
   expect(message("*\u2060*a**")).toBe("[a]");
+  expect(message('read **"HW2-Script.\u2060mp4"** (**a@example.com**).')).toBe(
+    'read ["HW2-Script.mp4"] ([a@example.com]).',
+  );
+  expect(message("Delete card ending in ****1234?")).toBe("Delete card ending in ****1234?");
+  expect(message("****")).toBe("****");
+  expect(message("Allow reading **/*.ts and **/*.tsx?")).toBe(
+    "Allow reading **/*.ts and **/*.tsx?",
+  );
+  expect(message("Allow reading src/**/*.ts and foo/**?")).toBe(
+    "Allow reading src/**/*.ts and foo/**?",
+  );
+  expect(message("Use ** to match **report.pdf**?")).toBe("Use ** to match [report.pdf]?");
+  expect(message("Compare a ** b ** c")).toBe("Compare a ** b ** c");
+  expect(message("Compute 2**3 and 2**4")).toBe("Compute 2**3 and 2**4");
+  expect(message("**a **b**")).toBe("**a [b]");
+  expect(message("a** **b")).toBe("a** **b");
   for (const requestKind of ["command", "file-change", "file-read", "permission"] as const) {
     expect(message("**a.\u2060b**", requestKind)).toBe("**a.<U+2060>b**");
   }

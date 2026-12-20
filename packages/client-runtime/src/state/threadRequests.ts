@@ -310,11 +310,72 @@ function joinedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[]
   return result;
 }
 
-/** `parts` with its `**` pairs drawn bold. */
+const BOLD_SPACE = /\s/u;
+const BOLD_PUNCTUATION = /[\p{P}\p{S}]/u;
+const BOLD_ASCII_WORD = /[0-9A-Za-z_]/;
+
+const isBoldSpace = (character: string | undefined) =>
+  character === undefined || BOLD_SPACE.test(character);
+const isBoldSlash = (character: string | undefined) => character === "/" || character === "\\";
+const isBoldPunct = (character: string | undefined) =>
+  character !== undefined && BOLD_PUNCTUATION.test(character);
+const isBoldAsciiWord = (character: string | undefined) =>
+  character !== undefined && BOLD_ASCII_WORD.test(character);
+
+/** `parts` with its flanking `**` pairs drawn bold; runs of 3+ `*`, globs, and spaced `**` stay literal. */
 function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPart[] {
-  let markers = 0;
-  for (const part of parts) if (!part.named) markers += part.text.split("**").length - 1;
-  let paired = markers - (markers % 2);
+  interface BoldMarker {
+    readonly partIndex: number;
+    readonly offset: number;
+  }
+  const matched = new Map<number, number[]>();
+  const addMatch = (marker: BoldMarker) => {
+    const offsets = matched.get(marker.partIndex);
+    if (offsets) offsets.push(marker.offset);
+    else matched.set(marker.partIndex, [marker.offset]);
+  };
+
+  let open: BoldMarker | undefined;
+  for (const [partIndex, part] of parts.entries()) {
+    if (part.named) continue;
+    const { text } = part;
+    let index = 0;
+    while (index < text.length) {
+      const start = text.indexOf("*", index);
+      if (start < 0) break;
+      let runEnd = start + 1;
+      while (runEnd < text.length && text[runEnd] === "*") runEnd += 1;
+      index = runEnd;
+      if (runEnd - start !== 2) continue;
+
+      const prevCode = start > 0 ? codePointBefore(text, start) : -1;
+      const prev = prevCode >= 0 ? String.fromCodePoint(prevCode) : partIndex > 0 ? "" : undefined;
+      const nextCode = runEnd < text.length ? text.codePointAt(runEnd) : undefined;
+      const next =
+        nextCode !== undefined
+          ? String.fromCodePoint(nextCode)
+          : partIndex + 1 < parts.length
+            ? ""
+            : undefined;
+      const leftFlanking =
+        !isBoldSpace(next) && (!isBoldPunct(next) || isBoldSpace(prev) || isBoldPunct(prev));
+      const rightFlanking =
+        !isBoldSpace(prev) && (!isBoldPunct(prev) || isBoldSpace(next) || isBoldPunct(next));
+      const slash = isBoldSlash(prev) || isBoldSlash(next);
+      const canOpen = leftFlanking && !slash && !isBoldAsciiWord(prev);
+      const canClose = rightFlanking && !slash && !isBoldAsciiWord(next);
+
+      if (canClose && open) {
+        addMatch(open);
+        addMatch({ partIndex, offset: start });
+        open = undefined;
+      } else if (canOpen) {
+        open = { partIndex, offset: start };
+      }
+    }
+  }
+  if (matched.size === 0) return [...parts];
+
   let bold = false;
   const result: ApprovalTextPart[] = [];
   const push = (text: string, named: boolean) => {
@@ -326,24 +387,23 @@ function boldMarkedParts(parts: ReadonlyArray<ApprovalTextPart>): ApprovalTextPa
       result.push({ text, ...(named && { named }), ...(bold && { bold }) });
     }
   };
-  for (const part of parts) {
+  for (const [partIndex, part] of parts.entries()) {
     if (part.named) {
       push(part.text, true);
       continue;
     }
-    let text = "";
-    for (const [index, piece] of part.text.split("**").entries()) {
-      if (index > 0 && paired > 0) {
-        push(text, false);
-        text = "";
-        paired -= 1;
-        bold = !bold;
-      } else if (index > 0) {
-        text += "**";
-      }
-      text += piece;
+    const offsets = matched.get(partIndex);
+    if (!offsets) {
+      push(part.text, false);
+      continue;
     }
-    push(text, false);
+    let cursor = 0;
+    for (const offset of offsets) {
+      push(part.text.slice(cursor, offset), false);
+      bold = !bold;
+      cursor = offset + 2;
+    }
+    push(part.text.slice(cursor), false);
   }
   return result;
 }
