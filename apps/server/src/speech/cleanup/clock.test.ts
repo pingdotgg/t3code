@@ -92,7 +92,9 @@ it("keeps the start of a military range that has no opener, zone or valid end", 
   );
   expect(format("1830 to 1840. UTC is the default.")).toBe("1830 to 1840. UTC is the default.");
   expect(format("1800 to 1900 hours")).toBe("1800 to 1900 hours");
-  expect(format("1830 to 2960 UTC")).toBe("1830 to 2960 UTC");
+  expect(format("from 1830 to 2960 UTC")).toBe("from 1830 to 2960 UTC");
+  expect(format("between 1830 and 2960 UTC")).toBe("between 1830 and 2960 UTC");
+  expect(format("from 1800 to 1900 hours")).toBe("from 1800 to 1900 hours");
 });
 
 it("formats a military time or split range after a label that ends in a version word", () => {

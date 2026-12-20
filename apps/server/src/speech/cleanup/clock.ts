@@ -201,8 +201,9 @@ function dottedRangeStart(
 }
 
 /**
- * The start of "1830 to 1930 UTC" is timed by the zone of its end, when that end is formatted too.
- * Without an opener the zone may time a deadline instead: "limit it to 1500 until 1930 UTC".
+ * The start of "1830 to 1930 UTC" is timed by the zone of its end, when that end is a time too.
+ * Without an opener or a time lead the zone may time a deadline instead: "limit it to 1500 until
+ * 1930 UTC".
  */
 function militaryRangeStart(
   lead: string,
@@ -211,10 +212,10 @@ function militaryRangeStart(
   terms: ProtectedTerms,
 ) {
   return (
-    opensRange(lead, next) &&
-    /^[0-9]{4}$/.test(word) &&
-    /^[0-9]{4}$/.test(end) &&
-    militaryTime(end, true) !== undefined &&
+    (opensRange(lead, next) ||
+      (TIME_LEADS.includes(norm(lead)) && RANGE_WORDS.includes(norm(next)))) &&
+    militaryTime(word, true) !== undefined &&
+    militaryTime(norm(end), true) !== undefined &&
     !terms.contains(end) &&
     !amount(zone) &&
     timeAnchor(zone, afterZone)
@@ -234,17 +235,18 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
     const ahead = clockLookahead(read, at);
     const [next = "", following = ""] = ahead;
     // A preposition alone also introduces addresses, years, multipliers and versions.
-    const anchored =
-      timeAnchor(next, following) ||
-      (RANGE_WORDS.includes(norm(next)) &&
-        /^[0-9]{4}$/.test(norm(following)) &&
-        timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
+    const anchored = timeAnchor(next, following);
+    const beforeZonedNumber =
+      RANGE_WORDS.includes(norm(next)) &&
+      /^[0-9]{4}$/.test(norm(following)) &&
+      timeAnchor(ahead[2] ?? "", ahead[3] ?? "");
     const militaryStart = militaryRangeStart(lead, word, ahead, terms);
     const meeting =
       norm(beforeLead) === "meet" && norm(lead) === "at" && (next === "" || CLOCK_DOT.test(word));
     const rangeStart = dottedRangeStart(beforeLead, lead, word, ahead, terms);
     if (
       !anchored &&
+      !beforeZonedNumber &&
       !militaryStart &&
       !meeting &&
       rangeStart === undefined &&
@@ -253,9 +255,11 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       !/\d(?:am|pm)\b/i.test(word)
     )
       return;
-    const military = timeContext(beforeLead, lead, ahead, militaryStart)
-      ? militaryTime(word, anchored || militaryStart)
-      : undefined;
+    // "from 1830 to 2960 UTC": a zone after an end that is no time says nothing about the start.
+    const military =
+      (militaryStart || !beforeZonedNumber) && timeContext(beforeLead, lead, ahead, militaryStart)
+        ? militaryTime(word, anchored || militaryStart)
+        : undefined;
     const written = military ?? rangeStart ?? clockTime(beforeLead, lead, word, ahead);
     if (written !== undefined) words[at] = written;
   });
