@@ -942,11 +942,15 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ActiveShellIndexEntry>,
     ProjectionStoreV2Error
   >;
-  /** Active threads, optionally limited to one project or to candidates for a live status. */
+  /**
+   * Active threads, optionally limited to one project or to candidates for a live status.
+   * `archived` lists archived threads instead.
+   */
   readonly listActiveThreads: (
     projectId?: ProjectId,
     liveCandidatesOnly?: boolean,
     threadId?: ThreadId,
+    archived?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
   readonly listActiveThreadPage: (
     query: ActiveThreadPageQuery,
@@ -13732,6 +13736,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       projectId?: ProjectId,
       liveCandidatesOnly?: boolean,
       threadId?: ThreadId,
+      archived?: boolean,
     ) {
       // After ANALYZE SQLite can scan the table and parse every payload for PR links.
       // The active shell index stores whether a thread has links.
@@ -13774,7 +13779,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
-          AND t.archived_at IS NULL
+          ${archived ? sql`AND t.archived_at IS NOT NULL` : sql`AND t.archived_at IS NULL`}
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
           ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}
