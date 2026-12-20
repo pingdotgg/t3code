@@ -23,10 +23,13 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -619,6 +622,46 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("a reachable link still shows that its MCP session just failed to start", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b, seen } = yield* setupLinked("full-access");
+      const list = a.call("thread:laptop-full", "t3_environment_links", {});
+      const healthy = (yield* list).structuredContent;
+      expect(healthy).toMatchObject({ links: [{ status: "reachable", lastError: null }] });
+
+      // Discovery GETs reach the peer; the session's `initialize` POST never gets an answer.
+      const started = yield* Queue.unbounded<void>();
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      const stall: typeof nativeFetch = (input, init) => {
+        if (String(input) !== `${b.url}/mcp` || init?.method !== "POST") {
+          return nativeFetch(input, init);
+        }
+        const signal = init.signal;
+        return new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          Queue.offerUnsafe(started, undefined);
+        });
+      };
+      const pending = yield* a
+        .call("thread:laptop-full", "t3_thread_read", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, stall), Effect.forkScoped);
+      yield* Queue.take(started);
+      yield* TestClock.adjust(PeerLinks.probeTimeout(b.url));
+      expect(failureOf(yield* Fiber.join(pending))).toMatchObject({
+        message: PeerMcpClient.transportFailure.sessionNotStarted.message,
+      });
+      expect((yield* Ref.get(seen)).reads).toHaveLength(0);
+
+      // The listing right after must not read exactly like a healthy link.
+      expect((yield* list).structuredContent).not.toEqual(healthy);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
