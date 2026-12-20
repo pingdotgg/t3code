@@ -1,8 +1,11 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reads one binary test fixture.
+import * as NodeFS from "node:fs";
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
+import { unlockOpenDocument } from "./openDocumentEncryption";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
@@ -336,6 +339,24 @@ describe("document preview contents", () => {
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "**saved markdown**",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": " ",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "a".repeat(256_001),
+                  },
+                },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -386,6 +407,9 @@ describe("document preview contents", () => {
             { kind: "html", text: "<b>Results</b>" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**saved markdown**" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
@@ -1853,5 +1877,32 @@ describe("resolveEditorSelectedLineRange", () => {
         10,
       ),
     ).toEqual({ startLine: 2, endLine: 7 });
+  });
+});
+
+describe("unlockOpenDocument", () => {
+  const fixture = NodeFS.readFileSync(
+    new URL("../../../test/fixtures/file-passwords/locked.odt", import.meta.url),
+  );
+
+  it("unlocks the fixture identically with and without crypto.subtle, and rejects wrong passwords", async () => {
+    const load = () => JSZip.loadAsync(fixture);
+    const native = await load();
+    await unlockOpenDocument(native, "open me");
+    const expected = await native.file("content.xml")?.async("uint8array");
+    expect(expected?.byteLength).toBeGreaterThan(0);
+
+    vi.stubGlobal("crypto", undefined);
+    try {
+      const fallback = await load();
+      await unlockOpenDocument(fallback, "open me");
+      expect(await fallback.file("content.xml")?.async("uint8array")).toEqual(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    await expect(unlockOpenDocument(await load(), "wrong")).rejects.toMatchObject({
+      code: "password-incorrect",
+    });
   });
 });
