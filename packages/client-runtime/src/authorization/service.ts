@@ -92,7 +92,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   {
     /** Predicts whether to warm the HTTP pool. Authorization still checks the current credential. */
     readonly canResumeWithUpgrade: (previous: PreparedConnection) => Effect.Effect<boolean>;
-    readonly requireSocketTicket: (httpBaseUrl: string) => Effect.Effect<void>;
+    readonly recordUpgrade: (httpBaseUrl: string, accepted: boolean) => Effect.Effect<void>;
     readonly authorizeBearer: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
@@ -217,7 +217,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const httpClient = yield* HttpClient.HttpClient;
   const cache = yield* Effect.serviceOption(EnvironmentCacheStore);
   const knownHosts = new Map<string, ExecutionEnvironmentDescriptor>();
-  const ticketOnlyHosts = new Set<string>();
+  const upgradeSupport = new Map<string, boolean>();
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -706,7 +706,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     issuedHere: boolean,
     fresh?: ExecutionEnvironmentDescriptor,
   ) {
-    if (ticketOnlyHosts.has(endpoint.httpBaseUrl)) return;
+    if (upgradeSupport.get(endpoint.httpBaseUrl) === false) return;
     const http = new URL(endpoint.httpBaseUrl);
     const ws = new URL(endpoint.wsBaseUrl);
     if (http.protocol !== "https:" || ws.protocol !== "wss:" || http.host !== ws.host) return;
@@ -982,15 +982,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
-    requireSocketTicket: Effect.fn("environment.authorization.requireSocketTicket")((httpBaseUrl) =>
+    recordUpgrade: Effect.fn("environment.authorization.recordUpgrade")((httpBaseUrl, accepted) =>
       Effect.sync(() => {
-        ticketOnlyHosts.add(httpBaseUrl);
+        // Android can block a dial in the background even on a route that works.
+        if (accepted || !upgradeSupport.has(httpBaseUrl)) upgradeSupport.set(httpBaseUrl, accepted);
       }),
     ),
     canResumeWithUpgrade: Effect.fn("environment.authorization.canResumeWithUpgrade")((previous) =>
       Effect.succeed(
         previous.httpAuthorization?._tag === "Dpop" &&
-          !ticketOnlyHosts.has(previous.httpBaseUrl) &&
+          upgradeSupport.get(previous.httpBaseUrl) !== false &&
           knownHosts.get(previous.httpBaseUrl)?.environmentId === previous.environmentId,
       ),
     ),

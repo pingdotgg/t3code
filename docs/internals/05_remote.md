@@ -22,8 +22,8 @@ execution model.
   When discovery was skipped, an unchanged-config reply must name the environment itself.
   Otherwise request the full config so the cached copy cannot supply its own proof of identity.
   If the upgrade fails, repeat normal discovery and ticket authorization for a precise diagnosis.
-  Silence goes through supervisor backoff first. After a failed handshake the client uses
-  tickets at that address until restart, so a proxy that strips headers costs only one dial.
+  Silence goes through supervisor backoff first. If the first handshake fails, use tickets
+  at that address until restart. Once headers have worked, a network outage cannot undo that.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

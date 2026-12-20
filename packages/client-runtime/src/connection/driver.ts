@@ -508,17 +508,16 @@ export const make = Effect.gen(function* () {
           // Native sockets hide upgrade status codes. A fresh descriptor and
           // ticket recover both the route and the host's actual diagnosis.
           const scope = yield* Scope.fork(yield* Scope.Scope);
-          let upgraded = false;
-          const onOpen = Effect.sync(() => {
-            upgraded = true;
-          }).pipe(Effect.andThen(options?.onSocketOpen ?? Effect.void));
+          const onOpen = remote
+            .recordUpgrade(candidate.httpBaseUrl, true)
+            .pipe(Effect.andThen(options?.onSocketOpen ?? Effect.void));
           const result = yield* open(candidate, onOpen).pipe(
             Scope.provide(scope),
             Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
             Effect.result,
           );
           if (result._tag === "Success") return result.success;
-          if (!upgraded) yield* remote.requireSocketTicket(candidate.httpBaseUrl);
+          yield* remote.recordUpgrade(candidate.httpBaseUrl, false);
           if (result.failure.reason === "timeout") return yield* result.failure;
           yield* reportProgress({ stage: "preparing" });
           return yield* open(yield* resolver.prepare(routeCatalog));
