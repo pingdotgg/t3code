@@ -3,6 +3,7 @@ import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/con
 
 import {
   snapShotStatus,
+  snapShotShortcutStatus,
   snapShotSetupButtonLabel,
   snapShotSetupComplete,
 } from "./SnapShotSettings.logic";
@@ -34,4 +35,16 @@ it("hides macOS setup only while permissions and the shortcut are all in place",
       true,
     ),
   ).toBe(true);
+});
+
+it("confirms a saved capture shortcut in one row only", () => {
+  const saved: DesktopSnapShotState = {
+    mode: "direct",
+    shortcut: DEFAULT_CLIENT_SETTINGS.snapShotShortcut,
+    shortcutRegistered: true,
+    shortcutMessage: null,
+    message: null,
+  };
+  const rows = [snapShotStatus(saved, true), snapShotShortcutStatus(saved)];
+  expect(rows.filter((status) => status?.startsWith("Shortcut saved"))).toHaveLength(1);
 });
