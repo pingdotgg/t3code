@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -329,12 +330,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
-  it.effect("reports agent activity publishing from the current secret state", () =>
+  it.effect("recovers publishing changes missed while the secret watch was down", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-publish-test-",
       });
+      let attempts = 0;
       const layerTest = Layer.mergeAll(
         ServerEnvironment.layer.pipe(
           Layer.provide(ServerSecretStore.layer),
@@ -367,13 +369,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
         const linked = yield* serverEnvironment.getDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
+        expect(attempts).toBe(1);
+        yield* TestClock.adjust("1 second");
+        expect(attempts).toBe(2);
         expect(yield* Queue.take(changes)).toBe(true);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
         expect(yield* Queue.take(changes)).toBe(false);
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(
+        Effect.provide(layerTest),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          watch: (directory, options) =>
+            ++attempts === 1
+              ? Stream.die(new Error("watch registration failed"))
+              : fileSystem.watch(directory, options),
+        }),
+      );
     }),
   );
 });

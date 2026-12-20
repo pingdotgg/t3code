@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -391,26 +392,31 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => lastEnvironmentName),
   );
 
-  // The CLI writes these files outside the server process. Read once the directory watch
-  // is active too, so a change between the initial snapshot and subscription isn't lost.
+  // The CLI writes outside the server process. Read after each registration to catch
+  // changes made between the initial snapshot and subscription or during backoff.
   const publishingFiles = new Set(
     [PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_URL_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET].map(
       (name) => `${name}.bin`,
     ),
   );
-  const agentActivityPublishingChanges = yield* Stream.unwrap(
-    Effect.gen(function* () {
-      if (secrets.directory === undefined) return Stream.empty;
-      const ready = yield* Deferred.make<void>();
-      const onReady = () => Deferred.doneUnsafe(ready, Exit.void);
-      const changes = fileSystem.watch(secrets.directory, { onReady }).pipe(
-        Stream.filter((event) => publishingFiles.has(path.basename(event.path))),
-        Stream.as(undefined),
-        Stream.ignoreCause({ log: true }),
-        Stream.ensuring(Effect.sync(onReady)),
-      );
-      return Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)));
-    }),
+  const watchPublishing = (directory: string) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const onReady = () => Deferred.doneUnsafe(ready, Exit.void);
+        const changes = fileSystem.watch(directory, { onReady }).pipe(
+          Stream.filter((event) => publishingFiles.has(path.basename(event.path))),
+          Stream.as(undefined),
+          Stream.ignoreCause({ log: true }),
+          Stream.ensuring(Effect.sync(onReady)),
+        );
+        return Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)));
+      }),
+    ).pipe(
+      Stream.repeat(Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("1 minute")])),
+    );
+  const agentActivityPublishingChanges = yield* (
+    secrets.directory === undefined ? Stream.empty : watchPublishing(secrets.directory)
   ).pipe(
     Stream.mapEffect(() => readAgentActivityPublishingActive(secrets)),
     Stream.changes,
