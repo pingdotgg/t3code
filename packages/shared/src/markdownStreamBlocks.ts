@@ -1,4 +1,11 @@
-import { githubHeadingSlug } from "./markdownFragments";
+// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
+export function githubHeadingSlug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
+    .replace(/ /g, "-");
+}
 
 // Footnotes, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;

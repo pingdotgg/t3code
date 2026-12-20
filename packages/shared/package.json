@@ -638,6 +638,10 @@
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
     },
+    "./markdownStreamBlocks": {
+      "types": "./src/markdownStreamBlocks.ts",
+      "import": "./src/markdownStreamBlocks.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
