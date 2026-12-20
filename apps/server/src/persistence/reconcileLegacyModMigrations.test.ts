@@ -135,9 +135,15 @@ describe("legacy Mod migration reconciliation (136..141 -> 165..170)", () => {
         );
         assert.deepStrictEqual(yield* readHistory, migrationManifest);
 
-        // All legacy Mod business rows must remain 100% intact.
+        // All legacy Mod business rows must remain 100% intact (with additive default columns from 172).
         assert.deepStrictEqual(yield* sql`SELECT * FROM project_instructions`, beforeInstructions);
-        assert.deepStrictEqual(yield* sql`SELECT * FROM project_memories`, beforeMemories);
+        assert.deepStrictEqual(
+          yield* sql`
+            SELECT id, project_id, category, title, content, status, pinned, revision, source_json, updated_by_json, created_at, updated_at
+            FROM project_memories
+          `,
+          beforeMemories.map((row) => ({ ...row, pinned: 0 })),
+        );
         assert.deepStrictEqual(yield* sql`SELECT * FROM project_library_items`, beforeLibrary);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM coordinator_rolling_summaries`,
@@ -145,8 +151,15 @@ describe("legacy Mod migration reconciliation (136..141 -> 165..170)", () => {
         );
         assert.deepStrictEqual(yield* sql`SELECT * FROM coordinator_rollover_seeds`, beforeSeeds);
         assert.deepStrictEqual(
-          yield* sql`SELECT * FROM project_context_deliveries`,
-          beforeDeliveries,
+          yield* sql`
+            SELECT delivery_key, project_id, delivered_through_iso, instructions_fingerprint, memories_fingerprint, delivered_items_json, anchor_state_json, updated_at
+            FROM project_context_deliveries
+          `,
+          beforeDeliveries.map((row) => ({
+            ...row,
+            delivered_items_json: "{}",
+            anchor_state_json: "{}",
+          })),
         );
         assert.deepStrictEqual(yield* sql`SELECT * FROM worktree_repositories`, beforeWorktrees);
 

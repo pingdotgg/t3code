@@ -139,6 +139,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -1643,6 +1644,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const projectContext = yield* Effect.serviceOption(ProjectContextService.ProjectContextService);
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -4005,6 +4007,25 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      const selectedContextBlock =
+        input.contextIds !== undefined &&
+        input.contextIds.length > 0 &&
+        Option.isSome(projectContext)
+          ? yield* projectContext.value
+              .formatSelectedContextForPrompt({
+                projectId: parent.thread.projectId,
+                ids: input.contextIds,
+              })
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("orchestrator-mcp.project-context-select-failed", {
+                    projectId: parent.thread.projectId,
+                    cause,
+                  }),
+                ),
+                Effect.orElseSucceed(() => ""),
+              )
+          : "";
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -4023,7 +4044,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: input.task,
-              childPrompt: taskPrompt(input),
+              childPrompt: taskPrompt(input, selectedContextBlock),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,

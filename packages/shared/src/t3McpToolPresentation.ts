@@ -476,6 +476,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
   t3_project_memory_list: tool(["List", "Listing", "Listed", "project memories"], "project-read"),
   t3_project_memory_upsert: tool(["Save", "Saving", "Saved", "a project memory"], "project-update"),
+  t3_project_context_read: tool(
+    ["Read", "Reading", "Read", "project context items"],
+    "project-read",
+  ),
   t3_project_library_list: tool(
     ["List", "Listing", "Listed", "project library items"],
     "project-read",

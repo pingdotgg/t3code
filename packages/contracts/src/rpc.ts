@@ -552,6 +552,7 @@ import {
   ProjectContextRemoveLibraryItemResult,
   ProjectContextSetInstructionsInput,
   ProjectContextSetLibraryItemArchivedInput,
+  ProjectContextSetMemoryPinnedInput,
   ProjectContextSetMemoryStatusInput,
   ProjectContextSnapshot,
   ProjectContextUpsertMemoryInput,
@@ -585,6 +586,7 @@ export const WS_METHODS = {
   projectContextSetInstructions: "projectContext.setInstructions",
   projectContextUpsertMemory: "projectContext.upsertMemory",
   projectContextSetMemoryStatus: "projectContext.setMemoryStatus",
+  projectContextSetMemoryPinned: "projectContext.setMemoryPinned",
   projectContextAddLibraryItem: "projectContext.addLibraryItem",
   projectContextSetLibraryItemArchived: "projectContext.setLibraryItemArchived",
   projectContextRemoveLibraryItem: "projectContext.removeLibraryItem",
@@ -1975,6 +1977,12 @@ const WsProjectContextSetMemoryStatusRpc = Rpc.make(WS_METHODS.projectContextSet
   error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectContextSetMemoryPinnedRpc = Rpc.make(WS_METHODS.projectContextSetMemoryPinned, {
+  payload: ProjectContextSetMemoryPinnedInput,
+  success: ProjectMemoryEntry,
+  error: Schema.Union([ProjectContextError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectContextAddLibraryItemRpc = Rpc.make(WS_METHODS.projectContextAddLibraryItem, {
   payload: ProjectContextAddLibraryItemInput,
   success: ProjectLibraryItem,
@@ -3106,6 +3114,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectContextSetInstructionsRpc,
   WsProjectContextUpsertMemoryRpc,
   WsProjectContextSetMemoryStatusRpc,
+  WsProjectContextSetMemoryPinnedRpc,
   WsProjectContextAddLibraryItemRpc,
   WsProjectContextSetLibraryItemArchivedRpc,
   WsProjectContextRemoveLibraryItemRpc,

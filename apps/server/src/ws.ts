@@ -4723,6 +4723,29 @@ const layerWsRpc = (
                     }),
                 ),
               ),
+          [WS_METHODS.projectContextSetMemoryPinned]: (input) =>
+            projectContext
+              .setMemoryPinned({
+                ...input,
+                actor: { kind: "user" },
+              })
+              .pipe(
+                Effect.tap((entry) =>
+                  manual.memory(input.projectId, input.pinned ? "Pinned" : "Unpinned", entry.title),
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectContextError({
+                      operation:
+                        cause._tag === "ProjectContextStorageError"
+                          ? cause.operation
+                          : "update memory pinned state",
+                      projectId: cause.projectId,
+                      message: cause.message,
+                      cause,
+                    }),
+                ),
+              ),
           [WS_METHODS.projectContextAddLibraryItem]: (input) =>
             projectContext
               .addLibraryItem({

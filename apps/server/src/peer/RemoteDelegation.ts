@@ -542,6 +542,7 @@ const make = Effect.gen(function* () {
             .formatPromptContext({
               projectId: parent.thread.projectId,
               remoteHome: { environmentId: hereId, projectId: parent.thread.projectId },
+              ...(input.contextIds === undefined ? {} : { preExpandIds: input.contextIds }),
             })
             .pipe(
               Effect.tapError((cause) =>

@@ -116,6 +116,13 @@ export function createProjectContextAtoms<R, E>(
       refreshContext(target.environmentId, target.input.projectId, registry),
   });
 
+  const setMemoryPinned = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:project-context:set-memory-pinned",
+    tag: WS_METHODS.projectContextSetMemoryPinned,
+    onSuccess: (target, registry) =>
+      refreshContext(target.environmentId, target.input.projectId, registry),
+  });
+
   const addLibraryItem = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:project-context:add-library-item",
     tag: WS_METHODS.projectContextAddLibraryItem,
@@ -145,6 +152,7 @@ export function createProjectContextAtoms<R, E>(
     setInstructions,
     upsertMemory,
     setMemoryStatus,
+    setMemoryPinned,
     addLibraryItem,
     setLibraryItemArchived,
     removeLibraryItem,

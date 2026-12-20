@@ -2,9 +2,21 @@
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,
-  formatProjectContextForPrompt,
+  formatPinnedProjectMemoriesForPrompt,
+  formatProgressiveProjectContextForPrompt,
+  formatProjectContextDeltaResultForPrompt,
+  formatProjectContextReanchorResultForPrompt,
+  formatSelectedProjectContextForPrompt,
   IsoDateTime,
   PositiveInt,
+  PROJECT_CONTEXT_REANCHOR_CONTEXT_RATIO,
+  PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN,
+  PROJECT_CONTEXT_REANCHOR_TOKEN_DELTA,
+  PROJECT_CONTEXT_REANCHOR_TURN_SPAN,
+  PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS,
+  PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS,
+  PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS,
+  PROJECT_REANCHOR_PINNED_MAX_CHARS,
   ProjectId,
   ProjectLibraryItemId,
   ProjectLibraryItemKind,
@@ -17,6 +29,7 @@ import {
   ThreadId,
   type ProjectContextInstructions,
   type ProjectContextPromptHome,
+  type ProjectContextReanchorReason,
   type ProjectContextSnapshot,
   type ProjectLibraryItem,
   type ProjectMemoryEntry,
@@ -49,6 +62,7 @@ const MemoryRow = Schema.Struct({
   title: Schema.String,
   content: Schema.String,
   status: ProjectMemoryStatus,
+  pinned: Schema.Number,
   revision: PositiveInt,
   source: MemorySourceFromJson,
   updatedBy: MemorySourceFromJson,
@@ -71,6 +85,66 @@ const LibraryItemRow = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
+
+const DeliveredMemoryWatermark = Schema.Struct({
+  revision: PositiveInt,
+  tier: Schema.Literals(["l0", "l1", "l2", "omitted"]),
+});
+
+const DeliveredLibraryWatermark = Schema.Struct({
+  updatedAt: IsoDateTime,
+  tier: Schema.Literals(["l1", "l2", "omitted"]),
+});
+
+const DeliveredProjectContextItems = Schema.Struct({
+  version: Schema.Literal(1),
+  memories: Schema.Record(Schema.String, DeliveredMemoryWatermark),
+  library: Schema.Record(Schema.String, DeliveredLibraryWatermark),
+});
+type DeliveredProjectContextItems = typeof DeliveredProjectContextItems.Type;
+
+const ProjectContextAnchorState = Schema.Struct({
+  version: Schema.Literal(1),
+  deliveredTurnCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  l0AnchoredAtTurn: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  l0AnchoredAtTokens: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  lastObservedTokens: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  lastCompactionOrdinal: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+type ProjectContextAnchorState = typeof ProjectContextAnchorState.Type;
+
+const DeliveredItemsFromJson = Schema.fromJsonString(DeliveredProjectContextItems);
+const AnchorStateFromJson = Schema.fromJsonString(ProjectContextAnchorState);
+const decodeDeliveredItems = Schema.decodeUnknownOption(DeliveredItemsFromJson);
+const decodeAnchorState = Schema.decodeUnknownOption(AnchorStateFromJson);
+const encodeDeliveredItems = Schema.encodeSync(DeliveredItemsFromJson);
+const encodeAnchorState = Schema.encodeSync(AnchorStateFromJson);
+
+const DEFAULT_ANCHOR_STATE: ProjectContextAnchorState = {
+  version: 1,
+  deliveredTurnCount: 0,
+  l0AnchoredAtTurn: 0,
+  l0AnchoredAtTokens: null,
+  lastObservedTokens: null,
+  lastCompactionOrdinal: 0,
+};
+
+export interface ProjectContextReanchorPolicy {
+  readonly tokenDeltaThreshold?: number | undefined;
+  readonly contextRatioThreshold?: number | undefined;
+  readonly turnSpanThreshold?: number | undefined;
+  readonly maxTurnSpanThreshold?: number | undefined;
+}
+
+export interface ProjectContextDeliverySessionMetrics {
+  readonly usedTokens?: number | null | undefined;
+  readonly maxTokens?: number | null | undefined;
+  readonly compactionOrdinal?: number | undefined;
+  readonly forceL0Reanchor?: boolean | undefined;
+  readonly reanchorPolicy?: ProjectContextReanchorPolicy | undefined;
+}
 
 export class ProjectContextStorageError extends Schema.TaggedError<ProjectContextStorageError>()(
   "ProjectContextStorageError",
@@ -106,6 +180,8 @@ const DeliveryRow = Schema.Struct({
   deliveredThroughIso: IsoDateTime,
   instructionsFingerprint: Schema.String,
   memoriesFingerprint: Schema.String,
+  deliveredItemsJson: Schema.String,
+  anchorStateJson: Schema.String,
   updatedAt: IsoDateTime,
 });
 
@@ -115,11 +191,22 @@ export interface ProjectContextDeliveryWatermark {
   readonly deliveredThroughIso: IsoDateTime;
   readonly instructionsFingerprint: string;
   readonly memoriesFingerprint: string;
+  readonly deliveredItemsJson?: string | undefined;
+  readonly anchorStateJson?: string | undefined;
 }
 
 export interface PreparedProjectContextDelivery {
   readonly text: string;
   readonly watermark: ProjectContextDeliveryWatermark;
+  readonly reanchoredReason?: ProjectContextReanchorReason | undefined;
+}
+
+export interface ReadProjectContextItemsResult {
+  readonly projectId: ProjectId;
+  readonly instructions?: string | undefined;
+  readonly memories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly libraryItems: ReadonlyArray<ProjectLibraryItem>;
+  readonly missingIds: ReadonlyArray<string>;
 }
 
 function hashText(value: string): string {
@@ -139,6 +226,23 @@ function fingerprintMemories(memories: ReadonlyArray<ProjectMemoryEntry>): strin
         entry.id,
         entry.revision,
         entry.category,
+        entry.pinned,
+        entry.title,
+        entry.content,
+        entry.updatedAt,
+      ]),
+    ),
+  );
+}
+
+function fingerprintMemoriesLegacy(memories: ReadonlyArray<ProjectMemoryEntry>): string {
+  if (memories.length === 0) return "";
+  return hashText(
+    JSON.stringify(
+      memories.map((entry) => [
+        entry.id,
+        entry.revision,
+        entry.category,
         entry.title,
         entry.content,
         entry.updatedAt,
@@ -151,6 +255,75 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
   if (value == null) return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeTokenCount(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
+
+function evaluateReanchorReason(input: {
+  readonly hasL0Content: boolean;
+  readonly priorAnchor: ProjectContextAnchorState;
+  readonly nextTurnCount: number;
+  readonly sessionMetrics: ProjectContextDeliverySessionMetrics | undefined;
+}): ProjectContextReanchorReason | null {
+  if (!input.hasL0Content) return null;
+  const metrics = input.sessionMetrics;
+  if (metrics?.forceL0Reanchor === true) return "forced";
+
+  const compactionOrdinal = Math.max(0, Math.floor(metrics?.compactionOrdinal ?? 0));
+  if (compactionOrdinal > input.priorAnchor.lastCompactionOrdinal) {
+    return "compaction";
+  }
+
+  const usedTokens = normalizeTokenCount(metrics?.usedTokens);
+  const maxTokens = normalizeTokenCount(metrics?.maxTokens);
+  const policy = metrics?.reanchorPolicy;
+  const tokenDeltaThreshold = policy?.tokenDeltaThreshold ?? PROJECT_CONTEXT_REANCHOR_TOKEN_DELTA;
+  const contextRatioThreshold =
+    policy?.contextRatioThreshold ?? PROJECT_CONTEXT_REANCHOR_CONTEXT_RATIO;
+  const turnSpanThreshold = policy?.turnSpanThreshold ?? PROJECT_CONTEXT_REANCHOR_TURN_SPAN;
+  const maxTurnSpanThreshold =
+    policy?.maxTurnSpanThreshold ?? PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN;
+
+  if (input.priorAnchor.l0AnchoredAtTurn === 0) {
+    return null;
+  }
+
+  if (usedTokens !== null) {
+    // A sharp drop vs the previous turn's observed token count (>=40% drop from >=20k) signals provider-side compaction.
+    const dropBaseline =
+      input.priorAnchor.lastObservedTokens ?? input.priorAnchor.l0AnchoredAtTokens;
+    if (
+      dropBaseline !== null &&
+      dropBaseline >= 20_000 &&
+      usedTokens <= Math.floor(dropBaseline * 0.6)
+    ) {
+      return "compaction";
+    }
+    if (input.priorAnchor.l0AnchoredAtTokens !== null) {
+      const tokenGrowth = Math.max(0, usedTokens - input.priorAnchor.l0AnchoredAtTokens);
+      const effectiveTokenThreshold =
+        maxTokens !== null && maxTokens > 0
+          ? Math.min(
+              tokenDeltaThreshold,
+              Math.max(8_000, Math.floor(maxTokens * contextRatioThreshold)),
+            )
+          : tokenDeltaThreshold;
+      if (tokenGrowth >= effectiveTokenThreshold) {
+        return "token_span";
+      }
+    }
+  }
+
+  const turnsSinceAnchor = input.nextTurnCount - input.priorAnchor.l0AnchoredAtTurn;
+  const effectiveTurnLimit = usedTokens === null ? turnSpanThreshold : maxTurnSpanThreshold;
+  if (effectiveTurnLimit > 0 && turnsSinceAnchor >= effectiveTurnLimit) {
+    return "turn_span";
+  }
+
+  return null;
 }
 
 export class ProjectContextService extends Context.Service<
@@ -175,12 +348,19 @@ export class ProjectContextService extends Context.Service<
       readonly category: ProjectMemoryCategory;
       readonly title: string;
       readonly content: string;
+      readonly pinned?: boolean | undefined;
       readonly actor: ProjectMemorySource;
     }) => Effect.Effect<ProjectMemoryEntry, ProjectContextServiceError>;
     readonly setMemoryStatus: (input: {
       readonly projectId: ProjectId;
       readonly memoryId: ProjectMemoryId;
       readonly status: ProjectMemoryStatus;
+      readonly actor: ProjectMemorySource;
+    }) => Effect.Effect<ProjectMemoryEntry, ProjectContextServiceError>;
+    readonly setMemoryPinned: (input: {
+      readonly projectId: ProjectId;
+      readonly memoryId: ProjectMemoryId;
+      readonly pinned: boolean;
       readonly actor: ProjectMemorySource;
     }) => Effect.Effect<ProjectMemoryEntry, ProjectContextServiceError>;
     readonly listLibraryItems: (input: {
@@ -209,16 +389,29 @@ export class ProjectContextService extends Context.Service<
       readonly projectId: ProjectId;
       readonly itemId: ProjectLibraryItemId;
     }) => Effect.Effect<boolean, ProjectContextStorageError>;
+    readonly readContextItems: (input: {
+      readonly projectId: ProjectId;
+      readonly memoryIds?: ReadonlyArray<ProjectMemoryId> | undefined;
+      readonly libraryItemIds?: ReadonlyArray<ProjectLibraryItemId> | undefined;
+      readonly includeInstructions?: boolean | undefined;
+    }) => Effect.Effect<ReadProjectContextItemsResult, ProjectContextStorageError>;
+    readonly formatSelectedContextForPrompt: (input: {
+      readonly projectId: ProjectId;
+      readonly ids: ReadonlyArray<string>;
+    }) => Effect.Effect<string, ProjectContextStorageError>;
     readonly formatPromptContext: (input: {
       readonly projectId: ProjectId;
       readonly sinceIso?: string | null | undefined;
       readonly remoteHome?: ProjectContextPromptHome | undefined;
+      readonly preExpandIds?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<string, ProjectContextStorageError>;
     readonly preparePromptContextDelivery: (input: {
       readonly projectId: ProjectId;
       readonly deliveryKey: string;
       readonly priorDeliveryKeys?: ReadonlyArray<string> | undefined;
       readonly remoteHome?: ProjectContextPromptHome | undefined;
+      readonly preExpandedIds?: ReadonlyArray<string> | undefined;
+      readonly sessionMetrics?: ProjectContextDeliverySessionMetrics | undefined;
     }) => Effect.Effect<PreparedProjectContextDelivery, ProjectContextStorageError>;
     readonly recordPromptContextDelivery: (
       watermark: ProjectContextDeliveryWatermark,
@@ -295,6 +488,8 @@ const make = Effect.gen(function* () {
         delivered_through_iso AS "deliveredThroughIso",
         instructions_fingerprint AS "instructionsFingerprint",
         memories_fingerprint AS "memoriesFingerprint",
+        delivered_items_json AS "deliveredItemsJson",
+        anchor_state_json AS "anchorStateJson",
         updated_at AS "updatedAt"
       FROM project_context_deliveries
       WHERE delivery_key = ${deliveryKey}
@@ -312,6 +507,7 @@ const make = Effect.gen(function* () {
         title AS "title",
         content AS "content",
         status AS "status",
+        pinned AS "pinned",
         revision AS "revision",
         source_json AS "source",
         updated_by_json AS "updatedBy",
@@ -319,7 +515,7 @@ const make = Effect.gen(function* () {
         updated_at AS "updatedAt"
       FROM project_memories
       WHERE project_id = ${projectId}
-      ORDER BY updated_at DESC, id ASC
+      ORDER BY pinned DESC, updated_at DESC, id ASC
     `,
   });
 
@@ -334,6 +530,7 @@ const make = Effect.gen(function* () {
         title AS "title",
         content AS "content",
         status AS "status",
+        pinned AS "pinned",
         revision AS "revision",
         source_json AS "source",
         updated_by_json AS "updatedBy",
@@ -341,6 +538,31 @@ const make = Effect.gen(function* () {
         updated_at AS "updatedAt"
       FROM project_memories
       WHERE project_id = ${projectId} AND id = ${memoryId}
+    `,
+  });
+
+  const findMemoryRowsByIds = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: ProjectId,
+      memoryIds: Schema.Array(ProjectMemoryId),
+    }),
+    Result: MemoryRow,
+    execute: ({ projectId, memoryIds }) => sql`
+      SELECT
+        id AS "id",
+        project_id AS "projectId",
+        category AS "category",
+        title AS "title",
+        content AS "content",
+        status AS "status",
+        pinned AS "pinned",
+        revision AS "revision",
+        source_json AS "source",
+        updated_by_json AS "updatedBy",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM project_memories
+      WHERE project_id = ${projectId} AND id IN ${sql.in(memoryIds)}
     `,
   });
 
@@ -391,6 +613,32 @@ const make = Effect.gen(function* () {
     `,
   });
 
+  const findLibraryRowsByIds = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: ProjectId,
+      itemIds: Schema.Array(ProjectLibraryItemId),
+    }),
+    Result: LibraryItemRow,
+    execute: ({ projectId, itemIds }) => sql`
+      SELECT
+        id AS "id",
+        project_id AS "projectId",
+        kind AS "kind",
+        origin AS "origin",
+        title AS "title",
+        summary AS "summary",
+        file_path AS "filePath",
+        url AS "url",
+        environment_id AS "environmentId",
+        thread_id AS "threadId",
+        archived_at AS "archivedAt",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM project_library_items
+      WHERE project_id = ${projectId} AND id IN ${sql.in(itemIds)}
+    `,
+  });
+
   const toEntry = (row: typeof MemoryRow.Type): ProjectMemoryEntry => ({
     id: row.id,
     projectId: row.projectId,
@@ -398,6 +646,7 @@ const make = Effect.gen(function* () {
     title: row.title,
     content: row.content,
     status: row.status,
+    pinned: row.pinned !== 0,
     revision: row.revision,
     source: row.source,
     updatedBy: row.updatedBy,
@@ -541,13 +790,14 @@ const make = Effect.gen(function* () {
     if (input.memoryId === undefined) {
       const id = ProjectMemoryId.make(`pmem_${yield* random.uuidV4()}`);
       const revision = PositiveInt.make(1);
+      const pinned = input.pinned === true;
       yield* sql`
         INSERT INTO project_memories (
-          id, project_id, category, title, content, status, revision,
+          id, project_id, category, title, content, status, pinned, revision,
           source_json, updated_by_json, created_at, updated_at
         )
         VALUES (
-          ${id}, ${input.projectId}, ${input.category}, ${title}, ${content}, 'active', ${revision},
+          ${id}, ${input.projectId}, ${input.category}, ${title}, ${content}, 'active', ${pinned ? 1 : 0}, ${revision},
           ${actorJson}, ${actorJson}, ${now}, ${now}
         )
       `.pipe(
@@ -568,6 +818,7 @@ const make = Effect.gen(function* () {
         title,
         content,
         status: "active",
+        pinned,
         revision,
         source: input.actor,
         updatedBy: input.actor,
@@ -597,12 +848,14 @@ const make = Effect.gen(function* () {
       });
     }
     const nextRevision = PositiveInt.make(existing.value.revision + 1);
+    const nextPinned = input.pinned === undefined ? existing.value.pinned !== 0 : input.pinned;
     yield* sql`
       UPDATE project_memories
       SET
         category = ${input.category},
         title = ${title},
         content = ${content},
+        pinned = ${nextPinned ? 1 : 0},
         revision = ${nextRevision},
         updated_by_json = ${actorJson},
         updated_at = ${now}
@@ -623,6 +876,7 @@ const make = Effect.gen(function* () {
       category: input.category,
       title,
       content,
+      pinned: nextPinned,
       revision: nextRevision,
       updatedBy: input.actor,
       updatedAt: now,
@@ -686,6 +940,69 @@ const make = Effect.gen(function* () {
     return {
       ...toEntry(existing.value),
       status: input.status,
+      revision: nextRevision,
+      updatedBy: input.actor,
+      updatedAt: now,
+    };
+  });
+
+  const setMemoryPinned: ProjectContextService["Service"]["setMemoryPinned"] = Effect.fn(
+    "ProjectContextService.setMemoryPinned",
+  )(function* (input) {
+    const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+    const existing = yield* findMemoryRow({
+      projectId: input.projectId,
+      memoryId: input.memoryId,
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "read memory",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(existing)) {
+      return yield* new ProjectContextNotFoundError({
+        entity: "memory",
+        projectId: input.projectId,
+        id: input.memoryId,
+      });
+    }
+    const actorJson = yield* encodeMemorySourceJson(input.actor).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "encode memory actor",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    const nextRevision = PositiveInt.make(existing.value.revision + 1);
+    yield* sql`
+      UPDATE project_memories
+      SET
+        pinned = ${input.pinned ? 1 : 0},
+        revision = ${nextRevision},
+        updated_by_json = ${actorJson},
+        updated_at = ${now}
+      WHERE project_id = ${input.projectId} AND id = ${input.memoryId}
+    `.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "update memory pinned state",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+    yield* notifyChanged(input.projectId);
+    return {
+      ...toEntry(existing.value),
+      pinned: input.pinned,
       revision: nextRevision,
       updatedBy: input.actor,
       updatedAt: now,
@@ -843,11 +1160,101 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  const readContextItems: ProjectContextService["Service"]["readContextItems"] = Effect.fn(
+    "ProjectContextService.readContextItems",
+  )(function* (input) {
+    const uniqueMemoryIds = [...new Set(input.memoryIds ?? [])];
+    const uniqueLibraryIds = [...new Set(input.libraryItemIds ?? [])];
+    const [instructionsRow, memoryRows, libraryRows] = yield* Effect.all([
+      input.includeInstructions === true
+        ? findInstructionsRow(input.projectId)
+        : Effect.succeed(Option.none<typeof InstructionsRow.Type>()),
+      uniqueMemoryIds.length > 0
+        ? findMemoryRowsByIds({ projectId: input.projectId, memoryIds: uniqueMemoryIds })
+        : Effect.succeed([] as ReadonlyArray<typeof MemoryRow.Type>),
+      uniqueLibraryIds.length > 0
+        ? findLibraryRowsByIds({ projectId: input.projectId, itemIds: uniqueLibraryIds })
+        : Effect.succeed([] as ReadonlyArray<typeof LibraryItemRow.Type>),
+    ]).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectContextStorageError({
+            operation: "read context items",
+            projectId: input.projectId,
+            cause,
+          }),
+      ),
+    );
+
+    const memoryById = new Map(memoryRows.map((row) => [row.id, toEntry(row)]));
+    const libraryById = new Map(libraryRows.map((row) => [row.id, toLibraryItem(row)]));
+    const memories: Array<ProjectMemoryEntry> = [];
+    const libraryItems: Array<ProjectLibraryItem> = [];
+    const missingIds: Array<string> = [];
+
+    for (const id of uniqueMemoryIds) {
+      const match = memoryById.get(id);
+      if (match === undefined) {
+        missingIds.push(id);
+      } else {
+        memories.push(match);
+      }
+    }
+    for (const id of uniqueLibraryIds) {
+      const match = libraryById.get(id);
+      if (match === undefined) {
+        missingIds.push(id);
+      } else {
+        libraryItems.push(match);
+      }
+    }
+
+    return {
+      projectId: input.projectId,
+      ...(input.includeInstructions === true
+        ? { instructions: Option.isSome(instructionsRow) ? instructionsRow.value.instructions : "" }
+        : {}),
+      memories,
+      libraryItems,
+      missingIds,
+    };
+  });
+
+  const formatSelectedContextForPrompt: ProjectContextService["Service"]["formatSelectedContextForPrompt"] =
+    Effect.fn("ProjectContextService.formatSelectedContextForPrompt")(function* (input) {
+      const uniqueIds = [
+        ...new Set(input.ids.map((id) => id.trim()).filter((id) => id.length > 0)),
+      ];
+      if (uniqueIds.length === 0) return "";
+      const activeMemories = yield* listMemories({ projectId: input.projectId });
+      const pinnedL0Ids = new Set<string>(
+        formatPinnedProjectMemoriesForPrompt(activeMemories).includedIds,
+      );
+      const memoryIds = uniqueIds
+        .filter((id) => !id.startsWith("plib_") && !pinnedL0Ids.has(id))
+        .map((id) => ProjectMemoryId.make(id));
+      const libraryItemIds = uniqueIds
+        .filter((id) => !id.startsWith("pmem_"))
+        .map((id) => ProjectLibraryItemId.make(id));
+      if (memoryIds.length === 0 && libraryItemIds.length === 0) return "";
+      const items = yield* readContextItems({
+        projectId: input.projectId,
+        memoryIds,
+        libraryItemIds,
+      });
+      return formatSelectedProjectContextForPrompt({
+        memories: items.memories,
+        libraryItems: items.libraryItems,
+        tagName: "project_context_selected",
+      }).text;
+    });
+
   const formatPromptContext: ProjectContextService["Service"]["formatPromptContext"] = Effect.fn(
     "ProjectContextService.formatPromptContext",
   )(function* (input) {
     const snapshot = yield* get(input.projectId);
     const activeMemories = snapshot.memories.filter((entry) => entry.status === "active");
+    const activeLibrary = snapshot.libraryItems.filter((item) => item.archivedAt === null);
     const hasFreshInstructions =
       snapshot.instructions.trim().length > 0 &&
       (input.sinceIso == null ||
@@ -856,12 +1263,17 @@ const make = Effect.gen(function* () {
     const hasFreshMemories =
       activeMemories.length > 0 &&
       (input.sinceIso == null || activeMemories.some((entry) => entry.updatedAt > input.sinceIso!));
-    if (!hasFreshInstructions && !hasFreshMemories) return "";
-    return formatProjectContextForPrompt({
+    const hasFreshLibrary =
+      activeLibrary.length > 0 &&
+      (input.sinceIso == null || activeLibrary.some((item) => item.updatedAt > input.sinceIso!));
+    if (!hasFreshInstructions && !hasFreshMemories && !hasFreshLibrary) return "";
+    return formatProgressiveProjectContextForPrompt({
       instructions: hasFreshInstructions ? snapshot.instructions : "",
-      memories: hasFreshMemories ? activeMemories : undefined,
+      memories: hasFreshMemories ? activeMemories : [],
+      libraryItems: hasFreshLibrary ? activeLibrary : [],
+      preExpandIds: input.preExpandIds,
       remoteHome: input.remoteHome,
-    });
+    }).text;
   });
 
   const findDeliveryRowsByKeys = SqlSchema.findAll({
@@ -877,6 +1289,8 @@ const make = Effect.gen(function* () {
         delivered_through_iso AS "deliveredThroughIso",
         instructions_fingerprint AS "instructionsFingerprint",
         memories_fingerprint AS "memoriesFingerprint",
+        delivered_items_json AS "deliveredItemsJson",
+        anchor_state_json AS "anchorStateJson",
         updated_at AS "updatedAt"
       FROM project_context_deliveries
       WHERE project_id = ${projectId} AND delivery_key IN ${sql.in(deliveryKeys)}
@@ -927,61 +1341,353 @@ const make = Effect.gen(function* () {
         ),
       ]);
       const activeMemories = snapshot.memories.filter((entry) => entry.status === "active");
+      const activeLibrary = snapshot.libraryItems.filter((item) => item.archivedAt === null);
+      const activeMemoryById = new Map(activeMemories.map((entry) => [entry.id, entry]));
+      const activeLibraryById = new Map(activeLibrary.map((item) => [item.id, item]));
       const instructionsFingerprint = fingerprintInstructions(snapshot.instructions);
       const memoriesFingerprint = fingerprintMemories(activeMemories);
-
-      let hasFreshInstructions: boolean;
-      let instructionsCleared = false;
-      let hasFreshMemories: boolean;
-      let memoriesCleared = false;
-      if (Option.isSome(priorDelivery) && priorDelivery.value.projectId === input.projectId) {
-        hasFreshInstructions =
-          instructionsFingerprint !== "" &&
-          priorDelivery.value.instructionsFingerprint !== instructionsFingerprint;
-        instructionsCleared =
-          priorDelivery.value.instructionsFingerprint !== "" && instructionsFingerprint === "";
-        hasFreshMemories =
-          memoriesFingerprint !== "" &&
-          priorDelivery.value.memoriesFingerprint !== memoriesFingerprint;
-        memoriesCleared =
-          priorDelivery.value.memoriesFingerprint !== "" && memoriesFingerprint === "";
-      } else {
-        hasFreshInstructions = instructionsFingerprint !== "";
-        hasFreshMemories = memoriesFingerprint !== "";
-      }
-
-      const text =
-        !hasFreshInstructions && !instructionsCleared && !hasFreshMemories && !memoriesCleared
-          ? ""
-          : formatProjectContextForPrompt({
-              instructions: hasFreshInstructions ? snapshot.instructions : "",
-              instructionsCleared,
-              memories: hasFreshMemories ? activeMemories : undefined,
-              memoriesCleared,
-              remoteHome: input.remoteHome,
-            });
+      const preExpandedSet = new Set(input.preExpandedIds ?? []);
+      const usedTokens = normalizeTokenCount(input.sessionMetrics?.usedTokens);
+      const compactionOrdinal = Math.max(
+        0,
+        Math.floor(input.sessionMetrics?.compactionOrdinal ?? 0),
+      );
+      const pinnedBudget = formatPinnedProjectMemoriesForPrompt(activeMemories);
+      const l0PinnedIdSet = new Set<string>(pinnedBudget.includedIds);
+      const hasL0Content = instructionsFingerprint !== "" || pinnedBudget.includedCount > 0;
 
       const snapshotTimestamps = [
         ...(snapshot.instructionsUpdatedAt === null ? [] : [snapshot.instructionsUpdatedAt]),
         ...activeMemories.map((entry) => entry.updatedAt),
+        ...activeLibrary.map((item) => item.updatedAt),
       ].toSorted();
       const deliveredThroughIso = snapshotTimestamps.at(-1) ?? preparedAt;
 
+      const buildWatermark = (
+        deliveredItems: DeliveredProjectContextItems,
+        anchorState: ProjectContextAnchorState,
+      ): ProjectContextDeliveryWatermark => ({
+        deliveryKey: input.deliveryKey,
+        projectId: input.projectId,
+        deliveredThroughIso,
+        instructionsFingerprint,
+        memoriesFingerprint,
+        deliveredItemsJson: encodeDeliveredItems(deliveredItems),
+        anchorStateJson: encodeAnchorState(anchorState),
+      });
+
+      const hasMatchingPrior =
+        Option.isSome(priorDelivery) && priorDelivery.value.projectId === input.projectId;
+
+      if (!hasMatchingPrior) {
+        const formatted = formatProgressiveProjectContextForPrompt({
+          instructions: snapshot.instructions,
+          memories: activeMemories,
+          libraryItems: activeLibrary,
+          alreadyExpandedIds: input.preExpandedIds,
+          remoteHome: input.remoteHome,
+        });
+        const nextMemoryWatermarks: Record<string, typeof DeliveredMemoryWatermark.Type> = {};
+        for (const [id, tier] of Object.entries(formatted.deliveredMemoryTiers)) {
+          const entry = activeMemoryById.get(id as ProjectMemoryId);
+          if (entry !== undefined) {
+            nextMemoryWatermarks[id] = { revision: entry.revision, tier };
+          }
+        }
+        const nextLibraryWatermarks: Record<string, typeof DeliveredLibraryWatermark.Type> = {};
+        for (const [id, tier] of Object.entries(formatted.deliveredLibraryTiers)) {
+          const item = activeLibraryById.get(id as ProjectLibraryItemId);
+          if (item !== undefined) {
+            nextLibraryWatermarks[id] = { updatedAt: item.updatedAt, tier };
+          }
+        }
+        const nextDeliveredItems: DeliveredProjectContextItems = {
+          version: 1,
+          memories: nextMemoryWatermarks,
+          library: nextLibraryWatermarks,
+        };
+        const nextAnchorState: ProjectContextAnchorState = {
+          version: 1,
+          deliveredTurnCount: 1,
+          l0AnchoredAtTurn: hasL0Content ? 1 : 0,
+          l0AnchoredAtTokens: hasL0Content ? (usedTokens ?? 0) : null,
+          lastObservedTokens: usedTokens,
+          lastCompactionOrdinal: compactionOrdinal,
+        };
+        return {
+          text: formatted.text,
+          watermark: buildWatermark(nextDeliveredItems, nextAnchorState),
+        };
+      }
+
+      const prior = priorDelivery.value;
+      const parsedPriorItems = Option.getOrNull(decodeDeliveredItems(prior.deliveredItemsJson));
+      const priorAnchor = Option.getOrElse(decodeAnchorState(prior.anchorStateJson), () => ({
+        ...DEFAULT_ANCHOR_STATE,
+        deliveredTurnCount: 1,
+        l0AnchoredAtTurn: prior.instructionsFingerprint !== "" ? 1 : 0,
+        l0AnchoredAtTokens: prior.instructionsFingerprint !== "" ? 0 : null,
+        lastObservedTokens: null,
+      }));
+      const nextTurnCount = priorAnchor.deliveredTurnCount + 1;
+
+      // Upgrade legacy whole-block watermark rows cleanly without spuriously re-injecting unchanged data.
+      const effectivePriorItems: DeliveredProjectContextItems =
+        parsedPriorItems ??
+        (() => {
+          const legacyUnchanged =
+            prior.memoriesFingerprint !== "" &&
+            (prior.memoriesFingerprint === memoriesFingerprint ||
+              prior.memoriesFingerprint === fingerprintMemoriesLegacy(activeMemories));
+          const memories: Record<string, typeof DeliveredMemoryWatermark.Type> = {};
+          if (legacyUnchanged) {
+            for (const entry of activeMemories) {
+              memories[entry.id] = {
+                revision: entry.revision,
+                tier: l0PinnedIdSet.has(entry.id) ? "l0" : "l1",
+              };
+            }
+          }
+          const library: Record<string, typeof DeliveredLibraryWatermark.Type> = {};
+          for (const item of activeLibrary) {
+            library[item.id] = { updatedAt: item.updatedAt, tier: "l1" };
+          }
+          return { version: 1, memories, library };
+        })();
+
+      const instructionsChanged =
+        instructionsFingerprint !== "" && prior.instructionsFingerprint !== instructionsFingerprint;
+      const instructionsCleared =
+        prior.instructionsFingerprint !== "" && instructionsFingerprint === "";
+
+      const nextMemories: Record<string, typeof DeliveredMemoryWatermark.Type> = {
+        ...effectivePriorItems.memories,
+      };
+      const deltaPinnedMemories: Array<ProjectMemoryEntry> = [];
+      const deltaManifestMemories: Array<{
+        readonly entry: ProjectMemoryEntry;
+        readonly note?: string | undefined;
+      }> = [];
+      const removedMemoryIds: Array<string> = [];
+
+      for (const entry of activeMemories) {
+        const prev = effectivePriorItems.memories[entry.id];
+        const alreadyExpanded = preExpandedSet.has(entry.id);
+        const desiredTier: "l0" | "l1" | "l2" = alreadyExpanded
+          ? "l2"
+          : l0PinnedIdSet.has(entry.id)
+            ? "l0"
+            : "l1";
+        if (alreadyExpanded) {
+          nextMemories[entry.id] = { revision: entry.revision, tier: "l2" };
+          continue;
+        }
+        if (prev !== undefined && prev.revision === entry.revision) {
+          if (
+            prev.tier === desiredTier ||
+            (prev.tier === "l2" && desiredTier === "l1") ||
+            (prev.tier === "omitted" && desiredTier === "l1")
+          ) {
+            continue;
+          }
+          if (desiredTier === "l0") {
+            deltaPinnedMemories.push(entry);
+            nextMemories[entry.id] = { revision: entry.revision, tier: "l0" };
+          } else {
+            deltaManifestMemories.push({ entry, note: "unpinned" });
+            nextMemories[entry.id] = { revision: entry.revision, tier: "l1" };
+          }
+          continue;
+        }
+        if (desiredTier === "l0") {
+          deltaPinnedMemories.push(entry);
+          nextMemories[entry.id] = { revision: entry.revision, tier: "l0" };
+        } else {
+          const note =
+            prev === undefined || prev.tier === "omitted"
+              ? undefined
+              : prev.tier === "l0"
+                ? "unpinned, updated"
+                : "updated";
+          deltaManifestMemories.push({ entry, note });
+          nextMemories[entry.id] = { revision: entry.revision, tier: "l1" };
+        }
+      }
+
+      for (const priorId of Object.keys(effectivePriorItems.memories)) {
+        if (!activeMemoryById.has(priorId as ProjectMemoryId)) {
+          if (effectivePriorItems.memories[priorId]?.tier !== "omitted") {
+            removedMemoryIds.push(priorId);
+          }
+          delete nextMemories[priorId];
+        }
+      }
+      const hadVisiblePriorMemories =
+        Object.values(effectivePriorItems.memories).some((entry) => entry.tier !== "omitted") ||
+        (parsedPriorItems === null && prior.memoriesFingerprint !== "");
+      const allMemoriesCleared = activeMemories.length === 0 && hadVisiblePriorMemories;
+
+      const nextLibrary: Record<string, typeof DeliveredLibraryWatermark.Type> = {
+        ...effectivePriorItems.library,
+      };
+      const deltaManifestLibrary: Array<ProjectLibraryItem> = [];
+      const removedLibraryIds: Array<string> = [];
+
+      for (const item of activeLibrary) {
+        const prev = effectivePriorItems.library[item.id];
+        if (preExpandedSet.has(item.id)) {
+          nextLibrary[item.id] = { updatedAt: item.updatedAt, tier: "l2" };
+          continue;
+        }
+        if (prev === undefined || prev.updatedAt !== item.updatedAt) {
+          deltaManifestLibrary.push(item);
+          nextLibrary[item.id] = { updatedAt: item.updatedAt, tier: "l1" };
+        }
+      }
+
+      for (const priorId of Object.keys(effectivePriorItems.library)) {
+        if (!activeLibraryById.has(priorId as ProjectLibraryItemId)) {
+          if (effectivePriorItems.library[priorId]?.tier !== "omitted") {
+            removedLibraryIds.push(priorId);
+          }
+          delete nextLibrary[priorId];
+        }
+      }
+
+      const reanchorReason = evaluateReanchorReason({
+        hasL0Content,
+        priorAnchor,
+        nextTurnCount,
+        sessionMetrics: input.sessionMetrics,
+      });
+
+      const applyDeltaWatermarks = (
+        deltaResult: ReturnType<typeof formatProjectContextDeltaResultForPrompt>,
+      ) => {
+        for (const id of deltaResult.omittedPinnedIds) {
+          const entry = activeMemoryById.get(id);
+          if (entry !== undefined) {
+            nextMemories[id] = { revision: entry.revision, tier: "omitted" };
+          }
+        }
+        for (const id of deltaResult.omittedManifestMemoryIds) {
+          const entry = activeMemoryById.get(id);
+          if (entry !== undefined) {
+            nextMemories[id] = { revision: entry.revision, tier: "omitted" };
+          }
+        }
+        for (const id of deltaResult.omittedManifestLibraryIds) {
+          const item = activeLibraryById.get(id);
+          if (item !== undefined) {
+            nextLibrary[id] = { updatedAt: item.updatedAt, tier: "omitted" };
+          }
+        }
+      };
+
+      const sections: Array<string> = [];
+      if (reanchorReason !== null) {
+        // Never truncate freshly updated instructions or pinned memories down to the tighter re-anchor budget.
+        const reanchorResult = formatProjectContextReanchorResultForPrompt({
+          reason: reanchorReason,
+          instructions: snapshot.instructions,
+          memories: activeMemories,
+          maxInstructionChars: instructionsChanged
+            ? PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS
+            : PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS,
+          maxPinnedChars:
+            deltaPinnedMemories.length > 0
+              ? PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS
+              : PROJECT_REANCHOR_PINNED_MAX_CHARS,
+          remoteHome: input.remoteHome,
+        });
+        if (reanchorResult.text.length > 0) {
+          sections.push(reanchorResult.text);
+        }
+        const reanchoredPinnedSet = new Set<string>(reanchorResult.includedPinnedIds);
+        for (const entry of deltaPinnedMemories) {
+          if (!reanchoredPinnedSet.has(entry.id)) {
+            deltaManifestMemories.push({ entry, note: "pinned, overflowed L0" });
+            nextMemories[entry.id] = { revision: entry.revision, tier: "l1" };
+          }
+        }
+        // Any remaining non-L0 delta items (L1 index updates, removals, clears) stay separate.
+        const residualDelta = formatProjectContextDeltaResultForPrompt({
+          instructionsCleared,
+          manifestMemories: deltaManifestMemories,
+          removedMemoryIds,
+          allMemoriesCleared,
+          manifestLibraryItems: deltaManifestLibrary,
+          removedLibraryIds,
+          remoteHome: input.remoteHome,
+        });
+        applyDeltaWatermarks(residualDelta);
+        if (residualDelta.text.length > 0) {
+          sections.push(residualDelta.text);
+        }
+      } else {
+        const deltaResult = formatProjectContextDeltaResultForPrompt({
+          instructions: instructionsChanged ? snapshot.instructions : undefined,
+          instructionsCleared,
+          pinnedMemories: deltaPinnedMemories,
+          manifestMemories: deltaManifestMemories,
+          removedMemoryIds,
+          allMemoriesCleared,
+          manifestLibraryItems: deltaManifestLibrary,
+          removedLibraryIds,
+          remoteHome: input.remoteHome,
+        });
+        applyDeltaWatermarks(deltaResult);
+        if (deltaResult.text.length > 0) {
+          sections.push(deltaResult.text);
+        }
+      }
+
+      const allL0DeliveredFreshly =
+        hasL0Content &&
+        (instructionsFingerprint === "" || instructionsChanged) &&
+        pinnedBudget.includedIds.every((id) =>
+          deltaPinnedMemories.some((entry) => entry.id === id),
+        );
+      const shouldResetAnchor =
+        reanchorReason !== null ||
+        (hasL0Content && priorAnchor.l0AnchoredAtTurn === 0) ||
+        allL0DeliveredFreshly;
+
+      const nextAnchorState: ProjectContextAnchorState = {
+        version: 1,
+        deliveredTurnCount: nextTurnCount,
+        l0AnchoredAtTurn: !hasL0Content
+          ? 0
+          : shouldResetAnchor
+            ? nextTurnCount
+            : priorAnchor.l0AnchoredAtTurn,
+        l0AnchoredAtTokens: !hasL0Content
+          ? null
+          : shouldResetAnchor
+            ? (usedTokens ?? 0)
+            : priorAnchor.l0AnchoredAtTokens,
+        lastObservedTokens: usedTokens ?? priorAnchor.lastObservedTokens,
+        lastCompactionOrdinal: Math.max(priorAnchor.lastCompactionOrdinal, compactionOrdinal),
+      };
+
+      const nextDeliveredItems: DeliveredProjectContextItems = {
+        version: 1,
+        memories: nextMemories,
+        library: nextLibrary,
+      };
+
       return {
-        text,
-        watermark: {
-          deliveryKey: input.deliveryKey,
-          projectId: input.projectId,
-          deliveredThroughIso,
-          instructionsFingerprint,
-          memoriesFingerprint,
-        },
+        text: sections.join("\n\n"),
+        watermark: buildWatermark(nextDeliveredItems, nextAnchorState),
+        ...(reanchorReason === null ? {} : { reanchoredReason: reanchorReason }),
       };
     });
 
   const recordPromptContextDelivery: ProjectContextService["Service"]["recordPromptContextDelivery"] =
     Effect.fn("ProjectContextService.recordPromptContextDelivery")(function* (watermark) {
       const updatedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+      const deliveredItemsJson = watermark.deliveredItemsJson ?? "{}";
+      const anchorStateJson = watermark.anchorStateJson ?? "{}";
       yield* sql`
         INSERT INTO project_context_deliveries (
           delivery_key,
@@ -989,6 +1695,8 @@ const make = Effect.gen(function* () {
           delivered_through_iso,
           instructions_fingerprint,
           memories_fingerprint,
+          delivered_items_json,
+          anchor_state_json,
           updated_at
         )
         VALUES (
@@ -997,6 +1705,8 @@ const make = Effect.gen(function* () {
           ${watermark.deliveredThroughIso},
           ${watermark.instructionsFingerprint},
           ${watermark.memoriesFingerprint},
+          ${deliveredItemsJson},
+          ${anchorStateJson},
           ${updatedAt}
         )
         ON CONFLICT (delivery_key) DO UPDATE SET
@@ -1004,6 +1714,8 @@ const make = Effect.gen(function* () {
           delivered_through_iso = excluded.delivered_through_iso,
           instructions_fingerprint = excluded.instructions_fingerprint,
           memories_fingerprint = excluded.memories_fingerprint,
+          delivered_items_json = excluded.delivered_items_json,
+          anchor_state_json = excluded.anchor_state_json,
           updated_at = excluded.updated_at
       `.pipe(
         Effect.mapError(
@@ -1091,10 +1803,13 @@ const make = Effect.gen(function* () {
     listMemories,
     upsertMemory,
     setMemoryStatus,
+    setMemoryPinned,
     listLibraryItems,
     addLibraryItem,
     setLibraryItemArchived,
     removeLibraryItem,
+    readContextItems,
+    formatSelectedContextForPrompt,
     formatPromptContext,
     preparePromptContextDelivery,
     recordPromptContextDelivery,

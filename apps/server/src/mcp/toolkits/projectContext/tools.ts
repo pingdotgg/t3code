@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  PROJECT_CONTEXT_READ_MAX_IDS,
   PROJECT_LIBRARY_PATH_MAX_CHARS,
   PROJECT_LIBRARY_SUMMARY_MAX_CHARS,
   PROJECT_LIBRARY_TITLE_MAX_CHARS,
@@ -12,6 +13,7 @@ import {
   PROJECT_MEMORY_TITLE_MAX_CHARS,
   ProjectId,
   ProjectLibraryItem,
+  ProjectLibraryItemId,
   ProjectLibraryItemKind,
   ProjectMemoryCategory,
   ProjectMemoryEntry,
@@ -53,7 +55,7 @@ const ProjectMemoryListTool = Tool.make("t3_project_memory_list", {
 
 const ProjectMemoryUpsertTool = Tool.make("t3_project_memory_upsert", {
   description:
-    "Append a shared project memory (omit memoryId) or update an existing entry (pass memoryId). Records source and timestamp; never deletes entries.",
+    "Append a shared project memory (omit memoryId) or update an existing entry (pass memoryId). Set pinned=true only for short, cross-task L0 invariants. Records source and timestamp; never deletes entries.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -61,12 +63,41 @@ const ProjectMemoryUpsertTool = Tool.make("t3_project_memory_upsert", {
     category: ProjectMemoryCategory,
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_TITLE_MAX_CHARS)),
     content: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_CONTENT_MAX_CHARS)),
+    pinned: Schema.optional(Schema.Boolean),
   }),
   success: ProjectMemoryEntry,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: sharedDependencies,
 }).annotate(Tool.Destructive, false);
+
+const ProjectContextReadTool = Tool.make("t3_project_context_read", {
+  description:
+    "Read full L2 details for specific project memory IDs, library item IDs, or project instructions listed in <project_context_index>. Defaults to the caller's project.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    memoryIds: Schema.optional(
+      Schema.Array(ProjectMemoryId).check(Schema.isMaxLength(PROJECT_CONTEXT_READ_MAX_IDS)),
+    ),
+    libraryItemIds: Schema.optional(
+      Schema.Array(ProjectLibraryItemId).check(Schema.isMaxLength(PROJECT_CONTEXT_READ_MAX_IDS)),
+    ),
+    includeInstructions: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    instructions: Schema.optional(Schema.String),
+    memories: Schema.Array(ProjectMemoryEntry),
+    libraryItems: Schema.Array(ProjectLibraryItem),
+    missingIds: Schema.Array(Schema.String),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: sharedDependencies,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
 
 const ProjectLibraryListTool = Tool.make("t3_project_library_list", {
   description:
@@ -145,6 +176,7 @@ const CoordinatorRolloverTool = Tool.make("t3_coordinator_rollover", {
 export const ProjectContextToolkit = Toolkit.make(
   ProjectMemoryListTool,
   ProjectMemoryUpsertTool,
+  ProjectContextReadTool,
   ProjectLibraryListTool,
   ProjectLibraryRegisterTool,
   CoordinatorContextStatusTool,

@@ -8,6 +8,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
+  extractPreExpandedProjectContextIds,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -3404,11 +3405,109 @@ export const layer: Layer.Layer<
                 pushPriorKey(targetThread.id);
               }
             }
+            const preExpandedIds =
+              isDelegatedAppThread(projection.thread) && survivingDeliveredTurns.length === 0
+                ? extractPreExpandedProjectContextIds(userText)
+                : [];
+            const runById = new Map(projection.runs.map((candidate) => [candidate.id, candidate]));
+            const attemptStartedAtById = new Map(
+              projection.attempts.map((runAttempt) => [runAttempt.id, runAttempt.startedAt]),
+            );
+            const compactionCommandMessageIds = new Set(
+              projection.messages
+                .filter(isCompactionCommandMessage)
+                .map((candidate) => candidate.id),
+            );
+            let sessionStartedAtMillis: number | null = null;
+            if (survivingDeliveredTurns.length > 0) {
+              for (const turn of survivingDeliveredTurns) {
+                const startedAt =
+                  turn.startedAt ??
+                  (turn.runAttemptId === null
+                    ? null
+                    : (attemptStartedAtById.get(turn.runAttemptId) ?? null));
+                if (startedAt === null) continue;
+                const ms = DateTime.toEpochMillis(startedAt);
+                sessionStartedAtMillis =
+                  sessionStartedAtMillis === null ? ms : Math.min(sessionStartedAtMillis, ms);
+              }
+              if (sessionStartedAtMillis === null) {
+                sessionStartedAtMillis = 0;
+              }
+            }
+            const compactionEventKeys = new Set<string>();
+            for (const candidateRun of projection.runs) {
+              if (
+                candidateRun.ordinal < run.ordinal &&
+                candidateRun.providerThreadId === targetThread.id &&
+                candidateRun.status === "completed" &&
+                compactionCommandMessageIds.has(candidateRun.userMessageId)
+              ) {
+                const candidateNativeId =
+                  candidateRun.activeAttemptId === null
+                    ? null
+                    : (attemptNativeThreadIds.get(candidateRun.activeAttemptId) ?? null);
+                if (
+                  targetNativeThreadId === null ||
+                  candidateNativeId === null ||
+                  candidateNativeId === targetNativeThreadId
+                ) {
+                  compactionEventKeys.add(`run:${candidateRun.id}`);
+                }
+              }
+            }
+            const compactionTurnItems = yield* projectionStore
+              .getThreadRecords(projection.thread.id, ["turnItems"], {
+                turnItemTypes: ["compaction"],
+              })
+              .pipe(
+                Effect.map(({ turnItems }) => turnItems),
+                Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+              );
+            for (const item of compactionTurnItems) {
+              if (
+                item.type !== "compaction" ||
+                item.status !== "completed" ||
+                item.providerThreadId !== targetThread.id
+              ) {
+                continue;
+              }
+              if (item.runId !== null) {
+                if (rolledBackRunIds.has(item.runId)) continue;
+                const itemRun = runById.get(item.runId);
+                if (itemRun === undefined || itemRun.ordinal > run.ordinal) continue;
+                if (item.runId !== run.id && targetNativeThreadId !== null) {
+                  const itemNativeId =
+                    itemRun.activeAttemptId === null
+                      ? null
+                      : (attemptNativeThreadIds.get(itemRun.activeAttemptId) ?? null);
+                  if (itemNativeId !== null && itemNativeId !== targetNativeThreadId) {
+                    continue;
+                  }
+                }
+                compactionEventKeys.add(`run:${item.runId}`);
+              } else {
+                if (targetNativeThreadId !== null) {
+                  const itemTimeMs = DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+                  if (sessionStartedAtMillis === null || itemTimeMs < sessionStartedAtMillis) {
+                    continue;
+                  }
+                }
+                compactionEventKeys.add(`item:${item.id}`);
+              }
+            }
+            const compactionOrdinal = compactionEventKeys.size;
             const preparedProjectContext = yield* projectContextService.value
               .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,
                 deliveryKey: projectContextDeliveryKey,
                 priorDeliveryKeys,
+                ...(preExpandedIds.length === 0 ? {} : { preExpandedIds }),
+                sessionMetrics: {
+                  usedTokens: targetThread.contextUsage?.usedTokens ?? null,
+                  maxTokens: targetThread.contextUsage?.maxTokens ?? null,
+                  compactionOrdinal,
+                },
               })
               .pipe(
                 Effect.tapError((cause) =>

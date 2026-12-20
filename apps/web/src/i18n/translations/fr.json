@@ -24200,9 +24200,16 @@
   "99ddb62bac84c94a": "Short title (e.g. Use SQLite for project context)",
   "c905f496cc8b42f2": "Memory content",
   "b7022afc8054da07": "Record the decision, convention, or background detail…",
+  "a97a068e7dadc070": "Épinglé au contexte L0",
+  "9d82a0bd3c3f5fb2": "Désépinglé vers l’index L1",
+  "4f4cf2648a00c777": "Impossible de mettre à jour l’épinglage L0",
   "eeac37b5c362d8f2": "Memory archived",
   "61adcc55a3fece0c": "Memory restored",
   "0453f73ca0648c76": "Could not update memory status",
+  "e87a48565a275b6d": "Désépingler le souvenir du contexte L0",
+  "9a64b902e5a5260b": "Épingler le souvenir au contexte L0",
+  "8fe0ae3ebae7c8b7": "Désépingler de L0 (déplacer vers L1)",
+  "0a4dc2bd501f96d6": "Épingler à L0 (toujours actif)",
   "ea49315a6c681cb1": "Edit memory",
   "be53fcb88a74fd09": "Edit",
   "a6ecd131d67ddb6f": "Archive memory",
@@ -24241,31 +24248,8 @@
     },
     " characters are truncated when injected into prompts."
   ],
-  "d0c3a39fa885bfd5": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " / ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " chars"
-  ],
-  "361f3f7e89ded651": "Add memory",
-  "6b1da89bf7daab6e": "Update",
-  "cb05619f8cce69a7": "Shared memory",
-  "b248ff662f4e563b": [
-    "+",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " over budget"
-  ],
-  "e7161e29f7cbdf7f": "Decisions, conventions, and context loaded on Coordinator and subagent start. Entries are versioned and never silently deleted.",
-  "a65ad03dda72be9a": "All",
+  "5f6dcd3ff8857e2f": "Épinglé à L0",
+  "c019201aa46483e3": "Épingler à L0",
   "30dee76cc52379b1": [
     {
       "i": 1,
@@ -24278,6 +24262,40 @@
     },
     " ",
     "chars"
+  ],
+  "361f3f7e89ded651": "Add memory",
+  "6b1da89bf7daab6e": "Update",
+  "cb05619f8cce69a7": "Shared memory",
+  "de9021cd5ae3383d": [
+    "L0 : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3a2886da927e9cf3": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " au-delà du budget L0"
+  ],
+  "93c7ea82fd5add7f": "Les entrées épinglées restent en L0 et sont réancrées lors des longues sessions. Les autres sont chargées en index L1 compact et développées à la demande.",
+  "a65ad03dda72be9a": "All",
+  "6af4fcd4c96f0f20": [
+    "L0 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " /",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " caractères"
   ],
   "a3ad24b4ea2a9f28": "Hide archived",
   "b55d5b2906e6dd6d": [
@@ -24298,6 +24316,7 @@
     },
     "."
   ],
+  "0476934aa3385ac1": "L0 Épinglé",
   "9e0e71048f2e77ca": "Archived",
   "f1120a2f9cb12d84": [
     "v",
