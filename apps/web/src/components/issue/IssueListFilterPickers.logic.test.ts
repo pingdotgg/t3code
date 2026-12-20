@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   issueFilterAssigneeChoices,
   issueFilterLabelChoices,
-  matchesIssueFilterQuery,
   type IssueLabelChoice,
 } from "./IssueListFilterPickers.logic";
 
@@ -28,9 +27,7 @@ describe("issueFilterLabelChoices", () => {
     expect(issueFilterLabelChoices(labels, [], "")).toHaveLength(120);
   });
 
-  it("matches Greek sigma forms and Latin accents across issue filter pickers", () => {
-    expect(matchesIssueFilterQuery("ΟΣ", "ΟΣΑ")).toBe(true);
-    expect(matchesIssueFilterQuery("priorite", "Priorité")).toBe(true);
+  it("matches a query ending in Σ and keeps Latin accent folding", () => {
     const labels: ReadonlyArray<IssueLabelChoice> = [
       { name: "Κόσμος", description: null, color: null },
       { name: "Priorité", description: null, color: null },
