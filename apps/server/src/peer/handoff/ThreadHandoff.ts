@@ -51,6 +51,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -643,20 +644,34 @@ const make = Effect.gen(function* () {
     return prepared.attachmentId;
   });
 
+  type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
+  // Subagent snapshot commits belong to a particular upload. Repacking can change their ids.
+  interface Recovery {
+    readonly handoffId: string;
+    upload?: {
+      readonly bundle: NonNullable<Departing["sentBundle"]>;
+      readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
+      readonly lfs: boolean;
+    };
+  }
+  const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
-  const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
-    handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
+    handoff: Departing,
   ) {
     const threadId = thread.id;
+    const previous = recovering.get(threadId);
+    const recovery: Recovery =
+      previous?.handoffId === handoff.handoffId ? previous : { handoffId: handoff.handoffId };
     const stopRecovering = () => {
-      if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
+      if (recovering.get(threadId) === recovery) recovering.delete(threadId);
     };
     let uncertain = handoff.confirmingImport === true;
-    if (uncertain) recovering.set(threadId, handoff.handoffId);
+    if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
-    const result = yield* Effect.gen(function* () {
+    let replaceBundle = false;
+    const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
           ? undefined
@@ -725,9 +740,10 @@ const make = Effect.gen(function* () {
         ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
         ...[...checkouts].map(([cwd, branch]) => ({ cwd, branch })),
       ];
-      // A retry still confirms the import it sent when the checkout is gone since.
-      const orSentBundle = <E>(error: E) =>
-        handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
+      // The saved bundle can outlive its checkout. Only extra branches need commit ids
+      // missing from the saved state. Confirm those moves before rebuilding their bundle.
+      const saved = replaceBundle || recovery.upload ? undefined : handoff.sentBundle;
+      const confirmOnly = saved !== undefined && requested.length > 0;
       let scratch = handoff.sentScratch;
       if (projectId === undefined && scratch === undefined) {
         if (!project) {
@@ -746,8 +762,14 @@ const make = Effect.gen(function* () {
         );
         scratch = yield* upload(scope, handoff.environmentId, archive);
       }
+      if (replaceBundle && cwd === undefined) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "The checkout for this move is unavailable.",
+        });
+      }
       const packed =
-        projectId === undefined || cwd === undefined
+        projectId === undefined || cwd === undefined || saved || recovery.upload
           ? undefined
           : yield* git
               .pack({
@@ -762,22 +784,31 @@ const make = Effect.gen(function* () {
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
-                Effect.catch(orSentBundle),
               );
-      const uploaded =
-        packed === undefined
-          ? undefined
-          : yield* upload(scope, handoff.environmentId, packed).pipe(
-              Effect.map((attachmentId) => ({
-                attachmentId,
-                branch: packed.branch,
-                tip: packed.tip,
-                snapshot: packed.snapshot,
-              })),
-              Effect.catch(orSentBundle),
-            );
-      const bundle = uploaded ?? handoff.sentBundle;
-      const extras = packed?.extras ?? [];
+      if (packed !== undefined) {
+        if (replaceBundle) uncertain = true;
+        const attachmentId = yield* upload(scope, handoff.environmentId, packed);
+        const { branch, tip, snapshot, extras, lfs } = packed;
+        recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
+      }
+      // Save a reusable replacement before import, even on a retry of a failed state write.
+      // Bundles with extra branches still need their in-memory snapshot ids.
+      if (
+        handoff.confirmingImport &&
+        recovery.upload?.extras.length === 0 &&
+        recovery.upload.bundle.attachmentId !== handoff.sentBundle?.attachmentId
+      ) {
+        yield* setHandoff(
+          threadId,
+          "departing",
+          { ...handoff, sentBundle: recovery.upload.bundle },
+          `replace-bundle:${recovery.upload.bundle.attachmentId}`,
+        ).pipe(Effect.uninterruptible);
+      }
+      const bundle =
+        recovery.upload?.bundle ??
+        (confirmOnly ? { ...saved, attachmentId: "confirm-only" } : saved);
+      const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
@@ -786,11 +817,13 @@ const make = Effect.gen(function* () {
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = packed?.lfs
-        ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-        : extras.some((extra) => extra.commit !== null && extra.lfs)
-          ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : "";
+      const lfsNotice = saved
+        ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
+        : recovery.upload?.lfs
+          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+          : extras.some((extra) => extra.commit !== null && extra.lfs)
+            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+            : "";
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -878,12 +911,29 @@ const make = Effect.gen(function* () {
           },
           "confirming-import",
         ).pipe(
-          Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
+          Effect.tap(() => Effect.sync(() => recovering.set(threadId, recovery))),
           Effect.uninterruptible,
         );
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
+      if (
+        bundle !== undefined &&
+        (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
+        (confirmOnly
+          ? reply.failure.message ===
+            "The file must be a pending upload from t3_attachment_prepare_upload."
+          : reply.failure.message === UPLOAD_OWNER_REFUSAL ||
+            reply.failure.message === "The upload was not found. Upload it again.")
+      ) {
+        delete recovery.upload;
+        // Only a confirmed miss lets a missing checkout end the move. A second
+        // lost upload stays scheduled until the next sweep.
+        uncertain =
+          replaceBundle || !handoff.confirmingImport || reply.failure.code !== "thread_not_found";
+        replaceBundle = true;
+        return yield* fromRemote(reply.failure);
+      }
       if (reply.failure.code !== "orchestration_error") {
         // On retry even a peer's invalid_request can precede the import lookup.
         uncertain =
@@ -894,6 +944,11 @@ const make = Effect.gen(function* () {
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
+    let result = yield* attempt;
+    // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
+    if (replaceBundle && handoff.confirmingImport) {
+      result = yield* attempt;
+    }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
       yield* failMove(threadId, "departing", {
@@ -915,6 +970,18 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
+    // Either upload may have landed before a reply was lost. Only now can we discard the other.
+    const original = handoff.sentBundle?.attachmentId;
+    const rebuilt = recovery.upload?.bundle.attachmentId;
+    if (original && rebuilt && original !== rebuilt) {
+      for (const attachmentId of result.success.created ? [original] : [original, rebuilt]) {
+        yield* forwarding
+          .call(scope, AttachmentToolkit.tools.t3_attachment_discard, handoff.environmentId, {
+            attachmentId,
+          })
+          .pipe(Effect.ignore, Effect.forkIn(handoffs));
+      }
+    }
     return departed;
   });
 
