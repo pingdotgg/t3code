@@ -1592,9 +1592,11 @@ const make = Effect.gen(function* () {
   // Every grouping of repositories goes through this key: a group is read with one credential, so
   // it can share a viewer, a batched search and a line-count read without mixing two accounts.
   const credentialKey = (host: string, scope: string) => `${host}\n${scope}`;
-  const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
+  let viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
+      // Invalidation replaces the map so a late lookup can only write to the old one.
+      const viewersAtStart = viewersByHost;
       const [host, kind, scope, repository, roots, allowPaused] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
@@ -1625,7 +1627,7 @@ const make = Effect.gen(function* () {
             })),
             Effect.tap((result) =>
               Effect.map(Clock.currentTimeMillis, (at) =>
-                viewersByHost.set(credentialKey(host, scope), { at, result }),
+                viewersAtStart.set(credentialKey(host, scope), { at, result }),
               ),
             ),
             Effect.catch((error) =>
@@ -4714,7 +4716,7 @@ const make = Effect.gen(function* () {
     everyRefEpoch = listingsEpoch;
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
-    viewersByHost.clear();
+    viewersByHost = new Map();
     yield* Cache.invalidateAll(viewerFlights);
     if (options?.notifyReaders) {
       yield* emitRefresh(undefined, "invalidate");

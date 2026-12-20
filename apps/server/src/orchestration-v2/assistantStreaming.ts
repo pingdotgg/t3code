@@ -256,10 +256,8 @@ export function makeAssistantStreamingFilter(
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
-    if (
-      mode === "smooth" &&
-      !(event.type === "turn_item.updated" && event.turnItem.type === "reasoning")
-    ) {
+    const isReasoning = event.type === "turn_item.updated" && event.turnItem.type === "reasoning";
+    if (mode === "smooth" && !isReasoning) {
       if (previous && now - previous.at < SMOOTH_INTERVAL_MS) {
         return {
           delivered: null,
@@ -281,7 +279,9 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
+        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
+        // pending deadline while replacing the snapshot it will deliver.
+        dueAt: isReasoning && previous?.held ? previous.dueAt : now + idleFlushMs,
         scan,
       },
     });
