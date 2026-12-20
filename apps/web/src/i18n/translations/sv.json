@@ -23606,6 +23606,5 @@
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
   "f413d30365e4c579": ["Upp till ", ["percent"], "% av din veckogräns"],
-  "82434a29a0f08eaf": ["Upp till ", ["percent"], "% av din ", ["limit"], "-gräns"],
   "28431d9a227b5874": [["labels"], " har använt ", ["percent"], "%"]
 }

@@ -14313,7 +14313,5 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "f413d30365e4c579": ["Up to ", ["percent"], "% of your weekly limit"],
-  "82434a29a0f08eaf": ["Up to ", ["percent"], "% of your ", ["limit"], " limit"]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
 }

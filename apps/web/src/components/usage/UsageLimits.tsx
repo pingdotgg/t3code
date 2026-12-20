@@ -42,11 +42,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import {
-  formatResetsIn,
-  resetCreditChoices,
-  usageShareSummary,
-} from "@t3tools/shared/usageLimitsCopy";
+import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -226,6 +222,23 @@ function WindowBar({
   );
 }
 
+/** What a window says about the allowance it shares with another, such as Fable and Weekly. */
+export function useShareNote() {
+  const gt = useGT();
+  return (
+    window: ServerProviderUsageWindow,
+    windows: ReadonlyArray<ServerProviderUsageWindow>,
+  ): string | null => {
+    const shared = sharedUsage(window, windows);
+    if (shared) {
+      return gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`;
+    }
+    return window.share?.ofWindowId === "seven_day"
+      ? gt`Up to ${{ percent: Math.round(window.share.allowancePercent) }}% of your weekly limit`
+      : null;
+  };
+}
+
 export function LimitWindows({
   driver,
   accentColor,
@@ -243,6 +256,7 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
+  const shareNoteOf = useShareNote();
   return (
     <div
       className={
@@ -253,10 +267,7 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const shared = sharedUsage(window, windows);
-        const shareNote = shared
-          ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`
-          : usageShareSummary(window.share, windows, m);
+        const shareNote = shareNoteOf(window, windows);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>

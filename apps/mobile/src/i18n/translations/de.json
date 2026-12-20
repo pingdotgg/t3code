@@ -14587,7 +14587,5 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
-  "f413d30365e4c579": ["Bis zu ", ["percent"], "% deines Wochenlimits"],
-  "82434a29a0f08eaf": ["Bis zu ", ["percent"], "% deines ", ["limit"], "-Limits"]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
 }

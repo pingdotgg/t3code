@@ -14595,7 +14595,5 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "f413d30365e4c579": ["Jusqu’à ", ["percent"], "% de votre limite hebdomadaire"],
-  "82434a29a0f08eaf": ["Jusqu’à ", ["percent"], "% de votre limite ", ["limit"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
 }

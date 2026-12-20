@@ -23844,6 +23844,5 @@
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
   "f413d30365e4c579": ["Bis zu ", ["percent"], "% deines Wochenlimits"],
-  "82434a29a0f08eaf": ["Bis zu ", ["percent"], "% deines ", ["limit"], "-Limits"],
   "28431d9a227b5874": [["labels"], " hat ", ["percent"], "% verbraucht"]
 }

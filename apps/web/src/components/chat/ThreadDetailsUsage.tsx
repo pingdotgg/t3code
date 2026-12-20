@@ -40,6 +40,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { useShareNote } from "../usage/UsageLimits";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
@@ -112,6 +113,7 @@ export function ThreadDetailsUsage({
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
+  const instanceWindows = limits?.windows;
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
   const rows = [
@@ -274,7 +276,14 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    const props = {
+                      anchor: limitsRef,
+                      now,
+                      showUsed,
+                      accountLabel,
+                      // HTTP quotas are labelled, and are not this instance's windows.
+                      siblings: accountLabel === undefined ? instanceWindows : undefined,
+                    };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }
@@ -462,6 +471,7 @@ function LimitRow({
   now,
   accountLabel,
   showUsed,
+  siblings,
 }: {
   readonly anchor: RefObject<HTMLDivElement | null>;
   readonly reading: ReturnType<typeof limitReading>;
@@ -469,9 +479,12 @@ function LimitRow({
   readonly now: number;
   readonly accountLabel: string | undefined;
   readonly showUsed: boolean;
+  /** Every window of the instance this row belongs to; pooled rows read their account's. */
+  readonly siblings: ReadonlyArray<ServerProviderUsageWindow> | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const shareNoteOf = useShareNote();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
@@ -504,7 +517,14 @@ function LimitRow({
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
   ].filter((detail) => detail !== null);
   const account = identity || accountLabel;
-  const details = account ? [account, ...timing] : timing;
+  const shareSource = member ?? (pool?.members.length === 1 ? pool.members[0] : undefined);
+  const shareNote = shareSource
+    ? shareNoteOf(shareSource.window, shareSource.account.limits.windows)
+    : !("members" in window) && siblings
+      ? shareNoteOf(window, siblings)
+      : null;
+  const timingWithShare = shareNote ? [...timing, shareNote] : timing;
+  const details = account ? [account, ...timingWithShare] : timingWithShare;
   const title = showUsed
     ? accounts > 1
       ? gt`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`
@@ -524,7 +544,7 @@ function LimitRow({
             // A description is only read on focus, so NVDA browse mode would skip these details.
             aria-label={[
               accounts > 1 ? title : gt`${{ label: window.label }}: ${{ value: ariaValue }}`,
-              ...timing,
+              ...timingWithShare,
               ...(account ? [account] : []),
             ].join(". ")}
             className={cn(
