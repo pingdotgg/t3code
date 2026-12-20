@@ -121,12 +121,16 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     };
   });
   answer(host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({ limits: [] }));
+  // Open with no status yet, as a checkout the server is still reading.
+  const vcsStatus = subscription(host, WS_METHODS.subscribeVcsStatus);
+  answer(host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
   const providerRefreshes = answer(host, WS_METHODS.serverRefreshProviders, () => ({
     providers: host.serverConfig.providers,
   }));
   return {
     host,
     providerRefreshes,
+    vcsStatus,
     pullRequestLists,
     shell,
     searches,

@@ -7,6 +7,9 @@ import {
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
+  CommandId,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
   ServerProvider,
   WS_METHODS,
   ProviderInstanceId,
@@ -96,7 +99,7 @@ import * as ThreadApiFixtures from "../src/services/ThreadApi.test-fixtures.ts";
 import type * as ThreadApi from "../src/services/ThreadApi.ts";
 import * as LinkedEnvironmentsFixtures from "../src/services/LinkedEnvironments.test-fixtures.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
-import { answer } from "../testkit/FakeWire.ts";
+import { answer, reject } from "../testkit/FakeWire.ts";
 import {
   CODEX_ENCODED,
   type FakeServer,
@@ -374,7 +377,7 @@ it.effect("on a phone the resting composer is one row that opens on a press", ()
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestMediaQueries.layer))),
 );
 
-it.effect("a phone's resting composer shows an offered prompt suggestion (#49796)", () =>
+it.effect("a phone's resting composer shows an offered prompt suggestion [#49796]", () =>
   Effect.gen(function* () {
     yield* TestMediaQueries.set("(width < 40rem)", true);
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -389,7 +392,7 @@ it.effect("a phone's resting composer shows an offered prompt suggestion (#49796
 );
 
 it.effect(
-  "Ctrl+Enter sends the first queued message, and sends the draft with none queued (#49707)",
+  "Ctrl+Enter sends the first queued message, and sends the draft with none queued [#49707]",
   () =>
     Effect.gen(function* () {
       const ctrlEnter = { ctrl: true, code: "Enter" } as const;
@@ -411,7 +414,7 @@ it.effect(
 );
 
 it.effect(
-  "Ctrl/Cmd+Enter sends instead of picking a composer menu item, as apps/web (#51427)",
+  "Ctrl/Cmd+Enter sends instead of picking a composer menu item, as apps/web [#51427]",
   () =>
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
@@ -426,6 +429,60 @@ it.effect(
         ["/usage"],
       );
     }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
+
+it.effect("a sent message keeps the indentation of its first line [#49803]", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("\n    if (ready) {\n      ship();\n    }\n"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    assert.deepStrictEqual(
+      (yield* sentMessages).map((message) => message.text),
+      ["    if (ready) {\n      ship();\n    }"],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a send the server refuses puts its text back into the empty draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship it"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* expectDraft(play, "Ship it");
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        setup: (server) =>
+          reject(
+            server.host,
+            ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+            new OrchestrationV2DispatchCommandError({
+              commandId: CommandId.make("command-1"),
+              commandType: "message.dispatch",
+              message: "offline",
+            }),
+          ),
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "says the previous message is still sending when a draft is sent meanwhile, as apps/web [#56952]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isSending: true,
+      });
+      yield* play.mounted(MountPromptEditor, edited("Carry on"));
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Carry on"));
+      yield* play.expect(Locator.text("Still sending your previous message.")).toExist();
+      assert.strictEqual((yield* sentMessages).length, 0);
+      yield* TestClock.adjust("300 millis");
+      yield* expectDraft(play, "Carry on");
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () =>
@@ -469,7 +526,7 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 const dictationPill = Locator.attr("data-chat-composer-dictation-pill", "true");
 
-it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web (#53995)", () =>
+it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web [#53995]", () =>
   Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -487,7 +544,7 @@ it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web (
 );
 
 it.effect(
-  "reaching the idle mic loads the environment's speech model, as apps/web (#53103)",
+  "reaching the idle mic loads the environment's speech model, as apps/web [#53103]",
   () => {
     const prewarmed: Array<string> = [];
     return Effect.gen(function* () {
@@ -516,7 +573,7 @@ it.effect(
 );
 
 it.effect(
-  "the mic becomes Stop, the level floats above an empty draft that stays editable; Skip inserts without cleanup, as apps/web (#56328)",
+  "the mic becomes Stop, the level floats above an empty draft that stays editable; Skip inserts without cleanup, as apps/web [#56328]",
   () =>
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
@@ -1230,7 +1287,7 @@ it.effect("a microphone that failed to open offers Record again, which records a
   );
 });
 
-it.effect("a missing microphone says so and offers Voice settings, as apps/web (#53894)", () =>
+it.effect("a missing microphone says so and offers Voice settings, as apps/web [#53894]", () =>
   Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1339,7 +1396,7 @@ it.effect("a cloud provider without its key shows the provider's message, not a 
 );
 
 it.effect(
-  "with no destination chosen yet and none on this computer, the mic stays hidden, as apps/web (#54148)",
+  "with no destination chosen yet and none on this computer, the mic stays hidden, as apps/web [#54148]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1418,7 +1475,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
 );
 
 it.effect.each([true, false])(
-  "an image over 2000px is resized before upload only while resizing is on: %s, as apps/web (#52130)",
+  "an image over 2000px is resized before upload only while resizing is on: %s, as apps/web [#52130]",
   (resize) => {
     const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
     // A PNG signature and IHDR for 3024x1964.
@@ -1697,11 +1754,7 @@ it.effect(
       yield* play.keydown(search, "Enter");
       yield* play.expect(search).toBeAbsent();
       yield* play.expect(HtmlLocator.role("heading", { name: /docs-site/ })).toExist();
-    }).pipe(
-      Effect.provide(
-        LayersFixtures.makeTestWith({ url: "/new" }, ComposerApiFixtures.makeMemory({})),
-      ),
-    ),
+    }).pipe(Effect.provide(makePlayApp({ url: "/new" }))),
 );
 
 it.effect("a file dropped anywhere on a new thread's canvas attaches to its composer", () =>
@@ -1727,11 +1780,7 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
     });
     // The prompt holds the draft's text until its editor loads, which a Play never mounts.
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith({ url: "/new" }, ComposerApiFixtures.makeMemory({})),
-    ),
-  ),
+  }).pipe(Effect.provide(makePlayApp({ url: "/new" }))),
 );
 
 it.effect("composer banners follow the environment's connection and server update", () =>
@@ -1818,7 +1867,7 @@ it.effect("composer banners follow the environment's connection and server updat
 );
 
 it.effect(
-  "closes the highlighted slash command's description tooltip when a modal opens over the menu (#46593)",
+  "closes the highlighted slash command's description tooltip when a modal opens over the menu [#46593]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1841,7 +1890,7 @@ it.effect(
 );
 
 it.effect(
-  "the slash command's description tooltip closes when the pointer leaves its row (#47615)",
+  "the slash command's description tooltip closes when the pointer leaves its row [#47615]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1862,7 +1911,7 @@ it.effect(
 );
 
 it.effect(
-  "the suggestion menu keeps a row the pointer lands on where it is, and scrolls to keyed rows (#49079)",
+  "the suggestion menu keeps a row the pointer lands on where it is, and scrolls to keyed rows [#49079]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1880,7 +1929,7 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("modified arrows reach the editor while composer suggestions are open (#49197)", () =>
+it.effect("modified arrows reach the editor while composer suggestions are open [#49197]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const prompt = HtmlLocator.label("Message");
@@ -1897,7 +1946,7 @@ it.effect("modified arrows reach the editor while composer suggestions are open 
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
+it.effect("says so when a pasted image has not arrived yet [#47834]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, { _tag: "PastedUnreadyImage" });
@@ -1908,7 +1957,7 @@ it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
 );
 
 it.effect(
-  "an unsaved citation comment is in the saved draft another thread returns to (#47282)",
+  "an unsaved citation comment is in the saved draft another thread returns to [#47282]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1940,7 +1989,7 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("Escape asks before discarding a citation comment, as apps/web (#51578)", () =>
+it.effect("Escape asks before discarding a citation comment, as apps/web [#51578]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const inbox = yield* PreviewComposerInbox;
@@ -2006,7 +2055,7 @@ it.effect("a citation comment hides its mic until a voice destination is chosen,
 );
 
 it.effect(
-  "dictating into an empty citation comment draws its level bars in the field, as apps/web (#53102)",
+  "dictating into an empty citation comment draws its level bars in the field, as apps/web [#53102]",
   () =>
     Effect.gen(function* () {
       yield* chooseEnvironmentVoice;
@@ -2141,7 +2190,7 @@ it.effect("a printable key pressed with nothing focused goes into the prompt", (
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (#46623)", () =>
+it.effect("Mod+S leaves the draft alone while a dialog or context menu is open [#46623]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
@@ -2155,7 +2204,7 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#46955)", () =>
+it.effect("Mod+S typed in a field outside the composer leaves the draft alone [#46955]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
@@ -2190,7 +2239,7 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("the stop shortcut shows Stop as Stopping, like a click, as apps/web (#57268)", () =>
+it.effect("the stop shortcut shows Stop as Stopping, like a click, as apps/web [#57268]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
@@ -2232,7 +2281,7 @@ it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the p
 );
 
 it.effect(
-  "an RTL prompt suggestion follows its own direction, its Tab key stays LTR (#50598)",
+  "an RTL prompt suggestion follows its own direction, its Tab key stays LTR [#50598]",
   () =>
     Effect.gen(function* () {
       const desktop = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -2255,7 +2304,7 @@ it.effect(
     ),
 );
 
-it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified (#49818)", () =>
+it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified [#49818]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const prompt = HtmlLocator.label("Message");
@@ -2682,7 +2731,7 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
 );
 
 it.effect(
-  "the open stash's arrows move its highlight and Mod+Backspace, without Shift or Alt, deletes it (#49473)",
+  "the open stash's arrows move its highlight and Mod+Backspace, without Shift or Alt, deletes it [#49473]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -2960,7 +3009,7 @@ it.effect("picking /usage-limits in the slash menu opens the usage limits", () =
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
-it.effect("a modified Tab leaves the slash menu's highlighted command unpicked (#58654)", () =>
+it.effect("a modified Tab leaves the slash menu's highlighted command unpicked [#58654]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage"));
@@ -3076,7 +3125,7 @@ it.effect("a composer shortcut gated on composerEmpty skips a draft that holds t
 );
 
 it.effect(
-  "a :skill pick puts the skill file's instructions in the draft, as apps/web (#45126)",
+  "a :skill pick puts the skill file's instructions in the draft, as apps/web [#45126]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);

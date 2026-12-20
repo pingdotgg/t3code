@@ -826,9 +826,6 @@ describe("Composer send", () => {
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     return s;
   };
-  const failSend = (s: ReturnType<typeof started>, text: string) =>
-    s.send(ComposerMessage.FailedSend({ message: "offline", text, attachments: [], previews: {} }));
-
   it("`/side` opens the side chat it started in the thread's right panel, as apps/web", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "/side what is this" })).keepPending(
@@ -858,29 +855,6 @@ describe("Composer send", () => {
       ComposerEvents.SentPrompt(),
       ComposerEvents.RequestedNextThread(),
     );
-  });
-
-  it("a sent message keeps the indentation of its first line (#49803)", () => {
-    const s = started();
-    s.send(ComposerMessage.UpdatedDraft({ value: "\n    if (ready) {\n      ship();\n    }\n" }));
-    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
-    const send = s.current.pending.find(
-      (pending) => pending.command.name === "t3/ComposerSendPrompt",
-    );
-    assert.deepNestedInclude(send?.command.args, {
-      "input.text": "    if (ready) {\n      ship();\n    }",
-    });
-  });
-
-  it("a failed send restores its text into an empty draft", () => {
-    const s = started();
-    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
-    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
-    // The draft clears as its send starts; the text now rides in the pending send.
-    assert.strictEqual(s.current.model.draft, "");
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    failSend(s, "Ship it");
-    assert.strictEqual(s.current.model.draft, "Ship it");
   });
 
   it("a failed send comes back after what was typed since, attachments too, as apps/web", () => {
@@ -3155,27 +3129,6 @@ describe("Composer standalone command", () => {
     // An agent put the thread back in plan mode: the next send resets it again.
     s.props((current) => ({ ...current, interactionMode: "plan" }));
     assert.deepInclude(send("and again"), { nextTurn: { interactionMode: "default" } });
-  });
-
-  it("says the previous message is still sending when a draft is sent meanwhile, as apps/web (#56952)", () => {
-    const s = started({ isSending: true });
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.PressedSend({ alternate: false }));
-    s.send(ComposerMessage.UpdatedDraft({ value: "Carry on" }));
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.PressedSend({ alternate: false })).sent(
-      Toast.Owner,
-      Toast.add({
-        id: "composer-still-sending",
-        variant: "info",
-        title: "Still sending your previous message.",
-        description: "Send again once it goes through or fails.",
-      }),
-    );
-    assert.strictEqual(s.current.model.draft, "Carry on");
-    assert.isUndefined(
-      s.current.pending.find((pending) => pending.command.name === "t3/ComposerSendPrompt"),
-    );
   });
 
   it("sends nothing while another send is on its way or the provider is gone", () => {
