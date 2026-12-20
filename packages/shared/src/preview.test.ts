@@ -78,6 +78,11 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("https://alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("//alice@example.com")).toBe("https://alice@example.com/");
+    expect(resolveAddressBarInput("alice@localhost:3000")).toBe("http://alice@localhost:3000/");
+    expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
+    expect(resolveAddressBarInput("alice@example.com/docs")).toBe("https://alice@example.com/docs");
   });
 
   it.each([
@@ -114,6 +119,15 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
+    );
+    expect(resolveAddressBarInput("alice@example.com")).toBe(
+      "https://duckduckgo.com/?q=alice%40example.com",
+    );
+    expect(resolveAddressBarInput("support@company.io")).toBe(
+      "https://duckduckgo.com/?q=support%40company.io",
+    );
+    expect(resolveAddressBarInput("user:pass@example.com")).toBe(
+      "https://duckduckgo.com/?q=user%3Apass%40example.com",
     );
   });
 
