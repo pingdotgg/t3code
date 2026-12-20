@@ -213,3 +213,21 @@ describe("preselected answers", () => {
     });
   });
 });
+
+describe("prefilled answers", () => {
+  const prefilled = { id: "n", options: [], initialAnswer: "4" };
+
+  it("keeps a required prefilled field unanswered once its value is erased", () => {
+    const required = { ...prefilled, required: true };
+    expect(buildPendingUserInputAnswers([required], { n: { customAnswer: "" } })).toBeNull();
+    expect(buildPendingUserInputAnswers([required], { n: { customAnswer: "4" } })).toEqual({
+      n: "4",
+    });
+  });
+
+  it("still sends an erased prefilled answer as written when the field is not required", () => {
+    expect(buildPendingUserInputAnswers([prefilled], { n: { customAnswer: "" } })).toEqual({
+      n: "",
+    });
+  });
+});

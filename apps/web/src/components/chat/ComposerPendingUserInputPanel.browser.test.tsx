@@ -241,7 +241,7 @@ it("shows the next question from the top after the previous one was scrolled", a
   expect(current.scrollTop).toBe(0);
 });
 
-it("clears a selected optional choice without advancing past it", async () => {
+it("clears a just-selected optional choice without advancing past it", async () => {
   const onToggleOption = vi.fn(() => true);
   const onAdvance = vi.fn();
   const optional: PendingUserInput = {
@@ -261,24 +261,30 @@ it("clears a selected optional choice without advancing past it", async () => {
       },
     ],
   };
-  await using screen = await render(
+  const optionalPanel = (answers: Record<string, { selectedOptionValues: string[] }>) => (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[optional]}
       cwd={undefined}
       threadRef={threadRef}
       respondingRequestIds={[]}
-      answers={{ store: { selectedOptionValues: ["sqlite"] } }}
+      answers={answers}
       questionIndex={0}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
       onDismiss={vi.fn()}
-    />,
+    />
   );
+  await using screen = await render(optionalPanel({}));
 
   using _timers = fakeTimers();
   await userEvent.click(screen.getByRole("button", { name: /SQLite/ }));
+  await screen.rerender(optionalPanel({ store: { selectedOptionValues: ["sqlite"] } }));
+  await userEvent.click(screen.getByRole("button", { name: /SQLite/ }));
   await act(() => vi.advanceTimersByTime(200));
 
-  expect(onToggleOption.mock.calls).toEqual([["store", "sqlite"]]);
+  expect(onToggleOption.mock.calls).toEqual([
+    ["store", "sqlite"],
+    ["store", "sqlite"],
+  ]);
   expect(onAdvance).not.toHaveBeenCalled();
 });

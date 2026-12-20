@@ -250,6 +250,20 @@ function suggestedAnswer(
   return { initialSelections: [String(typed)] };
 }
 
+/** The schema `default` of a form mapped elsewhere, when it names the question's options. */
+function defaultSelections(
+  question: OrchestrationV2UserInputQuestion,
+  property: Readonly<Record<string, unknown>> | undefined,
+): ReadonlyArray<string> | undefined {
+  const value = property?.default;
+  const values = question.multiSelect === true && Array.isArray(value) ? value : [value];
+  const offered = new Set(question.options.map(optionValue));
+  return values.length > 0 &&
+    values.every((entry): entry is string => typeof entry === "string" && offered.has(entry))
+    ? [...new Set(values)]
+    : undefined;
+}
+
 function requiredIds(schema: Readonly<Record<string, unknown>> | undefined): ReadonlySet<string> {
   return new Set(
     Array.isArray(schema?.required)
@@ -270,15 +284,23 @@ export function withOptionalChoices(
   const properties = unknownRecord(schema?.properties) ?? {};
   const required = requiredIds(schema);
   return {
-    questions: form.questions.map((question) =>
-      question.required === undefined &&
-      question.multiSelect !== true &&
-      question.options.length > 0 &&
-      Object.hasOwn(properties, question.id) &&
-      !required.has(question.id)
-        ? { ...question, required: false }
-        : question,
-    ),
+    questions: form.questions.map((question) => {
+      const property = Object.hasOwn(properties, question.id)
+        ? unknownRecord(properties[question.id])
+        : undefined;
+      const optional =
+        question.required === undefined &&
+        question.multiSelect !== true &&
+        question.options.length > 0 &&
+        property !== undefined &&
+        !required.has(question.id);
+      const selections = question.initialSelections ?? defaultSelections(question, property);
+      return {
+        ...question,
+        ...(optional ? { required: false } : {}),
+        ...(selections === undefined ? {} : { initialSelections: selections }),
+      };
+    }),
     respond: (answers) =>
       form.questions.some(
         (question) => required.has(question.id) && !Object.hasOwn(answers, question.id),
@@ -352,6 +374,11 @@ export function parseElicitationForm(
       ...(kind !== "multiChoice" && !required.has(id) ? { required: false } : {}),
       ...(field === undefined ? {} : suggestedAnswer(field, property.default)),
     });
+    // A prefilled answer the user erases must not be sent as an empty one.
+    const asked = questions[questions.length - 1];
+    if (asked?.initialAnswer !== undefined && required.has(id)) {
+      questions[questions.length - 1] = { ...asked, required: true };
+    }
   }
   return {
     questions,

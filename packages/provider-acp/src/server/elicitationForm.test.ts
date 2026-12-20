@@ -278,6 +278,25 @@ describe("parseElicitationForm", () => {
       ],
     );
   });
+
+  it("marks a required prefilled field required so an erased value is not sent", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: { n: { type: "integer", default: 4 }, m: { type: "integer", default: 2 } },
+        required: ["n"],
+      },
+      "Fill in the form",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => [question.id, question.initialAnswer, question.required]),
+      [
+        ["n", "4", true],
+        ["m", "2", false],
+      ],
+    );
+  });
 });
 
 describe("withOptionalChoices", () => {
@@ -308,6 +327,40 @@ describe("withOptionalChoices", () => {
       required: ["tier"],
     },
   );
+
+  it("preselects a mapped choice's schema default when it names an offered option", () => {
+    const mapped = withOptionalChoices(
+      {
+        questions: [
+          {
+            id: "q0",
+            header: "Question 1",
+            question: "Store?",
+            options: [
+              { label: "SQLite", description: "SQLite", value: "SQLite" },
+              { label: "Redis", description: "Redis", value: "Redis" },
+            ],
+          },
+          { ...choice("mode") },
+        ],
+        respond: () => ({ action: "cancel" }),
+      },
+      {
+        type: "object",
+        properties: {
+          q0: { type: "string", default: "Redis" },
+          mode: { type: "string", default: "slow" },
+        },
+      },
+    );
+    assert.deepStrictEqual(
+      mapped.questions.map((question) => [question.id, question.initialSelections]),
+      [
+        ["q0", ["Redis"]],
+        ["mode", undefined],
+      ],
+    );
+  });
 
   it("answers without a skipped choice and cancels without a required one", () => {
     assert.deepStrictEqual(form.respond({ tier: "fast" }), {

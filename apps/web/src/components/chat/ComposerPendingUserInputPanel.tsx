@@ -155,6 +155,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         (option, index) =>
           (option.value ?? option.label) === optionValue && draftSelectedOptions?.[index],
       );
+    if (clearsOptionalChoice && autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
     if (activeQuestion?.multiSelect || clearsOptionalChoice) {
       onToggleOption(questionId, optionValue);
       return;

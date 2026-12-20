@@ -72,7 +72,8 @@ export function resolvePendingUserInputAnswer(
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
-      : question.initialAnswer !== undefined
+      : question.initialAnswer !== undefined &&
+          !(question.required === true && normalizeDraftAnswer(draft?.customAnswer) === null)
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
