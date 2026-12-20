@@ -3950,7 +3950,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : Duration.toMillis(flavor.unsettledReplyVerifyGrace);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
-        let openAgentRequests = new Map<string, "open" | "cancelled">();
+        let openAgentRequests = new Map<string, "open" | "cancelled" | Deferred.Deferred<false>>();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -8306,7 +8306,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
+        const awaitRequestTurn = Effect.fnUntraced(function* (
+          generation: number,
+          transportRequestId: string,
+        ) {
           if (
             !followsAgentWorkState &&
             !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
@@ -8318,15 +8321,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.gen(function* () {
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
+                if (openAgentRequests.get(transportRequestId) === "cancelled") return false;
                 const sessionId = yield* Ref.get(activeSessionId);
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
+                const attached = Deferred.await(turnAttached);
+                if (!openAgentRequests.has(transportRequestId)) return attached;
+                const cancelled = yield* Deferred.make<false>();
+                openAgentRequests.set(transportRequestId, cancelled);
+                return Effect.raceFirst(attached, Deferred.await(cancelled));
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value === false) return false;
             if (waiting.value === null) return true;
-            if (!(yield* Deferred.await(waiting.value))) return false;
+            if (!(yield* waiting.value)) return false;
           }
         });
 
@@ -9316,7 +9324,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterUserInputRequest>,
             transportRequestId: string,
           ) {
-            if (!(yield* awaitRequestTurn(generation))) {
+            if (!(yield* awaitRequestTurn(generation, transportRequestId))) {
               return { answers: null, acknowledgeNativeResponse: Effect.void };
             }
             return yield* runRuntimeCallbackAtGeneration(
@@ -10139,7 +10147,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 Effect.gen(function* () {
                   if (requestId === null) return;
                   const id = EffectAcpProtocol.acpRequestIdentity(requestId);
-                  if (openAgentRequests.has(id)) openAgentRequests.set(id, "cancelled");
+                  const state = openAgentRequests.get(id);
+                  if (state !== undefined) openAgentRequests.set(id, "cancelled");
+                  if (typeof state === "object") yield* Deferred.succeed(state, false);
                   const request = [...(yield* Ref.get(pendingRuntimeRequests)).values()].find(
                     (entry) =>
                       entry.generation === handlerGeneration && entry.transportRequestId === id,
@@ -10221,7 +10231,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
-                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                if (!(yield* awaitRequestTurn(handlerGeneration, transportRequestId)))
                   return { outcome: { outcome: "cancelled" } } as const;
               }
               const admitted = yield* runRuntimeCallbackAtGeneration(
