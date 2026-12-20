@@ -1,7 +1,11 @@
 import { expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation, withAssistantCitationComment } from "./assistantCitations.ts";
-import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
+import {
+  searchableMessageSegments,
+  searchablePlanSegments,
+  shownAssistantCitationLabel,
+} from "./threadFindText.ts";
 
 it("skips the footnotes label that only screen readers get", () => {
   const text = "Release notes are out.[^1]\n\n[^1]: Footnotes live here.";
@@ -79,6 +83,7 @@ it("indexes a citation's comment as the Markdown it renders as", () => {
       text: `Before\n\n${serializeAssistantCitation(citation)}`,
     }),
   ).toEqual(["Before", "This is bold, see the guide."]);
+  expect(shownAssistantCitationLabel(citation)).toBe("This is bold, see the guide.");
 });
 
 const assistantSegments = (text: string, cwd?: string) =>

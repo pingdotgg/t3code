@@ -58,10 +58,10 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import {
-  assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { shownAssistantCitationLabel } from "@t3tools/shared/threadFindText";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -513,7 +513,7 @@ function UserMessageBubbleContent(props: {
                 numberOfLines={1}
                 iosRenderer="label"
               >
-                {assistantCitationLabel(match.citation)}
+                {shownAssistantCitationLabel(match.citation)}
               </Text>
             </Pressable>
           ))}

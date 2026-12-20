@@ -24,6 +24,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { Markdown } from "../markdown/Markdown.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -407,9 +408,7 @@ function AssistantCitationSheetContent(props: {
       ) : citation.comment ? (
         <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
           <View layout={{ padding: 16 }}>
-            <Text fontSize={15} lineHeight={22} color={theme.foreground}>
-              {citation.comment}
-            </Text>
+            <Markdown text={citation.comment} userText />
           </View>
         </GroupedSection>
       ) : null}

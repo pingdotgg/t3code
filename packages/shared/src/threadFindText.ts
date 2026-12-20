@@ -28,8 +28,8 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   parseComposerContextHref,
 } from "./composerContextReferences.ts";
-import { parseAssistantCitationHref } from "./assistantCitations.ts";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import { assistantCitationLabel, parseAssistantCitationHref } from "./assistantCitations.ts";
+import type { AssistantCitation, OrchestrationV2ConversationMessage } from "@t3tools/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
@@ -352,6 +352,19 @@ function markdownThreadFindText(
   visit(tree);
   flush();
   return segments;
+}
+
+/** A sent citation's label, with its comment as the text its Markdown shows rather than its source. */
+export function shownAssistantCitationLabel(citation: AssistantCitation): string {
+  if (!citation.comment) return assistantCitationLabel(citation);
+  const comment = markdownThreadFindText(citation.comment, {
+    userMessage: true,
+    cwd: undefined,
+    theme: undefined,
+    windowsDrivePaths: undefined,
+    homeDirectory: undefined,
+  }).join(" ");
+  return assistantCitationLabel({ ...citation, comment });
 }
 
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */

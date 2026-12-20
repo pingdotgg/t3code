@@ -108,6 +108,7 @@ export function AssistantCitationSheet(props: {
                 markdown={citation.comment}
                 userMessage
                 textStyle={markdownStyles.nativeTextStyle}
+                preserveSoftBreaks
               />
             </View>
           </ListSection>
