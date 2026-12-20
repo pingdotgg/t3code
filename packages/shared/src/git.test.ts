@@ -298,12 +298,13 @@ describe("resolveAutoFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([["fix/name", ["fix"], "fix-2/name"]])(
-    "resolves %s against namespace blockers %j",
-    (preferredBranch, existingNames, expected) => {
-      expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
-    },
-  );
+  it.each([
+    ["fix/name", ["fix"], "fix-2/name"],
+    ["fix/name", ["fix/name/sub", "FIX/name-2/sub", "fix/name-3-extra/sub"], "fix/name-3"],
+    ["fix/name", ["fix", "fix-2/name/sub"], "fix-2/name-2"],
+  ])("resolves %s against namespace blockers %j", (preferredBranch, existingNames, expected) => {
+    expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
+  });
 });
 
 describe("formatGeneratedBranchName", () => {

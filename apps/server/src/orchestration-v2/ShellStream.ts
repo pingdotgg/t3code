@@ -738,17 +738,13 @@ export function dedupeShellEnrichment<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    let previous:
-      | {
-          readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-          readonly roots: ReadonlySet<string>;
-        }
-      | undefined;
+    // Refresh rounds split into frames by size and timing, so compare each root with what this
+    // subscriber was last sent for it rather than with the previous frame.
+    const sent = new Map<string, ReadonlyArray<OrchestrationProjectShell>>();
     return stream.pipe(
       Stream.filter((item) => {
         if (item.kind !== "snapshot") {
-          if (item.kind === "project.updated" || item.kind === "project.removed")
-            previous = undefined;
+          if (item.kind === "project.updated" || item.kind === "project.removed") sent.clear();
           return true;
         }
         if (
@@ -756,19 +752,21 @@ export function dedupeShellEnrichment<E, R>(
           item.snapshot.threads.length > 0 ||
           item.snapshot.archivedThreads.length > 0
         ) {
-          previous = undefined;
+          sent.clear();
           return true;
         }
-        const roots = new Set(item.resolvedRepositoryIdentityRoots);
-        const prior = previous;
-        if (
-          prior !== undefined &&
-          roots.size === prior.roots.size &&
-          [...roots].every((root) => prior.roots.has(root)) &&
-          sameProjects(prior.projects, item.snapshot.projects)
-        )
-          return false;
-        previous = { projects: item.snapshot.projects, roots };
+        const byRoot = new Map(
+          item.resolvedRepositoryIdentityRoots.map((root) => [
+            root,
+            item.snapshot.projects.filter((project) => project.workspaceRoot === root),
+          ]),
+        );
+        const unchanged = [...byRoot].every(([root, projects]) => {
+          const prior = sent.get(root);
+          return prior !== undefined && sameProjects(prior, projects);
+        });
+        if (unchanged) return false;
+        for (const [root, projects] of byRoot) sent.set(root, projects);
         return true;
       }),
     );

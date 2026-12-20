@@ -32,7 +32,7 @@ import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
-import { plainSearchText, readableSearchText } from "./messageSearchIndex.ts";
+import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
 import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
@@ -196,21 +196,26 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      for (const match of ['"needle"', null]) {
+      for (const [match, cjkMatch] of [
+        ['"needle"', null],
+        [null, '"部署"'],
+        [null, null],
+      ] as const) {
         for (const beforeRowid of [undefined, 500]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
           );
-          if (match !== null) {
+          if (match !== null || cjkMatch !== null) {
+            // Once for the hits, once for the threads of a search with few hits.
             assert.lengthOf(
               plan.filter((row) =>
                 row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
               ),
-              1,
+              2,
               plan.map((row) => row.detail).join("\n"),
             );
           }
@@ -231,15 +236,33 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads only the scoped projects' threads through the project index", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const plan = yield* sql<{
-        readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
-      assert.isTrue(
-        plan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
-        ),
-        plan.map((row) => row.detail).join("\n"),
-      );
+      for (const [match, cjkMatch] of [
+        ['"needle"', null],
+        [null, '"部署"'],
+      ] as const) {
+        const plan = yield* sql<{
+          readonly detail: string;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+        const details = plan.map((row) => row.detail);
+        assert.isTrue(
+          details.some((detail) =>
+            detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
+          ),
+          details.join("\n"),
+        );
+        assert.isFalse(
+          details.some((detail) => detail.includes("TEMP B-TREE")),
+          details.join("\n"),
+        );
+        // Hits outside the scope must leave before the run and item lookups, not after.
+        const eligibleLookup = details.findIndex((detail) => detail.startsWith("SEARCH eligible"));
+        assert.isAtLeast(eligibleLookup, 0, details.join("\n"));
+        assert.isBelow(
+          eligibleLookup,
+          details.findIndex((detail) => detail.startsWith("SEARCH runs")),
+          details.join("\n"),
+        );
+      }
     }),
   );
 
@@ -248,7 +271,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
@@ -697,7 +720,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
-        // A two-character CJK word scans, and an accented word still finds its plain spelling.
+        // Beside a two-character CJK word, an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
         const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
@@ -715,6 +738,16 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // The scan strips separate accents as the index does.
         assert.include(yield* threadIds("resume 部署"), decomposed);
+        // Beside a CJK word, other words fold as the scan folds them, strokes included.
+        const strokes = ThreadId.make("thread:strokes");
+        yield* Effect.forEach(
+          [thread(strokes, project), message(strokes, "strokes", "user", "Łódź điện 部署")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["lodz 部署", "dien 部署"]) {
+          assert.deepEqual(yield* threadIds(query), [strokes], query);
+        }
         // A short word's plain letter still finds that letter written as an accented capital.
         const capitals = ThreadId.make("thread:capitals");
         yield* Effect.forEach(
@@ -726,11 +759,15 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         // A short accented or stroke word finds its plain spelling and sibling accents.
         const latin = ThreadId.make("thread:latin");
         yield* Effect.forEach(
-          [thread(latin, project), message(latin, "latin", "user", "Kestrel lo nè")],
+          [
+            thread(latin, project),
+            message(latin, "latin", "user", "Kestrel lo nè"),
+            message(latin, "ascii-latin", "user", "Falcon LO ne"),
+          ],
           projections.apply,
           { discard: true },
         );
-        for (const query of ["kestrel ło", "kestrel né"]) {
+        for (const query of ["kestrel ło", "kestrel né", "falcon ło", "falcon né"]) {
           assert.include(yield* threadIds(query), latin, query);
         }
         // A word beats the same letters inside a longer word, even in an older message.
@@ -763,8 +800,9 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           projections.apply,
           { discard: true },
         );
-        // Without the index (an SQLite build without FTS5 trigrams) search scans instead.
+        // Without the indexes (an SQLite build without those FTS5 options) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
+        yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
         // lower() folds only ASCII, so a scan still matches other scripts in any case.
@@ -1016,6 +1054,63 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       );
     }),
   );
+
+  it.effect("finds a two-character CJK word in any message, however many newer ones hold it", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:cjk-index");
+      yield* createProject(project);
+      const zh = ThreadId.make("thread:cjk-zh");
+      const ko = ThreadId.make("thread:cjk-ko");
+      const crowd = ThreadId.make("thread:cjk-crowd");
+      yield* Effect.forEach(
+        [
+          thread(zh, project),
+          message(zh, "cjk-zh", "user", "把服务部署到生产环境 deploy pipeline"),
+          thread(ko, project),
+          message(ko, "cjk-ko", "user", "검색 기능을 빠르게 개선"),
+          thread(crowd, project),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // More newer messages holding only the pair than any limit on hits or scanned rows, in a
+      // thread search shows: the word beside the pair is checked before hits are cut off.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25000)
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, cjk_bigrams
+        )
+        SELECT 'cjk-crowd-' || i, ${crowd}, 'user', 0,
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"部署"}', '部署'
+        FROM n
+      `;
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
+      assert.deepEqual(yield* threadIds("部署"), [crowd]);
+      assert.deepEqual(yield* threadIds("검색"), [ko]);
+      assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);
+      // Longer CJK words read the pair index too when a query also holds a two-character one.
+      assert.deepEqual(yield* threadIds("生产环境 服务"), [zh]);
+      assert.deepEqual(yield* threadIds("pipeline 검색"), []);
+
+      // The pair index follows a thread out of and back into search, and a rebuild refills it.
+      yield* projections.apply(thread(zh, project, { archivedAt: at(3) }));
+      assert.deepEqual(yield* threadIds("deploy 部署"), []);
+      yield* projections.apply(thread(zh, project));
+      assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);
+      yield* sql`
+        INSERT INTO orchestration_v2_message_cjk_search (orchestration_v2_message_cjk_search)
+        VALUES ('delete-all')
+      `;
+      assert.deepEqual(yield* threadIds("검색"), []);
+      yield* rebuildMessageSearch(sql);
+      assert.deepEqual(yield* threadIds("검색"), [ko]);
+    }),
+  );
 });
 
 it.effect("starts snippets a few words before the match so one line shows it", () =>
@@ -1069,6 +1164,12 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       ThreadSearch.buildSearchSnippet("```py\nf(**kwargs)\n```\n\n**/a and **b**", 0),
       "py f(**kwargs) **/a and b",
     );
+    // An unpaired backtick is literal text; an unclosed fence opening a line still goes.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("Press ` then ``` to open the console", 0),
+      "Press ` then ``` to open the console",
+    );
+    assert.equal(ThreadSearch.buildSearchSnippet("Run:\n   ```sh\nls -la", 0), "Run: sh ls -la");
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);
