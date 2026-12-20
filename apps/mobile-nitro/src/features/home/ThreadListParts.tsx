@@ -213,12 +213,18 @@ export function ThreadGroupHeader(props: {
         systemImage: "clock",
         disabled: !props.canSnooze,
         children: [
+          // Native submenus do not inherit the parent's disabled state.
           ...presets.map((preset) => ({
             id: `snooze:${preset.id}`,
             title: preset.label,
             subtitle: preset.whenLabel,
+            disabled: !props.canSnooze,
           })),
-          { id: GROUP_MENU_ACTION_IDS.snoozeCustom, title: customSnoozeTitle },
+          {
+            id: GROUP_MENU_ACTION_IDS.snoozeCustom,
+            title: customSnoozeTitle,
+            disabled: !props.canSnooze,
+          },
         ],
       },
       ...editEntries,
@@ -248,9 +254,16 @@ export function ThreadGroupHeader(props: {
   const handleMenuAction = (id: string) => {
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
-    if (id === GROUP_MENU_ACTION_IDS.pin) void runThreadGroupHeadingAction(heading, "pin");
-    if (id === GROUP_MENU_ACTION_IDS.settle) void runThreadGroupHeadingAction(heading, "settle");
-    if (id === GROUP_MENU_ACTION_IDS.wake) void runThreadGroupHeadingAction(heading, "wake");
+    if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
+      void runThreadGroupHeadingAction(heading, "pin");
+    }
+    if (id === GROUP_MENU_ACTION_IDS.settle && props.canSettle) {
+      void runThreadGroupHeadingAction(heading, "settle");
+    }
+    if (id === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) {
+      void runThreadGroupHeadingAction(heading, "wake");
+    }
+    if (!props.canSnooze) return;
     if (id === GROUP_MENU_ACTION_IDS.snoozeCustom) {
       void chooseCustomSnooze().then((snoozedUntil) => {
         if (snoozedUntil !== undefined) void runThreadGroupHeadingAction(heading, { snoozedUntil });

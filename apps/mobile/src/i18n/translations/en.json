@@ -8033,6 +8033,7 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "99176868269d7231": "More",
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",

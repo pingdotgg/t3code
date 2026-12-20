@@ -185,15 +185,6 @@ export async function runThreadGroupHeadingAction(
         await Actions.snoozeThreads(plan.threads, choice.snoozedUntil);
       return;
     case "cannot-snooze":
-      alert(
-        m(msg("Could not snooze group")),
-        plan.thread.hasPendingApprovals || plan.thread.pendingSubagentRequest != null
-          ? m(
-              msg(
-                "This thread is waiting on you. Respond to the pending request before snoozing it.",
-              ),
-            )
-          : m(msg("This thread is still starting a turn. Try again once it's running.")),
-      );
+      alert(m(msg("Could not snooze group")), m(plan.reason));
   }
 }

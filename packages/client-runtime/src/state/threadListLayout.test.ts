@@ -273,6 +273,17 @@ it("runs a group heading's Pin and Snooze on the group's current threads", () =>
       now: NOW,
     }),
   ).toMatchObject({ kind: "cannot-snooze", thread: { id: active!.id } });
+  expect(
+    resolveThreadGroupHeadingAction({
+      heading: activeHeading,
+      action: "snooze",
+      threads: [unpinned[0]!, { ...unpinned[1]!, pendingGuestMessageCount: 1 }],
+      now: NOW,
+    }),
+  ).toMatchObject({
+    kind: "cannot-snooze",
+    reason: "A guest sent this thread a message. Review it before snoozing the thread.",
+  });
 });
 
 describe("buildThreadListRowItems time labels", () => {

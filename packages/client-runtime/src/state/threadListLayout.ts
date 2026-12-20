@@ -593,7 +593,28 @@ export type ThreadGroupHeadingActionPlan =
       readonly threads: ReadonlyArray<EnvironmentThreadShell>;
     }
   /** A thread under the heading cannot snooze yet, so the group keeps its threads together. */
-  | { readonly kind: "cannot-snooze"; readonly thread: EnvironmentThreadShell };
+  | {
+      readonly kind: "cannot-snooze";
+      readonly thread: EnvironmentThreadShell;
+      /** Why, for the alert. */
+      readonly reason: string;
+    };
+
+// The order canSnooze checks in: what waits on the user, then a guest's message, then a turn starting.
+function snoozeBlockedReason(thread: EnvironmentThreadShell) {
+  const request = thread.source?.pendingRuntimeRequest;
+  if (
+    thread.hasPendingApprovals ||
+    thread.pendingSubagentRequest != null ||
+    (request != null && request.kind !== "user_input")
+  ) {
+    return msg("This thread is waiting on you. Respond to the pending request before snoozing it.");
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
+    return msg("A guest sent this thread a message. Review it before snoozing the thread.");
+  }
+  return msg("This thread is still starting a turn. Try again once it's running.");
+}
 
 /** Which of a group heading's menu items this connection may use on every machine under it. */
 export function threadGroupHeadingPermissions(input: {
@@ -649,7 +670,7 @@ export function resolveThreadGroupHeadingAction(input: {
     case "snooze": {
       const blocked = members.find((thread) => !canSnooze(thread, { now: input.now }));
       return blocked
-        ? { kind: "cannot-snooze", thread: blocked }
+        ? { kind: "cannot-snooze", thread: blocked, reason: snoozeBlockedReason(blocked) }
         : { kind: "snooze", threads: members };
     }
   }

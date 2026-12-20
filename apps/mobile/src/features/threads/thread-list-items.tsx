@@ -840,13 +840,19 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           title: gt`Snooze group`,
           image: "clock",
           attributes: { disabled: !props.canSnooze },
+          // Native submenus do not inherit the parent's disabled state.
           subactions: [
             ...(props.snoozePresets ?? []).map((preset) => ({
               id: `snooze:${preset.id}`,
               title: preset.label,
               subtitle: preset.whenLabel,
+              attributes: { disabled: !props.canSnooze },
             })),
-            { id: "snooze:custom", title: gt({ context: "custom snooze time" })`Custom…` },
+            {
+              id: "snooze:custom",
+              title: gt({ context: "custom snooze time" })`Custom…`,
+              attributes: { disabled: !props.canSnooze },
+            },
           ],
         },
     {
@@ -868,9 +874,10 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     const { event } = nativeEvent;
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
-    if (event === GROUP_MENU_ACTION_IDS.pin) run("pin");
-    if (event === GROUP_MENU_ACTION_IDS.settle) run("settle");
-    if (event === GROUP_MENU_ACTION_IDS.wake) run("wake");
+    if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
+    if (event === GROUP_MENU_ACTION_IDS.settle && props.canSettle) run("settle");
+    if (event === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) run("wake");
+    if (!props.canSnooze) return;
     if (event === "snooze:custom") {
       setCustomSnoozeOpen(true);
       return;
