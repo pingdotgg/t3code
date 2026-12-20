@@ -1217,6 +1217,7 @@ export const Composer = memo(function Composer(props: {
         props.threadRef,
         sideChat.prompt,
         sendingReviewCommentIds,
+        records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
@@ -1258,7 +1259,12 @@ export const Composer = memo(function Composer(props: {
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
+    const reviewComments = takeReviewComments(
+      props.threadRef,
+      text,
+      sendingReviewCommentIds,
+      records.length,
+    );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;

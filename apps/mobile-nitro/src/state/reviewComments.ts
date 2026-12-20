@@ -56,44 +56,27 @@ const pendingFamily = Atom.family((key: string) =>
 let loading: Promise<void> | undefined;
 let loaded = false;
 const clearedBeforeLoad = new Set<string>();
-const clearGenerations = new Map<string, number>();
-const inFlight = new Map<string, Set<{ readonly generation: number; readonly count: number }>>();
+const inFlight = new Map<string, { count: number }>();
 let writes: Promise<void> = Promise.resolve();
-
-function inFlightCount(key: string): number {
-  const entries = inFlight.get(key);
-  if (!entries) return 0;
-  const generation = clearGenerations.get(key) ?? 0;
-  let total = 0;
-  for (const entry of entries) {
-    if (entry.generation === generation) total += entry.count;
-  }
-  return total;
-}
 
 function mergePendingComments(
   saved: ReadonlyArray<PendingReviewComment>,
   current: ReadonlyArray<PendingReviewComment>,
-  reserved: number,
 ): ReadonlyArray<PendingReviewComment> {
   if (saved.length === 0) return current;
-  const retainedSaved =
-    current.length === 0
-      ? saved
-      : saved.filter(
-          (item) =>
-            !current.some(
-              ({ record }) =>
-                record.contextId === item.record.contextId ||
-                (item.record.pullRequest !== undefined &&
-                  record.pullRequest?.url === item.record.pullRequest.url &&
-                  record.filePath === item.record.filePath),
-            ),
-        );
-  const keepSaved = Math.max(0, COMPOSER_CONTEXT_MAX_RECORDS - current.length - reserved);
-  const prefix =
-    keepSaved === 0 ? EMPTY : retainedSaved.slice(Math.max(0, retainedSaved.length - keepSaved));
-  return [...prefix, ...current];
+  if (current.length === 0) return saved;
+  const merged = [...saved];
+  for (const item of current) {
+    const duplicate = saved.some(
+      ({ record }) =>
+        record.contextId === item.record.contextId ||
+        (item.record.pullRequest !== undefined &&
+          record.pullRequest?.url === item.record.pullRequest.url &&
+          record.filePath === item.record.filePath),
+    );
+    if (!duplicate) merged.push(item);
+  }
+  return merged;
 }
 
 function load(): Promise<void> {
@@ -112,9 +95,7 @@ function load(): Promise<void> {
             reference: formatComposerContextReference(record),
             record,
           }));
-          const merged = mergePendingComments(saved, current[key] ?? EMPTY, inFlightCount(key));
-          if (merged.length === 0) continue;
-          next[key] = merged;
+          next[key] = mergePendingComments(saved, current[key] ?? EMPTY);
           changed = true;
         }
       }
@@ -180,7 +161,9 @@ export function addReviewComment(
 ): boolean {
   const key = threadKey(ref);
   const current = readPending(key);
-  if (current.length + inFlightCount(key) >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   const baseRecord = buildReviewCommentContextRecord(target, comment);
   if (!isReviewCommentContextRecord(baseRecord)) return false;
   const { text, context } = reidentifyComposerContext(
@@ -207,7 +190,9 @@ export function addPullRequestContext(
       existing.filePath === record.filePath,
   );
   if (attached) return true;
-  if (current.length + inFlightCount(key) >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (current.length + (inFlight.get(key)?.count ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   setPending(key, [...current, { reference: formatComposerContextReference(record), record }]);
   return true;
 }
@@ -244,7 +229,6 @@ export function removeReviewComment(ref: ScopedThreadRef, contextId: string): vo
 
 export function clearReviewComments(ref: ScopedThreadRef): void {
   const key = threadKey(ref);
-  clearGenerations.set(key, (clearGenerations.get(key) ?? 0) + 1);
   inFlight.delete(key);
   if (!loaded) {
     clearedBeforeLoad.add(key);
@@ -262,38 +246,36 @@ export function takeReviewComments(
   ref: ScopedThreadRef,
   text: string,
   contextIds?: ReadonlySet<ComposerContextId>,
+  otherRecordCount = 0,
 ) {
   const key = threadKey(ref);
   const current = readPending(key);
-  const comments =
-    contextIds === undefined
-      ? current
-      : current.filter((comment) => contextIds.has(comment.record.contextId));
+  // Loading the saved draft can uncover more accepted comments than one message can hold.
+  const available = COMPOSER_CONTEXT_MAX_RECORDS - otherRecordCount;
+  const comments: PendingReviewComment[] = [];
+  const remaining: PendingReviewComment[] = [];
+  for (const item of current) {
+    if (comments.length < available && (!contextIds || contextIds.has(item.record.contextId))) {
+      comments.push(item);
+    } else {
+      remaining.push(item);
+    }
+  }
   if (comments.length === 0) {
     return { text, context: undefined, restore: () => {}, commit: () => {} };
   }
-  const generation = clearGenerations.get(key) ?? 0;
-  clearGenerations.set(key, generation);
-  const entry = { generation, count: comments.length };
-  let entries = inFlight.get(key);
-  if (!entries) {
-    entries = new Set();
-    inFlight.set(key, entries);
-  }
-  entries.add(entry);
+  const reservation = inFlight.get(key) ?? { count: 0 };
+  reservation.count += comments.length;
+  inFlight.set(key, reservation);
   let settled = false;
   const finish = () => {
-    if (settled) return;
+    if (settled || inFlight.get(key) !== reservation) return false;
     settled = true;
-    entries.delete(entry);
-    if (entries.size === 0 && inFlight.get(key) === entries) inFlight.delete(key);
+    reservation.count -= comments.length;
+    if (reservation.count === 0) inFlight.delete(key);
+    return true;
   };
-  setPending(
-    key,
-    contextIds === undefined
-      ? EMPTY
-      : current.filter((comment) => !contextIds.has(comment.record.contextId)),
-  );
+  setPending(key, remaining);
   const context: OrchestrationMessageContext = {
     version: 1,
     records: comments.map((comment) => comment.record),
@@ -304,17 +286,7 @@ export function takeReviewComments(
       .join("\n\n"),
     context,
     restore: () => {
-      finish();
-      if ((clearGenerations.get(key) ?? 0) !== generation) return;
-      const merged: Array<PendingReviewComment> = [];
-      for (const item of [...comments, ...readPending(key)]) {
-        if (merged.length >= COMPOSER_CONTEXT_MAX_RECORDS) break;
-        if (merged.some((existing) => existing.record.contextId === item.record.contextId)) {
-          continue;
-        }
-        merged.push(item);
-      }
-      setPending(key, merged);
+      if (finish()) setPending(key, mergePendingComments(comments, readPending(key)));
     },
     commit: finish,
   };
@@ -322,11 +294,8 @@ export function takeReviewComments(
 
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
-  for (const [key, generation] of clearGenerations) {
-    if (belongsToEnvironment(key, environmentId)) {
-      clearGenerations.set(key, generation + 1);
-      inFlight.delete(key);
-    }
+  for (const key of inFlight.keys()) {
+    if (belongsToEnvironment(key, environmentId)) inFlight.delete(key);
   }
   const current = appAtomRegistry.get(stateAtom);
   const next: Record<string, ReadonlyArray<PendingReviewComment>> = {};
