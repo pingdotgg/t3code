@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  ContextTransferId,
   EventId,
   NodeId,
   ProjectId,
@@ -40,7 +41,7 @@ const layer = EventSink.layer.pipe(
   Layer.provide(Sqlite.layerMemory),
 );
 
-it.effect("rejects a planned fork whose source was deleted before it committed", () =>
+it.effect("rejects a planned fork or merge-back whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -123,6 +124,43 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+
+    const parentId = ThreadId.make("merge-back-target");
+    const mergeBack = yield* sink.commitCommand({
+      commandId: CommandId.make("merge-back"),
+      commandType: "thread.merge_back",
+      threadId: parentId,
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          id: EventId.make("merge-back-created"),
+          type: "context-transfer.created",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: ContextTransferId.make("merge-back-transfer"),
+            type: "merge_back",
+            sourceThreadId: sourceId,
+            targetThreadId: parentId,
+            sourcePoint: { threadId: sourceId },
+            basePoint: null,
+            sourceProviderInstanceId: providerInstanceId,
+            targetProviderInstanceId: providerInstanceId,
+            targetRunId: null,
+            status: "pending",
+            resolution: null,
+            createdBy: "user",
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+            consumedAt: null,
+          },
+        },
+      ],
+    });
+    assert.equal(mergeBack.receipt.status, "rejected");
+    assert.isFalse(mergeBack.committed);
   }).pipe(Effect.provide(layer)),
 );
 
