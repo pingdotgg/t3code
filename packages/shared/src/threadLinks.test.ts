@@ -206,6 +206,37 @@ describe("thread links", () => {
     expect(refs(["<div>", "```", "</div>", "", "- " + link("item"), "```", link("code")])).toEqual([
       "item",
     ]);
+    const url = "https://app.t3.codes/threads/local";
+    const end = `\n\`\`\`\n</div>\n\nSee ${link("after")}`;
+    const q = (s: string, p = "> ") =>
+      `${p}${s.replaceAll("\n", `\n${p}`)}`.replaceAll(`\n${p}\n`, `\n${p.trimEnd()}\n`);
+    for (const [input, id] of [
+      [`<div>\n\`\`\`\n</div>\n\n<a href="${url}/t1">link</a> ${link("t2")}`, "t2"],
+      [
+        `<div>\n\`\`\`\n\`${link("t0")}\`\n<a href="${url}/t1">x</a>\n\\<a href="${url}/t4">e</a>\n\`${link("t3")}\`\n</div>`,
+      ],
+      [`<div>\n\`\`\`\n\`<a title="x">\` ${url}/after\n</div>`, "after"],
+      [q(`<div>\n\`\`\`\n</div>\n\n<a\n  href="${url}/t1">link</a>`)],
+      [q(`<div\n  title="${url}/attr">${end}`), "after"],
+      [`<div\n title="${url}/attr"\n>${end}`, "after"],
+      [q(`<div\n  title="${url}/attr"\n>${end}`), "after"],
+      [q(`<div\n  title="${url}/attr">${end}`, "> > "), "after"],
+      [`<div>\n\`\`\`\n</div>\n\n<a title="\`">x</a> ${link("after")}`, "after"],
+      [q(`<div\n  title="\`"\n  data-href="${url}/attr">${end}`), "after"],
+      [
+        q(`<div>\n\`\`\`\n</div>\n\n<a\n  title="\`"\n  href="${url}/attr">x</a> ${link("after")}`),
+        "after",
+      ],
+    ] as const) {
+      expect(threadLinkRefs(input, local)).toEqual(id ? [ref("local", id)] : []);
+      expect(relabelThreadLinks(input, local, () => "New")).toBe(
+        id
+          ? input
+              .replace(link(id), `[New](t3-thread://v2/local/${id})`)
+              .replace(`${url}/${id}`, `[New](t3-thread://v2/local/${id})`)
+          : input,
+      );
+    }
   });
 
   it.each([

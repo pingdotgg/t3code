@@ -481,8 +481,9 @@ function parseMarkdown(markdown: string) {
 // An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,
 // which must stay literal. As in CommonMark, escapes and code are read left to right first, so
 // only real tags are masked.
+const HTML_TAG = String.raw`<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`;
 const HTML_TAG_SCAN = new RegExp(
-  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|${HTML_TAG}`,
   "gm",
 );
 
@@ -556,6 +557,14 @@ function parsedLinkSource(markdown: string) {
       continue;
     }
     if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
+      const q = text.slice(text.lastIndexOf("\n", start - 1) + 1, start).match(/^(?:[ \t]*>)+/);
+      const re = q && new RegExp(`(?<=\\r|\\n)(?:[ \\t]*>){1,${q[0].match(/>/g)!.length}}`, "g");
+      const html = text.slice(start, end).replace(re ?? /(?!)/, (m) => m.replace(/>/g, " "));
+      const tags = skippedRanges.length;
+      for (const m of html.matchAll(new RegExp(HTML_TAG, "g")))
+        skippedRanges.push({ start: start + m.index, end: start + m.index + m[0].length });
+      let [tagEnd, tagIndex] = [skippedRanges.length, tags];
+      if (skippedRanges[tags]?.start === start && skippedRanges[tags].end === end) continue;
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       lines ??= codeSpanLines(text);
       // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
@@ -564,6 +573,8 @@ function parsedLinkSource(markdown: string) {
       ticks.lastIndex = start;
       for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
         if (match[0][0] !== "`") continue;
+        while (tagIndex < tagEnd && skippedRanges[tagIndex]!.end <= match.index) tagIndex++;
+        if (tagIndex < tagEnd && skippedRanges[tagIndex]!.start <= match.index) continue;
         while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
           lineIndex++;
         const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
@@ -571,6 +582,8 @@ function parsedLinkSource(markdown: string) {
         skippedRanges.push({ start: match.index, end: spanEnd });
         ticks.lastIndex = spanEnd;
       }
+      for (const r of skippedRanges.splice(tags).sort((a, b) => a.start - b.start))
+        skippedRanges.push(r);
       continue;
     }
     if (scanLabels && (node.type === "link" || node.type === "image")) {
