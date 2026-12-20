@@ -188,6 +188,7 @@ const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_FO_NS = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+const ODF_FORM_NS = "urn:oasis:names:tc:opendocument:xmlns:form:1.0";
 const ODF_SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
@@ -1265,6 +1266,9 @@ function xml(
   // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
+  const odtCheckBoxes = new Map<string, string>();
+  // Every control repeats its box's label, so the copies share one budget before output limits apply.
+  let odtCheckBoxChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -2055,6 +2059,26 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
+    // Writer draws a form check box with its label; the control in the text names the box by id.
+    if (
+      extension === ".odt" &&
+      node.name === "checkbox" &&
+      node.attrs.id &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
+      odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+    }
+    const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
+    if (
+      checkBox &&
+      odtCheckBoxChars + checkBox.length <= MAX_OUTPUT &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
+    ) {
+      odtCheckBoxChars += checkBox.length;
+      node.children.unshift(` ${checkBox} `);
+      node.hasText = true;
+    }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
       // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
       // alternative text. They stand in only for themselves, so text in the object still reads as text.
@@ -2296,8 +2320,11 @@ function* text(node: XmlNode): Generator<TextPart, void> {
         continue;
       }
       if (child.odtTable) {
-        yield* table(child);
-        seenParagraph = false;
+        // A table without rows or a caption emits nothing, so it ends no line.
+        for (const part of table(child)) {
+          seenParagraph = false;
+          yield part;
+        }
         continue;
       }
       if (child.name === "p" || child.name === "h") {
@@ -3255,7 +3282,7 @@ const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 // \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
 const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
-const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
+const RTF_SCRIPT_TEXT = /^[\d+\u2212\s-]+$/u;
 
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
@@ -3275,13 +3302,13 @@ function isRtfScriptNumber(run: string, uc: number) {
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
-      return RTF_SCRIPT_TEXT.test(text);
+      return RTF_SCRIPT_TEXT.test(text.trim());
     else if (control) {
       // Font and formatting controls print nothing, so only text-producing ones split the number.
       if (text && (RTF_TEXT_CONTROL.test(control) || RTF_SYMBOLS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
-  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text);
+  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text.trim());
 }
 
 function* rtf(source: string): Generator<TextPart, void> {

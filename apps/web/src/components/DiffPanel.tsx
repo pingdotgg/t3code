@@ -1090,6 +1090,15 @@ export default function DiffPanel({
     if (!file) return false;
     codeViewScroll.discard();
     updateCollapsedDiffFiles((current) => {
+      // An expanded file in folds that already record every file leaves the session unchanged.
+      if (
+        !current.has(file.fileKey) &&
+        current === storedCollapsedDiffFileKeys &&
+        knownDiffFileKeys !== undefined &&
+        diffFileKeys.every((fileKey) => knownDiffFileKeys.has(fileKey))
+      ) {
+        return current;
+      }
       const next = new Set(current);
       next.delete(file.fileKey);
       return next;

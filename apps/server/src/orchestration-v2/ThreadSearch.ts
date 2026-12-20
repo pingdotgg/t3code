@@ -479,6 +479,10 @@ export const messageHitsQuery = (
       ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
       AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
   `;
+  // SQLite checks the join to eligible after every WHERE term, so with a project scope most
+  // hits would pay for the run lookups and text checks below before eligible drops them.
+  // Wrapped in a CASE on eligible's row, they run only after that probe; AND still short-circuits.
+  const deferToEligible = indexMatch !== null && projectIds !== null;
   return sql`
     WITH ${
       indexMatch === null
@@ -555,7 +559,8 @@ export const messageHitsQuery = (
           CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${nonPlaceholderMessageCondition(sql)}
+          WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
+            ${nonPlaceholderMessageCondition(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -613,6 +618,7 @@ export const messageHitsQuery = (
             )
           `
       }
+    ${deferToEligible ? sql`THEN 1 ELSE 0 END` : sql``}
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
     ORDER BY ${indexMatch === null ? sql`messages.rowid` : sql`fts_hits.rowid`} DESC

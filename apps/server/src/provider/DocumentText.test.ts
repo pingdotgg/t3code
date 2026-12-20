@@ -230,6 +230,25 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps ODT form check boxes in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "form.odt");
+      // Writer saves each check box in office:forms; the control in the text names it, and the box draws its label.
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0"><office:body><office:text>' +
+          '<office:forms><form:form form:name="Standard"><form:checkbox form:name="Check Box 1" xml:id="control1" form:id="control1" form:label="Paid" form:current-state="checked"><form:properties/></form:checkbox><form:checkbox form:name="Check Box 2" xml:id="control2" form:id="control2" form:label="Sent"/><form:checkbox form:name="Check Box 3" xml:id="control3" form:id="control3" form:current-state="checked"/><form:checkbox form:name="Check Box 4" xml:id="control4" form:id="control4" form:label="Late" form:state="checked"/><form:checkbox form:name="Check Box 5" xml:id="control5" form:id="control5" form:label="Open" form:state="checked" form:current-state="unchecked"/></form:form></office:forms>' +
+          '<text:p>Invoice 42</text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control1"/> in full</text:p><text:p>Copy<draw:control text:anchor-type="as-char" draw:control="control2"/>today</text:p><text:p>Signed <draw:control text:anchor-type="as-char" draw:control="control3"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control4"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control5"/></text:p><text:p>A<draw:control text:anchor-type="as-char" draw:control="missing"/>B</text:p>' +
+          "</office:text></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☒ Late\n☐ Open\nAB",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -256,7 +275,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v14.txt");
+      expect(sidecar).toBe(path + "-v15.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -298,6 +317,29 @@ describe("DocumentText", () => {
         expect(yield* Effect.promise(() => extractDocumentText(file, extension))).toContain(
           "5\u00b12",
         );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps paragraphs apart around an empty table in an inline ODT text box", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const box = (middle: string) =>
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+        `<office:body><office:text><text:p>Lead <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Before</text:p>${middle}<text:p>After</text:p></draw:text-box></draw:frame> tail.</text:p></office:text></office:body></office:document-content>`;
+      for (const [name, middle] of [
+        ["no-table.odt", ""],
+        ["empty-table.odt", '<table:table table:name="Empty"><table:table-column/></table:table>'],
+      ] as const) {
+        const path = NodePath.join(config.attachmentsDir, name);
+        const zip = buildZip({ "content.xml": box(middle) });
+        NodeFS.writeFileSync(path, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+          "Lead Before\nAfter tail.",
+        );
+        const sidecar = yield* documents.ensure(path);
+        expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe("Lead Before\nAfter tail.");
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -537,8 +579,8 @@ describe("DocumentText", () => {
         ],
         [
           "raised-and-lowered",
-          String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, H{\sub 2}O, x{\super n-1} and 10{\up6 -3}; E = mc\super 2\nosupersub  exactly\par}`,
-          "Area 10⁶ m, Ca²⁺, H₂O, xn-1 and 10⁻³; E = mc² exactly",
+          String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, Fe{\super 3 +}, m{\super 2 }area, 10{\super  2}, H{\sub 2}O, H{\sub 2 }gas, 1{\super st }floor, x{\super n-1} and 10{\up6 -3}; E = mc\super 2 \nosupersub exactly\par}`,
+          "Area 10⁶ m, Ca²⁺, Fe³ ⁺, m² area, 10 ², H₂O, H₂ gas, 1st floor, xn-1 and 10⁻³; E = mc² exactly",
         ],
         [
           "libreoffice-raised-and-lowered",
@@ -566,7 +608,12 @@ describe("DocumentText", () => {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
-        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "raised-and-lowered") {
+          NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+          const stale = path + "-v13.txt";
+          NodeFS.writeFileSync(stale, "Fe3 +, m2 area, H2 gas");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
@@ -1399,6 +1446,7 @@ describe("DocumentText", () => {
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
+            NodeFS.writeFileSync(path + "-v12.txt", "Paid");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1475,7 +1523,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v14.txt"
+              ? path + "-v15.txt"
               : item.ext === "odp"
                 ? path + "-v10.txt"
                 : item.ext === "ods"
@@ -1489,7 +1537,7 @@ describe("DocumentText", () => {
                         : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
-          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v13.txt");
+          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v14.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
         }
@@ -1717,7 +1765,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v14.txt");
+        expect(odtSidecar).toBe(odtPath + "-v15.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
