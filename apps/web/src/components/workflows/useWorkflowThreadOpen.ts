@@ -27,5 +27,5 @@ export function useWorkflowThreadOpen(
     own: ownLabel === null ? undefined : { connected },
     linked: linkedLabel !== undefined,
   });
-  return { open, label: open === "linked" ? (linkedLabel ?? null) : ownLabel };
+  return { open, label: open === "linked" ? (linkedLabel ?? null) : (ownLabel ?? null) };
 }
