@@ -48,6 +48,7 @@ const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
 );
 
 const layerTest = layerRestore.pipe(
+  Layer.provideMerge(TaskFolderStore.layer),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provideMerge(layerRealGit),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -380,6 +381,46 @@ it.effect(
         assert.isUndefined(yield* restore.pendingSetup(thread));
       }).pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves setup pending when a task folder's own folder is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: workspaceRoot,
+      anchor: workspaceRoot,
+      projectPath: worktreePath,
+      projectIsWorktree: true,
+      repositories: [],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves setup alone when only a plain task folder's repository is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    const api = path.join(worktreePath, "api");
+    yield* fs.makeDirectory(worktreePath, { recursive: true });
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: baseDir,
+      anchor: baseDir,
+      projectPath: worktreePath,
+      projectIsWorktree: false,
+      repositories: [{ repositoryPath: workspaceRoot, worktreePath: api, name: "api" }],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(api, ".git")));
+    assert.isUndefined(yield* restore.pendingSetup(thread));
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([
