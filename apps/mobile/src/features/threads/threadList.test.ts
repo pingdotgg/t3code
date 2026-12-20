@@ -146,7 +146,7 @@ describe("layoutThreadListRowMenuActions", () => {
       "new-thread-on-branch",
       "continue-elsewhere",
       "select",
-      "mark-unread",
+      "bot:pause",
     ]);
     expect(menu[2]?.subactions?.map((action) => action.id)).toEqual([
       "settle",
@@ -157,7 +157,7 @@ describe("layoutThreadListRowMenuActions", () => {
       "copy-thread-id",
       "arrange-menu",
       "auto-settle",
-      "bot:pause",
+      "mark-unread",
     ]);
     expect(maxDepth(menu)).toBeLessThanOrEqual(3);
     expect(leafIds(menu).toSorted()).toEqual(
