@@ -16,6 +16,8 @@ type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settl
 interface SeenThread {
   readonly working: boolean;
   readonly runId: string | null;
+  readonly runStatus: string | null;
+  readonly completedAt: string | null;
 }
 
 /**
@@ -37,11 +39,20 @@ export function threadsThatWentIdle(
     // A guest request leaves the run going, so its finish must still save the page.
     const working = isThreadRunWorking(thread);
     const runId = thread.latestRun?.runId ?? null;
+    const runStatus = thread.latestRun?.status ?? null;
+    const completedAt = thread.latestRun?.completedAt ?? null;
     const previous = seen.get(key);
-    next.set(key, { working, runId });
+    next.set(key, { working, runId, runStatus, completedAt });
     if (previous === undefined || working) continue;
-    // A run can start and finish between two updates, as it does while the app is closed.
-    if (!previous.working && previous.runId === runId) continue;
+    // A run can start, or resume from a pause, and finish between two updates.
+    if (
+      !previous.working &&
+      previous.runId === runId &&
+      previous.runStatus === runStatus &&
+      previous.completedAt === completedAt
+    ) {
+      continue;
+    }
     if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
     idle.push(thread);
   }
