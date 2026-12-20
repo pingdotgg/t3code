@@ -2717,6 +2717,7 @@ export function makeClaudeQueryOptions(input: {
   readonly promptSuggestions?: boolean;
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `preview` capability. */
@@ -2841,11 +2842,19 @@ export function makeClaudeQueryOptions(input: {
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   // Claude Code drops suggestions near the plan usage limit unless this is set. Process env, so a
   // value the user set here or in settings.json env still wins.
-  const environment =
+  const promptSuggestionBase = chromeEnvironment ?? process.env;
+  const needsPromptSuggestionDefault =
     input.promptSuggestions === true &&
-    (chromeEnvironment ?? process.env).CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION === undefined
-      ? { ...(chromeEnvironment ?? process.env), CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" }
-      : chromeEnvironment;
+    !((input.platform ?? HostProcess.Platform.defaultValue()) === "win32"
+      ? Object.keys(promptSuggestionBase).some(
+          (key) =>
+            key.toUpperCase() === "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION" &&
+            promptSuggestionBase[key] !== undefined,
+        )
+      : promptSuggestionBase.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION !== undefined);
+  const environment = needsPromptSuggestionDefault
+    ? { ...promptSuggestionBase, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" }
+    : chromeEnvironment;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -15440,6 +15449,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : undefined,
               shouldResume,
             ),
+            platform: hostPlatform,
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}
