@@ -424,42 +424,66 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       const fallback = () =>
         notesPage(input).pipe(Effect.map(({ comments, nextCursor }) => ({ comments, nextCursor })));
       if (input.page > 1 && !input.cursor) return yield* fallback();
-      const request = {
-        cwd: input.cwd,
-        host: input.host,
-        operation: input.operation,
-        path: "graphql",
-        method: "POST",
-        maxOutputBytes: ISSUE_PAGE_MAX_BYTES,
-      };
       const comments: IssueComment[] = [];
       let cursor = input.cursor ?? null;
       let filtered = true;
-      for (let count = 0; count < MAX_ACTIVITY_PAGES; count++) {
+      let retried = false;
+      let mixedPages = 0;
+      while (mixedPages < MAX_ACTIVITY_PAGES) {
         const result = yield* Effect.result(
-          read({
-            ...request,
+          api({
+            ...input,
+            path: "graphql",
+            method: "POST",
+            includeHeaders: true,
+            maxOutputBytes: ISSUE_PAGE_MAX_BYTES,
             body: {
               query: issueCommentsQuery(filtered),
               variables: { fullPath: input.scope.trim(), iid: String(input.number), cursor },
             },
-            decode: (raw) => decodeIssueCommentsJson(raw, PAGE_SIZE - comments.length),
           }),
         );
         if (Result.isFailure(result)) {
           const { cause } = result.failure;
-          const missing = isCommandError(cause) ? cause.unsupportedNotesField : undefined;
-          if (!cursor && missing === "awardEmoji") return yield* fallback();
+          const failure = isCommandError(cause) ? cause.notesQueryFailure : undefined;
           // GitLab 16.1 through 16.4 supports awards but pages comments and activity together.
-          if (filtered && missing === "filter") {
+          if (filtered && failure === "filter") {
             filtered = false;
             continue;
           }
-          return yield* result.failure;
+          if (!cursor && failure === "unavailable") return yield* fallback();
+          if (cursor || failure !== "unreadable") return yield* result.failure;
+        } else {
+          if (result.success.stdoutTruncated) {
+            return yield* refused(input.operation, "GitLab returned a truncated comments page.");
+          }
+          const page = decodeIssueCommentsJson(
+            splitPagedResponse(result.success.stdout).body,
+            PAGE_SIZE - comments.length,
+          );
+          if (Result.isSuccess(page)) {
+            comments.unshift(...page.success.comments);
+            cursor = page.success.nextCursor;
+            if (filtered || cursor === null || comments.length === PAGE_SIZE) break;
+            mixedPages++;
+            continue;
+          }
+          if (cursor) return yield* unreadable(input.operation, page.failure);
         }
-        comments.unshift(...result.success.comments);
-        cursor = result.success.nextCursor;
-        if (filtered || cursor === null || comments.length === PAGE_SIZE) break;
+        if (retried) return yield* fallback();
+        retried = true;
+      }
+      // Restart from the newest REST page only before handing out a GraphQL cursor.
+      if (!input.cursor && mixedPages === MAX_ACTIVITY_PAGES) {
+        const page = yield* fallback();
+        const reactions = new Map(comments.map((comment) => [comment.id, comment.reactions]));
+        return {
+          comments: page.comments.map((comment) => ({
+            ...comment,
+            reactions: reactions.get(comment.id) ?? [],
+          })),
+          nextCursor: page.nextCursor,
+        };
       }
       return { comments, nextCursor: cursor === null ? null : `${input.page + 1}:${cursor}` };
     });

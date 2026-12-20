@@ -133,7 +133,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   {
     ...gitLabCliExecutionErrorContext,
     userFacingDetail: Schema.optional(Schema.String),
-    unsupportedNotesField: Schema.optional(Schema.Literals(["awardEmoji", "filter"])),
+    notesQueryFailure: Schema.optional(Schema.Literals(["unavailable", "filter", "unreadable"])),
   },
 ) {
   get detail(): string {
@@ -559,7 +559,8 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
-    let unsupportedNotesField: GitLabCliCommandError["unsupportedNotesField"];
+    let notesQueryFailure: GitLabCliCommandError["notesQueryFailure"];
+    let statusLine = "";
     const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
     const withholdToken =
       namedHosts.length > 0
@@ -576,12 +577,32 @@ export const make = Effect.gen(function* () {
           ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
+        // glab can print the same JSON parse error for a broken 200 and a transient 502.
+        ...(input.args[1] === "graphql" && input.args.includes("--include")
+          ? {
+              onStdoutChunk: (chunk: Uint8Array) => {
+                if (statusLine.length < 16)
+                  statusLine += Buffer.from(chunk.subarray(0, 16)).toString();
+              },
+            }
+          : {}),
         classifyFailure: (stderr) => {
-          // VcsProcess discards stderr after classification. Keep only known schema mismatches.
-          if (stderr.includes("Field 'awardEmoji' doesn't exist on type 'Note'")) {
-            unsupportedNotesField = "awardEmoji";
+          const status = /^HTTP\/\S+ (\d{3})/.exec(statusLine)?.[1];
+          if (status === "401") return "authentication";
+          if (status === "429") return "rate-limited";
+          if (
+            status === "404" ||
+            (!status && /\bHTTP 404\b/i.test(stderr)) ||
+            stderr.includes("Field 'awardEmoji' doesn't exist on type 'Note'")
+          ) {
+            notesQueryFailure = "unavailable";
           } else if (stderr.includes("Field 'notes' doesn't accept argument 'filter'")) {
-            unsupportedNotesField = "filter";
+            notesQueryFailure = "filter";
+          } else if (
+            status === "200" &&
+            /invalid character |unexpected end of JSON input/.test(stderr)
+          ) {
+            notesQueryFailure = "unreadable";
           }
           return classifyGlabFailure(stderr);
         },
@@ -593,8 +614,8 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => {
           const error = mapError(cause);
-          return unsupportedNotesField && error._tag === "GitLabCliCommandError"
-            ? new GitLabCliCommandError({ ...error, cause, unsupportedNotesField })
+          return notesQueryFailure && error._tag === "GitLabCliCommandError"
+            ? new GitLabCliCommandError({ ...error, cause, notesQueryFailure })
             : error;
         }),
       );
