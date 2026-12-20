@@ -72,6 +72,12 @@ describe("recallableComposerPrompt", () => {
       `${inline}\nb\n</preview_annotation>`,
     );
   });
+
+  it("strips an appended preview annotation whose comment has a literal closing line", () => {
+    const annotation =
+      "<preview_annotation>\nComment: first line\n</preview_annotation>\nlast line\n</preview_annotation>";
+    expect(recallableComposerPrompt(`Review this\n\n${annotation}`)).toBe("Review this");
+  });
 });
 
 describe("buildComposerPromptHistoryEntries", () => {
