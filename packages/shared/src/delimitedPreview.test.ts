@@ -105,6 +105,12 @@ describe("delimited file previews", () => {
     expect(detector.push("\r\nItem;Qty;Price\r\n")).toBe(";");
     expect(parseDelimitedPreview('"sep=;",price\nTea,2', ",").rows[1]).toEqual(["Tea", "2"]);
   });
+  it("recognizes a sep=; directive in any letter case", () => {
+    const unquoted = createCsvPreviewDetector();
+    expect(unquoted.push("\ufeffSeP")).toBeUndefined();
+    expect(unquoted.push("=;\r")).toBe(";");
+    expect(createCsvPreviewDetector().push('"SEP=;"\nItem;Qty')).toBe(";");
+  });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(
       Array.from({ length: 101 }, () =>
