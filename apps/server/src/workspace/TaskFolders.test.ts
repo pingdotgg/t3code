@@ -874,35 +874,6 @@ it.live.each([{ linked: false }])(
     ),
 );
 
-it.live.each(["at launch", "later"])(
-  "uses the thread's release base for a repository added %s",
-  (timing) =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { path, tmp, run, repository } = yield* fixture;
-        const web = yield* repository("shop/web");
-        const api = yield* repository("shop/api");
-        state.workspaceRoot = path.join(tmp, "shop");
-        state.trackedFolders = tracked(web, api);
-        yield* run(api, "switch", "-c", "release");
-        yield* run(api, "commit", "--allow-empty", "-m", "release work");
-        yield* run(api, "switch", "main");
-        const { taskFolder, branch } = yield* create(
-          "feature",
-          timing === "later" ? [{ path: web }] : [{ path: web }, { path: api }],
-          "release",
-        );
-        if (timing === "later") {
-          state.thread = { worktreePath: taskFolder.projectPath, branch };
-          yield* (yield* TaskFolders.TaskFolders).addRepository({ threadId, repositoryPath: api });
-        }
-        const checkout = path.join(taskFolder.root, "api");
-        assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
-        assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "release work");
-      }),
-    ),
-);
-
 it.live("starts each repository from the base branch where it has one", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -935,6 +906,14 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
         yield* head(api, "release"),
       );
+
+      // A repository added later starts from the thread's chosen base too.
+      const late = yield* create("added-later", [{ path: web }], "release");
+      state.thread = { worktreePath: late.taskFolder.projectPath, branch: late.branch };
+      yield* (yield* TaskFolders.TaskFolders).addRepository({ threadId, repositoryPath: api });
+      const addedApi = path.join(late.taskFolder.root, "api");
+      assert.equal(yield* run(addedApi, "branch", "--show-current"), late.branch);
+      assert.equal(yield* run(addedApi, "log", "-1", "--format=%s"), "release work");
 
       // `HEAD` is what a client sends for no base: the local default branch, unpushed work and
       // all, not the remote's last-fetched one.
