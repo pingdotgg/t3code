@@ -168,6 +168,8 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
     if (lead !== "" && endsSentence(lead)) {
       lead = "";
       beforeLead = "";
+    } else if (beforeLead !== "" && endsSentence(beforeLead)) {
+      beforeLead = "";
     }
     const ahead = clockLookahead(read, at);
     const [next = "", following = ""] = ahead;
@@ -213,7 +215,8 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
     const minute = trimEndChars(rawWords[i + 3]!, ",.?!;:");
     const mm = smallInt(minute);
     const lead = rawWords[i - 1] ?? "";
-    const before = rawWords[i - 2] ?? "";
+    let before = rawWords[i - 2] ?? "";
+    if (before !== "" && endsSentence(before)) before = "";
     if (
       ["to", "until", "through"].includes(rawWords[i + 1]!) &&
       /^[0-9]{1,2}$/.test(first) &&
