@@ -3986,3 +3986,227 @@ it.effect("a dismissible question is dismissed without an answer", () =>
     );
   }).pipe(Effect.provide(playComposer())),
 );
+
+// A closed toast stays in the DOM, ending, until its exit plays.
+const shownToast = Locator.and(
+  Locator.attr("data-slot", "toast"),
+  Locator.not(Locator.attr("data-ending-style", "")),
+);
+const placePrompt = (seq: number, hiddenCharacters: number, replace?: true) => ({
+  seq,
+  ask: ComposerAsk.PlacePrompt({ text: "Review the diff", hiddenCharacters, replace }),
+});
+const handledRequests = (play: {
+  readonly root: { readonly emitted: ReadonlyArray<{ readonly _tag: string }> };
+}) => play.root.emitted.filter((event) => event._tag === "HandledRequest");
+
+it.effect(
+  "a linked prompt fills an empty draft, warning first about the hidden characters it lost",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        request: placePrompt(1, 2),
+      });
+      yield* play
+        .expect(Locator.text("This prompt had hidden characters, it may be malicious"))
+        .toExist();
+      yield* play
+        .expect(
+          Locator.text("T3 Code removed 2 hidden characters. Read the prompt before you send it."),
+        )
+        .toExist();
+      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      yield* expectDraft(play, "Review the diff");
+      assert.deepStrictEqual(handledRequests(play), [ComposerEvents.HandledRequest({ seq: 1 })]);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a thread's prompt link asks before replacing its draft, and Replace draft places it",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const key = threadKey({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-1"),
+      });
+      yield* api.saveDraft(key, { text: "My notes", attachments: [] });
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("This thread already has a draft. Replace it with the linked prompt?"))
+        .toExist();
+      const router = yield* Router.Router;
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.strictEqual(Option.getOrThrow(yield* api.loadDraft(key)).text, "My notes");
+      yield* play.click(HtmlLocator.role("button", { name: "Replace draft" }));
+      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      yield* play
+        .expect(Locator.inside(shownToast, Locator.text("Linked prompt ready")))
+        .toBeAbsent();
+      assert.strictEqual(Option.getOrThrow(yield* api.loadDraft(key)).text, "Review the diff");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          composerApp({ url: "/local/thread-1?prompt=Review%20the%20diff" }),
+          TestMediaQueries.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a linked prompt asks before replacing an image-only draft, and Replace clears the image",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      play.root.setProps({ ...threadComposerProps, request: placePrompt(1, 0) });
+      yield* play.expect(Locator.text("Linked prompt ready")).toExist();
+      play.root.setProps({ ...threadComposerProps, request: placePrompt(2, 0, true) });
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toBeAbsent();
+      yield* expectDraft(play, "Review the diff");
+      const saved = Option.getOrThrow(
+        yield* api.loadDraft(
+          threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        ),
+      );
+      assert.lengthOf(saved.attachments, 0);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a link that failed to open says why and leaves the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      request: { seq: 1, ask: ComposerAsk.LinkedPromptFailed({ message: "The link expired." }) },
+    });
+    yield* play.expect(Locator.text("Could not open the linked prompt")).toExist();
+    yield* play.expect(Locator.text("The link expired.")).toExist();
+    yield* expectDraft(play, "");
+    assert.deepStrictEqual(handledRequests(play), [ComposerEvents.HandledRequest({ seq: 1 })]);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("the queue's Cancel ends a queued-message edit and brings the draft back", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("My draft"));
+    yield* TestClock.adjust("300 millis");
+    play.root.setProps({
+      ...threadComposerProps,
+      request: { seq: 1, ask: ComposerAsk.Replace({ id: "run-1", text: "Queued text" }) },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.strictEqual(yield* editorValue, "Queued text");
+    play.root.setProps({
+      ...threadComposerProps,
+      request: { seq: 2, ask: ComposerAsk.CancelReplacement() },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.strictEqual(yield* editorValue, "My draft");
+    assert.deepStrictEqual(
+      play.root.emitted.filter(
+        (event) => event._tag === "HandledRequest" || event._tag === "CancelledReplacement",
+      ),
+      [
+        ComposerEvents.HandledRequest({ seq: 1 }),
+        ComposerEvents.CancelledReplacement({ id: "run-1" }),
+        ComposerEvents.HandledRequest({ seq: 2 }),
+      ],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a draft's send while an image uploads is held until it lands, and an edit calls it off",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, draftComposerProps(PRIMARY_ENVIRONMENT_ID));
+      yield* play.mounted(MountPromptEditor, edited("Look at this"));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+      yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue} please`));
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect("a model picked in a thread's composer is the one a new draft starts on", () => {
+  const mini = { slug: "gpt-5-mini", name: "GPT-5 mini", isCustom: false, capabilities: null };
+  const withMini = [
+    ...modelOptions,
+    {
+      provider: ProviderInstanceId.make("codex"),
+      providerLabel: "Codex",
+      model: "gpt-5-mini",
+      modelLabel: "GPT-5 mini",
+    },
+  ];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      modelOptions: withMini,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.type(HtmlLocator.label("Search models"), "mini");
+    yield* play.keydown(HtmlLocator.label("Search models"), "Enter");
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "SelectedModel"),
+      [
+        ComposerEvents.SelectedModel({
+          provider: ProviderInstanceId.make("codex"),
+          model: "gpt-5-mini",
+        }),
+      ],
+    );
+    const fresh = yield* HtmlPlay.make(HostedNewThreadView, {
+      projects: [
+        {
+          id: ProjectId.make("proj-1"),
+          environmentId: PRIMARY_ENVIRONMENT_ID,
+          title: "codething-mvp",
+          workspaceRoot: "/workspace/codething-mvp",
+          defaultProvider: null,
+          defaultModel: null,
+        },
+      ],
+      modelOptions: withMini,
+      primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
+    });
+    yield* fresh.expect(Locator.text("What should we build in")).toExist();
+    yield* fresh.mounted(MountPromptEditor, edited("Ship it"));
+    yield* fresh.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* fresh.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+    assert.deepStrictEqual(
+      (yield* PlayServers).primary.launches.map((input) => input.modelSelection),
+      [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-mini" }],
+    );
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/new",
+        primary: {
+          vcs: CLEAN_MAIN_CHECKOUT,
+          serverConfig: {
+            providers: [
+              replay,
+              provider({ ...CODEX_ENCODED, models: [...CODEX_ENCODED.models, mini] }),
+            ],
+          },
+        },
+      }),
+    ),
+  );
+});
