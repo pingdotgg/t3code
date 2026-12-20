@@ -43,17 +43,21 @@ const escapeLineStarts = (text: string) =>
 /** Indentation that would make a paragraph a code block, or be stripped, is written as character
     references. Code spans are left alone: markdown does not decode references inside them. */
 const referenceSpaces = (text: string, atLineStart: boolean) =>
-  text.replace(atLineStart ? /^[ \t]+$|^[ \t]/gm : /(?<=\n)[ \t]/g, (run) =>
+  text.replace(atLineStart ? /^[ \t]+$|^[ \t]/gm : /(?<=\n)[ \t]+$|(?<=\n)[ \t]/gm, (run) =>
     run.replace(/[ \t]/g, (c) => (c === "\t" ? "&#9;" : "&#32;")),
   );
 
 function paragraphText(node: AdfNode): string {
+  let atLineStart = true;
   const text = children(node)
-    .map((child, index, all) =>
-      child.marks?.some((mark) => mark.type === "code")
-        ? inline(child)
-        : referenceSpaces(inline(child), index === 0 || all[index - 1]?.type === "hardBreak"),
-    )
+    .map((child) => {
+      const raw = inline(child);
+      const out = child.marks?.some((mark) => mark.type === "code")
+        ? raw
+        : referenceSpaces(raw, atLineStart);
+      if (raw.length > 0) atLineStart = raw.endsWith("\n");
+      return out;
+    })
     .join("");
   return escapeLineStarts(text);
 }
