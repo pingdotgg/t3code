@@ -89,4 +89,4 @@ T3 Code prompts you to approve the exact `create` and `remove` command strings o
 ## Rewind and limits
 
 - **Rewind**: Restores every repository with an earlier snapshot. Plain-folder files outside repositories and repositories with no earlier snapshot keep their current contents (the rewind reports any skipped repos).
-- Git actions run one repository at a time. T3 Code reads only the project folder's `t3.json`. The plain-folder base branch field is available on web and desktop.
+- **Limits**: Git actions run one repository at a time; only the project folder's `t3.json` is read; the plain-folder base branch field is web/desktop only.
