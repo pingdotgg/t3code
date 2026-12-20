@@ -63,6 +63,12 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
 
     val showUsed = snapshot?.optBoolean("showUsed", false) ?: false
     val textObj = snapshot?.optJSONObject("text")
+    val percentTemplate = if (showUsed) {
+      textObj?.optString("percentUsed")?.takeIf { it.isNotBlank() } ?: "{used}% used"
+    } else {
+      textObj?.optString("percentLeft")?.takeIf { it.isNotBlank() } ?: "{remaining}% left"
+    }
+    val percentToken = if (showUsed) "{used}" else "{remaining}"
     val refreshLabel = textObj?.optString("refresh")?.takeIf { it.isNotBlank() } ?: "Open T3 to refresh"
     val asOfTemplate = textObj?.optString("asOf")?.takeIf { it.isNotBlank() } ?: "As of {time}"
     val tapToConnect = textObj?.optString("tapToConnect")?.takeIf { it.isNotBlank() } ?: "Tap to connect in T3"
@@ -130,7 +136,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
           val displayed = (if (showUsed) 100 - line.remaining else line.remaining).coerceIn(0, 100)
           rowView.setTextViewText(R.id.row_label, line.label)
           rowView.setTextColor(R.id.row_label, secondaryColor)
-          rowView.setTextViewText(R.id.row_value, "$displayed%")
+          rowView.setTextViewText(R.id.row_value, percentTemplate.replace(percentToken, displayed.toString()))
           rowView.setTextColor(R.id.row_value, if (line.remaining <= 10) dangerColor else foregroundColor)
           rowView.setViewVisibility(R.id.row_progress, View.VISIBLE)
           rowView.setProgressBar(R.id.row_progress, 100, displayed, false)

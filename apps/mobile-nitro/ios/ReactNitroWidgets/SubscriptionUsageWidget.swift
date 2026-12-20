@@ -111,7 +111,7 @@ struct SubscriptionUsageWidget: Widget {
       SubscriptionUsageWidgetView(entry: entry)
     }
     .configurationDisplayName("Subscription Usage")
-    .description("Track remaining Codex and Claude subscription limits.")
+    .description("Track Codex and Claude subscription usage.")
     .supportedFamilies([
       .systemSmall,
       .systemMedium,
