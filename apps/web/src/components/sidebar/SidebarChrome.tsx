@@ -145,12 +145,19 @@ export function SidebarEnvironmentPicker({
   environments,
   selectedId,
   onSelect,
+  onBackdrop,
 }: {
   environments: readonly { environmentId: EnvironmentId; label: string }[];
   selectedId: EnvironmentId | null;
   onSelect: (id: EnvironmentId | null) => void;
+  onBackdrop?: boolean;
 }) {
   const t = useUiTranslation();
+  const stageLabel = useEnvironmentStageLabel();
+  const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const effectiveOnBackdrop =
+    onBackdrop ??
+    resolveSidebarStageBackdropVariant(stageLabel, environmentIdentificationMode) !== null;
   const connectedEnvironmentIds = new Set(useConnectedEnvironmentIds());
   const all = t("All environments");
   const selectedEnvironment = environments.find(
@@ -164,6 +171,7 @@ export function SidebarEnvironmentPicker({
           <SidebarScopeTrigger
             aria-label={t("Filter by environment: {environment}", { environment: label })}
             icon={<MonitorIcon />}
+            onBackdrop={effectiveOnBackdrop}
           >
             {selectedEnvironment ? <span data-privacy="project">{label}</span> : label}
           </SidebarScopeTrigger>
@@ -209,13 +217,22 @@ export function SidebarEnvironmentPicker({
 export function SidebarScopeTrigger({
   icon,
   children,
+  onBackdrop = false,
   ...props
-}: ComponentProps<typeof Button> & { icon: ReactNode }) {
+}: ComponentProps<typeof Button> & { icon: ReactNode; onBackdrop?: boolean }) {
   return (
-    <Button {...props} variant="ghost" size="sm" className="min-w-0 max-w-full justify-start">
+    <Button
+      {...props}
+      variant={onBackdrop ? "media-navigation" : "ghost"}
+      size="sm"
+      className={cn(
+        "min-w-0 max-w-full justify-start",
+        onBackdrop && "relative top-auto translate-y-0",
+      )}
+    >
       {icon}
       <span className="min-w-0 truncate">{children}</span>
-      <ChevronDownIcon className="text-muted-foreground" />
+      <ChevronDownIcon className={onBackdrop ? "text-white/75" : "text-muted-foreground"} />
     </Button>
   );
 }
@@ -559,6 +576,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <MenuItem
                   className="min-w-0 flex-1"
                   aria-current={item.id === "archived" && item.current ? "true" : undefined}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowRight") return;
+                    const pinBtn =
+                      event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                        "[data-sidebar-shortcut-pin]",
+                      );
+                    if (!pinBtn) return;
+                    event.preventDefault();
+                    pinBtn.focus();
+                  }}
                   onClick={item.onClick}
                 >
                   {item.icon}
@@ -580,17 +607,31 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <SharedTooltipTrigger
                   label={pinLabel}
                   render={
-                    <MenuItem
+                    <Button
                       aria-label={pinLabel}
-                      closeOnClick={false}
-                      onClick={() =>
+                      aria-pressed={pinned}
+                      data-sidebar-shortcut-pin=""
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowLeft") return;
+                        const rowItem =
+                          event.currentTarget.parentElement?.querySelector<HTMLElement>(
+                            '[role="menuitem"]',
+                          );
+                        if (!rowItem) return;
+                        event.preventDefault();
+                        rowItem.focus();
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
                         setPreferences((current) => ({
                           ...current,
                           shortcuts: current.shortcuts.includes(item.id)
                             ? current.shortcuts.filter((id) => id !== item.id)
                             : [...current.shortcuts, item.id],
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   }
                 >

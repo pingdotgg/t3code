@@ -345,6 +345,30 @@ function ModelPickerList({
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
 
+  // Short lists (including live search results) render directly to avoid LegendList
+  // recycling/blank-frame flashes when container height shrinks during typing.
+  if (itemKeys.length <= 80) {
+    return (
+      <div
+        className={cn(
+          "relative min-h-0 overflow-hidden",
+          height === undefined
+            ? itemKeys.length > 0 && "flex-1"
+            : itemKeys.length > 0 && "min-h-0 shrink",
+        )}
+        style={height === undefined ? undefined : { height }}
+      >
+        <ComboboxListVirtualized flush>
+          <div className="flex h-full flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-1.5">
+            {itemKeys.map((item, index) => (
+              <div key={item}>{renderItem({ item, index })}</div>
+            ))}
+          </div>
+        </ComboboxListVirtualized>
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn(
@@ -364,7 +388,6 @@ function ModelPickerList({
           renderItem={renderItem}
           estimatedItemSize={estimatedItemSize}
           drawDistance={480}
-          recycleItems
           contentContainerStyle={MODEL_LIST_CONTENT_STYLE}
           contentContainerClassName={scrollState.overflows ? "ps-2 pe-1" : "px-2"}
           ItemSeparatorComponent={ModelListSeparator}
@@ -1229,8 +1252,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               <div
                 className={cn(
                   searchOpen
-                    ? "min-w-0 flex-1 cursor-text"
-                    : "size-8 shrink-0 rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
+                    ? "min-w-0 flex-1 cursor-text rounded-md focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring"
+                    : "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring",
                 )}
                 onPointerDown={() => {
                   if (!searchOpen) setSearchOpen(true);

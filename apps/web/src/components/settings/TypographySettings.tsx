@@ -380,6 +380,7 @@ export function TypographySection() {
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
       <WordWrapRow />
       <AdvancedSettings
+        ariaLabel={t("Advanced typography settings")}
         targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
       >
         <SeparateFontsRow checked={showAdvanced} onCheckedChange={setAdvanced} />

@@ -1,5 +1,4 @@
-import { InfoIcon } from "lucide-react";
-import { Alert, AlertDescription } from "../ui/alert";
+import { ArrowLeftIcon, Trash2Icon } from "lucide-react";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { WorkspaceRepositoriesSettings } from "./WorkspaceRepositoriesSettings";
 import { ProjectConfigurationSettings } from "./ConfigurationSettings";
@@ -24,9 +23,8 @@ import {
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
@@ -69,7 +67,6 @@ import {
   projectGroupTitleNeedsUpdate,
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
-import { ProjectImportActions } from "./ProjectImportActions";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -188,11 +185,13 @@ export function ProjectSettingsPanel({
   environmentId = null,
   checkoutKey = null,
   unavailable,
+  onBackToAllProjects,
 }: {
   projectKey: string;
   environmentId?: EnvironmentId | null;
   checkoutKey?: string | null;
   unavailable?: ReactNode;
+  onBackToAllProjects?: () => void;
 }) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -280,6 +279,7 @@ export function ProjectSettingsPanel({
       group={scopedGroup}
       allMembers={selected.memberProjects}
       hasOtherMembers={members.length < selected.memberProjects.length}
+      {...(onBackToAllProjects ? { onBackToAllProjects } : {})}
     />
   );
 }
@@ -288,11 +288,13 @@ function ProjectDetail({
   group,
   allMembers,
   hasOtherMembers,
+  onBackToAllProjects,
 }: {
   group: SidebarProjectSnapshot;
   /** Pin and archive belong to the whole project, even when one machine is picked. */
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
+  onBackToAllProjects?: () => void;
 }) {
   const resolveMessage = useMessages();
   const t = useUiTranslation();
@@ -574,22 +576,20 @@ function ProjectDetail({
   return (
     <>
       <SettingsPageContainer className="gap-6">
-        <ProjectImportActions
-          environmentId={
-            group.memberProjects.length === 1 ? group.memberProjects[0]?.environmentId : undefined
-          }
-          projects={group.memberProjects}
-          projectTitle={group.displayName}
-        />
-        <Alert variant="info">
-          <InfoIcon aria-hidden />
-          <AlertDescription>
-            <T>
-              Can't find a setting? Keep this project picked above and hop to any other settings
-              page.
-            </T>
-          </AlertDescription>
-        </Alert>
+        {onBackToAllProjects ? (
+          <div className="flex items-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="-ms-2"
+              onClick={onBackToAllProjects}
+            >
+              <ArrowLeftIcon aria-hidden className="size-4" />
+              <span>{t("All projects")}</span>
+            </Button>
+          </div>
+        ) : null}
         <SettingsSection id="project-overview" title={t("Project")} hideTitle>
           {!canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">

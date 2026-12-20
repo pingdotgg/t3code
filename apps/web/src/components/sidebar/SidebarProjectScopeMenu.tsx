@@ -20,7 +20,11 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { usePrivacyModeEnabled } from "~/privacy/privacyMode";
-import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import {
+  buildProjectDisambiguatorMap,
+  formatDisambiguatedProjectName,
+  type SidebarProjectSnapshot,
+} from "~/sidebarProjectGrouping";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -153,13 +157,22 @@ export function SidebarProjectScopeMenu({
           );
         });
 
+  const disambiguators = buildProjectDisambiguatorMap(scopeGroups);
   const labelForKey = (key: string) => {
     if (key === ALL_PROJECTS_SCOPE_VALUE) return t("All projects");
-    return projectGroupByScopeKey.get(key)?.displayName ?? key;
+    const project = projectGroupByScopeKey.get(key);
+    return project ? formatDisambiguatedProjectName(project, disambiguators) : key;
   };
 
   const selectedProject = scopedProjectGroups.length === 1 ? scopedProjectGroups[0] : undefined;
-  const scopedProjectNames = scopedProjectGroups.map((project) => project.displayName).join(", ");
+  const disambiguatedScopedNames = scopedProjectGroups.map((project) =>
+    formatDisambiguatedProjectName(project, disambiguators),
+  );
+  const scopedProjectNames = disambiguatedScopedNames.join(", ");
+  const triggerScopedLabel =
+    disambiguatedScopedNames.length > 2
+      ? `${disambiguatedScopedNames[0]} +${disambiguatedScopedNames.length - 1}`
+      : scopedProjectNames;
 
   const pinShortcutLabel = hasPopupContent
     ? shortcutLabelForCommand(keybindings, "thread.pin")
@@ -261,9 +274,12 @@ export function SidebarProjectScopeMenu({
             }
           >
             {selectedProject ? (
-              <ProjectLabel name={selectedProject.displayName} project={selectedProject} />
-            ) : scopedProjectNames ? (
-              <span data-privacy="project">{scopedProjectNames}</span>
+              <ProjectLabel
+                name={formatDisambiguatedProjectName(selectedProject, disambiguators)}
+                project={selectedProject}
+              />
+            ) : triggerScopedLabel ? (
+              <span data-privacy="project">{triggerScopedLabel}</span>
             ) : (
               t("All projects")
             )}

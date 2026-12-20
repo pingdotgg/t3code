@@ -1,10 +1,10 @@
-import type { ComponentType } from "react";
-import type { KeyboardEvent } from "react";
+import type { ComponentType, KeyboardEvent, RefObject } from "react";
 import type { SettingsPath } from "./settingsSearch";
 import type { SettingsSearchItem } from "./settingsSearch";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
+  ArrowLeftIcon,
   CircleAlertIcon,
   ArchiveIcon,
   ClipboardListIcon,
@@ -51,7 +51,6 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
 import {
-  SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarMenu,
@@ -67,6 +66,7 @@ import {
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  SETTINGS_SUBTAB_PARENT_BY_PATH,
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
@@ -121,10 +121,11 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
-// Detail pages without a nav entry highlight the page that links to them.
+// Detail and sub-tab pages highlight the primary sidebar section that owns them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
+  ...SETTINGS_SUBTAB_PARENT_BY_PATH,
   "/settings/diagnostics": "/settings/maintenance",
-  "/settings/open-source-licenses": "/settings/about",
+  "/settings/open-source-licenses": "/settings/maintenance",
 };
 
 function scrollResultIntoView(row: HTMLElement | null) {
@@ -136,7 +137,21 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
-export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+export function SettingsSidebarNav({
+  pathname,
+  onBack,
+  mobileOpen,
+  onMobileSectionSelect,
+  escapeClearRef,
+}: {
+  pathname: string;
+  onBack?: () => void;
+  /** Two-level mobile mode: when defined, mobile switches between full-width menu and detail view. */
+  mobileOpen?: boolean;
+  onMobileSectionSelect?: () => void;
+  /** Registers a handler that clears active search on Escape before the route closes. */
+  escapeClearRef?: RefObject<(() => boolean) | null>;
+}) {
   const gt = useGT();
   const t = useUiTranslation();
   const m = useMessages();
@@ -147,9 +162,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
-  // Below md the nav is an icon rail; searching expands it over the page.
+  // Below md in standalone harness mode, searching expands the rail; in two-level mobile mode labels stay visible.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  const isTwoLevelMobile = mobileOpen !== undefined;
   const isNarrow = useMediaQuery("(width < 48rem)");
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
@@ -214,6 +231,18 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         return;
       }
 
+      if (isSlashShortcut) {
+        const pageSearch = document.querySelector<HTMLInputElement>(
+          '[data-app-modal] [data-settings-page-search="true"]',
+        );
+        if (pageSearch && pageSearch.offsetParent !== null) {
+          event.preventDefault();
+          pageSearch.focus();
+          pageSearch.select();
+          return;
+        }
+      }
+
       event.preventDefault();
       setCompactSearchOpen(true);
       searchInputRef.current?.focus();
@@ -228,8 +257,17 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     if (compactSearchOpen) searchInputRef.current?.focus();
   }, [compactSearchOpen]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the newly activated settings section into the sidebar viewport
+  useEffect(() => {
+    const activeButton = scrollContainerRef.current?.querySelector<HTMLElement>(
+      `[data-settings-section="${CSS.escape(activePath)}"]`,
+    );
+    activeButton?.scrollIntoView({ block: "nearest" });
+  }, [activePath]);
+
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
+    onMobileSectionSelect?.();
     void navigate({
       to,
       hash: "",
@@ -243,10 +281,27 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
-  // The narrow nav collapses to an icon strip with no room for results.
-  if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the parent sub-mode consume Escape to clear an active search before closing settings
+  useEffect(() => {
+    if (!escapeClearRef) return;
+    escapeClearRef.current = () => {
+      if (!isSearching) return false;
+      setQuery("");
+      setScrollActiveResult(true);
+      setActiveResultIndex(0);
+      searchInputRef.current?.focus();
+      return true;
+    };
+    return () => {
+      escapeClearRef.current = null;
+    };
+  }, [escapeClearRef, isSearching]);
+
+  // Standalone compact icon-rail fallback clears search when narrowed.
+  if (!isTwoLevelMobile && isNarrow && isSearching && !compactSearchOpen) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     setCompactSearchOpen(false);
+    onMobileSectionSelect?.();
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
@@ -337,18 +392,37 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         }
       }}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
-        compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground",
+        isTwoLevelMobile
+          ? mobileOpen
+            ? "max-md:w-full max-md:border-e-0"
+            : "max-md:hidden"
+          : cn(
+              "max-md:w-14",
+              compactSearchOpen &&
+                "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+            ),
       )}
     >
-      <SidebarContent className="overflow-x-hidden">
+      {onBack ? (
+        <div className="flex h-12 shrink-0 items-center border-b border-sidebar-border/70 px-3">
+          <Button type="button" variant="ghost" size="sm" className="-ms-1" onClick={onBack}>
+            <ArrowLeftIcon aria-hidden className="size-4" />
+            <span>{t("Back")}</span>
+          </Button>
+        </div>
+      ) : null}
+      {/* Native scroll avoids the multi-layer mask-image blank-repaint flash during section switches. */}
+      <div
+        ref={scrollContainerRef}
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 py-2"
+      >
         <SidebarGroup>
           <div className="flex flex-col gap-2">
             <div
               className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                !compactSearchOpen && "max-md:hidden",
+                "flex h-9 items-center gap-2 rounded-lg border border-sidebar-border/60 bg-background/60 px-2.5 text-sm font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring sm:h-8",
+                !isTwoLevelMobile && !compactSearchOpen && "max-md:hidden",
               )}
             >
               <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
@@ -454,7 +528,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
               </SidebarMenu>
             ) : (
               <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
+                {isTwoLevelMobile || compactSearchOpen ? null : (
                   <SidebarMenu className="md:hidden">
                     <SidebarMenuItem>
                       <SidebarMenuButton
@@ -489,6 +563,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                             aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
                             onClick={() => {
                               setCompactSearchOpen(false);
+                              onMobileSectionSelect?.();
                               void navigate({
                                 to: "/settings/tools",
                                 search: { machine: environmentId },
@@ -502,7 +577,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                             <span
                               className={cn(
                                 "min-w-0 text-xs",
-                                !compactSearchOpen && "max-md:sr-only",
+                                !isTwoLevelMobile && !compactSearchOpen && "max-md:sr-only",
                               )}
                             >
                               <span className="block whitespace-normal leading-tight">
@@ -522,13 +597,19 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   {navGroups.map((group, index) => (
                     <div
                       key={group.heading}
-                      className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
+                      className={cn(
+                        "flex flex-col gap-1",
+                        !isTwoLevelMobile &&
+                          "max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0",
+                      )}
                     >
                       <h3
                         id={`settings-nav-group-${index}`}
                         className={cn(
                           "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                          group.headingHidden
+                            ? "sr-only"
+                            : !isTwoLevelMobile && !compactSearchOpen && "max-md:sr-only",
                         )}
                       >
                         {t(m(group.heading))}
@@ -554,6 +635,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   data-settings-section={to}
                                   aria-current={isActive ? "page" : undefined}
                                   isActive={isActive}
+                                  className="max-md:min-h-10"
                                   onPointerEnter={() => preloadSection(to)}
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
@@ -562,7 +644,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   <span
                                     className={cn(
                                       "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
+                                      !isTwoLevelMobile && !compactSearchOpen && "max-md:sr-only",
                                     )}
                                   >
                                     {t(m(navLabel))}
@@ -580,8 +662,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             )}
           </div>
         </SidebarGroup>
-      </SidebarContent>
-      <SidebarFooter className="max-md:hidden">
+      </div>
+      <SidebarFooter className={isTwoLevelMobile ? undefined : "max-md:hidden"}>
         <Suspense fallback={null}>
           <T3ConnectSidebarSignIn />
         </Suspense>

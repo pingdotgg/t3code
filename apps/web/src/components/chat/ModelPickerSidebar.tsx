@@ -45,6 +45,23 @@ function describeUnavailableInstance(
   );
 }
 
+function shortProviderInstanceLabel(displayName: string): string {
+  const trimmed = displayName.trim();
+  for (const separator of [" · ", " - ", " / ", ": "]) {
+    const index = trimmed.indexOf(separator);
+    if (index > 0) {
+      const suffix = trimmed.slice(index + separator.length).trim();
+      if (suffix.length > 0) return suffix;
+    }
+  }
+  const words = trimmed.split(/\s+/);
+  if (words.length >= 2) {
+    const tail = words.slice(1).join(" ");
+    if (tail.length > 0) return tail;
+  }
+  return trimmed;
+}
+
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const RAIL_BUTTON_CLASS_NAME =
@@ -75,12 +92,16 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
       : props.entry.displayName;
 
+  const showInlinePillLabel = Boolean(props.horizontal && showInstanceBadge);
   const button = (
     <Toolbar.Button
       className={cn(
         "relative isolate flex shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.horizontal
-          ? "size-8 rounded-md aria-pressed:bg-foreground/[0.08] not-focus-visible:aria-pressed:ring-1 not-focus-visible:aria-pressed:ring-inset not-focus-visible:aria-pressed:ring-border/50"
+          ? cn(
+              "h-8 rounded-md aria-pressed:bg-foreground/[0.08] not-focus-visible:aria-pressed:ring-1 not-focus-visible:aria-pressed:ring-inset not-focus-visible:aria-pressed:ring-border/50",
+              showInlinePillLabel ? "gap-1.5 px-2" : "w-8",
+            )
           : "aspect-square w-full rounded-md",
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
@@ -110,9 +131,10 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         accentColor={props.entry.accentColor}
         acpRegistryAgentId={props.entry.acpRegistryAgentId}
         acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
-        showBadge={showInstanceBadge}
-        className={props.horizontal ? "size-5 z-30" : "size-6 z-30"}
-        iconClassName={props.horizontal ? "size-4.5" : "size-5"}
+        showBadge={showInstanceBadge && !props.horizontal}
+        {...(props.horizontal ? { badgePlacement: "inline" as const } : {})}
+        className={props.horizontal ? "size-4 z-30" : "size-6 z-30"}
+        iconClassName={props.horizontal ? (showInlinePillLabel ? "size-3.5" : "size-4") : "size-5"}
         indicatorBackground={
           props.hovered && !isDisabled
             ? "var(--muted)"
@@ -121,6 +143,11 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
               : "color-mix(in oklab, var(--muted) 30%, transparent)"
         }
       />
+      {showInlinePillLabel ? (
+        <span className="max-w-20 truncate text-xs font-medium text-foreground/85">
+          {shortProviderInstanceLabel(props.entry.displayName)}
+        </span>
+      ) : null}
     </Toolbar.Button>
   );
 

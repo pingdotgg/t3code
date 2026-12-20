@@ -73,7 +73,7 @@ export function NotificationSettings() {
         >
           <SelectTrigger
             size="sm"
-            className="w-full sm:w-56"
+            className="w-full sm:w-44"
             aria-label={t("Thread notifications")}
           >
             <SelectValue>{t(m(NOTIFICATION_MODE_LABELS[mode]))}</SelectValue>

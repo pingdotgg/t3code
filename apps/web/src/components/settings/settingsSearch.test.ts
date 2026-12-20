@@ -702,7 +702,7 @@ describe("localized settings search", () => {
       ["工作树位置", "storage-worktrees-location"],
       ["工作树清理", "storage-worktrees"],
       ["普通会话的工作树仅限 main/master", "worktree-main-branch-only"],
-      ["子代理与侧边对话的工作树仅限 main/master", "child-worktree-main-branch-only"],
+      ["子智能体与侧边对话的工作树仅限 main/master", "child-worktree-main-branch-only"],
       ["远程分支展示天数", "remote-branch-display-days"],
       ["隐藏已合并的远程分支", "hide-merged-remote-branches"],
       ["自动清理已合并的分支和工作树", "auto-delete-merged-branches"],

@@ -276,3 +276,62 @@ export function buildSidebarProjectPickerEntries(input: {
   if (!preferred) return entries;
   return [preferred, ...entries.filter((entry) => entry !== preferred)];
 }
+
+function parentPathHint(cwd: string): string | null {
+  const segments = cwd.replaceAll("\\", "/").split("/").filter(Boolean);
+  if (segments.length < 2) return null;
+  return segments[segments.length - 2] ?? null;
+}
+
+/**
+ * Computes short disambiguation suffixes (machine label or parent folder) for project
+ * groups that share the exact same display name so duplicate headers and filter chips
+ * remain distinguishable.
+ */
+export function buildProjectDisambiguatorMap(
+  groups: readonly SidebarProjectSnapshot[],
+): ReadonlyMap<string, string> {
+  const byName = new Map<string, SidebarProjectSnapshot[]>();
+  for (const group of groups) {
+    const key = group.displayName.trim().toLowerCase();
+    const bucket = byName.get(key);
+    if (bucket) bucket.push(group);
+    else byName.set(key, [group]);
+  }
+  const suffixes = new Map<string, string>();
+  for (const bucket of byName.values()) {
+    if (bucket.length < 2) continue;
+    const envHints = bucket.map((group) => {
+      const labels = [
+        ...new Set(
+          group.memberProjects
+            .map((member) => member.environmentLabel?.trim())
+            .filter((label): label is string => Boolean(label)),
+        ),
+      ];
+      return labels.length > 0 ? labels.join(", ") : null;
+    });
+    const distinctEnvHints = new Set(envHints.filter(Boolean));
+    for (let index = 0; index < bucket.length; index += 1) {
+      const group = bucket[index]!;
+      const envHint = envHints[index];
+      const pathHint = parentPathHint(group.workspaceRoot);
+      const suffix =
+        distinctEnvHints.size > 1 && envHint
+          ? envHint
+          : pathHint && pathHint.toLowerCase() !== group.displayName.trim().toLowerCase()
+            ? pathHint
+            : envHint;
+      if (suffix) suffixes.set(group.projectKey, suffix);
+    }
+  }
+  return suffixes;
+}
+
+export function formatDisambiguatedProjectName(
+  group: Pick<SidebarProjectSnapshot, "projectKey" | "displayName">,
+  disambiguators: ReadonlyMap<string, string>,
+): string {
+  const suffix = disambiguators.get(group.projectKey);
+  return suffix ? `${group.displayName} · ${suffix}` : group.displayName;
+}

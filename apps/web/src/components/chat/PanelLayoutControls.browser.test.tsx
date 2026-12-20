@@ -214,13 +214,13 @@ describe("chat header panel shortcuts", () => {
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
 
-    await page.getByRole("menuitem", { name: "Unpin Browser" }).click();
+    await page.getByRole("button", { name: "Unpin Browser" }).click();
     expect(readPinnedShortcuts()).toEqual(["terminal", "side-chat"]);
     await expect.element(screen.getByRole("button", { name: "Browser" })).not.toBeInTheDocument();
     // The pin button keeps the menu open for another change.
     await expect.element(page.getByRole("menu")).toBeVisible();
 
-    await page.getByRole("menuitem", { name: "Pin Files" }).click();
+    await page.getByRole("button", { name: "Pin Files" }).click();
     expect(readPinnedShortcuts()).toEqual(["terminal", "side-chat", "files"]);
     await expect.element(screen.getByRole("button", { name: "Files" })).toBeVisible();
   });

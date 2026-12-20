@@ -214,12 +214,7 @@ export function ProjectActionsSettings() {
         serverScoped
         settingKeys={ACTION_SETTING_KEYS}
         mixed={mixed}
-        title={
-          <span className="inline-flex items-center gap-2">
-            <PlusIcon className="size-3.5 text-muted-foreground" />
-            {t("Add action")}
-          </span>
-        }
+        title={t("Add action")}
         description={
           isEnvironmentScope
             ? t("Runs in each project's checkout or worktree, with an optional shortcut.")

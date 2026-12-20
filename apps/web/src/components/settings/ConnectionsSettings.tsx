@@ -330,10 +330,13 @@ function ConnectionsSettingsContent({
     setSavedBackendError(null);
     setAddPrefill(target);
   };
-  // The map is the page's main view where there is room; the list is its equivalent everywhere.
+  // Default single-environment setups to the lighter list view; multi-machine setups lead with the map.
   const roomForMap = useMediaQuery("md");
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
-  const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
+  const defaultEnvironmentsView = environments.length > 1 ? "map" : "list";
+  const environmentsView = roomForMap
+    ? (pickedEnvironmentsView ?? defaultEnvironmentsView)
+    : "list";
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);

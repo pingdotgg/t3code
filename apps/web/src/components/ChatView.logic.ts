@@ -713,11 +713,31 @@ export function resolveComposerProviderSelection(input: {
   const requestedByok = input.entries.find(
     (entry) => entry.instanceId === requestedInstanceId && entry.snapshot.customModelsOnly,
   );
+  const installedCandidateEntry = input.lockedProvider
+    ? undefined
+    : input.candidateInstanceIds
+        .map((candidate) =>
+          compatibleEntries.find(
+            (entry) =>
+              entry.instanceId === candidate &&
+              entry.enabled &&
+              entry.isAvailable &&
+              entry.snapshot.installed,
+          ),
+        )
+        .find((entry) => entry !== undefined);
+  const firstReadyEntry = input.lockedProvider
+    ? undefined
+    : compatibleEntries.find(
+        (entry) => entry.enabled && entry.isAvailable && entry.status === "ready",
+      );
   const selectedProviderEntry = requestedByok
     ? compatibleEntries.find(
         (entry) => entry === requestedByok && entry.enabled && entry.isAvailable,
       )
-    : (input.candidateInstanceIds
+    : (installedCandidateEntry ??
+      firstReadyEntry ??
+      input.candidateInstanceIds
         .map((candidate) =>
           compatibleEntries.find(
             (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,

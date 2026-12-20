@@ -70,7 +70,7 @@ function IssueBody({ target, issue }: { target: Target; issue: BranchIssue }) {
   );
   if (detail.error)
     return (
-      <div role="alert" className="text-xs text-destructive">
+      <div role="alert" className="text-xs text-destructive-foreground">
         {t("Could not load issue details.")}{" "}
         <Button variant="ghost" size="xs" onClick={detail.refresh}>
           {t("Retry")}
@@ -245,7 +245,7 @@ function BranchRow({
         </form>
       ) : null}
       {error ? (
-        <p role="alert" className={"py-1 text-xs text-destructive"}>
+        <p role="alert" className={"py-1 text-xs text-destructive-foreground"}>
           {error}
         </p>
       ) : null}
@@ -437,7 +437,7 @@ export function GroupedBranchIssuesPanel({
     !resolvedCreationControl &&
     !tickets.size &&
     !pending &&
-    !failed &&
+    (!failed || !hasIssueSources) &&
     (!showEmpty || !unlinked.length)
   )
     return null;
@@ -447,7 +447,7 @@ export function GroupedBranchIssuesPanel({
       data-branch-issues-panel
       className={cn("min-w-0", separate && "dropdown-glass shrink-0 rounded-2xl p-2")}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 pe-1">
         <ThreadDetailsControl
           part="row"
           className="flex-1"
@@ -470,9 +470,9 @@ export function GroupedBranchIssuesPanel({
         {resolvedCreationControl}
         <Menu>
           <MenuTrigger
-            render={<ThreadDetailsControl part="icon" aria-label={t("Issue actions")} />}
+            render={<Button variant="ghost" size="icon-xs" aria-label={t("Issue actions")} />}
           >
-            <EllipsisIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+            <EllipsisIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem disabled={pending} onClick={refresh}>
@@ -576,12 +576,24 @@ export function GroupedBranchIssuesPanel({
         })}
         {pending ? <p className="text-xs text-muted-foreground">{t("Loading...")}</p> : null}
         {failed ? (
-          <div role="alert" className="flex items-center gap-1 text-xs text-destructive">
-            {t("Could not load linked issues.")}
-            <Button variant="ghost" size="xs" onClick={refresh}>
-              {t("Retry")}
-            </Button>
-          </div>
+          hasIssueSources ? (
+            <div
+              role="alert"
+              className="flex items-center gap-1 text-xs text-destructive-foreground"
+            >
+              {t("Could not load linked issues.")}
+              <Button variant="ghost" size="xs" onClick={refresh}>
+                {t("Retry")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              {t("Could not load linked issues.")}
+              <Button variant="ghost" size="xs" onClick={refresh}>
+                {t("Retry")}
+              </Button>
+            </div>
+          )
         ) : null}
         {showEmpty
           ? unlinked.map((target) => (
