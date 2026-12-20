@@ -194,6 +194,45 @@ describe("orderDiffFilesForReview", () => {
     }
   });
 
+  it("recognizes a dynamic import whose path is on the next line", () => {
+    for (const lines of [
+      ["const z = await import(", '  "./z"', ");"],
+      ['router.get("/api/*", () => import(', '  "./z"', "));"],
+      ["/* lazy */ type Z = typeof import (", "  './z'", ");"],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("ignores a path on the line after something that only looks like a dynamic import", () => {
+    for (const lines of [
+      ["// const z = await import(", '  "./z"', ");"],
+      ["log( // import(", '  "./z"', ");"],
+      ["/*", "const z = await import(", '  "./z"', ");", "*/"],
+      [" * import(", ' "./z"', " */"],
+      ["obj.import(", '  "./z"', ");"],
+      ["obj?. import(", '  "./z"', ");"],
+      ["class A { #import(s) {} run() { this.#import(", '  "./z"', "); } }"],
+      ["$import(", '  "./z"', ");"],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
+    }
+  });
+
+  it("does not carry a dynamic import or an open comment into the next hunk", () => {
+    const hunks = [
+      { additionLineIndex: 0, deletionLineIndex: 0 },
+      { additionLineIndex: 1, deletionLineIndex: 0 },
+    ];
+    const split = { ...file("src/a.ts", ["const z = await import(", '  "./z"']), hunks };
+    expect(order([split, file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
+    const afterComment = {
+      ...file("src/a.ts", ["/* unclosed", "const z = await import(", '  "./z"']),
+      hunks,
+    };
+    expect(order([afterComment, file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+  });
+
   it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
     const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
     expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);

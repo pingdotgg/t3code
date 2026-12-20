@@ -122,6 +122,29 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DANGLING_DYNAMIC_IMPORT = /\bimport\s*\(\s*$/;
+// Ends a member access or private name (`obj.import(`, `this.#import(`) or a JSDoc `*` margin.
+const NOT_AN_IMPORT_PREFIX = /[.#$*]\s*$/;
+const COMMENT_OR_STRING = /\/[/*]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+
+// Where `text` ends: in code, after a `//`, or inside a block comment. Strings are skipped so a
+// path such as "/api/*" does not open a comment.
+function commentStateAfter(text: string, inBlockComment: boolean): "code" | "line" | "block" {
+  let position = 0;
+  for (;;) {
+    if (inBlockComment) {
+      const close = text.indexOf("*/", position);
+      if (close === -1) return "block";
+      position = close + 2;
+    }
+    COMMENT_OR_STRING.lastIndex = position;
+    const token = COMMENT_OR_STRING.exec(text)?.[0];
+    if (token === undefined) return "code";
+    if (token === "//") return "line";
+    position = COMMENT_OR_STRING.lastIndex;
+    inBlockComment = token === "/*";
+  }
+}
 
 function importedPaths(
   path: string,
@@ -155,19 +178,37 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
-  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
-  // there and the previous line is unrelated code.
+  // A path on the line after `import`, `import(`, `from` or `} from` belongs to it, unless a new
+  // hunk starts there and the previous line is unrelated code.
   const scanSide = (
     file: OrderableDiffFile,
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
+    const hunkStarts = new Set(file.hunks?.map((hunk) => hunk[hunkStart]));
+    // Block comments are tracked from each hunk's start, and only as far as a split `import(`
+    // asks, so a file without one is never lexed.
+    let lexedLines = 0;
+    let inBlockComment = false;
+    const endsWithDynamicImport = (index: number) => {
+      const line = lines[index]!;
+      const match = DANGLING_DYNAMIC_IMPORT.exec(line);
+      if (match === null) return false;
+      const prefix = line.slice(0, match.index);
+      if (NOT_AN_IMPORT_PREFIX.test(prefix)) return false;
+      for (; lexedLines < index; lexedLines++) {
+        inBlockComment =
+          commentStateAfter(lines[lexedLines]!, inBlockComment && !hunkStarts.has(lexedLines)) ===
+          "block";
+      }
+      return commentStateAfter(prefix, inBlockComment && !hunkStarts.has(index)) === "code";
+    };
     lines.forEach((line, index) => {
       const continuesImport =
         index > 0 &&
         QUOTED_LINE_START.test(line) &&
-        DANGLING_IMPORT.test(lines[index - 1]!) &&
-        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+        !hunkStarts.has(index) &&
+        (DANGLING_IMPORT.test(lines[index - 1]!) || endsWithDynamicImport(index - 1));
       scan(continuesImport ? `import ${line.trimStart()}` : line);
     });
   };
