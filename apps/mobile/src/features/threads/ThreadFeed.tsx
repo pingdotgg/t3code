@@ -1443,6 +1443,20 @@ const NO_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpointSum
   Atom.withLabel("mobile:thread-feed:checkpoint-summaries:null"),
 );
 
+/**
+ * A turn's checkpoint lands after the message that names its file; iOS builds link menus on
+ * render, so Open diff follows it here. Only text that can hold a file link (inline, reference
+ * or code) subscribes; other text gets undefined and the menu reads the checkpoints itself.
+ */
+function useFileLinkCheckpoints(markdown: string, linkHandlers: MarkdownLinkHandlers) {
+  const atom =
+    /\]\(|\]:|`/.test(markdown) && linkHandlers.checkpointSummariesAtom
+      ? linkHandlers.checkpointSummariesAtom
+      : null;
+  const checkpoints = useAtomValue(atom ?? NO_CHECKPOINT_SUMMARIES_ATOM);
+  return atom === null ? undefined : checkpoints;
+}
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1490,14 +1504,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
-  // A turn's checkpoint lands after its reply; iOS builds link menus on render, so Open diff
-  // follows it here. Only a reply that can hold a file link (inline, reference or code) subscribes.
-  const checkpointsAtom =
-    /\]\(|\]:|`/.test(props.markdown) && props.linkHandlers.checkpointSummariesAtom
-      ? props.linkHandlers.checkpointSummariesAtom
-      : null;
-  const subscribedCheckpoints = useAtomValue(checkpointsAtom ?? NO_CHECKPOINT_SUMMARIES_ATOM);
-  const checkpoints = checkpointsAtom === null ? undefined : subscribedCheckpoints;
+  const checkpoints = useFileLinkCheckpoints(props.markdown, props.linkHandlers);
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
@@ -3225,6 +3232,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     ),
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
+  const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers);
   const displayLabel = (label: string, contextId: string) => {
     const record = props.context?.records.find((item) => item.contextId === contextId);
     return record?.kind === "review-comment" && "rangeLabel" in record
@@ -3288,7 +3296,7 @@ function UserMessageContent(props: UserMessageContentProps) {
           onLinkPress,
           fileContextMenu: (href) => {
             const reference = parseComposerContextHref(href);
-            if (!reference) return props.linkHandlers.fileContextMenu(href);
+            if (!reference) return props.linkHandlers.fileContextMenu(href, checkpoints);
             // A saved key has nothing to open or copy beyond its name.
             if (reference.kind === "secret") return undefined;
             const record = props.context?.records.find(
