@@ -546,10 +546,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // opened, the path worked, and a host that goes quiet is more
         // often overloaded or asleep than blocked.
         ...(!Deferred.isDoneUnsafe(connected)
-          ? translatableDetail(
-              msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
-              ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
-            )
+          ? {
+              failureCause: "websocket_upgrade" as const,
+              ...translatableDetail(
+                msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
+                ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
+              ),
+            }
           : pingTimedOut
             ? translatableDetail(
                 msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,

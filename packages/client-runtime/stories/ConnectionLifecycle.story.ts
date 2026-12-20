@@ -984,10 +984,26 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           expectHttpBaseUrl: "https://dpop-headers.example.test",
         }),
         Auth.expectCounts(dpopHost, { relayConnectsDelta: 1, wsTicketFetchesDelta: 0 }),
-        Story.do("reject direct-header upgrade and allow ticket fallback", (state) => {
+        Story.do("expire the token and reject both header upgrades", (state) => {
           const host = state.host(dpopHost);
           host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
+          let firstTicket = true;
           host.setHttpHandler("/api/auth/websocket-ticket/rpc", () => {
+            if (firstTicket) {
+              firstTicket = false;
+              return Effect.succeed(
+                Response.json(
+                  {
+                    _tag: "EnvironmentAuthInvalidError",
+                    code: "auth_invalid",
+                    reason: "invalid_credential",
+                    credentialFailureReason: "session_expired",
+                    traceId: "expired",
+                  },
+                  { status: 401 },
+                ),
+              );
+            }
             host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
             host.setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
             return Effect.succeed(
@@ -998,11 +1014,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             );
           });
         }),
-        Story.Host.dropSockets(dpopHost, { code: 1012 }),
-        Story.advance("2 seconds"),
-        Story.Client.awaitConnected(dpopHost, { minGeneration: 2 }),
-        Connection.expectTransport(dpopHost, {
-          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+        Auth.rememberCounts(dpopHost),
+        Story.Client.reconnect(dpopHost),
+        Auth.expectCounts(dpopHost, {
+          relayConnectsDelta: 1,
+          wsTicketFetchesDelta: 2,
+          socketsDelta: 3,
         }),
         Story.do("verify fallback socket used wsTicket without headers", (state) => {
           const fallbackSocket = state.host(dpopHost).sockets.at(-1)!;

@@ -7,6 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as Result from "effect/Result";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -18,7 +19,10 @@ import type {
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
-import { appendOrchestrationProtocol } from "./compatibility.ts";
+import {
+  appendOrchestrationProtocol,
+  orchestrationProtocolCompatibilityError,
+} from "./compatibility.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -412,47 +416,54 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const routeScope = yield* Scope.Scope;
-        const initialPrepared = yield* resolver.prepare(routeEntry(entry, route));
+        let candidate = yield* resolver.prepare(routeEntry(entry, route));
         // RpcSession already traces each attempt with environment.websocket.open and environment.initialSync.
-        const openAndSync = Effect.fnUntraced(function* (candidate: PreparedConnection) {
+        const openAndSync = Effect.fnUntraced(function* (prepared: PreparedConnection) {
           const socketScope = yield* Scope.fork(routeScope);
           return yield* Effect.gen(function* () {
-            yield* reportProgress({ stage: "opening", prepared: candidate });
-            const opened = yield* sessions.connect(candidate);
-            yield* reportProgress({ stage: "synchronizing", prepared: candidate, session: opened });
+            yield* reportProgress({ stage: "opening", prepared });
+            const opened = yield* sessions.connect(prepared);
+            yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
             yield* opened.ready;
-            return { prepared: candidate, session: opened } satisfies RouteConnection;
+            return { prepared, session: opened } satisfies RouteConnection;
           }).pipe(
             Scope.provide(socketScope),
             Effect.onError((cause) => Scope.close(socketScope, Exit.failCause(cause))),
           );
         });
-        const { prepared, session } = yield* openAndSync(initialPrepared).pipe(
-          Effect.catchIf(
-            (error) =>
-              initialPrepared.socketHeaders !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              Effect.gen(function* () {
-                const { connection: recovered, fellBackToTicket } =
-                  yield* remote.recoverDirectWebSocketHandshake({
-                    prepared: initialPrepared,
-                    transportError,
-                  });
-                const retryPrepared: PreparedConnection = {
-                  ...recovered,
-                  target: initialPrepared.target,
-                  socketUrl: appendOrchestrationProtocol(recovered.socketUrl),
-                };
-                const connected = yield* openAndSync(retryPrepared);
-                if (fellBackToTicket) {
-                  yield* remote.rememberTicketFallback(retryPrepared.httpBaseUrl);
-                }
-                return connected;
-              }),
-          ),
-        );
+        let opened = yield* Effect.result(openAndSync(candidate));
+        // A renewed token gets one header retry. If that upgrade fails, only a ticket can follow.
+        for (const allowRenewal of [true, false]) {
+          if (Result.isSuccess(opened) || candidate.socketHeaders === undefined) break;
+          const error = opened.failure;
+          if (
+            error._tag !== "ConnectionTransientError" ||
+            error.failureCause !== "websocket_upgrade"
+          ) {
+            return yield* error;
+          }
+          const { connection: recovered, fellBackToTicket } =
+            yield* remote.recoverDirectWebSocketHandshake({
+              prepared: candidate,
+              transportError: error,
+              allowRenewal,
+            });
+          if (recovered.descriptor) {
+            const incompatible = orchestrationProtocolCompatibilityError(recovered.descriptor);
+            if (incompatible) return yield* incompatible;
+          }
+          candidate = {
+            ...recovered,
+            target: candidate.target,
+            socketUrl: appendOrchestrationProtocol(recovered.socketUrl),
+          };
+          opened = yield* Effect.result(openAndSync(candidate));
+          if (fellBackToTicket && Result.isSuccess(opened)) {
+            yield* remote.rememberTicketFallback(candidate.httpBaseUrl);
+          }
+        }
+        if (Result.isFailure(opened)) return yield* opened.failure;
+        const { prepared, session } = opened.success;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
