@@ -64,6 +64,14 @@ export type FilePreviewKind =
   | "text"
   | "unsupported";
 
+/**
+ * An M3U list is either an HLS stream or plain text, and only the player can tell which.
+ * Clients play it as audio and show its text when playback is unsupported or fails.
+ */
+export function isM3uPlaylist(file: { readonly mimeType?: string }) {
+  return file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "audio/x-mpegurl";
+}
+
 export function filePreviewKind(
   file: { readonly name: string; readonly mimeType?: string },
   options?: { readonly richDocuments?: boolean },

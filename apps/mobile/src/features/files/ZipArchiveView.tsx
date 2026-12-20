@@ -970,6 +970,7 @@ function ZipEntryView(props: {
             needsText: content.status === "text",
             retry: () => setRevision((value) => value + 1),
             revision,
+            audioFailed: undefined,
           }}
           name={entry.name}
           environmentId={props.environmentId}

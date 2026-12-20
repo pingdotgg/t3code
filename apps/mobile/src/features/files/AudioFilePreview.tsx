@@ -13,7 +13,11 @@ function timestamp(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
+export function AudioFilePreview(props: {
+  uri: string;
+  onRetry: () => void;
+  onError?: (() => void) | undefined;
+}) {
   const player = usePlaybackAudioPlayer(props.uri);
   const gt = useGT();
   const status = useAudioPlayerStatus(player);
@@ -23,11 +27,12 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared audio session in step with the native player status and fullscreen video
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared audio session in step with the native player status and fullscreen video, and reports player errors
   useEffect(() => {
+    if (status.error) props.onError?.();
     if (fullscreenVideoOpen || status.didJustFinish || status.error) playback.pause();
     else playback.playingChanged(status.playing);
-  }, [fullscreenVideoOpen, status.didJustFinish, status.error, status.playing, playback]);
+  }, [fullscreenVideoOpen, status.didJustFinish, status.error, status.playing, playback, props]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState to pause playback in the background, and pauses on cleanup
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {

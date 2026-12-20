@@ -8,6 +8,7 @@ import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
   filePreviewKind,
+  isM3uPlaylist,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
@@ -182,7 +183,12 @@ function AttachmentContent(props: {
         }
       : null,
   );
-  const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
+  const [audioFailed, setAudioFailed] = useState(false);
+  const m3u = isM3uPlaylist(attachment);
+  const kind =
+    m3u && audioFailed
+      ? "text"
+      : filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
   const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
   const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
   const textual = kind === "text" || kind === "markdown" || isSvg;
@@ -236,7 +242,10 @@ function AttachmentContent(props: {
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : kind === "audio" ? (
-            <AudioFilePreview url={props.localAudioUrl ?? url} />
+            <AudioFilePreview
+              url={props.localAudioUrl ?? url}
+              onError={m3u ? () => setAudioFailed(true) : undefined}
+            />
           ) : kind === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
           ) : kind === "html" ? (

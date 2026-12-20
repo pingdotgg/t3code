@@ -16,6 +16,7 @@ import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import {
   isFilePreviewDecodeError,
   filePreviewKind,
+  isM3uPlaylist,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
@@ -111,10 +112,13 @@ export function useAttachmentDocument(input: {
 }) {
   const resolve = useMessages();
   const richKind = filePreviewKind(input);
+  const [audioFailed, setAudioFailed] = useState(false);
   const kind =
     richKind === "epub" && !input.attachment && input.environmentId
       ? "epub"
-      : filePreviewKind(input, { richDocuments: false });
+      : isM3uPlaylist(input) && audioFailed
+        ? "text"
+        : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
@@ -219,5 +223,7 @@ export function useAttachmentDocument(input: {
     },
     share,
     sharing,
+    /** A playlist the player cannot play is shown as its text. */
+    audioFailed: isM3uPlaylist(input) ? () => setAudioFailed(true) : undefined,
   };
 }

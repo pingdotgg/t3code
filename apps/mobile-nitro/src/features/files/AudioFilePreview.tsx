@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -26,12 +26,14 @@ const INITIAL_STATUS: AudioPlayerStatus = {
 export function AudioFilePreview(props: {
   readonly url: string | null;
   readonly onRetry?: () => void;
+  readonly onError?: (() => void) | undefined;
 }) {
   const [attempt, setAttempt] = useState(0);
   return (
     <AudioFilePreviewSession
       key={`${props.url ?? ""}:${attempt}`}
       url={props.url}
+      onError={props.onError}
       onRetry={() => {
         setAttempt((value) => value + 1);
         props.onRetry?.();
@@ -43,18 +45,23 @@ export function AudioFilePreview(props: {
 function AudioFilePreviewSession(props: {
   readonly url: string | null;
   readonly onRetry: () => void;
+  readonly onError: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const foreground = useAppForeground();
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_STATUS);
+  const reportError = useEffectEvent(() => props.onError?.());
 
   useEffect(() => {
     if (!props.url) return;
     const player = createAudioPlayer();
     playerRef.current = player;
-    player.setOnStatus((next) => setStatus(next));
+    player.setOnStatus((next) => {
+      setStatus(next);
+      if (next.error) reportError();
+    });
     player.load(props.url);
     return () => {
       player.setOnStatus(undefined);

@@ -13,6 +13,7 @@ import {
   type FilePreviewDecodeError,
   isFilePreviewDecodeError,
   filePreviewKind,
+  isM3uPlaylist,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
 } from "@t3tools/shared/filePreview";
@@ -154,8 +155,7 @@ export function AttachmentFilePreview(props: {
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const [audioFailed, setAudioFailed] = useState(false);
-  // M3U lists are text unless this browser streams them as HLS (Safari does).
-  const m3u = props.mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "audio/x-mpegurl";
+  const m3u = isM3uPlaylist(props);
   const kind =
     m3u && (audioFailed || !browserCanPlayAudio(props)) ? "text" : filePreviewKind(props);
   const officeKind = officePreviewKind(props);
