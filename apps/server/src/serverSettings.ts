@@ -31,6 +31,7 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -735,7 +736,11 @@ function decodeSettingsFile(
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  const empty =
+    Exit.isSuccess(parsed) &&
+    Predicate.isObject(parsed.value) &&
+    Object.keys(parsed.value).length === 0;
+  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure, empty };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1067,6 +1072,24 @@ const make = Effect.gen(function* () {
   const lastLoadedRef = yield* Ref.make<{ disk: ServerSettings; resolved: ServerSettings } | null>(
     null,
   );
+  // An external pause can precede the first save. Only remember that fact, never editor content.
+  const identity = yield* (yield* Digest.Digest)
+    .digestHex(Digest.sha256, new TextEncoder().encode(environmentId))
+    .pipe(Effect.orDie);
+  const pausePath = `${settingsPath}.sync-paused-${identity}`;
+  let pauseRecorded = false;
+  const clearPause = Effect.gen(function* () {
+    if (!pauseRecorded) return;
+    yield* fs
+      .remove(pausePath, { force: true })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({ settingsPath: pausePath, operation: "write-file", cause }),
+        ),
+      );
+    pauseRecorded = false;
+  });
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
@@ -1124,13 +1147,16 @@ const make = Effect.gen(function* () {
             ),
       );
 
-      return yield* writeFileStringAtomically({
+      yield* writeFileStringAtomically({
         filePath: settingsPath,
         contents: `${sparseSettingsJson}\n`,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),
       );
+      // The save already committed. A cleanup failure must not roll back its secrets.
+      if (settings.settingsSyncLocal.participated)
+        yield* clearPause.pipe(Effect.ignore({ log: true }));
     },
     Effect.mapError(
       (cause) =>
@@ -1194,9 +1220,11 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let reset = true;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
+      reset = file.empty;
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
@@ -1308,22 +1336,49 @@ const make = Effect.gen(function* () {
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
     const previous = yield* Ref.get(lastLoadedRef);
+    if (settingsFileTrusted && previous === null) {
+      pauseRecorded = yield* fs.exists(pausePath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({
+              settingsPath: pausePath,
+              operation: "check-exists",
+              cause,
+            }),
+        ),
+      );
+    }
+    if (settingsFileTrusted && reset) yield* clearPause;
     let finalSettings = migrated;
     if (settingsFileTrusted && (syncOptions.enabled ?? migrated.syncSettingsEnabled)) {
       finalSettings = reconcileDiskSyncedSettings({
         settings: migrated,
         previousSettings: previous?.disk ?? null,
         previousResolved: previous?.resolved,
+        resumeFromPause: pauseRecorded && !previous?.disk.syncSettingsEnabled,
         envId: environmentId,
         nowMs: yield* Clock.currentTimeMillis,
         ...syncBaseOptions(migrated),
       }).settings;
     } else if (
       settingsFileTrusted &&
-      previous?.resolved.settingsSyncLocal.participated &&
+      !reset &&
+      (pauseRecorded || previous?.resolved.settingsSyncLocal.participated) &&
       !migrated.settingsSyncLocal.participated
     ) {
-      // The editor can pause sync before the first save has persisted enrollment.
+      if (!pauseRecorded) {
+        yield* fs.writeFileString(pausePath, "", { flag: "wx", mode: 0o600 }).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.void,
+          ),
+          Effect.mapError(
+            (cause) =>
+              new ServerSettingsError({ settingsPath: pausePath, operation: "write-file", cause }),
+          ),
+        );
+        pauseRecorded = true;
+      }
       finalSettings = {
         ...migrated,
         settingsSyncLocal: { ...migrated.settingsSyncLocal, participated: true },

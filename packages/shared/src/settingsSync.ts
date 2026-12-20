@@ -662,6 +662,7 @@ export function reconcileDiskSyncedSettings(input: {
   readonly settings: ServerSettings;
   readonly previousSettings: ServerSettings | null;
   readonly previousResolved?: ServerSettings | undefined;
+  readonly resumeFromPause?: boolean;
   readonly envId: EnvironmentId;
   readonly nowMs: number;
   readonly isKeyLocked?: (key: SyncedServerSettingKey) => boolean;
@@ -700,8 +701,9 @@ export function reconcileDiskSyncedSettings(input: {
   const nextStamp = createStampGenerator(entries, input.nowMs, input.envId);
   // Older versions only recorded participation when the first value was shared.
   const resuming =
-    previous?.syncSettingsEnabled === false &&
-    (baseline.participated || Object.keys(entries).length > 0);
+    input.resumeFromPause ||
+    (previous?.syncSettingsEnabled === false &&
+      (baseline.participated || Object.keys(entries).length > 0));
   let nextSettings = clearActivatedMcpServers(input.settings);
   for (const key of SYNCED_SERVER_SETTING_KEYS) {
     if (input.isKeyLocked?.(key) === true) continue;

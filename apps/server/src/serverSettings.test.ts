@@ -2677,33 +2677,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         }).pipe(Effect.provide(layerServerSettings())),
     );
 
-    it.effect("keeps an empty enrollment across an external pause without writing on reload", () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const { settingsPath } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const migrated = { projectSettingsFolded: true, providerDisplayNamesMigrated: true };
-        const initial = JSON.stringify({ ...migrated, syncSettingsEnabled: true });
-        yield* fs.writeFileString(settingsPath, initial);
-        assert.deepEqual((yield* service.getSettings).syncedSettings, {});
-        assert.equal(yield* fs.readFileString(settingsPath), initial);
+    it.effect(
+      "keeps an empty enrollment across external pause and restart without rewriting settings",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const migrated = { projectSettingsFolded: true, providerDisplayNamesMigrated: true };
+          const initial = JSON.stringify({ ...migrated, syncSettingsEnabled: true });
+          yield* fs.writeFileString(settingsPath, initial);
+          assert.deepEqual((yield* service.getSettings).syncedSettings, {});
+          assert.equal(yield* fs.readFileString(settingsPath), initial);
 
-        const paused = JSON.stringify({
-          ...migrated,
-          syncSettingsEnabled: false,
-          threadGroupsEnabled: true,
-        });
-        yield* fs.writeFileString(settingsPath, paused);
-        yield* service.reapplySyncedSettings();
-        assert.equal(yield* fs.readFileString(settingsPath), paused);
-        const resumed = yield* service.updateSettings({ syncSettingsEnabled: true });
-        assert.isTrue(resumed.threadGroupsEnabled);
-        assert.isUndefined(resumed.syncedSettings.threadGroupsEnabled);
-        const cleared = yield* service.updateSettings({
-          settingsSyncLocalOverrides: { threadGroupsEnabled: false },
-        });
-        assert.isFalse(cleared.threadGroupsEnabled);
-      }).pipe(Effect.provide(layerServerSettings())),
+          const paused = JSON.stringify({
+            ...migrated,
+            syncSettingsEnabled: false,
+            threadGroupsEnabled: true,
+          });
+          yield* fs.writeFileString(settingsPath, paused);
+          yield* service.reapplySyncedSettings();
+          assert.equal(yield* fs.readFileString(settingsPath), paused);
+          const fresh = ServerSettingsModule.layer.pipe(
+            Layer.provide(ServerEnvironment.layerIdentity),
+            Layer.provide(ManagedPolicy.layerTest()),
+          );
+          yield* Effect.gen(function* () {
+            const restarted = yield* ServerSettingsModule.ServerSettingsService;
+            assert.notStrictEqual(restarted, service);
+            assert.isFalse((yield* restarted.getSettings).syncSettingsEnabled);
+            assert.equal(yield* fs.readFileString(settingsPath), paused);
+            const resumed = yield* restarted.updateSettings({ syncSettingsEnabled: true });
+            assert.isTrue(resumed.threadGroupsEnabled);
+            assert.isUndefined(resumed.syncedSettings.threadGroupsEnabled);
+            const cleared = yield* restarted.updateSettings({
+              settingsSyncLocalOverrides: { threadGroupsEnabled: false },
+            });
+            assert.isFalse(cleared.threadGroupsEnabled);
+          }).pipe(Effect.provide(Layer.fresh(fresh)));
+        }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
     );
 
     it.effect("keeps policy defaults local and honors a managed sync opt-out", () =>
