@@ -96,70 +96,136 @@ const startFailure = (reason, dir, status = null) => { throw Error(startFailureM
 // agent-device checks every ancestor and requires private state directories; mkdir mode leaves existing directories unchanged.
 // Only strip group/other write on ~/.t3 (shared with non-device T3 data); never touch above ~/.t3 or unowned directories.
 // A symlinked directory is accepted only when its target already passes, so no mode is ever changed through a link.
+const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+const dirFlags = process.platform === 'win32' ? 0 : (fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+const openDir = (dir) => {
+  try { return { fd: fs.openSync(dir, dirFlags), info: null, linked: false }; }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'EACCES') {
+      let info;
+      try { info = fs.lstatSync(dir, { throwIfNoEntry: false }); }
+      catch { startFailure('permissions', dir); }
+      if (!info) return null;
+      if (info.isSymbolicLink()) {
+        try { info = fs.statSync(dir); }
+        catch { startFailure('symlink', dir); }
+        if (!info.isDirectory()) startFailure('symlink', dir);
+        return { fd: null, info, linked: true };
+      }
+      return { fd: null, info, linked: false };
+    }
+    if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
+      let isLink = false;
+      try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {}
+      if (!isLink) startFailure('not_directory', dir);
+      try { return { fd: fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY), info: null, linked: true }; }
+      catch (linkError) {
+        if (linkError.code === 'EACCES') {
+          let info;
+          try { info = fs.statSync(dir); }
+          catch { startFailure('symlink', dir); }
+          if (!info.isDirectory()) startFailure('symlink', dir);
+          return { fd: null, info, linked: true };
+        }
+        startFailure('symlink', dir);
+      }
+    }
+    startFailure('permissions', dir);
+  }
+};
+const ensureDir = (dir, policy) => {
+  if (process.platform === 'win32') {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return;
+  }
+  let opened = openDir(dir);
+  if (opened === null) {
+    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+    catch { startFailure('permissions', dir); }
+    opened = openDir(dir);
+    if (opened === null) startFailure('permissions', dir);
+  }
+  const { fd, linked } = opened;
+  const chmod = (nextMode) => {
+    if (linked) startFailure('symlink', dir);
+    if (fd === null) startFailure('permissions', dir);
+    try { fs.fchmodSync(fd, nextMode); }
+    catch { startFailure('permissions', dir); }
+  };
+  try {
+    const info = fd !== null ? fs.fstatSync(fd) : opened.info;
+    if (!info.isDirectory()) startFailure('not_directory', dir);
+    const owned = currentUid === undefined || info.uid === currentUid;
+    if (policy === 'strip-write') {
+      if ((info.mode & 0o022) !== 0) {
+        if (!owned) startFailure('shared_writable', dir);
+        chmod((info.mode & 0o7777) & ~0o022);
+      } else if (!owned && info.uid !== 0) {
+        startFailure('foreign_owner', dir);
+      }
+      return;
+    }
+    if (!owned) {
+      if (dir === state || info.uid !== 0) startFailure('foreign_owner', dir);
+      if ((info.mode & 0o022) !== 0) startFailure('shared_writable', dir);
+      return;
+    }
+    if ((info.mode & 0o777) !== 0o700) chmod(0o700);
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+};
 const ensureStateDir = () => {
   if (process.platform === 'win32') {
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
     return;
   }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  const dirFlags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
-  const openDir = (dir) => {
-    try { return { fd: fs.openSync(dir, dirFlags), linked: false }; }
-    catch (error) {
-      if (error.code === 'ENOENT') return null;
-      if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
-        let isLink = false;
-        try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {}
-        if (!isLink) startFailure('not_directory', dir);
-        try { return { fd: fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY), linked: true }; }
-        catch { startFailure('symlink', dir); }
-      }
-      startFailure('permissions', dir);
-    }
-  };
-  const ensureDir = (dir, policy) => {
-    let opened = openDir(dir);
-    if (opened === null) {
-      try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-      catch { startFailure('permissions', dir); }
-      opened = openDir(dir);
-      if (opened === null) startFailure('permissions', dir);
-    }
-    const { fd, linked } = opened;
-    const chmod = (nextMode) => {
-      if (linked) startFailure('symlink', dir);
-      try { fs.fchmodSync(fd, nextMode); }
-      catch { startFailure('permissions', dir); }
-    };
-    try {
-      const info = fs.fstatSync(fd);
-      if (!info.isDirectory()) startFailure('not_directory', dir);
-      const owned = uid === undefined || info.uid === uid;
-      if (policy === 'strip-write') {
-        if ((info.mode & 0o022) !== 0) {
-          if (!owned) startFailure('shared_writable', dir);
-          chmod((info.mode & 0o7777) & ~0o022);
-        } else if (!owned && info.uid !== 0) {
-          startFailure('foreign_owner', dir);
-        }
-        return;
-      }
-      if (!owned) {
-        if (dir === state || info.uid !== 0) startFailure('foreign_owner', dir);
-        if ((info.mode & 0o022) !== 0) startFailure('shared_writable', dir);
-        return;
-      }
-      if ((info.mode & 0o777) !== 0o700) chmod(0o700);
-    } finally {
-      fs.closeSync(fd);
-    }
-  };
   ensureDir(t3Dir, 'strip-write');
   let current = t3Dir;
   for (const part of ['device', 'hosts', owner]) {
     current = path.join(current, part);
     ensureDir(current, 'private');
   }
+};
+const completeToolInstall = (dir, sentinel, file, version) => {
+  if (process.platform === 'win32') {
+    return fs.existsSync(file) && fs.existsSync(sentinel) && fs.readFileSync(sentinel, 'utf8').trim() === version;
+  }
+  const checkPath = (target, kind) => {
+    let info;
+    try { info = fs.lstatSync(target, { throwIfNoEntry: false }); }
+    catch { startFailure('permissions', target); }
+    if (!info) return false;
+    if (info.isSymbolicLink()) startFailure('symlink', target);
+    if (currentUid !== undefined && info.uid !== currentUid) startFailure('foreign_owner', target);
+    return kind === 'dir' ? info.isDirectory() : info.isFile();
+  };
+  if (!checkPath(dir, 'dir')) return false;
+  let sentinelFd;
+  try { sentinelFd = fs.openSync(sentinel, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
+  catch (error) {
+    if (error.code === 'ENOENT') return false;
+    if (error.code === 'ELOOP') startFailure('symlink', sentinel);
+    startFailure('permissions', sentinel);
+  }
+  let recordedVersion;
+  try {
+    const info = fs.fstatSync(sentinelFd);
+    if (currentUid !== undefined && info.uid !== currentUid) startFailure('foreign_owner', sentinel);
+    if (!info.isFile()) return false;
+    recordedVersion = fs.readFileSync(sentinelFd, 'utf8').trim();
+  } finally {
+    fs.closeSync(sentinelFd);
+  }
+  if (recordedVersion !== version) return false;
+  let current = dir;
+  const parts = path.relative(dir, file).split(path.sep);
+  for (let i = 0; i < parts.length; i++) {
+    current = path.join(current, parts[i]);
+    if (!checkPath(current, i === parts.length - 1 ? 'file' : 'dir')) return false;
+  }
+  return true;
 };
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
@@ -235,22 +301,25 @@ async function acquireLock(lock, complete = () => false) {
   }
 }
 async function install(name, version, entry) {
-  const dir = path.join(root, 'tools', name + '@' + version);
+  const toolsDir = path.join(root, 'tools');
+  const dir = path.join(toolsDir, name + '@' + version);
+  const sentinel = path.join(dir, '.install-complete');
   const file = path.join(dir, 'node_modules', name, entry);
-  const complete = () => fs.existsSync(file) && fs.existsSync(path.join(dir, '.install-complete')) && fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version;
+  ensureDir(root, 'private');
+  ensureDir(toolsDir, 'private');
+  const complete = () => completeToolInstall(dir, sentinel, file, version);
   if (complete()) return file;
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
   const lock = dir + '.lock';
   const release = await acquireLock(lock, complete);
   if (!release) return file;
   let staging;
   try {
     if (complete()) return file;
-    staging = fs.mkdtempSync(path.join(path.dirname(dir), '.install-'));
+    staging = fs.mkdtempSync(path.join(toolsDir, '.install-'));
     const result = run('npm', ['install', '--prefix', staging, '--no-fund', '--no-audit', name + '@' + version], { timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
     if (result.status !== 0) throw Error('Installing ' + name + ': ' + (result.error?.message || result.stderr?.slice(-2000)));
     if (!fs.existsSync(path.join(staging, 'node_modules', name, entry))) throw Error('Missing installed entry for ' + name);
-    fs.writeFileSync(path.join(staging, '.install-complete'), version);
+    fs.writeFileSync(path.join(staging, '.install-complete'), version, { mode: 0o600 });
     fs.rmSync(dir, { recursive: true, force: true });
     fs.renameSync(staging, dir);
     return file;

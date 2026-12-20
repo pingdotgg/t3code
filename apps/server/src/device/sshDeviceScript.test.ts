@@ -164,6 +164,8 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
 
         // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
         await NodeFSP.mkdir(state, { recursive: true });
+        await NodeFSP.chmod(NodePath.join(home, ".t3/device"), 0o775);
+        await NodeFSP.chmod(NodePath.join(home, ".t3/device/tools"), 0o775);
         await NodeFSP.writeFile(
           NodePath.join(state, "hub.log"),
           "“Get Display Info” is not supported\n".repeat(20),
@@ -173,12 +175,27 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         const started = run("start");
         expect(started.stderr).toBe("");
         expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
+        expect((await NodeFSP.stat(NodePath.join(home, ".t3/device"))).mode & 0o777).toBe(0o700);
+        expect((await NodeFSP.stat(NodePath.join(home, ".t3/device/tools"))).mode & 0o777).toBe(
+          0o700,
+        );
         expect(
           JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
         ).toBe("printed-token");
         expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
         expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
           `state-dir=${state}\n`,
+        );
+
+        // Hub-only start still refuses a symlinked tool entry instead of executing it.
+        run("stop");
+        const planted = NodePath.join(home, "planted-hub.mjs");
+        await NodeFSP.rename(entry, planted);
+        await NodeFSP.symlink(planted, entry);
+        const refusedEntry = run("start");
+        expect(refusedEntry.status).toBe(1);
+        expect(sshStartFailureMessage(refusedEntry.stderr)).toBe(
+          `Cannot prepare the device state directory: ${entry} is a symbolic link.`,
         );
       } finally {
         run("stop");
@@ -394,6 +411,21 @@ if (args[0] === "--serve-daemon") {
             await NodeFSP.readFile(NodePath.join(state, "daemon.json"), "utf8"),
           ).pid;
 
+          // An owned traverse-only ~/.t3 (0300 or 0311) needs no repair and must not require directory read access.
+          for (const traverseMode of [0o300, 0o311]) {
+            run("stop");
+            daemonPid = undefined;
+            await NodeFSP.chmod(t3Dir, traverseMode);
+            const traversed = run("agent-start");
+            expect(traversed.status).toBe(0);
+            expect(traversed.stderr).toBe("");
+            expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(traverseMode);
+            daemonPid = JSON.parse(
+              await NodeFSP.readFile(NodePath.join(state, "daemon.json"), "utf8"),
+            ).pid;
+            await NodeFSP.chmod(t3Dir, 0o755);
+          }
+
           // A hub-only start after a crash stops the leftover daemon, repairing ~/.t3 first so agent-device admits the stop.
           await NodeFSP.chmod(t3Dir, 0o775);
           const restarted = run("start");
@@ -428,6 +460,7 @@ if (args[0] === "--serve-daemon") {
               process.kill(daemonPid, "SIGKILL");
             } catch {}
           }
+          await NodeFSP.chmod(NodePath.join(home, ".t3"), 0o700).catch(() => {});
           run("stop");
           await NodeFSP.rm(home, { recursive: true, force: true });
         }
