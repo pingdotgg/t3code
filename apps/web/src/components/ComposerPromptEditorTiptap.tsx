@@ -1424,11 +1424,13 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
+  // Lazy: an inline read would reparse the whole draft on every render.
+  const [initialContextIds] = useState(() => (literalText ? [] : collectInlineContextIds(value)));
   const snapshotRef = useRef({
     value,
     cursor,
     expandedCursor: initialExpandedCursor,
-    contextIds: literalText ? [] : collectInlineContextIds(value),
+    contextIds: initialContextIds,
   });
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
@@ -1514,7 +1516,12 @@ function ComposerPromptEditorTiptapInner(
       return;
     }
     // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
-    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
+    const nextCursor = collapseExpandedComposerCursor(
+      nextValue,
+      nextExpandedCursor,
+      literalText,
+      map.contextReferences,
+    );
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -2206,7 +2213,12 @@ function ComposerPromptEditorTiptapInner(
     const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
     const next: typeof snapshot = {
       value: map.value,
-      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText),
+      cursor: collapseExpandedComposerCursor(
+        map.value,
+        expandedCursor,
+        literalText,
+        map.contextReferences,
+      ),
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };

@@ -13,9 +13,10 @@ export function dismissKeyboard(): void {
   native.dismiss();
 }
 
-export function androidBottomChromeLine(): number {
+/** See T3UIKit.bottomBarLine. */
+export function bottomBarLine(): number | undefined {
   native ??= new T3UIKit();
-  return native.androidBottomChromeLine();
+  return native.bottomBarLine();
 }
 
 export function isListScrolling(): boolean {
