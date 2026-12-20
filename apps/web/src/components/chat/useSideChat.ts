@@ -17,6 +17,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
   sideChatTurnKey,
@@ -24,6 +27,7 @@ import {
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -103,12 +107,23 @@ export function useSideChat(input: {
         environmentId: targetRef.environmentId,
         input: { threadId: targetThreadId, messageId: reused.messageId },
       });
-      if (confirmed._tag === "Failure") {
-        reportFailure(confirmed, m(msg("Could not send the side chat message.")));
-        return false;
-      }
-      if (!confirmed.value) {
-        input.onError(m(msg("Could not send the side chat message.")));
+      if (isAtomCommandInterrupted(confirmed)) return false;
+      if (confirmed._tag === "Failure" || !confirmed.value) {
+        const warning = [
+          m(SIDE_CHAT_UNCONFIRMED),
+          m(FORGET_SIDE_CHAT_WARNING),
+          confirmed._tag === "Failure"
+            ? thrownErrorMessage(squashAtomCommandFailure(confirmed), m)
+            : null,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const question = `${m(FORGET_SIDE_CHAT_ATTEMPT)}\n${warning}`;
+        const confirmation = requestConfirmDialog(question, { variant: "destructive" });
+        if (!confirmation) input.onError(warning);
+        void confirmation?.then((forget) => {
+          if (forget) unconfirmedForks.clear(threadRef, commandId, turnKey);
+        });
         return false;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
@@ -132,21 +147,12 @@ export function useSideChat(input: {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
     }
-    // Drops the empty side chat a failed start leaves behind; one that got its message stays.
-    const discard = () =>
-      void deleteThread({
-        environmentId: threadRef.environmentId,
-        input: { threadId: targetThreadId, onlyIfUnused: true },
-      });
     if (!(await waitForThreadShell(targetRef))) {
-      discard();
-      if (reused !== null) return start(threadRef, content, false);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       return false;
     }
     const sideChat = readShell(targetThreadId);
     if (sideChat === null || sideChat.archivedAt !== null) {
-      discard();
       input.onError(m(msg("The side chat is no longer available.")));
       return false;
     }
@@ -154,6 +160,14 @@ export function useSideChat(input: {
     if (reused !== null && sideChatHasStarted(sideChat)) {
       return start(threadRef, content, false);
     }
+    // A recovered fork may belong to another client even if it still has no messages.
+    const discard = () => {
+      if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
+      void deleteThread({
+        environmentId: threadRef.environmentId,
+        input: { threadId: targetThreadId, onlyIfUnused: true },
+      });
+    };
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,

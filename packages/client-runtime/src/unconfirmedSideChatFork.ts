@@ -9,6 +9,15 @@ import {
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+
+export const FORGET_SIDE_CHAT_ATTEMPT = msg("Forget this send attempt?");
+export const SIDE_CHAT_UNCONFIRMED = msg(
+  "Delivery is unconfirmed. The original message may still arrive.",
+);
+export const FORGET_SIDE_CHAT_WARNING = msg(
+  "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+);
 
 const UnconfirmedSideChatFork = Schema.fromJsonString(
   Schema.Struct({

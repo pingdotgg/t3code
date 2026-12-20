@@ -16,6 +16,9 @@ import {
   submitCodexFeedback,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
   sideChatTurnKey,
@@ -38,7 +41,7 @@ import { Atom } from "effect/reactivity";
 import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
-import { showAlert } from "../../ui/uikit.ts";
+import { confirm, showAlert } from "../../ui/uikit.ts";
 import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -228,14 +231,21 @@ export async function startSideChat(
       },
       { reportFailure: false },
     );
-    if (confirmed._tag === "Failure") {
+    if (isAtomCommandInterrupted(confirmed)) return { _tag: "Failed", message: null };
+    if (confirmed._tag === "Failure" || !confirmed.value) {
+      const message = mNow(SIDE_CHAT_UNCONFIRMED);
+      void confirm({
+        title: mNow(FORGET_SIDE_CHAT_ATTEMPT),
+        message: `${message}\n\n${mNow(FORGET_SIDE_CHAT_WARNING)}`,
+        confirmText: mNow(msg("Confirm")),
+        destructive: true,
+      }).then((forget) => {
+        if (forget) unconfirmedForks.clear(input.source, commandId, turnKey);
+      });
       return {
         _tag: "Failed",
-        message: failureMessage(confirmed, mNow(msg("Could not send the side chat message."))),
+        message: confirmed._tag === "Failure" ? failureMessage(confirmed, message) : message,
       };
-    }
-    if (!confirmed.value) {
-      return { _tag: "Failed", message: mNow(msg("Could not send the side chat message.")) };
     }
     unconfirmedForks.clear(input.source, commandId, turnKey);
     if (threadRuntimeIsActive(readShell(targetThreadId)?.runtime))
@@ -268,17 +278,7 @@ export async function startSideChat(
         : failureMessage(fork, mNow(msg("Could not start a side chat."))),
     };
   }
-  // Drops the empty side chat a failed start leaves behind; one that got its message stays.
-  const discard = () =>
-    void runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.delete,
-      { environmentId, input: { threadId: targetThreadId, onlyIfUnused: true } },
-      { reportFailure: false },
-    );
   if (!(await waitForThreadShell(targetRef))) {
-    discard();
-    if (reused !== null) return startSideChat(input, false);
     return {
       _tag: "Failed",
       message: mNow(msg("The side chat was created, but it did not reach this device.")),
@@ -286,13 +286,22 @@ export async function startSideChat(
   }
   const sideChat = readShell(targetThreadId);
   if (sideChat === null || sideChat.archivedAt !== null) {
-    discard();
     return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
   }
   // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
   if (reused !== null && sideChatHasStarted(sideChat)) {
     return startSideChat(input, false);
   }
+  // A recovered fork may belong to another client even if it still has no messages.
+  const discard = () => {
+    if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.delete,
+      { environmentId, input: { threadId: targetThreadId, onlyIfUnused: true } },
+      { reportFailure: false },
+    );
+  };
   const { runtimeMode } = input;
   if (runtimeMode !== sideChat.runtimeMode) {
     const mode = await runAtomCommand(
