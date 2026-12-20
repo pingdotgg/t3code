@@ -434,11 +434,12 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
-  const creditSources = new Map<string, LimitAccount>();
+  const creditSources = new Map<string, { account: LimitAccount; rank: number }>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const routedKeys = new Set<string>();
-  const merge = (key: string, next: LimitAccount, routed = false) => {
+  const directKeys = new Set<string>();
+  const ranks = new Map<string, number>();
+  const merge = (key: string, next: LimitAccount, rank = 0) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -452,9 +453,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     if (
       next.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        rank > previousCredit.rank ||
+        (rank === previousCredit.rank &&
+          Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.account.limits.checkedAt)))
     ) {
-      creditSources.set(key, next);
+      creditSources.set(key, { account: next, rank });
     }
     const previousPlan = planSources.get(key);
     if (
@@ -467,11 +470,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const previous = accounts.get(key);
     if (!previous) {
       accounts.set(key, next);
-      if (routed) routedKeys.add(key);
+      ranks.set(key, rank);
       return;
     }
     const fresher = Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
-    const previousRouted = routedKeys.has(key);
+    const previousRank = ranks.get(key) ?? 0;
     const environments = [
       ...previous.environments,
       ...next.environments.filter(
@@ -480,10 +483,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ),
     ];
     const winner =
-      routed !== previousRouted ? (routed ? next : previous) : fresher ? next : previous;
-    if (winner === next && routed) routedKeys.add(key);
+      rank !== previousRank ? (rank > previousRank ? next : previous) : fresher ? next : previous;
+    const winnerRank = winner === next ? rank : previousRank;
+    ranks.set(key, winnerRank);
     // A routing hub's windows redeem only that hub's credit, so redemption clears what is shown.
-    const creditSource = routedKeys.has(key) ? winner : creditSources.get(key);
+    const creditSource = winnerRank > 0 ? winner : creditSources.get(key)?.account;
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
@@ -502,10 +506,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
-      redeem: routedKeys.has(key)
-        ? winner.redeem
-        : (hubRedeems.get(key)?.redeem ??
-          (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem))),
+      redeem:
+        winnerRank > 0
+          ? winner.redeem
+          : (hubRedeems.get(key)?.redeem ??
+            (creditSource
+              ? creditSource.redeem
+              : (winner.redeem ?? previous.redeem ?? next.redeem))),
       limits: {
         ...winner.limits,
         ...(creditSource?.limits.resetCredits
@@ -517,21 +524,29 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
+    const sources = presentation.serverConfig?.usageLimitSources ?? [];
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
-        key: `${environmentId}:${provider.instanceId}`,
-        driver: provider.driver,
-        displayName: provider.displayName?.trim() || null,
-        namedBy: { environmentId, instanceId: provider.instanceId },
-        email: provider.auth.email,
-        plan: provider.auth.label,
-        accentColor: provider.accentColor,
-        environments: [{ environmentId, label }],
-        sourceLabel: null,
-        redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
-      });
+      const rowKey = nativeRowKey(resolveKey, environmentId, provider);
+      const direct = instanceHubs(provider, sources).length === 0;
+      if (direct) directKeys.add(rowKey);
+      merge(
+        rowKey,
+        {
+          key: `${environmentId}:${provider.instanceId}`,
+          driver: provider.driver,
+          displayName: provider.displayName?.trim() || null,
+          namedBy: { environmentId, instanceId: provider.instanceId },
+          email: provider.auth.email,
+          plan: provider.auth.label,
+          accentColor: provider.accentColor,
+          environments: [{ environmentId, label }],
+          sourceLabel: null,
+          redeem: { environmentId, input: { instanceId: provider.instanceId } },
+          limits: provider.usageLimits,
+        },
+        direct ? 0 : -1,
+      );
     }
   }
   const labelEnvironment = presentations.size > 1;
@@ -546,8 +561,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
         merge(
-          hubRowKey(resolveKey, environmentId, source, account),
+          rowKey,
           {
             key,
             driver: account.driver,
@@ -569,7 +585,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
               : null,
             limits: account.usageLimits,
           },
-          servesInstances(source, presentation.serverConfig?.providers ?? []),
+          !directKeys.has(rowKey) &&
+            servesInstances(source, account.driver, presentation.serverConfig?.providers ?? [])
+            ? 1
+            : 0,
         );
       }
     }
@@ -1178,13 +1197,15 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
-/** Whether an enabled instance sends its requests through the hub, which then serves its turns. */
+/** Whether an enabled instance of the driver sends its requests through the hub. */
 function servesInstances(
   source: UsageLimitSourceSnapshot,
+  driver: ServerProvider["driver"],
   providers: readonly ServerProvider[],
 ): boolean {
   return providers.some(
-    (provider) => provider.enabled && instanceHubs(provider, [source]).length > 0,
+    (provider) =>
+      provider.enabled && provider.driver === driver && instanceHubs(provider, [source]).length > 0,
   );
 }
 
@@ -1260,16 +1281,27 @@ export function collectProviderUsageLimits(
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
     const usable = limitsNotice(snapshot.limits) === null;
+    const direct = instanceHubs(provider, sources).length === 0;
+    const previousDirect = previous
+      ? instanceHubs(previous.usage.provider, sources).length === 0
+      : false;
     const providerWins =
       !previous ||
       (usable && !previousUsable) ||
       (usable === previousUsable &&
-        Date.parse(snapshot.limits.checkedAt) > Date.parse(previous.usage.limits.checkedAt));
+        (usable && direct !== previousDirect
+          ? direct
+          : Date.parse(snapshot.limits.checkedAt) > Date.parse(previous.usage.limits.checkedAt)));
     const previousCredit = previous?.credits;
+    const previousCreditDirect = previousCredit
+      ? instanceHubs(previousCredit.provider, sources).length === 0
+      : false;
     const credits =
       snapshot.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        (direct !== previousCreditDirect
+          ? direct
+          : Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt)))
         ? snapshot
         : (previousCredit ?? null);
     nativeByAccount.set(key, {
@@ -1306,7 +1338,7 @@ export function collectProviderUsageLimits(
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
     // Through a hub, native figures describe whichever pooled account served the turn.
-    const routed = hubs
+    const routed = instanceHubs(provider, shownHubs)
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
         ({ account }) =>
