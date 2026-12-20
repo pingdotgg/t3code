@@ -224,6 +224,9 @@ export interface GhosttyMouseInput {
 // advertises xterm-256color, whose kf15/kf27/... are CSI 1;m R. Terminfo keys only apply in
 // keypad-transmit mode (smkx), so that mode marks a terminfo reader; raw parsers never set it.
 const MODIFIED_F3 = /^\x1b\[13;(\d+)~$/;
+// Ghostty's legacy fixterms encoder sends Ctrl+` as CSI 96;5u, which shells do not parse. xterm
+// maps Ctrl+` to NUL like Ctrl+@; keep CSI-u when an app enabled the Kitty keyboard protocol.
+const CTRL_BACKQUOTE = "\x1b[96;5u";
 /** Exports and style offsets `readCell` resolves once per core instead of per cell. */
 interface CellReader {
   readonly getMulti: ReturnType<GhosttyRuntime["fn"]>;
@@ -782,6 +785,7 @@ export class GhosttyTerminalCore {
         ),
       ),
     );
+    if (encoded === CTRL_BACKQUOTE && this.kittyKeyboardFlags() === 0) return "\x00";
     return MODIFIED_F3.test(encoded) && this.modeEnabled(66) && this.kittyKeyboardFlags() === 0
       ? encoded.replace(MODIFIED_F3, "\x1b[1;$1R")
       : encoded;

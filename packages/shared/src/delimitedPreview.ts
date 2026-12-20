@@ -152,7 +152,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       const remaining = '"sep=;"\n'.length - prefix.length;
       if (remaining > 0) {
         prefix += text.slice(start, start + remaining);
-        if (/^(?:sep=;|"sep=;")[\r\n]/.test(prefix)) return ";";
+        if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
       }
       for (let index = start; index < text.length; index++) {
         const char = text[index];
