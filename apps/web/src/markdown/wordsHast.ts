@@ -950,6 +950,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     }
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
+      if (!walk.mathEnabled && child.position) {
+        const source = sourceOf(child, walk.source);
+        // A fenced math example remains a code block when typesetting is disabled.
+        const fence = /^(`{3,}|~{3,})/.test(source)
+          ? parse(source, { math: false }).children[0]
+          : null;
+        children[index] = fence?.type === "element" ? fence : { type: "text", value: source };
+        continue;
+      }
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
       const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
@@ -1609,11 +1618,20 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
+  // Recognize closed formulas before Markdown can consume their underscores and backslashes,
+  // even when the user wants to see the TeX source.
+  const math =
+    mathEnabled ||
+    (!extensions.userMessage &&
+      !extensions.changeRequest &&
+      (text.includes("\\(") ||
+        text.includes("\\[") ||
+        text.indexOf("$") !== text.lastIndexOf("$")));
   const renderOptions: RenderOptions = {
-    math: mathEnabled,
+    math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
     // escaped brackets, so change request bodies keep them as text.
-    texDelimiters: mathEnabled && !extensions.changeRequest,
+    texDelimiters: math && !extensions.changeRequest,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
