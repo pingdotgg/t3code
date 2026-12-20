@@ -77,6 +77,15 @@ export function discoveredCodexModels(
   return models;
 }
 
+function allowsDiscovery(config: CodexSettings, environment: NodeJS.ProcessEnv) {
+  return (
+    config.enabled &&
+    config.autoDiscoverModels !== false &&
+    config.setupMode !== "managed" &&
+    !environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()
+  );
+}
+
 export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (input: {
   readonly config: CodexSettings;
   readonly instanceId: string;
@@ -88,13 +97,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
 }) {
   const { config, environment } = input;
   const fallback = (warning?: string) => ({ settings: config, warning, candidate: undefined });
-  if (
-    !config.enabled ||
-    config.autoDiscoverModels === false ||
-    config.setupMode === "managed" ||
-    !config.modelCatalogUrl ||
-    environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()
-  ) {
+  if (!allowsDiscovery(config, environment) || !config.modelCatalogUrl) {
     return { enabled: false, refresh: Effect.succeed(fallback()) };
   }
   const fs = yield* FileSystem.FileSystem;
@@ -277,6 +280,7 @@ export function resolveDiscoveryTarget(config: CodexSettings, route: Route) {
 export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscovery>[0]) {
   const { config } = input;
   let current: { target: NonNullable<Route>; discovery: Discovery } | undefined;
+  const allowed = () => allowsDiscovery(config, input.environment);
   const check = Effect.fn("CodexDiscovery.check")(function* <
     Draft extends { status: string; models: readonly { slug: string }[] },
     E,
@@ -287,14 +291,18 @@ export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscover
       onRoute?: (route: Route) => void,
     ) => Effect.Effect<Draft, E, R>,
   ) {
+    if (!allowed()) {
+      current = undefined;
+      return { draft: yield* probe(config), settings: config, active: false };
+    }
     let route: Route;
     const original = yield* probe(config, (value) => {
       route = value;
     });
     const target = resolveDiscoveryTarget(config, route);
-    if (!target || input.environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()) {
+    if (!target || !allowed()) {
       current = undefined;
-      return { draft: original, settings: config };
+      return { draft: original, settings: config, active: false };
     }
     if (
       !current ||
@@ -309,12 +317,14 @@ export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscover
       });
       current = { target, discovery };
     }
-    return yield* probeDiscoveredCatalog(
-      current.discovery,
+    const { discovery } = current;
+    const result = yield* probeDiscoveredCatalog(
+      discovery,
       (settings) =>
         settings.launchArgs === config.launchArgs ? Effect.succeed(original) : probe(settings),
       !config.modelCatalogUrl,
     );
+    return { ...result, active: discovery.enabled && allowed() };
   });
-  return { check, enabled: () => current?.discovery.enabled === true };
+  return { check, enabled: () => allowed() && current?.discovery.enabled === true };
 }

@@ -327,7 +327,11 @@ export const CodexDriver: ProviderDriver<
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
             sessionSettings: Effect.suspend(() => snapshot.getSnapshot).pipe(
-              Effect.map((value) => sessionSettings.get(value.models) ?? effectiveConfig),
+              Effect.map((value) =>
+                discovery.enabled()
+                  ? (sessionSettings.get(value.models) ?? effectiveConfig)
+                  : effectiveConfig,
+              ),
             ),
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
@@ -351,9 +355,9 @@ export const CodexDriver: ProviderDriver<
               Effect.provideService(Digest.Digest, digest),
             ),
           currentCatalog,
-          ({ draft, settings }, catalog) => {
+          ({ draft, settings, active }, catalog) => {
             const provider = stampIdentity(applyCodexModelCatalog(draft, catalog));
-            if (discovery.enabled()) sessionSettings.set(provider.models, settings);
+            if (active) sessionSettings.set(provider.models, settings);
             return provider;
           },
           { concurrent: true },

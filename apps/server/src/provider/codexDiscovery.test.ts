@@ -88,9 +88,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
       const healthy = { status: "ready", models: [{ slug: "pinned" }] };
       let probes = 0;
       const requests: Array<{ url: string; authenticated: boolean }> = [];
+      const settings = { ...automatic };
+      const environment: NodeJS.ProcessEnv = {};
       const discovery = makeCodexCatalogProbe({
         ...options,
-        config: automatic,
+        environment,
+        config: settings,
         credentials: { LAB: "fixture" },
         request: async (url, init) => {
           requests.push({
@@ -101,9 +104,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
         },
       });
       for (const route of [undefined, customRoute, undefined]) {
-        const result = yield* discovery.check((settings, onRoute) => {
+        const result = yield* discovery.check((original, onRoute) => {
           probes++;
-          assert.strictEqual(settings, automatic);
+          assert.strictEqual(original, settings);
           onRoute?.(route);
           return Effect.succeed(healthy);
         });
@@ -114,6 +117,32 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
       assert.deepStrictEqual(requests, [
         { url: "https://gateway.example/service/v1/models", authenticated: true },
       ]);
+      for (const override of [
+        { autoDiscoverModels: false },
+        { setupMode: "managed" as const },
+        { enabled: false },
+        undefined,
+      ]) {
+        yield* discovery.check((_, onRoute) => {
+          onRoute?.(customRoute);
+          return Effect.succeed(healthy);
+        });
+        assert.isTrue(discovery.enabled());
+        if (override) Object.assign(settings, override);
+        else environment.T3CODE_CODEX_LAUNCH_ARGS = "--profile work";
+        assert.isFalse(discovery.enabled());
+        const result = yield* discovery.check((_, onRoute) => {
+          assert.isUndefined(onRoute);
+          return Effect.succeed(healthy);
+        });
+        assert.isFalse(result.active);
+        assert.strictEqual(result.draft, healthy);
+        settings.enabled = true;
+        delete settings.autoDiscoverModels;
+        delete settings.setupMode;
+        delete environment.T3CODE_CODEX_LAUNCH_ARGS;
+        assert.isFalse(discovery.enabled());
+      }
     }).pipe(Effect.scoped),
   );
   it.effect(
