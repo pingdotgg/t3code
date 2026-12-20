@@ -192,9 +192,9 @@ export const PROJECT_EMOJIS = PROJECT_EMOJI_CATEGORIES.flatMap((category) => cat
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
   const normalized = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
   if (!normalized) return CATEGORY_ICONS;
-  const matches: string[] = [];
+  const matches = lucideIconNames.includes(normalized) ? [normalized] : [];
   for (const name of lucideIconNames) {
-    if (name.includes(normalized)) matches.push(name);
+    if (name !== normalized && name.includes(normalized)) matches.push(name);
     if (matches.length === 60) break;
   }
   return matches;
