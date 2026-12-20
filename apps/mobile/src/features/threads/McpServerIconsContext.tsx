@@ -19,8 +19,10 @@ export function McpServerIconsProvider({
   readonly children: ReactNode;
 }) {
   // A Labs feature: without the gateway, no client asks for icons at all.
-  const gatewayOn =
-    useAtomValue(serverEnvironment.settingsValueAtom(environmentId))?.mcpGatewayEnabled === true;
+  const gatewayOn = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) => settings?.mcpGatewayEnabled === true,
+  );
   const icons = useEnvironmentQuery(
     gatewayOn ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
   ).data?.icons;

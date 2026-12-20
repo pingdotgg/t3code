@@ -93,6 +93,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
+  useEnvironmentModelPreferences,
+  useEnvironmentSettings,
   useToggleEnvironmentModelFavorite,
 } from "./useSettings";
 
@@ -224,6 +226,49 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
+});
+
+function SecretProvidersReader({ onRender }: { onRender: () => void }) {
+  useEnvironmentSettings(primaryId, (settings) => settings.secretProviders);
+  onRender();
+  return null;
+}
+
+function ModelPreferencesReader({ onRender }: { onRender: () => void }) {
+  useEnvironmentModelPreferences(primaryId);
+  onRender();
+  return null;
+}
+
+describe("settings readers", () => {
+  it("render again only when a settings push changes what they selected", async () => {
+    await using fixture = await setup();
+    const renders = { secretProviders: 0, modelPreferences: 0 };
+    await fixture.show(
+      <>
+        <SecretProvidersReader onRender={() => (renders.secretProviders += 1)} />
+        <ModelPreferencesReader onRender={() => (renders.modelPreferences += 1)} />
+      </>,
+    );
+    const mounted = { ...renders };
+
+    // A push arrives decoded from the wire, so nothing in it is the object from before.
+    await act(async () => {
+      fixture.registry.set(settingsAtom(primaryId), {
+        ...structuredClone(initialSettings),
+        workflowSkippedRunsKept: initialSettings.workflowSkippedRunsKept + 1,
+      });
+    });
+    expect(renders).toEqual(mounted);
+
+    await act(async () => {
+      fixture.registry.set(settingsAtom(primaryId), {
+        ...structuredClone(initialSettings),
+        favorites: [{ provider, model }],
+      });
+    });
+    expect(renders).toEqual({ ...mounted, modelPreferences: mounted.modelPreferences + 1 });
+  });
 });
 
 describe("legacy model preferences migration", () => {
