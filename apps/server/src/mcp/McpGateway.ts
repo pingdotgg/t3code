@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
   });
 
   const revoke = (binding: ThreadBinding) => {
-    binding.stdio.revoke();
+    binding.stdio.closeWhere(() => true);
     return Deferred.succeed(binding.revoked, undefined);
   };
 
@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(ended, undefined);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
-      if (!stdio.size && !stdio.discoveries.size) continue;
+      if (!stdio.size) continue;
       const thread = settings.mcpGatewayEnabled
         ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null))
         : null;

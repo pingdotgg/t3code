@@ -1,7 +1,6 @@
 import type { McpStdioTransport } from "@t3tools/contracts";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -32,18 +31,18 @@ const cancelled = (requestId: Message["id"]) => ({
   method: "notifications/cancelled",
   params: { requestId },
 });
-const lists = {
-  "tools/list": "tools",
-  "prompts/list": "prompts",
-  "resources/list": "resources",
-  "resources/templates/list": "resourceTemplates",
-};
+const lists = new Map([
+  ["tools/list", "tools"],
+  ["prompts/list", "prompts"],
+  ["resources/list", "resources"],
+  ["resources/templates/list", "resourceTemplates"],
+]);
 export const Catalog = Schema.Struct({
   handshake: Schema.StructWithRest(Schema.Struct({ capabilities: fields }), [fields]),
   stateless: Schema.Boolean,
   pages: Schema.Record(Schema.String, fields),
 });
-const validateCatalog = Schema.decodeUnknownSync(Catalog);
+const parseCatalog = Schema.decodeUnknownOption(Catalog);
 type Catalog = typeof Catalog.Type;
 const pageKey = (message: Message) => JSON.stringify([message.method, message.params?.cursor]);
 
@@ -107,7 +106,8 @@ export function connectStdio(
     if (!closed) child.stdin!.write(JSON.stringify(message) + "\n");
   };
   const ask = async (message: Message, signal?: AbortSignal) => {
-    if (closed || pending.has(message.id)) throw new Error("MCP request unavailable");
+    if (signal?.aborted || closed || pending.has(message.id))
+      throw new Error("MCP request unavailable");
     const reply = Promise.withResolvers<Message>();
     pending.set(message.id, reply);
     send(message);
@@ -139,76 +139,6 @@ export function connectStdio(
 
 type Connect = (push: (message: Message) => void) => ReturnType<typeof connectStdio>;
 
-export async function discoverStdio(
-  connect: Connect,
-  offer: Message,
-  cwd: string,
-  signal: AbortSignal,
-) {
-  const server = connect((message) => {
-    if (message.id === undefined) return;
-    server.send({
-      jsonrpc: "2.0",
-      id: message.id,
-      ...(message.method === "roots/list"
-        ? { result: { roots: [{ uri: cwd }] } }
-        : { error: { code: -32601, message: "Unavailable during discovery" } }),
-    });
-  });
-  signal.addEventListener("abort", server.close, { once: true });
-  try {
-    const meta = Predicate.isReadonlyObject(offer.params?._meta) ? offer.params._meta : {};
-    const discovery =
-      offer.method === "server/discover" ? (await server.ask(offer)).result : undefined;
-    const stateless =
-      Array.isArray(discovery?.supportedVersions) &&
-      discovery.supportedVersions.includes(meta["io.modelcontextprotocol/protocolVersion"]);
-    // A failed server/discover falls back to Claude's last stateful protocol.
-    const handshake = stateless
-      ? discovery!
-      : await server.initialize(
-          offer.method === "initialize"
-            ? offer
-            : {
-                jsonrpc: "2.0",
-                id: 0,
-                method: "initialize",
-                params: {
-                  protocolVersion: "2025-11-25",
-                  capabilities: meta["io.modelcontextprotocol/clientCapabilities"],
-                  clientInfo: meta["io.modelcontextprotocol/clientInfo"],
-                },
-              },
-        );
-    const pages: Record<string, unknown> = {};
-    let id = 1;
-    for (const [method, key] of Object.entries(lists)) {
-      if (!Object.hasOwn(handshake.capabilities ?? {}, method.split("/")[0]!)) continue;
-      let cursor: unknown;
-      do {
-        const message = {
-          jsonrpc: "2.0",
-          id: id++,
-          method,
-          params: {
-            ...(stateless ? { _meta: meta } : {}),
-            ...(cursor === undefined ? {} : { cursor }),
-          },
-        };
-        if (Object.hasOwn(pages, pageKey(message))) throw new Error("Repeated MCP cursor");
-        const { result, error } = await server.ask(message);
-        if (error ? error.code !== -32601 : !Array.isArray(result?.[key]))
-          throw new Error("Incomplete MCP catalog");
-        pages[pageKey(message)] = error ? { error } : { result };
-        cursor = result?.nextCursor;
-      } while (typeof cursor === "string" && cursor.length > 0);
-    }
-    return validateCatalog({ handshake, stateless, pages });
-  } finally {
-    server.close();
-  }
-}
-
 export interface StdioServer {
   name: string;
   transport: McpStdioTransport;
@@ -216,42 +146,31 @@ export interface StdioServer {
 }
 
 export class StdioRoutes extends Map<string, StdioRoute> {
-  readonly discoveries = new Map<StdioServer, Deferred.Deferred<void>>();
-  #revoked = false;
-  offer?: Message;
-
-  registerDiscovery(server: StdioServer) {
-    // Preparation may still be reading a catalog when the binding is revoked.
-    if (this.#revoked) return;
-    const revoked = Deferred.makeUnsafe<void>();
-    this.discoveries.set(server, revoked);
-    return revoked;
-  }
-
-  revoke() {
-    this.#revoked = true;
-    this.closeWhere(() => true);
-  }
-
   closeWhere(drop: (server: StdioServer) => boolean) {
-    for (const [server, revoked] of this.discoveries) {
-      if (!drop(server)) continue;
-      Deferred.doneUnsafe(revoked, Effect.void);
-      this.discoveries.delete(server);
-    }
     for (const [id, route] of this) {
       if (!drop(route)) continue;
       route.close();
       this.delete(id);
     }
   }
+}
 
-  capture(body: string) {
-    if (this.offer) return;
-    const message = Option.getOrUndefined(parse(body));
-    if (message?.method === "server/discover" || message?.method === "initialize")
-      this.offer = message;
+function filters(capabilities: typeof fields.Type, requested: unknown) {
+  const accepted: Record<string, unknown> = {};
+  if (!Predicate.isReadonlyObject(requested)) return accepted;
+  for (const name of ["tools", "resources", "prompts"]) {
+    const feature = capabilities[name];
+    const key = name + "ListChanged";
+    if (!Predicate.isReadonlyObject(feature)) continue;
+    if (feature.listChanged === true && requested[key] === true) accepted[key] = true;
+    if (
+      name === "resources" &&
+      feature.subscribe === true &&
+      Array.isArray(requested.resourceSubscriptions)
+    )
+      accepted.resourceSubscriptions = requested.resourceSubscriptions;
   }
+  return accepted;
 }
 
 export type StdioRoute = Effect.Success<ReturnType<typeof makeStdioRoute>>;
@@ -259,172 +178,296 @@ export type StdioRoute = Effect.Success<ReturnType<typeof makeStdioRoute>>;
 export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
   server: StdioServer,
   connect: Connect,
-  catalog: Catalog,
-  session: string,
+  catalog: Catalog | undefined,
+  nextSession: () => string,
   forget: Effect.Effect<void>,
   startupMs = 30_000,
+  save?: (catalog: Catalog) => Effect.Effect<void>,
 ) {
-  const events = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-  const progress = new Map<unknown, typeof events>();
-  const encode = (message: object) =>
-    new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
-  let hello: Message | undefined;
-  let subscription: Message | undefined;
-  let live: ReturnType<typeof connectStdio> | undefined;
-  let ready: Promise<typeof live> | undefined;
-  let closed = false;
-  const close = () => {
-    closed = true;
-    live?.close();
-    Queue.endUnsafe(events);
-  };
-  const push = (event: Message) => {
-    if (event.method === "notifications/subscriptions/acknowledged") return;
-    if (catalog.stateless && event.method === "notifications/progress") {
-      const queue = progress.get(event.params?.progressToken);
-      if (queue) Queue.offerUnsafe(queue, encode(event));
-    } else if (!catalog.stateless || subscription) Queue.offerUnsafe(events, encode(event));
-  };
-  // All concurrent requests share one bounded handshake. The caller owns the tool deadline.
-  const start = (init: Message) => {
-    let connection: ReturnType<Connect> | undefined;
-    return Effect.tryPromise({
-      try: async () => {
-        connection = connect(push);
-        live = connection;
-        if (catalog.stateless) {
-          if (!(await connection.ask(init)).result) throw new Error("MCP discovery failed");
-          if (subscription) connection.send(subscription);
-        } else await connection.initialize(init);
-        return connection;
-      },
-      catch: () => "start" as const,
-    }).pipe(
-      Effect.timeout(startupMs),
-      Effect.catch(() =>
-        Effect.gen(function* () {
-          connection?.close();
-          if (!closed) yield* forget;
-          return undefined;
-        }),
-      ),
-    );
-  };
-  const headers = {
-    "cache-control": "no-store, no-transform",
-    ...(catalog.stateless ? {} : { "mcp-session-id": session }),
-  };
-  const streamEvents = (stream: Stream.Stream<Uint8Array>) =>
-    HttpServerResponse.stream(stream, { headers, contentType: "text/event-stream" });
   const expired = HttpServerResponse.empty({ status: 404 });
+  const open = Effect.gen(function* () {
+    const session = nextSession();
+    const events = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+    const waiting = new Map<unknown, Message>();
+    const progress = new Map<unknown, typeof events>();
+    const encode = (message: object) =>
+      new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
+    let hello: Message | undefined;
+    let stateless = catalog?.stateless ?? false;
+    let handshake: Message["result"];
+    const pages: Record<string, unknown> = {};
+    const missing = new Set<string>();
+    let learning = save;
+    const record = Effect.fn("McpGateway.recordPage")((
+      message?: Message,
+      reply?: Pick<Message, "result" | "error">,
+    ) => {
+      if (!learning || !handshake) return Effect.void;
+      if (message?.method && reply) {
+        const method = message.method;
+        const { result, error } = reply;
+        const key = lists.get(method);
+        if (!key) return Effect.void;
+        if (error ? error.code !== -32601 : !Array.isArray(result?.[key])) {
+          learning = undefined;
+          return forget;
+        }
+        pages[pageKey(message)] = error ? { error } : { result };
+        if (!result?.nextCursor) missing.delete(method);
+      }
+      if (missing.size) return Effect.void;
+      const complete = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
+      const write = learning;
+      learning = undefined;
+      return complete ? write(complete) : forget;
+    });
+    const received = (result: Message["result"]) => {
+      handshake = result;
+      if (!Predicate.isReadonlyObject(result?.capabilities)) return;
+      // Only observe the lists Claude requests. Probing optional methods can spend API quota.
+      for (const name of ["tools", "prompts", "resources"]) {
+        if (result.capabilities[name]) missing.add(name + "/list");
+      }
+    };
+    let subscription: Message | undefined;
+    let live: ReturnType<typeof connectStdio> | undefined;
+    let ready: Promise<typeof live> | undefined;
+    let closed = false;
+    const close = () => {
+      closed = true;
+      live?.close();
+      Queue.endUnsafe(events);
+    };
+    const push = (event: Message) => {
+      if (closed) return;
+      if (stateless && event.method === "notifications/progress") {
+        const queue = progress.get(event.params?.progressToken);
+        if (queue) Queue.offerUnsafe(queue, encode(event));
+      } else if (!stateless || subscription) Queue.offerUnsafe(events, encode(event));
+    };
+    // All concurrent requests share one bounded handshake. The caller owns the tool deadline.
+    const start = (init: Message) => {
+      let connection: ReturnType<Connect> | undefined;
+      return Effect.tryPromise({
+        try: async () => {
+          handshake = undefined;
+          connection = connect(push);
+          live = connection;
+          if (stateless) {
+            const result = (await connection.ask(init)).result;
+            if (!result) throw new Error("MCP discovery failed");
+            received(result);
+            if (subscription) connection.send(subscription);
+          } else received(await connection.initialize(init));
+          return connection;
+        },
+        catch: () => "start" as const,
+      }).pipe(
+        Effect.timeout(startupMs),
+        Effect.catch(() =>
+          Effect.gen(function* () {
+            connection?.close();
+            learning = undefined;
+            if (!closed) yield* forget;
+            return undefined;
+          }),
+        ),
+      );
+    };
+    const headers = () => ({
+      "cache-control": "no-store, no-transform",
+      ...(stateless ? {} : { "mcp-session-id": session }),
+    });
+    const streamEvents = (stream: Stream.Stream<Uint8Array>) =>
+      HttpServerResponse.stream(stream, { headers: headers(), contentType: "text/event-stream" });
+    const post = Effect.fn("McpGateway.stdioPost")(function* (
+      id: string | undefined,
+      message: Message,
+    ) {
+      const reply = (payload: object) =>
+        HttpServerResponse.jsonUnsafe(
+          { jsonrpc: "2.0", id: message.id, ...payload },
+          { headers: headers() },
+        );
+      if (message.method === "server/discover" || message.method === "initialize") {
+        const discover = message.method === "server/discover";
+        if (catalog) {
+          if (discover !== stateless)
+            return HttpServerResponse.jsonUnsafe({
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32601, message: "Unsupported handshake" },
+            });
+          hello = message;
+          return reply({ result: catalog.handshake });
+        }
+        // A cache miss uses Claude's actual handshake on the session's only child.
+        const response = yield* Effect.tryPromise({
+          try: (signal) => (live ??= connect(push)).ask(message, signal),
+          catch: () => "start" as const,
+        }).pipe(
+          Effect.timeout(startupMs),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (!response || closed || !live) {
+          live?.close();
+          return HttpServerResponse.empty({ status: 502 });
+        }
+        if (!response.result || (discover && !Array.isArray(response.result.supportedVersions)))
+          return HttpServerResponse.jsonUnsafe(response);
+        hello = message;
+        stateless = discover;
+        ready = Promise.resolve(live);
+        received(response.result);
+        yield* record();
+        return reply(response);
+      }
+      if (!hello || (!stateless && id !== session)) return expired;
+      // Replies to server requests and cancellation must get through even during initialization.
+      if (!message.method || message.id === undefined) {
+        if (
+          message.method === "notifications/cancelled" &&
+          waiting.delete(message.params?.requestId)
+        )
+          return HttpServerResponse.empty({ status: 202 });
+        if (message.method !== initialized.method || !catalog) live?.send(message);
+        return HttpServerResponse.empty({ status: 202 });
+      }
+      if (message.method === "ping") return reply({ result: {} });
+      // Claude subscribes to list changes while idle. Attach its listener to stdio on first use.
+      if (stateless && message.method === "subscriptions/listen") {
+        subscription = message;
+        if (live && !live.closed && handshake) live.send(message);
+        else if (catalog)
+          Queue.offerUnsafe(
+            events,
+            encode({
+              jsonrpc: "2.0",
+              method: "notifications/subscriptions/acknowledged",
+              params: {
+                notifications: filters(
+                  catalog.handshake.capabilities,
+                  message.params?.notifications,
+                ),
+                _meta: { "io.modelcontextprotocol/subscriptionId": message.id },
+              },
+            }),
+          );
+        return streamEvents(
+          Stream.fromQueue(events).pipe(
+            Stream.ensuring(
+              Effect.sync(() => {
+                if (subscription !== message) return;
+                subscription = undefined;
+                live?.send(cancelled(message.id));
+              }),
+            ),
+          ),
+        );
+      }
+      const page = catalog?.pages[pageKey(message)];
+      if (page && !learning && (!live || live.closed)) return reply(page);
+      const init = hello;
+      const failure = (messageText: string) => ({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32000, message: messageText },
+      });
+      const result = Effect.gen(function* () {
+        if (closed) return failure("MCP session ended.");
+        if (!ready || live?.closed) {
+          ready = Effect.runPromiseWith(yield* Effect.context<never>())(start(init));
+        }
+        const started = ready;
+        const response = yield* Effect.tryPromise({
+          try: async (signal) => {
+            const connection = await started;
+            // Check both HTTP disconnects and MCP cancellation immediately before dispatch.
+            if (signal.aborted || closed || waiting.get(message.id) !== message)
+              return failure("MCP request cancelled.");
+            waiting.delete(message.id);
+            if (!connection) {
+              if (ready === started) ready = undefined;
+              return failure("MCP server failed to start or timed out during initialization.");
+            }
+            return connection.ask(message, signal);
+          },
+          catch: () => "call" as const,
+        }).pipe(
+          Effect.orElseSucceed(() =>
+            failure("MCP server stopped during the call. The next call starts it again."),
+          ),
+        );
+        if (learning) yield* record(message, response);
+        return response;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (waiting.get(message.id) === message) waiting.delete(message.id);
+          }),
+        ),
+      );
+      waiting.set(message.id, message);
+      if (page && learning) {
+        // Serve stale lists while this session refreshes them on the same connection.
+        Effect.runForkWith(yield* Effect.context<never>())(result);
+        return reply(page);
+      }
+      // Stateless clients have no GET stream. Send progress on the POST that asked for it.
+      const meta = message.params?._meta;
+      if (stateless && Predicate.isReadonlyObject(meta) && meta.progressToken !== undefined) {
+        const stream = Stream.callback<Uint8Array>((queue) =>
+          Effect.gen(function* () {
+            progress.set(meta.progressToken, queue);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => progress.delete(meta.progressToken)),
+            );
+            Queue.offerUnsafe(queue, encode(yield* result));
+            Queue.endUnsafe(queue);
+          }),
+        );
+        return streamEvents(stream);
+      }
+      return HttpServerResponse.jsonUnsafe(yield* result, { headers: headers() });
+    });
+    return {
+      session,
+      post,
+      close,
+      initialized: () => !!hello,
+      listen: () => streamEvents(Stream.fromQueue(events)),
+    };
+  });
+  let current = yield* open;
+  let closed = false;
   const handle = Effect.fn("McpGateway.stdioRequest")(function* (
     method: string,
     id: string | undefined,
     body: Uint8Array | undefined,
   ) {
-    if (closed || (id !== undefined && id !== session)) return expired;
-    if (method === "GET" && id === session) return streamEvents(Stream.fromQueue(events));
-    if (method === "DELETE" && id === session) {
-      close();
+    if (closed || (id !== undefined && id !== current.session)) return expired;
+    if (method === "GET" && id === current.session && current.initialized())
+      return current.listen();
+    if (method === "DELETE" && id === current.session) {
+      current.close();
+      current = yield* open;
       return HttpServerResponse.empty({ status: 204 });
     }
     if (!body) return expired;
     const message = Option.getOrUndefined(parse(new TextDecoder().decode(body)));
     if (!message) return HttpServerResponse.empty({ status: 400 });
-    const reply = (payload: object) =>
-      HttpServerResponse.jsonUnsafe({ jsonrpc: "2.0", id: message.id, ...payload }, { headers });
-    if (
-      catalog.stateless
-        ? message.method === "server/discover"
-        : message.method === "initialize" && !hello
-    ) {
-      hello = message;
-      return reply({ result: catalog.handshake });
+    if (message.method === "initialize" && current.initialized()) {
+      current.close();
+      current = yield* open;
     }
-    if (message.method === "server/discover")
-      return HttpServerResponse.jsonUnsafe({
-        jsonrpc: "2.0",
-        id: message.id,
-        error: { code: -32601, message: "Use initialize" },
-      });
-    if (!hello || (!catalog.stateless && id !== session)) return expired;
-    // Replies to server requests and cancellation must get through even during initialization.
-    if (!message.method || message.id === undefined) {
-      if (message.method !== initialized.method) live?.send(message);
-      return HttpServerResponse.empty({ status: 202 });
-    }
-    if (message.method === "ping") return reply({ result: {} });
-    // Claude subscribes to list changes while idle. Attach its listener to stdio on first use.
-    if (catalog.stateless && message.method === "subscriptions/listen") {
-      subscription = message;
-      live?.send(message);
-      Queue.offerUnsafe(
-        events,
-        encode({
-          jsonrpc: "2.0",
-          method: "notifications/subscriptions/acknowledged",
-          params: {
-            notifications: message.params?.notifications,
-            _meta: { "io.modelcontextprotocol/subscriptionId": message.id },
-          },
-        }),
-      );
-      return streamEvents(
-        Stream.fromQueue(events).pipe(
-          Stream.ensuring(
-            Effect.sync(() => {
-              if (subscription !== message) return;
-              subscription = undefined;
-              live?.send(cancelled(message.id));
-            }),
-          ),
-        ),
-      );
-    }
-    const page = catalog.pages[pageKey(message)];
-    if ((!live || live.closed) && page) return reply(page);
-    const init = hello;
-    const failure = (messageText: string) => ({
-      jsonrpc: "2.0",
-      id: message.id,
-      error: { code: -32000, message: messageText },
-    });
-    const result = Effect.gen(function* () {
-      if (closed) return failure("MCP session ended.");
-      if (!ready || live?.closed) {
-        ready = Effect.runPromiseWith(yield* Effect.context<never>())(start(init));
-      }
-      const started = ready;
-      const connection = yield* Effect.promise(() => started);
-      if (!connection) {
-        if (ready === started) ready = undefined;
-        return failure(
-          "MCP server failed to start or timed out during initialization. Retry to restart it.",
-        );
-      }
-      return yield* Effect.tryPromise({
-        try: (signal) => connection.ask(message, signal),
-        catch: () => "call" as const,
-      }).pipe(
-        Effect.orElseSucceed(() =>
-          failure("MCP server stopped during the call. The next call starts it again."),
-        ),
-      );
-    });
-    // Stateless clients have no GET stream. Send progress on the POST that asked for it.
-    const meta = message.params?._meta;
-    if (catalog.stateless && Predicate.isReadonlyObject(meta) && meta.progressToken !== undefined) {
-      const stream = Stream.callback<Uint8Array>((queue) =>
-        Effect.gen(function* () {
-          progress.set(meta.progressToken, queue);
-          yield* Effect.addFinalizer(() => Effect.sync(() => progress.delete(meta.progressToken)));
-          Queue.offerUnsafe(queue, encode(yield* result));
-          Queue.endUnsafe(queue);
-        }),
-      );
-      return streamEvents(stream);
-    }
-    return HttpServerResponse.jsonUnsafe(yield* result, { headers });
+    return yield* current.post(id, message);
   });
-  return { ...server, handle, close };
+  return {
+    ...server,
+    handle,
+    close: () => {
+      closed = true;
+      current.close();
+    },
+  };
 });

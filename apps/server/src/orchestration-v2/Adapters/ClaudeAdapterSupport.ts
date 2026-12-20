@@ -26,19 +26,22 @@ import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
-import type * as ServerConfig from "../../config.ts";
+import * as ServerConfig from "../../config.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -335,6 +338,25 @@ export type ClaudeAdapterDriverEnv =
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
 
+// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
+export const catalogMaxAgeMs = 4 * 60 * 60_000;
+
+const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cutoff = (yield* Clock.currentTimeMillis) - catalogMaxAgeMs;
+    for (const name of yield* fs.readDirectory(directory)) {
+      if (!/^[a-f0-9]{64}(?:\.(?:stale|[a-f0-9-]{36}))?$/.test(name)) continue;
+      const file = path.join(directory, name);
+      const stat = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
+      if (stat && Option.isSome(stat.mtime) && stat.mtime.value.getTime() <= cutoff)
+        yield* fs.remove(file).pipe(Effect.ignore);
+    }
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
@@ -343,6 +365,14 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
     const services = yield* Effect.context<ClaudeQueryRunnerLayerEnv>();
+    const state = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    if (Option.isSome(state)) {
+      const path = yield* Path.Path;
+      yield* cleanClaudeCatalogs(path.join(state.value.stateDir, "mcp-catalogs")).pipe(
+        Effect.repeat(Schedule.spaced("15 minutes")),
+        Effect.forkScoped,
+      );
+    }
     let loaded: ClaudeAgentSdkQueryRunnerShape | undefined;
 
     const cache = yield* Cache.makeWith(

@@ -680,16 +680,7 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     const revoked = yield* openHeldStream(handler);
-    const stdio = yield* gateway.stdio(threadA, "credential-a");
-    assert.isDefined(stdio);
     yield* gateway.revokeCredential("credential-a");
-    assert.isUndefined(
-      stdio.registerDiscovery({
-        name: "files",
-        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
-        fromClaude: false,
-      }),
-    );
     assert.isTrue((yield* Effect.promise(() => revoked.reader.read())).done);
     assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 404);
 
@@ -821,6 +812,73 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   }).pipe(Effect.scoped),
 );
 
+it.effect("drops cancelled and disconnected calls during a shared stdio handshake", () =>
+  Effect.gen(function* () {
+    const started = Promise.withResolvers<void>();
+    const handshake = Promise.withResolvers<void>();
+    const calls: unknown[] = [];
+    let sequence = 0;
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        fromClaude: false,
+      },
+      () => ({
+        closed: false,
+        send: (message) => calls.push(message.method),
+        close: () => {},
+        initialize: async () => {
+          started.resolve();
+          await handshake.promise;
+          return {};
+        },
+        ask: async (message) => {
+          calls.push(message.id);
+          return { result: {} };
+        },
+      }),
+      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      () => String(++sequence),
+      Effect.void,
+    );
+    const encode = (body: string) => new TextEncoder().encode(body);
+    const init = encode(rpc("initialize"));
+    yield* route.handle("POST", undefined, init);
+    const call = (id: number) =>
+      route
+        .handle("POST", "1", encode(rpc("tools/call", id)))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+    const cancelled = yield* call(1);
+    yield* Effect.promise(() => started.promise);
+    const disconnected = yield* call(2);
+    const active = yield* call(3);
+    yield* route.handle(
+      "POST",
+      "1",
+      encode(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 1 },
+        }),
+      ),
+    );
+    yield* Fiber.interrupt(disconnected);
+    handshake.resolve();
+    yield* Fiber.join(cancelled);
+    yield* Fiber.join(active);
+    assert.deepEqual(calls, [3]);
+    yield* route.handle("DELETE", "1", undefined);
+    const reopened = yield* route.handle("POST", undefined, init);
+    assert.strictEqual(reopened.headers["mcp-session-id"], "2");
+    const fresh = yield* route.handle("POST", undefined, init);
+    assert.strictEqual(fresh.headers["mcp-session-id"], "3");
+    assert.strictEqual((yield* route.handle("GET", "2", undefined)).status, 404);
+    route.close();
+  }),
+);
+
 it.effect("ends the stdio startup deadline when the handshake completes", () =>
   Effect.gen(function* () {
     const calling = Promise.withResolvers<void>();
@@ -847,7 +905,7 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
         },
       }),
       { stateless: false, handshake: { capabilities: {} }, pages: {} },
-      "session",
+      () => "session",
       Effect.void,
     );
     const body = (method: string) => new TextEncoder().encode(rpc(method));
@@ -905,22 +963,28 @@ it.live(
         },
         {
           stateless: true,
-          handshake: { capabilities: { tools: {} }, instructions: "Use echo" },
+          handshake: { capabilities: { tools: { listChanged: true } }, instructions: "Use echo" },
           pages: { '["tools/list",null]': { result: { tools: [{ name: "echo" }] } } },
         },
-        "ours",
+        () => "ours",
         Effect.void,
       );
       routes.set("~files", local);
       yield* Effect.addFinalizer(() => Effect.sync(local.close));
       const auth = { bearer: "session-a" };
+      // Settings can change while the adapter is reading the catalog, before it registers this route.
+      const { handler: disabled } = yield* handlerFor(services, { enabled: false, servers });
+      const refused = yield* call(disabled, path, { ...auth, body: rpc("server/discover") });
+      assert.strictEqual(refused.status, 404);
       const init = yield* call(handler, path, { ...auth, body: rpc("server/discover") });
       assert.include(yield* Effect.promise(() => init.text()), "Use echo");
       const list = yield* call(handler, path, { ...auth, body: rpc("tools/list", 2) });
       assert.include(yield* Effect.promise(() => list.text()), "echo");
       const listener = yield* call(handler, path, {
         ...auth,
-        body: rpc("subscriptions/listen", 9, { notifications: { toolsListChanged: true } }),
+        body: rpc("subscriptions/listen", 9, {
+          notifications: { toolsListChanged: true, resourcesListChanged: true },
+        }),
       });
       const reader = listener.body!.getReader();
       const ack = yield* Effect.promise(() => reader.read());
@@ -928,6 +992,7 @@ it.live(
         new TextDecoder().decode(ack.value),
         "notifications/subscriptions/acknowledged",
       );
+      assert.notInclude(new TextDecoder().decode(ack.value), "resourcesListChanged");
       const body = rpc("tools/call", 3, { name: "echo" });
       for (const bearer of ["session-b", "session-a-old", "outside"]) {
         assert.isAtLeast((yield* call(handler, path, { ...auth, body, bearer })).status, 400);
