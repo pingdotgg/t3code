@@ -160,7 +160,13 @@ export function WorkflowReferencePanel({
 }) {
   const issue = workflowReferenceIssue(reference);
   if (issue !== null) {
-    return <IssueDetailPanel environmentId={environmentId} reference={issue} />;
+    return (
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={issue}
+        url={reference.url ?? undefined}
+      />
+    );
   }
   const pullRequest = workflowReferencePullRequest(reference);
   if (pullRequest !== null) {

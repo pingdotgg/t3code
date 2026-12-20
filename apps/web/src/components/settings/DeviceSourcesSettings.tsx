@@ -613,6 +613,11 @@ export function DeviceSourcesSettings(props: {
 
   return (
     <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
+      {projectScope ? (
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          <T>Environment-wide setting. Select All projects to change it.</T>
+        </p>
+      ) : null}
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
