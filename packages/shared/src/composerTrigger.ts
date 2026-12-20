@@ -126,7 +126,10 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 );
 
 // `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
-const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
+const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  "u",
+);
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
 function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
