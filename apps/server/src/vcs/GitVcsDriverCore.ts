@@ -4665,6 +4665,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return false;
   });
 
+  const isDefaultRefName = (name: string | null, base: string | null) =>
+    name !== null && (name === base || (base === null && (name === "main" || name === "master")));
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -5124,10 +5127,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
     });
 
-    const isDefaultBranch =
-      refName !== null &&
-      (refName === defaultBranch ||
-        (defaultBranch === null && (refName === "main" || refName === "master")));
+    const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
     const currentFailedTotals = options?.includeBranchChanges
@@ -5202,6 +5202,66 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* readStatusDetailsLocal(cwd, options);
   });
 
+  // PR discovery needs HEAD and the primary remote's default, never file contents.
+  // Keep the checkout and index path in the same Git invocation, including in linked worktrees.
+  const readNonDefaultBranch = Effect.fn("GitVcsDriver.readNonDefaultBranch")(function* (
+    cwd: string,
+  ) {
+    const result = yield* executeGitWithStableDiagnostics(
+      "GitVcsDriver.discoveryHead",
+      cwd,
+      [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+        "--show-toplevel",
+        "--symbolic-full-name",
+        "--verify",
+        "--quiet",
+        "HEAD",
+      ],
+      { allowNonZeroExit: true },
+    );
+    if (result.exitCode !== 0 && isNonRepositoryGitStderr(result.stderr)) return null;
+    const fields = result.stdout.replace(/\n$/, "").split("\n");
+    const [index, commonDir, root, head] = fields;
+    if (
+      result.exitCode !== 0 ||
+      fields.length !== 4 ||
+      !index ||
+      !commonDir ||
+      !root ||
+      !head ||
+      !path.isAbsolute(index) ||
+      !path.isAbsolute(commonDir) ||
+      !path.isAbsolute(root)
+    ) {
+      // Unborn HEAD, older Git or newline in a path. Reuse the existing parser and lock checks.
+      const details = yield* statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeNumstat: false,
+      });
+      return details.isRepo && !details.isDefaultBranch ? details.branch : null;
+    }
+    const branch = branchNameFromHeadRef(head);
+    if (branch === null) return null;
+    if (yield* fileSystem.exists(index + ".lock").pipe(Effect.orElseSucceed(() => true))) {
+      return null;
+    }
+    const key = yield* fileSystem
+      .realPath(commonDir)
+      .pipe(Effect.orElseSucceed(() => path.normalize(commonDir)));
+    const hasRemote = yield* Cache.get(primaryRemoteExistsCache, key).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    const defaultBranch = hasRemote
+      ? yield* Cache.get(defaultBranchCache, key).pipe(Effect.orElseSucceed(() => null))
+      : null;
+    return isDefaultRefName(branch, defaultBranch) ? null : branch;
+  });
+
   const refreshStatusUpstream = (cwd: string) =>
     refreshStatusUpstreamIfStale(cwd).pipe(
       Effect.catchTags({
@@ -5269,7 +5329,58 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (filePaths && filePaths.length > 0) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
+      // read-tree and reset drop force-added ignored files, and add -A then refuses them.
+      const readStagedIgnored = Effect.fnUntraced(function* () {
+        // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
+        const chunks: Array<Array<string>> = [];
+        let chunkLength = 0;
+        for (const repoPath of filePaths) {
+          const pathspec = `:(top,literal)${repoPath}`;
+          const chunk = chunks.at(-1);
+          if (chunk === undefined || chunkLength + pathspec.length > 8_000) {
+            chunks.push([pathspec]);
+            chunkLength = pathspec.length;
+          } else {
+            chunk.push(pathspec);
+            chunkLength += pathspec.length + 1;
+          }
+        }
+        const outputs = yield* Effect.forEach(
+          chunks,
+          (chunk) =>
+            runGitStdoutWithOptions(
+              "GitVcsDriver.commit.stagedIgnored",
+              cwd,
+              [
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "--stage",
+                "--full-name",
+                "-z",
+                "--",
+                ...chunk,
+              ],
+              { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+            ),
+          { concurrency: 4 },
+        );
+        const entries = new Map<string, string>();
+        for (const stdout of outputs) {
+          for (const [filePath, record] of indexEntriesByPath(stdout)) {
+            // Skip unmerged paths: they carry stages 1-3, not one force-added stage-0 entry.
+            const single = record.indexOf("\0") === record.length - 1;
+            if (single && record.slice(0, record.indexOf("\t")).endsWith(" 0")) {
+              entries.set(filePath, record);
+            }
+          }
+        }
+        return entries;
+      });
+      let stagedIgnored: Map<string, string>;
       if (env) {
+        stagedIgnored = yield* readStagedIgnored();
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -5354,17 +5465,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
+        stagedIgnored = yield* readStagedIgnored();
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addSelected",
-        cwd,
-        [...config, "add", "-A", ...selection.args],
-        { env, stdin: selection.stdin },
-      );
+      if (stagedIgnored.size > 0) {
+        // add -u refreshes the restored entries without tripping over ignored parent directories.
+        yield* runGit(
+          "GitVcsDriver.commit.restoreStagedIgnored",
+          cwd,
+          [...config, "update-index", "-z", "--index-info"],
+          { ...(env ? { env } : {}), stdin: [...stagedIgnored.values()].join("") },
+        );
+        const ignoredSelection = commitPathspecs([...stagedIgnored.keys()], fromStdin);
+        yield* runGit(
+          "GitVcsDriver.commit.addSelectedIgnored",
+          cwd,
+          [...config, "add", "-u", ...ignoredSelection.args],
+          { env, stdin: ignoredSelection.stdin },
+        );
+      }
+      const remainingFilePaths =
+        stagedIgnored.size > 0
+          ? filePaths.filter((filePath) => !stagedIgnored.has(filePath))
+          : filePaths;
+      if (remainingFilePaths.length > 0) {
+        const addSelection =
+          remainingFilePaths.length === filePaths.length
+            ? selection
+            : commitPathspecs(remainingFilePaths, fromStdin);
+        yield* runGit(
+          "GitVcsDriver.commit.addSelected",
+          cwd,
+          [...config, "add", "-A", ...addSelection.args],
+          { env, stdin: addSelection.stdin },
+        );
+      }
       return { ...selection, filePaths, fromStdin };
     } else {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
@@ -11480,6 +11618,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
     }),
     statusDetails,
+    readNonDefaultBranch,
     statusDetailsLocal,
     statusDetailsRemote,
     readStatusPoll,

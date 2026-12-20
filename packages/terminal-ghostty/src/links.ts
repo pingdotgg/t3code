@@ -147,9 +147,10 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
-// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
+// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`. The path runs to
+// the line, spaces included.
 const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
   "u",
 );
 // Docutils (rst2html, rstcheck) names a reStructuredText file as given, with the level after the line,
@@ -879,6 +880,7 @@ function extractUnframedLinks(
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
+  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
@@ -888,25 +890,17 @@ function extractUnframedLinks(
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
+    (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint or Docutils path or a
-  // Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils or pydocstyle
+  // path or a Go frame may instead separate a build prefix or other paths, so its bare paths stay
+  // fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
-  const folderMatches =
-    folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(
-          line,
-          "path",
-          spacedFolderCandidates(line, separatedLine, folder),
-          [...promptMatches, ...urlMatches],
-          continues,
-        )
-      : [];
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
@@ -930,7 +924,6 @@ function extractUnframedLinks(
   const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
   const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
-  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
@@ -959,7 +952,7 @@ function extractUnframedLinks(
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
-      ...(pydocstyleFile ? [pydocstyleFile] : []),
+      ...(pydocstyleFile && pydocstyleFile !== spaced ? [pydocstyleFile] : []),
       ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
@@ -969,16 +962,19 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
+      ...(folder !== undefined && /\s/u.test(folder)
+        ? spacedFolderCandidates(line, separatedLine, folder)
+        : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
-    [...promptMatches, ...urlMatches, ...folderMatches],
+    [...promptMatches, ...urlMatches],
     continues,
   );
   const indexedDelimited = delimitedMatches
     .map((match, order) => ({ match, order, start: match.start, end: match.end }))
     .sort((a, b) => a.start - b.start);
   const unquotedMatches: TerminalLinkMatch[] = [];
-  for (const match of [...folderMatches, ...bareMatches]) {
+  for (const match of bareMatches) {
     let delimited: (typeof indexedDelimited)[number] | undefined;
     for (
       let i = firstEndingAfter(indexedDelimited, match.start);
