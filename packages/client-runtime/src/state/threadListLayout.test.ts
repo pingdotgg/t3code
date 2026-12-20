@@ -1,5 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { mSource, type M } from "gt-i18n";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -11,9 +12,11 @@ import {
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
+  relativeTime,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadTitleActions,
+  type ThreadListItem,
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
@@ -223,6 +226,91 @@ describe("buildThreadListItems", () => {
       "list-snoozed-shelf",
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
+    ]);
+  });
+});
+
+describe("buildThreadListRowItems time labels", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("matches relativeTime per row and translates each distinct elapsed time once per build", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(NOW));
+    const ago = (clock: string) => `2026-06-01T${clock}:00.000Z`;
+    const base = {
+      ...settledOther!,
+      latestRun: null,
+      runtime: null,
+      settledAt: null,
+      latestUserMessageAt: null,
+      createdAt: ago("09:00"),
+    };
+    const shells = Array.from({ length: 40 }, (_, index) => ({
+      ...base,
+      id: ThreadId.make(`thread-${index}`),
+      updatedAt: ago(index % 2 === 0 ? "23:55" : "23:30"),
+    }));
+    const invalid = { ...base, id: ThreadId.make("invalid"), updatedAt: "", createdAt: "bad" };
+    const settled = {
+      ...base,
+      id: ThreadId.make("settled"),
+      updatedAt: ago("23:55"),
+      settledAt: ago("22:30"),
+    };
+    const pending = { ...shells[0]!, hasPendingApprovals: true };
+    const row = (
+      thread: ThreadListItem["thread"],
+      extra: Partial<ThreadListItem> = {},
+    ): ThreadListItem => ({
+      thread,
+      variant: "card",
+      snoozed: false,
+      pinned: false,
+      wokeAt: null,
+      isLast: false,
+      ...extra,
+    });
+    let calls = 0;
+    const counting: M = (message) => {
+      calls += 1;
+      return mSource(message);
+    };
+    const labels = (items: ReadonlyArray<ThreadListItem>, resolve: M = counting) =>
+      buildThreadListRowItems({ items, pendingTasks: [], resolve }).map((entry) =>
+        entry.type === "list-thread" ? entry.timeLabel : entry.type,
+      );
+    const items = [
+      ...shells.map((thread) => row(thread)),
+      row(invalid),
+      row(settled, { variant: "slim" }),
+      row(settled, { variant: "slim", snoozed: true }),
+      row(shells[1]!, { wokeAt: ago("23:59") }),
+      row(shells[1]!, { variant: "slim", wokeAt: ago("23:59") }),
+    ];
+
+    expect(labels(items)).toEqual([
+      ...shells.map((thread) => relativeTime(thread.updatedAt)),
+      "<1m",
+      "1h",
+      "5m",
+      "",
+      "30m",
+    ]);
+    expect(calls).toBe(4);
+
+    // Same shells within one wall minute still read the clock per build.
+    vi.setSystemTime(Date.parse(NOW) + 59_000);
+    expect(labels([row(shells[0]!), row(shells[1]!)])).toEqual(["5m", "30m"]);
+    vi.setSystemTime(Date.parse(NOW) + 60_000);
+    expect(labels([row(shells[0]!), row(shells[1]!)])).toEqual(["6m", "31m"]);
+    const fresh = (message: Parameters<M>[0]) => `x${mSource(message)}`;
+    expect(labels([row(shells[0]!)], fresh as M)).toEqual(["x6m"]);
+    // A replaced shell is checked again, and a shared snooze label replaces the row's own.
+    expect(labels([row(pending), row({ ...shells[0]!, lastVisitedAt: ago("23:59") })])).toEqual([
+      "",
+      "6m",
     ]);
   });
 });
