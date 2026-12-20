@@ -489,6 +489,7 @@ describe("BrowserSession", () => {
       assert.deepStrictEqual(showMessageBox.mock.calls[0]?.[0].buttons, ["Allow", "Block"]);
       // Enter must not accept a prompt the page raised while the user was typing.
       assert.strictEqual(showMessageBox.mock.calls[0]?.[0].defaultId, 1);
+      assert.strictEqual(showMessageBox.mock.calls[0]?.[0].noLink, true);
 
       assert.isTrue(yield* requestPermission("https://allowed.test/other"));
       assert.isTrue(checkPermission("https://allowed.test"));
@@ -657,6 +658,7 @@ describe("BrowserSession", () => {
       assert.strictEqual(first.event.preventDefault.mock.calls.length, 1);
       assert.isTrue(yield* first.trusted);
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
+      assert.strictEqual(showMessageBox.mock.calls[0]?.[0].noLink, true);
 
       // The approval covers this origin, port, and certificate in this profile.
       const again = certificateError(browserSession, { url: "https://localhost:18443/other" });
