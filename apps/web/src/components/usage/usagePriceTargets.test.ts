@@ -19,7 +19,7 @@ describe("model price writes", () => {
     const onResult = vi.fn();
     await writeUsagePrices({
       scope: "selected",
-      targets: [target("edited", { syncEnabled: true }), target("unchanged")],
+      targets: [target("edited", { supportsSync: true }), target("unchanged")],
       changes: new Map([
         [
           EnvironmentId.make("edited"),
@@ -45,7 +45,7 @@ describe("model price writes", () => {
   });
   it("keeps All edits shared on a single retry and sends plain edits to older servers", async () => {
     const write = vi.fn(async () => ({ _tag: "Success" as const }));
-    const a = target("retry", { syncEnabled: true });
+    const a = target("retry", { supportsSync: true });
     const old = target("old");
     const edits = [{ model: "alias", alias: "target" }];
     for (const [scope, targets] of [

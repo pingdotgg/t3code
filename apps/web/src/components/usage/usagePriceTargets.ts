@@ -11,7 +11,7 @@ export type UsagePriceScope = "all" | "selected";
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly syncEnabled?: boolean;
+  readonly supportsSync?: boolean;
   readonly pinned?: ReadonlyArray<UsagePriceKey>;
   readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
   readonly aliases: Readonly<Record<string, string>> | null;
@@ -49,7 +49,8 @@ export async function writeUsagePrices(input: {
       const aliases = changes.flatMap((change) =>
         "alias" in change ? [[change.model, change.alias] as const] : [],
       );
-      const local = input.scope === "selected" && target.syncEnabled;
+      // The server can enable or disable sync while this save is in flight.
+      const local = input.scope === "selected" && target.supportsSync;
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
       } else if (aliases.length > 0 && target.aliases === null) {
