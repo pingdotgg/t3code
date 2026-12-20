@@ -443,25 +443,43 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+        let prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const open = Effect.fnUntraced(function* (attempt: PreparedConnection) {
+          yield* reportProgress({ stage: "opening", prepared: attempt });
+          const opened = yield* sessions.connect(attempt);
+          yield* reportProgress({ stage: "synchronizing", prepared: attempt, session: opened });
           yield* opened.ready;
           return opened;
-        }).pipe(
+        });
+        const isTransportError = (error: ConnectionAttemptError) =>
+          error._tag === "ConnectionTransientError" && error.reason === "transport";
+        const headerAuthorization =
+          prepared.socketHeaders === undefined ? undefined : prepared.httpAuthorization;
+        const session = yield* open(prepared).pipe(
           Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
+            (error) => headerAuthorization?._tag === "Bearer" && isTransportError(error),
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              headerAuthorization?._tag === "Bearer"
+                ? probeDirectBearerHandshakeFailure(
+                    prepared,
+                    headerAuthorization.token,
+                    transportError,
+                  )
+                : Effect.fail(transportError),
+          ),
+          // A header-authorized DPoP upgrade that fails retries once with a ticket, whose request
+          // reports a refused token and renews it, as before headers were sent.
+          Effect.catchIf(
+            (error) => headerAuthorization?._tag === "Dpop" && isTransportError(error),
+            () =>
+              resolver.prepare(routeEntry(entry, route), { webSocketTicket: true }).pipe(
+                Effect.tap((ticketed) =>
+                  Effect.sync(() => {
+                    prepared = ticketed;
+                  }),
+                ),
+                Effect.flatMap(open),
+              ),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.

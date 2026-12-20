@@ -31,7 +31,10 @@ public final class T3WebSocketModule: Module {
     Name("T3WebSocket")
     Events("open", "message", "close", "error")
 
-    Function("connect") { (url: URL, protocols: [String]) -> Int in
+    // JS sends handshake headers only to a binary that reports this.
+    Constant("supportsHeaders") { true }
+
+    Function("connect") { (url: URL, protocols: [String], headers: [String: String]?) -> Int in
       let connection = self.withLock { () -> Connection in
         let connection = Connection(id: self.nextId)
         self.nextId += 1
@@ -40,9 +43,21 @@ public final class T3WebSocketModule: Module {
       }
       let session = self.session ?? self.makeSession()
       self.session = session
-      let task = protocols.isEmpty
-        ? session.webSocketTask(with: url)
-        : session.webSocketTask(with: url, protocols: protocols)
+      let task: URLSessionWebSocketTask
+      if let headers, !headers.isEmpty {
+        var request = URLRequest(url: url)
+        for (name, value) in headers {
+          request.setValue(value, forHTTPHeaderField: name)
+        }
+        if !protocols.isEmpty {
+          request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        }
+        task = session.webSocketTask(with: request)
+      } else {
+        task = protocols.isEmpty
+          ? session.webSocketTask(with: url)
+          : session.webSocketTask(with: url, protocols: protocols)
+      }
       // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
       // messages, so stay well above URLSession's 1 MiB default.
       task.maximumMessageSize = 128 * 1024 * 1024

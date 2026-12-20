@@ -14,6 +14,7 @@ import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
+  resolveDirectDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -66,7 +67,7 @@ export interface AuthorizedRemoteEnvironment {
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Send Bearer and direct DPoP authorization on the WebSocket upgrade instead of minting a ticket first.
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
@@ -104,6 +105,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
+      /** Use a WebSocket ticket even when the socket can send headers. */
+      readonly webSocketTicket?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
@@ -649,6 +652,33 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
+      if (options.directWebSocketHeaders === true && input.webSocketTicket !== true) {
+        const credential = yield* directDpopToken(connection);
+        // The host checks the token at the upgrade; a refusal surfaces as a transport error,
+        // and the driver then retries this route with a ticket, which renews a refused token.
+        const socket = yield* resolveDirectDpopWebSocketConnection({
+          wsBaseUrl: input.wsBaseUrl,
+          accessToken: credential.accessToken,
+          createProof: (proof) =>
+            signer
+              .createProof(proof)
+              .pipe(
+                Effect.mapError(
+                  proofError(msg("Could not create the websocket authorization proof.")),
+                ),
+              ),
+          clientMetadata: presentation.metadata,
+          connectionMethod: "direct",
+        });
+        return {
+          environmentId: descriptor.environmentId,
+          label: descriptor.label,
+          httpBaseUrl: input.httpBaseUrl,
+          ...socket,
+          descriptor,
+          httpAuthorization: directHttpAuthorization(connection, credential),
+        };
+      }
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
