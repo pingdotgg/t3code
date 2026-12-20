@@ -719,6 +719,45 @@ describe("deriveThreadSubagentsOverview", () => {
       childId,
     ]);
 
+    // Collapsed and expanded history counts agree when a deep descendant belongs to another owner.
+    const foreignGreatGrandchild = {
+      ...nestedRunningShell,
+      id: ThreadId.make("thread-great-grandchild"),
+      status: "completed",
+      activityRunStatus: null,
+      parentTaskOwnerThreadId: unusedForkId,
+      lineage: {
+        parentThreadId: nestedChildId,
+        relationshipToParent: "subagent",
+        rootThreadId: originalParentId,
+      },
+    } as unknown as OrchestrationV2ThreadShell;
+    const settledNestedForFork = {
+      ...forkNestedShell,
+      status: "completed",
+      activityRunStatus: null,
+    } as unknown as OrchestrationV2ThreadShell;
+    const deepShells = [parentReusedShell, settledNestedForFork, foreignGreatGrandchild];
+    const collapsedDeep = deriveThreadSubagentsOverview({
+      currentThreadId: forkId,
+      projection: { runs: [], subagents: [forkTaskSettled] },
+      shells: deepShells,
+      childShellsComplete: true,
+      focusedSettledLimit: 0,
+      includeEarlier: false,
+    });
+    const expandedDeep = deriveThreadSubagentsOverview({
+      currentThreadId: forkId,
+      projection: { runs: [], subagents: [forkTaskSettled] },
+      shells: deepShells,
+      childShellsComplete: true,
+      focusedSettledLimit: 0,
+      includeEarlier: true,
+    });
+    expect(collapsedDeep.totalCount).toBe(2);
+    expect(expandedDeep.totalCount).toBe(2);
+    expect(collapsedDeep.earlierCount).toBe(expandedDeep.earlierCount);
+
     // An unused fork in the same family must not claim ancestor subagent shells.
     expect(
       hasAnyThreadSubagents({

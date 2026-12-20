@@ -21,7 +21,11 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { delegatedTaskRuns, resolveDelegatedTaskIdForRun } from "./RestartBackgroundNote.ts";
+import {
+  delegatedTaskRuns,
+  originalTaskRuns,
+  resolveDelegatedTaskIdForRun,
+} from "./RestartBackgroundNote.ts";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -34,6 +38,29 @@ export class DelegatedTaskQuestionReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+  const resolveQuestionRun = Effect.fnUntraced(function* (
+    childId: ThreadId,
+    event: Extract<OrchestrationV2DomainEvent, { readonly type: "runtime-request.updated" }>,
+  ) {
+    if (event.runId != null) {
+      const explicit = yield* projections.getRun(childId, event.runId);
+      if (explicit !== undefined) return explicit;
+    }
+    const { nodes } = yield* projections.getThreadRecords(childId, ["nodes"], {
+      nodeIds: [event.payload.nodeId],
+    });
+    const nodeRunId = nodes.find((node) => node.id === event.payload.nodeId)?.runId;
+    if (nodeRunId != null) {
+      const nodeRun = yield* projections.getRun(childId, nodeRunId);
+      if (nodeRun !== undefined) return nodeRun;
+    }
+    const { runs } = yield* projections.getThreadRecords(childId, ["runs"]);
+    return (
+      runs.find((candidate) => candidate.rootNodeId === event.payload.nodeId) ??
+      runs.toSorted((a, b) => b.ordinal - a.ordinal)[0]
+    );
+  });
 
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
@@ -169,7 +196,7 @@ const make = Effect.gen(function* () {
           followUpRunIds.size > 0
             ? followUpRunIds
             : isOriginalTask
-              ? child.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id)
+              ? originalTaskRuns(child).map((run) => run.id)
               : [],
         );
         const taskNodeIds = new Set(
@@ -191,14 +218,7 @@ const make = Effect.gen(function* () {
       const child = yield* projections.getThread(event.threadId);
       const lineageParentId = child.lineage.parentThreadId;
       if (lineageParentId === null) return;
-      const {
-        runs: [askingRun],
-      } = yield* projections.getThreadRecords(child.id, ["runs"], {
-        runIds: event.runId === undefined ? [] : [event.runId],
-      });
-      const run =
-        askingRun ??
-        (yield* projections.getThreadRecords(child.id, ["runs"], { latestRunLimit: 1 })).runs[0];
+      const run = yield* resolveQuestionRun(child.id, event);
       const resolvedTaskId =
         run === undefined
           ? undefined
@@ -263,13 +283,7 @@ const make = Effect.gen(function* () {
         if (event.payload.kind !== "user_input") return null;
         const child = yield* projections.getThread(event.threadId);
         if (child.lineage.parentThreadId === null) return null;
-        const run =
-          (event.runId != null
-            ? yield* projections.getRun(event.threadId, event.runId)
-            : undefined) ??
-          (yield* projections.getThreadRecords(event.threadId, ["runs"])).runs.toSorted(
-            (a, b) => b.ordinal - a.ordinal,
-          )[0];
+        const run = yield* resolveQuestionRun(event.threadId, event);
         const resolvedTaskId =
           run === undefined
             ? undefined

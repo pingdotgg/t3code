@@ -536,7 +536,7 @@ describe("omitOlderSettledShells", () => {
             rootThreadId: ThreadId.make("new-0"),
           },
           settledOverride: "settled",
-          settledAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
+          settledAt: DateTime.makeUnsafe(70 * DAY),
         });
         const liveSharedChild = shellFixture({
           id: ThreadId.make("shared-child"),

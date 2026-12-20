@@ -431,6 +431,75 @@ export function cancelledBeforeStart(
 }
 
 /** Resolves a run's owning follow-up task id, tracing untagged delegated-completion wakes and continuations. */
+/** Builds an O(N) memoized resolver for the follow-up task id owning each run in `projection`. */
+export function createDelegatedTaskIdResolver(projection: {
+  readonly runs: ReadonlyArray<
+    Pick<
+      OrchestrationV2Run,
+      "id" | "delegatedTaskId" | "restartContinuationOfRunId" | "usageLimitContinuationOfRunId"
+    > & { readonly userMessageId?: MessageId | null }
+  >;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion"> & {
+      readonly id?: MessageId;
+    }
+  >;
+}): (runId: RunId) => NodeId | undefined {
+  const runsById = new Map(projection.runs.map((run) => [run.id, run] as const));
+  let wakeParentByMessageId: Map<MessageId, RunId> | undefined;
+  let wakeParentByRunId: Map<RunId, RunId> | undefined;
+  const ensureWakeMaps = () => {
+    if (wakeParentByMessageId !== undefined) return;
+    wakeParentByMessageId = new Map();
+    wakeParentByRunId = new Map();
+    for (const message of projection.messages) {
+      if (message.delegatedCompletion === undefined) continue;
+      if (message.id !== undefined && !wakeParentByMessageId.has(message.id)) {
+        wakeParentByMessageId.set(message.id, message.delegatedCompletion.parentRunId);
+      }
+      if (message.runId !== null && !wakeParentByRunId.has(message.runId)) {
+        wakeParentByRunId.set(message.runId, message.delegatedCompletion.parentRunId);
+      }
+    }
+  };
+  const resolved = new Map<RunId, NodeId | undefined>();
+  return (runId: RunId): NodeId | undefined => {
+    if (resolved.has(runId)) return resolved.get(runId);
+    const first = runsById.get(runId);
+    if (first === undefined) return undefined;
+    if (first.delegatedTaskId !== undefined) {
+      resolved.set(runId, first.delegatedTaskId);
+      return first.delegatedTaskId;
+    }
+    ensureWakeMaps();
+    const seen = new Set<RunId>();
+    const path: Array<RunId> = [];
+    let currentId: RunId | undefined = runId;
+    let outcome: NodeId | undefined;
+    while (currentId !== undefined && !seen.has(currentId)) {
+      if (resolved.has(currentId)) {
+        outcome = resolved.get(currentId);
+        break;
+      }
+      seen.add(currentId);
+      path.push(currentId);
+      const run = runsById.get(currentId);
+      if (run === undefined) break;
+      if (run.delegatedTaskId !== undefined) {
+        outcome = run.delegatedTaskId;
+        break;
+      }
+      const wakeParentRunId =
+        (run.userMessageId != null ? wakeParentByMessageId!.get(run.userMessageId) : undefined) ??
+        wakeParentByRunId!.get(run.id);
+      currentId =
+        wakeParentRunId ?? run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+    }
+    for (const id of path) resolved.set(id, outcome);
+    return outcome;
+  };
+}
+
 export function delegatedTaskIdForRun(
   projection: {
     readonly runs: ReadonlyArray<
@@ -447,28 +516,10 @@ export function delegatedTaskIdForRun(
   },
   runId: RunId,
 ): NodeId | undefined {
-  const runsById = new Map(projection.runs.map((run) => [run.id, run] as const));
-  const seen = new Set<RunId>();
-  let currentId: RunId | undefined = runId;
-  while (currentId !== undefined && !seen.has(currentId)) {
-    seen.add(currentId);
-    const run = runsById.get(currentId);
-    if (run === undefined) return undefined;
-    if (run.delegatedTaskId !== undefined) return run.delegatedTaskId;
-    const wakeParentRunId =
-      (run.userMessageId != null
-        ? projection.messages.find(
-            (message) =>
-              message.id === run.userMessageId && message.delegatedCompletion !== undefined,
-          )?.delegatedCompletion?.parentRunId
-        : undefined) ??
-      projection.messages.find(
-        (message) => message.runId === run.id && message.delegatedCompletion !== undefined,
-      )?.delegatedCompletion?.parentRunId;
-    currentId =
-      wakeParentRunId ?? run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
-  }
-  return undefined;
+  const target = projection.runs.find((run) => run.id === runId);
+  if (target === undefined) return undefined;
+  if (target.delegatedTaskId !== undefined) return target.delegatedTaskId;
+  return createDelegatedTaskIdResolver(projection)(runId);
 }
 
 /**
@@ -602,13 +653,17 @@ export function originalTaskRuns(projection: {
     }
   >;
 }): ReadonlyArray<OrchestrationV2Run> {
-  return projection.runs.filter((run) => delegatedTaskIdForRun(projection, run.id) === undefined);
+  const resolveTaskId = createDelegatedTaskIdResolver(projection);
+  return projection.runs.filter((run) => resolveTaskId(run.id) === undefined);
 }
 
 /** Partitions a shared child's runs and pending work between `ownerThreadId` and any foreign owner. */
 export function classifyChildWorkForOwner(
   child: {
-    readonly thread: Pick<OrchestrationV2AppThread, "lineage" | "limitRecovery">;
+    readonly thread: Pick<
+      OrchestrationV2AppThread,
+      "lineage" | "limitRecovery" | "pullRequests" | "forkedFrom"
+    >;
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
     readonly messages: ReadonlyArray<
       Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion"> & {
@@ -624,17 +679,21 @@ export function classifyChildWorkForOwner(
   ownerThreadId: ThreadId,
   ownedTaskIds: ReadonlySet<NodeId>,
 ) {
+  const resolveTaskId = createDelegatedTaskIdResolver(child);
+  const ownsOriginalTask =
+    child.thread.forkedFrom?.type === "node"
+      ? ownedTaskIds.has(child.thread.forkedFrom.nodeId)
+      : child.thread.lineage.parentThreadId === ownerThreadId;
+  const foreignOriginal =
+    child.thread.lineage.relationshipToParent === "subagent" &&
+    child.thread.lineage.parentThreadId !== null &&
+    !ownsOriginalTask;
   const ownedRunIds = new Set<RunId>();
   const foreignRunIds = new Set<RunId>();
   const foreignRuns: Array<OrchestrationV2Run> = [];
   for (const run of child.runs) {
-    const taskId = delegatedTaskIdForRun(child, run.id);
-    const foreign =
-      taskId !== undefined
-        ? !ownedTaskIds.has(taskId)
-        : child.thread.lineage.relationshipToParent === "subagent" &&
-          child.thread.lineage.parentThreadId !== null &&
-          child.thread.lineage.parentThreadId !== ownerThreadId;
+    const taskId = resolveTaskId(run.id);
+    const foreign = taskId !== undefined ? !ownedTaskIds.has(taskId) : foreignOriginal;
     if (foreign) {
       foreignRunIds.add(run.id);
       foreignRuns.push(run);
@@ -655,8 +714,7 @@ export function classifyChildWorkForOwner(
     ) ||
     child.subagents.some(
       (task) =>
-        task.runId !== null &&
-        foreignRunIds.has(task.runId) &&
+        (task.runId !== null ? foreignRunIds.has(task.runId) : foreignOriginal) &&
         ((task.origin === "provider_native" && isOrchestrationV2WorkActive(task.status)) ||
           (task.origin === "app_owned" &&
             (isOrchestrationV2WorkActive(task.status) ||
@@ -665,18 +723,17 @@ export function classifyChildWorkForOwner(
                 task.completionDelivery?.state !== "disposed")))),
     ) ||
     child.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(
-        (thread.pendingBackgroundTasks ?? []).filter(
-          (task) => task.runId !== undefined && foreignRunIds.has(task.runId),
-        ),
+      (thread.pendingBackgroundTasks ?? []).some((task) =>
+        task.runId !== undefined ? foreignRunIds.has(task.runId) : foreignOriginal,
       ),
     ) ||
     (child.turnItems ?? []).some(
       (item) =>
-        item.runId !== null &&
-        foreignRunIds.has(item.runId) &&
+        (item.runId !== null ? foreignRunIds.has(item.runId) : foreignOriginal) &&
         (item.status === "pending" || item.status === "running" || item.status === "waiting"),
     ) ||
+    (foreignOriginal &&
+      (child.thread.pullRequests ?? []).some((link) => link.watch !== undefined)) ||
     (child.thread.limitRecovery?.autoResume === true &&
       foreignRunIds.has(child.thread.limitRecovery.runId)) ||
     (latestNonQueuedRun !== undefined &&
@@ -688,6 +745,7 @@ export function classifyChildWorkForOwner(
             child.thread.limitRecovery.autoResume !== false))));
 
   return {
+    ownsOriginalTask,
     ownedRunIds,
     foreignRunIds,
     ownedLiveRuns: child.runs.filter(

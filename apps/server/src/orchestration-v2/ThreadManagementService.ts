@@ -5,7 +5,6 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type NodeId,
   type ProviderSessionId,
   type ScheduledTaskId,
   type TurnItemId,
@@ -52,11 +51,7 @@ import type {
   ProjectionRecords,
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
-import {
-  delegatedTaskProgress,
-  delegatedTaskReportRuns,
-} from "@t3tools/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -91,7 +86,6 @@ import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.
 import {
   cancelledBeforeStart,
   carriesAwaitedWorkOf,
-  classifyChildWorkForOwner,
   latestRestartContinuation,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
@@ -312,10 +306,11 @@ export class ThreadManagementNoSteerableRunError extends Schema.TaggedError<Thre
   "ThreadManagementNoSteerableRunError",
   {
     threadId: ThreadId,
+    mode: Schema.Literals(["steer", "restart"]),
   },
 ) {
   override get message(): string {
-    return `Thread ${this.threadId} has no running turn that can be restarted.`;
+    return `Thread ${this.threadId} has no running turn that can be ${this.mode === "steer" ? "steered" : "restarted"}.`;
   }
 }
 
@@ -949,49 +944,19 @@ const make = Effect.gen(function* () {
     }
   };
 
-  // An agent row's Stop names its owner's task. On a child another owner shares, the owner-aware
-  // cancel stops only that task's work; otherwise the child stops as a whole, as before.
-  const stopDelegatedTaskChild = Effect.fn("ThreadManagementService.stopDelegatedTaskChild")(
-    function* (
-      command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
-      delegatedTask: { readonly parentThreadId: ThreadId; readonly taskId: NodeId },
-    ) {
-      const { subagents } = yield* orchestrator.getThreadRecords(
-        delegatedTask.parentThreadId,
-        ["subagents"],
-        { subagentChildThreadIds: [command.threadId] },
-      );
-      const ownedTaskIds = new Set(
-        subagents.flatMap((task) => (task.origin === "app_owned" ? [task.id] : [])),
-      );
-      if (!ownedTaskIds.has(delegatedTask.taskId)) return yield* dispatch(command);
-      const child = yield* orchestrator.getThreadRecords(
-        command.threadId,
-        ["runs", "messages", "subagents", "providerThreads", "turnItems"],
-        {
-          messageRoles: ["user"],
-          turnItemTypes: ["command_execution", "dynamic_tool", "subagent", "link_request"],
-          turnItemStatuses: ["pending", "running", "waiting"],
-        },
-      );
-      if (
-        !classifyChildWorkForOwner(child, delegatedTask.parentThreadId, ownedTaskIds).hasForeignWork
-      )
-        return yield* dispatch(command);
-      yield* orchestrator.cancelDelegatedTask({
-        parentThreadId: delegatedTask.parentThreadId,
-        taskId: delegatedTask.taskId,
-        command,
-        stopDescendants: () => Effect.void,
-      });
-      return { sequence: 0, storedEvents: [] };
-    },
-  );
-
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     if (command.type === "thread.stop" && command.delegatedTask !== undefined) {
       const { delegatedTask, ...stop } = command;
-      return stopDelegatedTaskChild(stop, delegatedTask);
+      return ensureCommandTranscripts(stop).pipe(
+        Effect.andThen(assertDispatchTargetEnabled(stop)),
+        Effect.andThen(
+          orchestrator.stopDelegatedTaskChild({
+            parentThreadId: delegatedTask.parentThreadId,
+            taskId: delegatedTask.taskId,
+            command: stop,
+          }),
+        ),
+      );
     }
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
@@ -1087,15 +1052,14 @@ const make = Effect.gen(function* () {
     }
     const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
+    const missingSteeringTarget = explicitSteer && steerableRun === undefined;
     // A command receipt outlives its target turn. Dispatch validates and replays it.
-    const replaysWithoutTarget =
-      explicitSteer && steerableRun === undefined && (yield* hasReceipt(input.commandId));
-    if (mode === "restart" && steerableRun === undefined && !replaysWithoutTarget) {
-      return yield* new ThreadManagementNoSteerableRunError({ threadId: input.threadId });
+    if (missingSteeringTarget && !(yield* hasReceipt(input.commandId))) {
+      return yield* new ThreadManagementNoSteerableRunError({
+        threadId: input.threadId,
+        mode,
+      });
     }
-    // With nothing to steer, a steer starts or queues a turn as `auto` does. The intent lets
-    // dispatch do the same under the thread lock when the turn ends after this check.
-    const deliveryIntent = mode === "steer" && steerableRun === undefined ? "auto" : mode;
 
     let dispatchMode: Extract<
       OrchestrationV2Command,
@@ -1118,7 +1082,7 @@ const make = Effect.gen(function* () {
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer, a receipt replay without a target turn and a compaction need no workspace.
     if (
-      !replaysWithoutTarget &&
+      !missingSteeringTarget &&
       dispatchMode.type !== "steer_active" &&
       !isCompactionCommandMessage({
         role: "user",
@@ -1157,7 +1121,7 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       dispatchMode,
-      ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
+      ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
@@ -2410,302 +2374,90 @@ const make = Effect.gen(function* () {
     return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
   });
 
-  // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
-  const childNeedsStop = (
-    child: ProjectionRecords<"runs" | "providerThreads" | "turnItems" | "subagents">,
-  ): boolean => {
-    if (child.thread.deletedAt !== null) return false;
-    const latestRun = child.runs.findLast((run) => run.status !== "queued");
-    const hasStoppableRun = child.runs.some(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "queued" ||
-        run.delegatedCompletion?.delivery != null,
+  const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
+    "ThreadManagementService.stopDelegatedTasks",
+  )(function* (input) {
+    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const ownedTaskIds = new Set(
+      subagents.flatMap((task) => (task.origin === "app_owned" ? [task.id] : [])),
     );
-    const hasPendingRecovery =
-      latestRun !== undefined &&
-      (latestRun.status === "cancelled" ||
-        (latestRun.status === "failed" &&
-          (latestRun.restartContinuationOfRunId !== undefined ||
-            child.thread.limitRecovery?.runId !== latestRun.id ||
-            child.thread.limitRecovery.autoResume !== false)));
-    const hasPendingSubagent = child.subagents.some(
-      (task) =>
-        (task.origin === "provider_native" &&
-          task.runId !== null &&
-          isOrchestrationV2WorkActive(task.status)) ||
-        (task.origin === "app_owned" &&
-          (isOrchestrationV2WorkActive(task.status) ||
-            (task.runId !== null &&
-              task.completionDelivery?.state !== "acknowledged" &&
-              task.completionDelivery?.state !== "delivered" &&
-              task.completionDelivery?.state !== "disposed"))),
-    );
-    return (
-      hasStoppableRun ||
-      hasPendingRecovery ||
-      child.thread.limitRecovery?.autoResume === true ||
-      (child.thread.pullRequests ?? []).some((link) => link.watch !== undefined) ||
-      derivePendingBackgroundWork({
-        latestRun,
-        providerThreads: child.providerThreads,
-        turnItems: child.turnItems,
-        activeProviderThreadId: child.thread.activeProviderThreadId,
-        runs: child.runs,
-      }).length > 0 ||
-      child.turnItems.some(
-        (item) => item.type === "link_request" && item.linkStatus === "pending",
-      ) ||
-      hasPendingSubagent
-    );
-  };
-
-  const stopDelegatedTasksFiltered = Effect.fn("ThreadManagementService.stopDelegatedTasks")(
-    function* (
-      input: Parameters<ThreadManagementServiceShape["stopDelegatedTasks"]>[0],
-      allowedSubagentIds?: ReadonlySet<NodeId>,
-    ): Effect.fn.Return<
-      void,
+    const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
-    > {
-      const { subagents: allSubagents } = yield* orchestrator.getThreadRecords(input.threadId, [
-        "subagents",
-      ]);
-      const subagents =
-        allowedSubagentIds === undefined
-          ? allSubagents
-          : allSubagents.filter((task) => allowedSubagentIds.has(task.id));
-      const ownedTaskIds = new Set(subagents.map((task) => task.id));
-      const failures: Array<
-        Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
-      > = [];
-      const activeChildThreadIds = new Set(
-        subagents.flatMap((task) =>
+    > = [];
+    const activeChildThreadIds = new Set(
+      subagents.flatMap((task) =>
+        task.origin === "app_owned" &&
+        task.childThreadId !== null &&
+        isOrchestrationV2WorkActive(task.status)
+          ? [task.childThreadId]
+          : [],
+      ),
+    );
+    // A coordinator can have thousands of finished children; checking each one costs several reads.
+    const idleChildThreadIds = new Set(
+      subagents.some(
+        (task) =>
           task.origin === "app_owned" &&
           task.childThreadId !== null &&
-          isOrchestrationV2WorkActive(task.status)
-            ? [task.childThreadId]
-            : [],
-        ),
-      );
-      // A coordinator can have thousands of finished children; checking each one costs several reads.
-      const idleChildThreadIds = new Set(
-        subagents.some(
-          (task) =>
-            task.origin === "app_owned" &&
-            task.childThreadId !== null &&
-            !activeChildThreadIds.has(task.childThreadId),
-        )
-          ? yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId)
-          : [],
-      );
-      const stoppedChildThreadIds = new Set<ThreadId>();
-      for (const task of subagents) {
-        if (task.origin !== "app_owned") continue;
-        if (task.childThreadId === null) {
-          // A task in a linked environment ends here; its follower then stops it there.
-          // One with its result keeps it, but its thread there may run follow-up work.
-          if (task.remoteChild === undefined) continue;
-          const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
-          yield* (input.remoteDispatch ?? dispatch)(
-            task.result === null
-              ? {
-                  type: "delegated_task.remote.complete",
-                  commandId,
-                  parentThreadId: input.threadId,
-                  taskId: task.id,
-                  status: "interrupted",
-                  result:
-                    input.reason === undefined
-                      ? "Stopped with its parent."
-                      : `Stopped with its parent: ${input.reason}`,
-                }
-              : {
-                  type: "delegated_task.remote.stop",
-                  commandId,
-                  parentThreadId: input.threadId,
-                  taskId: task.id,
-                },
-          ).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Unable to stop a delegated task", {
+          !activeChildThreadIds.has(task.childThreadId),
+      )
+        ? yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId)
+        : [],
+    );
+    const stoppedChildThreadIds = new Set<ThreadId>();
+    for (const task of subagents) {
+      if (task.origin !== "app_owned") continue;
+      if (task.childThreadId === null) {
+        // A task in a linked environment ends here; its follower then stops it there.
+        // One with its result keeps it, but its thread there may run follow-up work.
+        if (task.remoteChild === undefined) continue;
+        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
+        yield* (input.remoteDispatch ?? dispatch)(
+          task.result === null
+            ? {
+                type: "delegated_task.remote.complete",
+                commandId,
                 parentThreadId: input.threadId,
                 taskId: task.id,
-                error,
-              }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
-            ),
-          );
-          continue;
-        }
-        const threadId = task.childThreadId;
-        // Follow-up tasks reuse a child thread; walk its subtree only once.
-        if (stoppedChildThreadIds.has(threadId)) continue;
-        stoppedChildThreadIds.add(threadId);
-        if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
-        yield* Effect.gen(function* () {
-          const child = yield* orchestrator.getThreadRecords(
-            threadId,
-            ["runs", "messages", "providerThreads", "turnItems", "subagents"],
-            {
-              messageRoles: ["user"],
-              turnItemTypes: ["command_execution", "dynamic_tool", "subagent", "link_request"],
-              turnItemStatuses: ["pending", "running", "waiting"],
-            },
-          );
-          const work = classifyChildWorkForOwner(child, input.threadId, ownedTaskIds);
-          if (work.hasForeignWork) {
-            // Another owner has live or pending work on this shared child; stop only this owner's work.
-            for (const run of work.ownedLiveRuns) {
-              yield* orchestrator.dispatch({
-                type: "run.interrupt",
-                commandId: CommandId.make(`${input.commandId}:interrupt:${threadId}:${run.id}`),
-                threadId,
-                runId: run.id,
-                allowAlreadySettled: true,
-                ...(input.reason === undefined ? {} : { reason: input.reason }),
-              });
-            }
-            for (const run of work.ownedQueuedRuns) {
-              yield* dispatch({
-                type: "queued-run.cancel",
-                commandId: CommandId.make(`${input.commandId}:cancel-queued:${threadId}:${run.id}`),
-                threadId,
-                runId: run.id,
-              });
-            }
-            for (const nested of work.ownedAppOwnedSubagents) {
-              if (
-                nested.completionDelivery?.state !== "acknowledged" &&
-                nested.completionDelivery?.state !== "delivered" &&
-                nested.completionDelivery?.state !== "disposed"
-              ) {
-                yield* dispatch({
-                  type: "delegated_task.completion-delivery.dispose",
-                  commandId: CommandId.make(`${input.commandId}:dispose:${threadId}:${nested.id}`),
-                  parentThreadId: threadId,
-                  taskId: nested.id,
-                });
-              }
-              if (nested.childThreadId !== null) {
-                yield* dispatch({
-                  type: "thread.stop",
-                  commandId: CommandId.make(`${input.commandId}:stop:${nested.childThreadId}`),
-                  threadId: nested.childThreadId,
-                  stopDelegatedTasks: false,
-                  ...(input.reason === undefined ? {} : { reason: input.reason }),
-                });
-                yield* stopDelegatedTasksFiltered({
-                  threadId: nested.childThreadId,
-                  commandId: input.commandId,
-                  reason: input.reason,
-                });
-              } else if (nested.remoteChild !== undefined) {
-                yield* dispatch(
-                  nested.result === null
-                    ? {
-                        type: "delegated_task.remote.complete",
-                        commandId: CommandId.make(`${input.commandId}:stop:${nested.id}`),
-                        parentThreadId: threadId,
-                        taskId: nested.id,
-                        status: "interrupted",
-                        result:
-                          input.reason === undefined
-                            ? "Stopped with its parent."
-                            : `Stopped with its parent: ${input.reason}`,
-                      }
-                    : {
-                        type: "delegated_task.remote.stop",
-                        commandId: CommandId.make(`${input.commandId}:stop:${nested.id}`),
-                        parentThreadId: threadId,
-                        taskId: nested.id,
-                      },
-                );
-              }
-            }
-            return;
-          }
-          const isLineageParent = child.thread.lineage.parentThreadId === input.threadId;
-          const ownedSubagentChildIds = new Set(
-            child.subagents.flatMap((childTask) =>
-              childTask.runId !== null &&
-              work.ownedRunIds.has(childTask.runId) &&
-              childTask.childThreadId !== null
-                ? [childTask.childThreadId]
-                : [],
-            ),
-          );
-          const foreignSubagentChildIds = new Set(
-            child.subagents.flatMap((childTask) =>
-              childTask.runId !== null &&
-              !work.ownedRunIds.has(childTask.runId) &&
-              childTask.childThreadId !== null
-                ? [childTask.childThreadId]
-                : [],
-            ),
-          );
-          const ownedSubagents = child.subagents.filter(
-            (childTask) =>
-              (childTask.runId !== null && work.ownedRunIds.has(childTask.runId)) ||
-              (childTask.runId === null &&
-                ((childTask.childThreadId !== null &&
-                  ownedSubagentChildIds.has(childTask.childThreadId)) ||
-                  (isLineageParent &&
-                    (childTask.childThreadId === null ||
-                      !foreignSubagentChildIds.has(childTask.childThreadId))))),
-          );
-          const ownedChild = isLineageParent
-            ? {
-                ...child,
-                runs: child.runs.filter((run) => work.ownedRunIds.has(run.id)),
-                subagents: ownedSubagents,
+                status: "interrupted",
+                result:
+                  input.reason === undefined
+                    ? "Stopped with its parent."
+                    : `Stopped with its parent: ${input.reason}`,
               }
             : {
-                ...child,
-                runs: child.runs.filter((run) => work.ownedRunIds.has(run.id)),
-                subagents: ownedSubagents,
-                turnItems: child.turnItems.filter(
-                  (item) => item.runId !== null && work.ownedRunIds.has(item.runId),
-                ),
-                providerThreads: child.providerThreads.map((providerThread) => ({
-                  ...providerThread,
-                  pendingBackgroundTasks: providerThread.pendingBackgroundTasks?.filter(
-                    (task) => task.runId !== undefined && work.ownedRunIds.has(task.runId),
-                  ),
-                })),
-                thread: {
-                  ...child.thread,
-                  pullRequests: undefined,
-                  limitRecovery:
-                    child.thread.limitRecovery != null &&
-                    work.ownedRunIds.has(child.thread.limitRecovery.runId)
-                      ? child.thread.limitRecovery
-                      : undefined,
-                },
-              };
-          const shouldStop = activeChildThreadIds.has(threadId) || childNeedsStop(ownedChild);
-          const hasAppOwnedChildren =
-            (shouldStop || isLineageParent) &&
-            ownedSubagents.some((childTask) => childTask.origin === "app_owned");
-          if (shouldStop) {
-            yield* dispatch({
-              type: "thread.stop",
-              commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
-              threadId,
-              stopDelegatedTasks: false,
-              ...(input.reason === undefined ? {} : { reason: input.reason }),
-            });
-          }
-          if (hasAppOwnedChildren) {
-            yield* stopDelegatedTasksFiltered(
-              { threadId, commandId: input.commandId, reason: input.reason },
-              ownedSubagents.length < child.subagents.length
-                ? new Set(ownedSubagents.map((childTask) => childTask.id))
-                : undefined,
-            );
-          }
-        }).pipe(
+                type: "delegated_task.remote.stop",
+                commandId,
+                parentThreadId: input.threadId,
+                taskId: task.id,
+              },
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Unable to stop a delegated task", {
+              parentThreadId: input.threadId,
+              taskId: task.id,
+              error,
+            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+          ),
+        );
+        continue;
+      }
+      const threadId = task.childThreadId;
+      // Follow-up tasks reuse a child thread; walk its subtree only once.
+      if (stoppedChildThreadIds.has(threadId)) continue;
+      stoppedChildThreadIds.add(threadId);
+      if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
+      yield* orchestrator
+        .stopOwnedSubagentChild({
+          ownerThreadId: input.threadId,
+          childThreadId: threadId,
+          ownedTaskIds,
+          activeOwnerChild: activeChildThreadIds.has(threadId),
+          commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
+          baseCommandId: input.commandId,
+          reason: input.reason,
+        })
+        .pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
               parentThreadId: input.threadId,
@@ -2714,13 +2466,9 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
           ),
         );
-      }
-      if (failures[0] !== undefined) return yield* failures[0];
-    },
-  );
-
-  const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = (input) =>
-    stopDelegatedTasksFiltered(input);
+    }
+    if (failures[0] !== undefined) return yield* failures[0];
+  });
 
   return ThreadManagementService.of({
     ensureLegacyTranscript,

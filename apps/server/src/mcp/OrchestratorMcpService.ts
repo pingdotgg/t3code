@@ -143,6 +143,7 @@ import type {
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   classifyChildWorkForOwner,
+  createDelegatedTaskIdResolver,
   delegatedTaskAwaitsWork,
   delegatedTaskIdForRun,
   delegatedTaskResultRun,
@@ -780,12 +781,15 @@ function pendingTaskApproval(
   taskId: NodeId,
   originalRun: OrchestrationV2Run | undefined,
 ) {
-  const childWithMessages = { runs: child.runs, messages: child.messages ?? [] };
+  const resolveTaskId = createDelegatedTaskIdResolver({
+    runs: child.runs,
+    messages: child.messages ?? [],
+  });
   const taskRunIds = new Set(
     child.runs
       .filter((run) => {
         if (ThreadManagementService.isTerminalRunStatus(run.status)) return false;
-        const resolvedTaskId = delegatedTaskIdForRun(childWithMessages, run.id);
+        const resolvedTaskId = resolveTaskId(run.id);
         return (
           resolvedTaskId === taskId ||
           // Legacy tasks own only their original run, not later turns in the child thread.
@@ -824,10 +828,13 @@ function directChildTaskIds(
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
   if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
-  const withMessages = { runs: target.runs, messages: target.messages ?? [] };
+  const resolveTaskId = createDelegatedTaskIdResolver({
+    runs: target.runs,
+    messages: target.messages ?? [],
+  });
   for (const run of target.runs) {
     if (!returnedRunIds.has(run.id)) continue;
-    const resolvedTaskId = delegatedTaskIdForRun(withMessages, run.id);
+    const resolvedTaskId = resolveTaskId(run.id);
     if (resolvedTaskId !== undefined) ids.add(resolvedTaskId);
   }
   return [...ids];
@@ -856,11 +863,14 @@ function directAppOwnedChildTasks(
             task.childThreadId === target.thread.id,
         )
       : undefined;
-  const withMessages = { runs: target.runs, messages: target.messages ?? [] };
+  const resolveTaskId = createDelegatedTaskIdResolver({
+    runs: target.runs,
+    messages: target.messages ?? [],
+  });
   const taskIds = new Set(
     target.runs
       .filter((run) => returnedRunIds.has(run.id))
-      .map((run) => delegatedTaskIdForRun(withMessages, run.id) ?? original?.id),
+      .map((run) => resolveTaskId(run.id) ?? original?.id),
   );
   return parent.subagents.filter(
     (task) =>
@@ -880,11 +890,14 @@ function taskResultTransfer(
   task: OrchestrationV2Subagent,
 ) {
   const originalRun = delegatedTaskRun(child, task);
-  const withMessages = { runs: child.runs, messages: child.messages ?? [] };
+  const resolveTaskId = createDelegatedTaskIdResolver({
+    runs: child.runs,
+    messages: child.messages ?? [],
+  });
   const resultRunIds = new Set(
     child.runs
       .filter((run) => {
-        const resolvedTaskId = delegatedTaskIdForRun(withMessages, run.id);
+        const resolvedTaskId = resolveTaskId(run.id);
         return (
           resolvedTaskId === task.id ||
           (originalRun?.delegatedTaskId === undefined && resolvedTaskId === undefined)
@@ -3850,8 +3863,9 @@ const make = Effect.gen(function* () {
             .filter((message) => message.senderThreadId === scope.thread.threadId)
             .map((message) => message.id),
         );
+        const resolveStoppedTaskId = createDelegatedTaskIdResolver(stopped);
         for (const run of stopped.runs) {
-          const resolvedTaskId = delegatedTaskIdForRun(stopped, run.id);
+          const resolvedTaskId = resolveStoppedTaskId(run.id);
           if (
             run.status !== "queued" ||
             (resolvedTaskId !== input.taskId &&
@@ -4540,7 +4554,14 @@ const make = Effect.gen(function* () {
               parentThreadId: parent.thread.id,
               items,
               task,
-              target: { ...target, ...resultRecords },
+              target: {
+                ...targetWithMessages,
+                ...resultRecords,
+                messages: [
+                  ...("messages" in targetWithMessages ? targetWithMessages.messages : []),
+                  ...resultRecords.messages,
+                ],
+              },
             })
           ) {
             yield* readTask(

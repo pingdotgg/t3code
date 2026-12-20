@@ -1391,8 +1391,8 @@ describe("runningSubagentCount", () => {
 
   it("routes fork-owned subagent requests, inputs, and descendant shells to the fork instead of the idle parent", () => {
     const { registry, snapshotAtom, threads } = makeHarness();
-    const askedAt = DateTime.makeUnsafe("2026-03-01T00:02:00.000Z");
-    const afterAskedAt = DateTime.makeUnsafe("2026-03-01T00:02:05.000Z");
+    const askedAt = DateTime.add(v2Now, { minutes: 2 });
+    const afterAskedAt = DateTime.add(v2Now, { minutes: 2, seconds: 5 });
     const parent: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
       id: ThreadId.make("thread-parent"),
@@ -1513,6 +1513,10 @@ describe("runningSubagentCount", () => {
     });
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
     expect(registry.get(threads.threadShellAtom(forkRef))?.pendingSubagentRequest).toBe("approval");
+    expect(registry.get(threads.childThreadInputsAtom(parentRef))).toEqual([]);
+    expect(registry.get(threads.childThreadInputsAtom(forkRef)).map((entry) => entry.id)).toEqual([
+      nested.id,
+    ]);
 
     // Even after the child settles and ownership returns to parent, the fork still receives the
     // child shell via its family root so settled projected rows never disappear as gone.

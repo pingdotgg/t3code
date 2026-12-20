@@ -15625,7 +15625,63 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const childIndexEntry = activeIndex.find((entry) => entry.id === childId);
         assert.isTrue(childIndexEntry?.mayBeLive);
         assert.equal(childIndexEntry?.taskOwnerThreadId, forkId);
+        // A cancelled never-started run for parent A must not mask fork B's live background ownership.
+        const cancelledRunId = RunId.make("run:fork-limit-parent-cancelled");
         yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${liveRunId}`;
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:bg-provider-thread"),
+          type: "provider-thread.updated",
+          threadId: childId,
+          providerInstanceId: instanceId,
+          occurredAt: DateTime.add(now, { seconds: 1 }),
+          payload: {
+            id: ProviderThreadId.make("provider-thread:fork-limit-child"),
+            driver,
+            providerInstanceId: instanceId,
+            providerSessionId: null,
+            appThreadId: childId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            pendingBackgroundTasks: [{ taskId: "bg-fork", kind: "subagent", runId: forkRunId }],
+            createdAt: now,
+            updatedAt: DateTime.add(now, { seconds: 1 }),
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:parent-cancelled-run"),
+          type: "run.created",
+          threadId: childId,
+          runId: cancelledRunId,
+          providerInstanceId: instanceId,
+          occurredAt: DateTime.add(now, { seconds: 2 }),
+          payload: {
+            id: cancelledRunId,
+            threadId: childId,
+            ordinal: 4,
+            status: "cancelled",
+            userMessageId: MessageId.make("message:fork-limit-parent-cancelled"),
+            rootNodeId: NodeId.make("node:fork-limit-parent-cancelled"),
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            modelSelection,
+            activeAttemptId: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            requestedAt: DateTime.add(now, { seconds: 2 }),
+            startedAt: null,
+            completedAt: DateTime.add(now, { seconds: 2 }),
+          },
+        });
+        const bgIndex = yield* store.listActiveShellIndex();
+        assert.equal(bgIndex.find((entry) => entry.id === childId)?.taskOwnerThreadId, forkId);
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${cancelledRunId}`;
+        yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${childId}`;
 
         // Even though lineage parent A is settled, active fork B owns the failed run so recovery stays eligible.
         const candidates = yield* store.getLimitRecoveryCandidates({
@@ -15743,14 +15799,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
 
-        // Once fork B itself is settled, recovery stops treating the child as active work.
+        // Once fork B itself is settled, recovery stops treating the child as active work
+        // even when the child's own limitRecovery was already armed.
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(
+            payload_json,
+            '$.limitRecovery',
+            json_object('runId', ${wakeRunId}, 'resetAt', ${resetAt}, 'autoResume', json('true'), 'snooze', json('false'))
+          )
+          WHERE thread_id = ${childId}`;
         yield* sql`UPDATE orchestration_v2_projection_threads
           SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
           WHERE thread_id = ${forkId}`;
         assert.isFalse(
-          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
-            (row) => row.id === childId,
-          ),
+          (yield* store.getLimitRecoveryCandidates({
+            now,
+            autoResume: true,
+            snooze: false,
+            includePendingResumes: true,
+          })).some((row) => row.id === childId),
         );
       }),
   );

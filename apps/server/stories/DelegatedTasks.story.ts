@@ -1295,13 +1295,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
       return Story.make({ name: "delegated-fork-nested-question" })(
         ...steps,
-        // The original parent's later follow-up settles before the grandchild asks.
+        // The original parent's later follow-up is active when the grandchild asks; the wake must
+        // queue instead of steering into the parent's turn, then bind to the fork follow-up.
         Story.when(parentFollowup(parent, child, "parent follow-up")),
         Story.turnStarts(child, /parent follow-up/),
-        Story.emit(Provider.assistantMessage(child, "PARENT_FOLLOWUP_DONE")),
-        Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /PARENT_FOLLOWUP_DONE/),
-        Story.emit(Provider.turnCompleted(parent)),
 
         // The wake DelegatedTaskQuestionReactor sends when the grandchild asks a live question.
         Story.emit(Provider.userInputRequest(grandchild, { id: "grandchild-q" })),
@@ -1335,6 +1332,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
               creationSource: "server",
             }),
         }),
+        Story.emit(Provider.assistantMessage(child, "PARENT_FOLLOWUP_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /PARENT_FOLLOWUP_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
         Story.turnStarts(child, /has a question/),
         Story.projection(child, (p) => {
           assert.equal(p.runs.at(-1)?.delegatedTaskId, forkTask.id);

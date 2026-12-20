@@ -7667,37 +7667,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
                 )
-                -- A subagent of a settled, archived or deleted task owner (or parent) is abandoned work.
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = COALESCE(
-                      (
-                        SELECT task.thread_id
-                        FROM orchestration_v2_projection_subagents task
-                        WHERE task.subagent_id = COALESCE(
-                          json_extract(r.payload_json, '$.delegatedTaskId'),
-                          (
-                            SELECT json_extract(src.payload_json, '$.delegatedTaskId')
-                            FROM orchestration_v2_projection_messages wake
-                            JOIN orchestration_v2_projection_runs src
-                              ON src.run_id = json_extract(wake.payload_json, '$.delegatedCompletion.parentRunId')
-                            WHERE wake.message_id = json_extract(r.payload_json, '$.userMessageId')
-                            LIMIT 1
-                          )
-                        )
-                          AND task.origin = 'app_owned'
-                        LIMIT 1
-                      ),
-                      json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    )
-                    AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
-                    )
-                )
               )
+            )
+            -- A subagent of a settled, archived or deleted task owner (or parent) is abandoned work.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads parent
+              WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND parent.thread_id = COALESCE(
+                  (
+                    SELECT task.thread_id
+                    FROM orchestration_v2_projection_subagents task
+                    WHERE task.subagent_id = COALESCE(
+                      json_extract(r.payload_json, '$.delegatedTaskId'),
+                      (
+                        SELECT json_extract(src.payload_json, '$.delegatedTaskId')
+                        FROM orchestration_v2_projection_messages wake
+                        JOIN orchestration_v2_projection_runs src
+                          ON src.run_id = json_extract(wake.payload_json, '$.delegatedCompletion.parentRunId')
+                        WHERE wake.message_id = json_extract(r.payload_json, '$.userMessageId')
+                        LIMIT 1
+                      )
+                    )
+                      AND task.origin = 'app_owned'
+                    LIMIT 1
+                  ),
+                  json_extract(t.payload_json, '$.lineage.parentThreadId')
+                )
+                AND (
+                  json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                  OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                  OR parent.deleted_at IS NOT NULL
+                )
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
@@ -14847,10 +14847,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   FROM orchestration_v2_projection_runs r
                     INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
                   WHERE r.thread_id = t.thread_id
-                    AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                    AND NOT ${isSilentShellRun("r")}
-                  ORDER BY r.ordinal DESC
-                  LIMIT 1
+                    AND r.ordinal = (
+                      SELECT MAX(r2.ordinal)
+                      FROM orchestration_v2_projection_runs r2
+                        INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                      WHERE r2.thread_id = t.thread_id
+                        AND r2.status IN ('preparing', 'starting', 'running', 'waiting')
+                        AND NOT ${isSilentShellRun("r2")}
+                    )
                 ),
                 (
                   SELECT r.run_id
@@ -14858,6 +14862,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
                   WHERE r.thread_id = t.thread_id
                     AND NOT (r.status = 'queued' AND json_extract(r.payload_json, '$.queueHeld') IS 1)
+                    AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
                     AND NOT ${isSilentShellRun("r")}
                   ORDER BY r.ordinal DESC
                   LIMIT 1
