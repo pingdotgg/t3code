@@ -94,6 +94,31 @@ it.live("a text selection dragged past the top lets go of the live end, as apps/
   }),
 );
 
+it.live("a scroll key in a popped-out thread's window lets go of the live end, as apps/web", () =>
+  Effect.gen(function* () {
+    navigations = 0;
+    const popout = yield* Effect.acquireRelease(
+      Effect.sync(() => window.open("about:blank", "", "popup,width=400,height=300")),
+      (opened) => Effect.sync(() => opened?.close()),
+    );
+    if (popout === null) throw new Error("could not open test pop-out");
+    const container = popout.document.body.appendChild(popout.document.createElement("div"));
+    yield* Layer.build(BrowserHost.mount(Host, {}, container));
+    const line = yield* Effect.promise(async () => {
+      await expectBrowser
+        .poll(() => container.querySelector("[data-test-scroller] p"))
+        .not.toBe(null);
+      return container.querySelector("[data-test-scroller] p")!;
+    });
+    expect(line).not.toBeInstanceOf(Element);
+    const view = popout as typeof window;
+    line.dispatchEvent(new view.KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }));
+    yield* Effect.promise(() =>
+      expectBrowser.poll(() => navigations, { timeout: 2_000 }).toBeGreaterThan(0),
+    );
+  }),
+);
+
 const MinimapHost = Html.component({
   name: "MinimapWheelHost",
   model: Schema.Struct({}),

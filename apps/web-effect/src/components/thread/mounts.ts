@@ -30,7 +30,7 @@ import {
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
-import { focusedSelection } from "../../lib/ownerWindow.ts";
+import { focusedSelection, isElementOfAnyWindow } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -1419,11 +1419,15 @@ export const TrackTimelineNavigation = Mount.makeStream(
               const target = event.target;
               if (
                 target !== scroller.ownerDocument.body &&
-                !(target instanceof Node && scroller.contains(target))
+                !(isElementOfAnyWindow(target) && scroller.contains(target))
               ) {
                 return;
               }
-              if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
+              // A popped-out thread's nodes belong to that window, where `instanceof` reads false.
+              if (
+                isElementOfAnyWindow(target) &&
+                target.closest("input, textarea, [contenteditable]")
+              )
                 return;
               navigated();
             };
@@ -1434,16 +1438,15 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const ownRoot = viewRoot(scroller);
             const composerTarget = (target: EventTarget | null) =>
               ownRoot !== null &&
-              target instanceof Element &&
+              isElementOfAnyWindow(target) &&
               target.closest("[data-chat-composer-surface]") !== null &&
               viewRoot(target) === ownRoot
                 ? target
                 : null;
             const holdsText = (target: Element) =>
-              target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
-                ? target.value.length > 0
-                : target instanceof HTMLElement &&
-                  target.isContentEditable &&
+              target.localName === "textarea" || target.localName === "input"
+                ? (target as HTMLTextAreaElement | HTMLInputElement).value.length > 0
+                : (target as HTMLElement).isContentEditable === true &&
                   (target.textContent ?? "").length > 0;
             const composerOverlap = () => {
               const surface = ownRoot?.querySelector("[data-chat-composer-surface]");
@@ -1468,7 +1471,6 @@ export const TrackTimelineNavigation = Mount.makeStream(
                 current = current.parentElement
               ) {
                 if (
-                  current instanceof HTMLElement &&
                   current.scrollHeight > current.clientHeight + 1 &&
                   /(auto|scroll)/.test(getComputedStyle(current).overflowY)
                 ) {
