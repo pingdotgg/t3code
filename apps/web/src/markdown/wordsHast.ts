@@ -656,6 +656,8 @@ function sanitizeMath(node: Element): Element | null {
 interface Walk {
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
+  /** Words' hast for more Markdown with the same options, but without math. */
+  readonly plain: (markdown: string) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
@@ -935,26 +937,30 @@ function mathSource(
 ): ElementContent[] {
   const start = svg.position!.start.offset!;
   const line = walk.source.slice(walk.source.lastIndexOf("\n", start - 1) + 1, start);
-  const quotes = /^(?:[ \t]*>)*/.exec(line)![0].split(">").length - 1;
+  const quote = /^(?:[ \t]*>[ \t]?)*/.exec(line)![0];
+  const quotes = quote.split(">").length - 1;
+  const rest = line.slice(quote.length);
+  const indent = /^[ \t]*(?:[-+*]|\d{1,9}[.)])?[ \t]*$/.test(rest) ? rest.length : 0;
   let source = sourceOf(svg, walk.source);
-  // A quoted formula's later lines carry their quote's `>` markers.
-  if (quotes > 0) {
-    source = source.replace(new RegExp(String.raw`\n(?:[ \t]*>){1,${quotes}}[ \t]?`, "g"), "\n");
+  // A formula's later lines carry its quote's `>` markers and its list item's indentation.
+  if (quotes > 0 || indent > 0) {
+    const markers = quotes > 0 ? String.raw`(?:(?:[ \t]*>){1,${quotes}}[ \t]?)?` : "";
+    source = source.replace(new RegExp(String.raw`\n${markers} {0,${indent}}`, "g"), "\n");
   }
-  if (/^(?:`{3,}|~{3,})/.test(source)) {
-    const fence = parse(source, { math: false, codeMeta: true, windowsPaths: true });
-    transform(fence, { ...walk, source }, inLink, inCode);
-    const block = fence.children.find((child) => child.type === "element");
-    if (block) return [block];
+  const ownsBlock = parent.type === "root" || parent.tagName === "blockquote";
+  // A math fence stays a code block, and `\(…\)` or `\[…\]` escaped brackets, as without math.
+  if (/^(?:`{3,}|~{3,}|\\[[(])/.test(source)) {
+    const plain = walk.plain(source);
+    transform(plain, { ...walk, source }, inLink, inCode);
+    const block = plain.children.find((child) => child.type === "element");
+    if (block) return ownsBlock || !isElement(block, "p") ? [block] : block.children;
   }
   const text: Text = { type: "text", value: source };
   const paragraph: Element = { type: "element", tagName: "p", properties: {}, children: [text] };
   // The paragraph around the formula already took its line breaks, before the formula had lines.
   breakLines(paragraph, walk.options.breaks);
   const block = /display:\s*block/.test(String(svg.properties.style));
-  return block && (parent.type === "root" || parent.tagName === "blockquote")
-    ? [paragraph]
-    : paragraph.children;
+  return block && ownsBlock ? [paragraph] : paragraph.children;
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
@@ -1650,10 +1656,12 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 function hasRejectedMath(node: Root | Element, source: string): boolean {
   return node.children.some((child) => {
     if (child.type !== "element") return false;
-    if (child.tagName === "pre") return /^(?:\$\$|\\\[)/.test(sourceOf(child, source));
+    if (child.tagName === "pre") return sourceOf(child, source).startsWith("$$");
     if (child.tagName !== "code") return hasRejectedMath(child, source);
     const tex = textOf(child);
-    return [`$${tex}$`, `\\(${tex}\\)`, `\\[${tex}\\]`].some((formula) => source.includes(formula));
+    return (
+      source.includes(`$${tex}$`) && !source.includes(`\`${tex}`) && !source.includes(`${tex}\``)
+    );
   });
 }
 
@@ -1667,7 +1675,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     !mathEnabled &&
     !extensions.userMessage &&
     !extensions.changeRequest &&
-    (text.includes("\\(") || text.includes("\\[") || text.indexOf("$") !== text.lastIndexOf("$"));
+    text.indexOf("$") !== text.lastIndexOf("$");
   const optionsFor = (math: boolean): RenderOptions => ({
     math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
@@ -1717,6 +1725,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         ...renderOptions,
         leadingWhitespace: extensions.leadingWhitespace === true && { indent },
       }),
+    plain: (markdown) => parse(markdown, { ...renderOptions, math: false, texDelimiters: false }),
     source,
     options,
     mathEnabled,

@@ -436,16 +436,17 @@ describe("wordsHast", () => {
   });
 
   it("shows a reply's TeX as written when math rendering is off", () => {
-    const inline = String.raw`$\mathcal{L}_{\text{data}} + g_\theta$ and \(a_1 \in [0, 1]\)`;
+    const inline = String.raw`$\mathcal{L}_{\text{data}} + g_\theta$ and $x$`;
     const html = wordsHtml(
-      `_Loss_ ${inline}, for $100 and \`$HOME\`.\n\n> $$\n> x_{a} + y_{b}\n> $$\n\n` +
-        '```math title="loss"\nx_1\n```',
+      `_Loss_ ${inline}, for $100, \`x\` and \`$HOME\`. Escaped: \\[WIP\\] f\\(x\\)\n\n` +
+        "> $$\n> x_{a} + y_{b}\n> $$\n\n" +
+        '- Example\n\n  ```math title="loss"\n  x_1\n  ```',
     );
-    expect(html).toContain(`<em>Loss</em> ${inline}, for $100 and `);
-    expect(html).toContain(">$HOME</code>");
+    expect(html).toContain(`<em>Loss</em> ${inline}, for $100, `);
+    expect(html).toContain(">$HOME</code>.</span> Escaped: [WIP] f(x)");
     expect(html).toContain('<blockquote dir="ltr">\n<p>$$\nx_{a} + y_{b}\n$$</p>');
     expect(html).toContain(
-      '<code class="language-math" data-code-meta="title=&#x22;loss&#x22;">x_1',
+      '<code class="language-math" data-code-meta="title=&#x22;loss&#x22;">x_1\n</code>',
     );
     expect(html).not.toMatch(/<svg|<em>[^L]/);
     expect(wordsHtml("$$\ny_1\n$$", { breaks: true })).toBe('<p dir="ltr">$$<br>\ny_1<br>\n$$</p>');
