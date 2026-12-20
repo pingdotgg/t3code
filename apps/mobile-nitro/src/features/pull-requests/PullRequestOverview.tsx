@@ -43,9 +43,11 @@ import {
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
 import {
-  allowedMergeMethods,
-  allowedUpdateMethods,
+  allowedPullRequestMergeMethods,
+  allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
+import {
   CHECK_PRIORITY,
   checkStatus,
   MERGE_METHOD_LABELS,
@@ -487,7 +489,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { action } = useOverview();
   const { pr } = props;
-  const methods = action.available("update-branch") ? allowedUpdateMethods(pr) : [];
+  const methods = action.available("update-branch") ? allowedPullRequestUpdateMethods(pr) : [];
   const summary = action.busy ? m(msg("Updating…")) : pullRequestBranchSummary(pr, m);
   const clean = pr.mergeability === "mergeable";
   const conflicting = pr.mergeability === "conflicting";
@@ -545,7 +547,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const methods = allowedMergeMethods(pr);
+  const methods = allowedPullRequestMergeMethods(pr);
   const projectDefault = serverSettings
     ? resolveProjectSettings(serverSettings, params.projectId).settings.pullRequestMergeMethod
     : null;
@@ -704,7 +706,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                     resolveMergeMethod: (fresh: PullRequestDetail) => {
                       if (
                         !canPerformPullRequestAction(fresh, "merge") ||
-                        !allowedMergeMethods(fresh).includes(method)
+                        !allowedPullRequestMergeMethods(fresh).includes(method)
                       )
                         throw new Error(
                           mNow(
