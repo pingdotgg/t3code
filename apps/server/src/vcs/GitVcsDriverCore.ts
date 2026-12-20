@@ -3938,7 +3938,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (
         remoteDefaults.some(
-          ([remote, name]) => name?.startsWith("origin/") || name?.startsWith(`${remote}/`),
+          ([, name]) =>
+            name?.startsWith("origin/") ||
+            (primaryRemote !== null && name?.startsWith(`${primaryRemote}/`)),
         )
       )
         return null;
