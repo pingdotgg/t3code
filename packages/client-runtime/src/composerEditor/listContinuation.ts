@@ -334,7 +334,11 @@ function editSelectedLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number, skip?: boolean) => ComposerListEdit | null,
+  editLine: (
+    value: string,
+    cursor: number,
+    laterSiblingSelected?: boolean,
+  ) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
   const roots: Array<{ index: number; width: number }> = [];
@@ -530,7 +534,11 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-function outdentListLine(value: string, start: number, skip = false): ComposerListEdit | null {
+function outdentListLine(
+  value: string,
+  start: number,
+  laterSiblingSelected = false,
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
@@ -555,8 +563,15 @@ function outdentListLine(value: string, start: number, skip = false): ComposerLi
   const lifted = parseListMarker(replacement + value.slice(replacedEnd, line.end));
   // The lifted item's later siblings now nest under it, so their numbers restart at 1.
   const leftBehind =
-    marker.kind === "ordered" && (!skip || continues)
-      ? renumberFollowingItems(value, line.end, marker, tokens, 1, skip ? 0 : lifted?.contentColumn)
+    marker.kind === "ordered" && (!laterSiblingSelected || continues)
+      ? renumberFollowingItems(
+          value,
+          line.end,
+          marker,
+          tokens,
+          1,
+          laterSiblingSelected ? 0 : lifted?.contentColumn,
+        )
       : null;
   // The parent's renumbering skips those deeper lines, so its edits start after these.
   const following =

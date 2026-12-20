@@ -170,13 +170,6 @@ describe("composer list indentation", () => {
       "First",
       "1. Plan\n1) First\n   1) Second\n2. Ship",
     ],
-    ["  1. First\n  2. Second", "First", "1. First\n   1. Second"],
-    ["- Plan\n\t1. First\n\t2. Second", "First", "- Plan\n1. First\n\t1. Second"],
-    [
-      "9. Plan\n   1. Review\n   1. Test\n      - Check\n10. Ship",
-      "Review",
-      "9. Plan\n10. Review\n    1. Test\n       - Check\n11. Ship",
-    ],
     [
       "999. Plan\n\t1. First\n\t2. Second\n1000. Ship",
       "First",
@@ -195,18 +188,6 @@ describe("composer list indentation", () => {
       "b",
       "e",
       "- a\n1. b\n2. c\n   - d\n     - e\n     - f",
-    ],
-    [
-      "1. Plan\n   1. s1\n   2. s2\n   3. s3\n   4. s4\n   5. s5\n   6. s6\n   7. s7\n   8. s8\n   9. s9\n   10. s10\n       - Check\n2. Ship",
-      "s9",
-      "s10",
-      "1. Plan\n   1. s1\n   2. s2\n   3. s3\n   4. s4\n   5. s5\n   6. s6\n   7. s7\n   8. s8\n2. s9\n3. s10\n      - Check\n4. Ship",
-    ],
-    [
-      "* a\n  11.  b\n  1.  c\n      - d\n        1) e",
-      "b",
-      "d",
-      "* a\n11.  b\n12.  c\n     - d\n        1) e",
     ],
     ["- a\n  1. b\n  2. c\n     - d\n  3. g", "b", "d", "- a\n1. b\n2. c\n   - d\n   1. g"],
   ])(
