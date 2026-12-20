@@ -843,8 +843,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             yield* fileSystem.exists(path.join(wtDefault, "outer", "nested-opt", ".git")),
           );
 
-          // 2. Local config `update = none` skips an active submodule; `update = checkout` opts in.
-          yield* sh(box, ["config", "--local", "submodule.outer.update", "none"]);
+          // 2. Local config `update = none` (here via an included file) skips an active submodule; `update = checkout` opts in.
+          const included = path.join(root, "box-included.config");
+          yield* sh(box, ["config", "-f", included, "submodule.outer.update", "none"]);
+          yield* sh(box, ["config", "--local", "include.path", included]);
           yield* sh(box, ["config", "--local", "submodule.vendor/opt.update", "checkout"]);
           const wtLocal = path.join(root, "wt-opt-local");
           yield* handoff.apply({
@@ -859,7 +861,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           });
           assert.isTrue(yield* fileSystem.exists(path.join(wtLocal, "vendor", "opt", ".git")));
           assert.isFalse(yield* fileSystem.exists(path.join(wtLocal, "outer", ".git")));
-          yield* sh(box, ["config", "--local", "--unset", "submodule.outer.update"]);
+          yield* sh(box, ["config", "--local", "--unset", "include.path"]);
           yield* sh(box, ["config", "--local", "--unset", "submodule.vendor/opt.update"]);
 
           // 3. Uncommitted gitlink change to an `update = none` submodule is refused, not dropped.

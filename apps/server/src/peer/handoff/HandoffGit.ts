@@ -2098,7 +2098,7 @@ const make = Effect.gen(function* () {
           if (nameMatchesTrustedHead) {
             const localUpdateResult = yield* git(
               repoRoot,
-              ["config", "--local", "--get", "--", `submodule.${valid.name}.update`],
+              ["config", "--local", "--includes", "--get", "--", `submodule.${valid.name}.update`],
               { allowNonZeroExit: true },
             );
             if (localUpdateResult.exitCode === 0 && localUpdateResult.stdout.trim() !== "") {
