@@ -1491,13 +1491,13 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   // A turn's checkpoint lands after its reply; iOS builds link menus on render, so Open diff
-  // follows it here. Only a reply that can hold a file link subscribes.
-  const checkpoints = useAtomValue(
-    (props.markdown.includes("](") || props.markdown.includes("`")) &&
-      props.linkHandlers.checkpointSummariesAtom
+  // follows it here. Only a reply that can hold a file link (inline, reference or code) subscribes.
+  const checkpointsAtom =
+    /\]\(|\]:|`/.test(props.markdown) && props.linkHandlers.checkpointSummariesAtom
       ? props.linkHandlers.checkpointSummariesAtom
-      : NO_CHECKPOINT_SUMMARIES_ATOM,
-  );
+      : null;
+  const subscribedCheckpoints = useAtomValue(checkpointsAtom ?? NO_CHECKPOINT_SUMMARIES_ATOM);
+  const checkpoints = checkpointsAtom === null ? undefined : subscribedCheckpoints;
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
