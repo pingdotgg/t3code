@@ -22,7 +22,7 @@ Choose **Sign-in method** in the Antigravity instance settings:
 
 | Method                         | Credentials                                                             |
 | ------------------------------ | ----------------------------------------------------------------------- |
-| **Google account**             | Personal Google browser sign-in                                         |
+| **Google account**             | Google browser sign-in (personal, Workspace Team, or Enterprise)        |
 | **Gemini Enterprise**          | Browser sign-in, GCP project, and GCP location                          |
 | **Gemini API key**             | API key (no browser required)                                           |
 | **Agent Platform / Vertex AI** | API key, or GCP project + location with Application Default Credentials |
