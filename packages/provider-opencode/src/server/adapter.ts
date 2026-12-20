@@ -1168,12 +1168,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
 
+  const reservations = yield* Semaphore.make(1);
   const servers = yield* RcMap.make({
     lookup: (server: {
       readonly environmentKey: string;
       readonly directories: Set<string>;
       readonly connect: ReturnType<typeof runtime.connectToOpenCodeServer>;
-    }) => server.connect,
+    }) => Effect.forkScoped(server.connect),
   });
 
   // The user's skill switches ride along, or a turn would drop them. Subagents
@@ -1222,25 +1223,39 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const directory = options.settings.serverUrl.trim()
           ? undefined
           : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => undefined));
-        const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy);
-        const server =
-          directory === undefined
-            ? undefined
-            : (Array.from(yield* RcMap.keys(servers)).find(
-                (entry) =>
-                  entry.environmentKey === environmentKey && !entry.directories.has(directory),
-              ) ?? { environmentKey, directories: new Set<string>(), connect });
         let usedDirectory = false;
-        if (server && directory) {
-          yield* Effect.acquireRelease(
-            Effect.sync(() => server.directories.add(directory)),
-            (directories) =>
-              Effect.sync(() => {
-                if (!usedDirectory) directories.delete(directory);
-              }),
-          );
-        }
-        const connection = server ? yield* RcMap.get(servers, server) : yield* connect;
+        const reserve = Effect.fnUntraced(function* (directory: string) {
+          const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy);
+          const fresh = { environmentKey, directories: new Set<string>(), connect };
+          while (true) {
+            const server = yield* Effect.acquireRelease(
+              RcMap.keys(servers).pipe(
+                Effect.map((keys) => {
+                  const entry =
+                    Array.from(keys).find(
+                      (key) =>
+                        key.environmentKey === environmentKey && !key.directories.has(directory),
+                    ) ?? fresh;
+                  entry.directories.add(directory);
+                  return entry;
+                }),
+              ),
+              (entry) =>
+                Effect.sync(() => {
+                  if (!usedDirectory) entry.directories.delete(directory);
+                }),
+            );
+            if (server === fresh) return { server, startup: yield* RcMap.get(servers, server) };
+            // The last borrower can close or the process can exit before we retain it.
+            const startup = yield* RcMap.getOption(servers, server);
+            if (Option.isSome(startup)) return { server, startup: startup.value };
+          }
+        });
+        // Publish a cold entry before the next reservation, but wait for startup outside the lock.
+        const reservation =
+          directory === undefined ? undefined : yield* reservations.withPermit(reserve(directory));
+        const server = reservation?.server;
+        const connection = reservation ? yield* Fiber.join(reservation.startup) : yield* connect;
         const broken = brokenVersionDetail({
           name: "OpenCode",
           version: connection.version,
