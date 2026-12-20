@@ -90,7 +90,7 @@ function reparseAtScriptPunctuation(
   const base = from.offset;
   const text = source.slice(base, to.offset);
   const quoteLine = /[\r\n][ \t]*>/.test(text);
-  const wide = quoteLine && /[\r\n](?:[ ]{0,3}>)*(?:[ ]{4,}|[ ]*\t)[ \t]*>/.test(text);
+  const wide = quoteLine && /[\r\n](?:[ ]{0,3}>)*(?:[ ]{4}|[ ]*\t)[ \t]*>/.test(text);
   const quote = block.type === "paragraph" && quoteDepth > 0 && quoteLine && !wide;
   const isPipe = block.type === "tableCell" && text.includes("\\|");
   const code = text.includes("`") && /[\r\n](?:[ \t]|(?:>[ ]?)*>(?:[ ]{2,}|[ ]?\t))/.test(text);

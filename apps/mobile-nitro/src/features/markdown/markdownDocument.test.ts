@@ -8,6 +8,7 @@ import {
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
+  markdownWithPlatformAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
@@ -47,6 +48,16 @@ describe("markdownWithNativeAutolinks", () => {
   ])("leaves code and links alone: %s", (markdown) => {
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
+});
+
+it("ends Android's bare URLs at CJK punctuation without touching explicit links", () => {
+  expect(
+    markdownWithPlatformAutolinks("https://a.com，[https://b.com，c](https://x.com)", false),
+  ).toBe("<https://a.com>，[https://b.com，c](https://x.com)");
+  expect(markdownWithPlatformAutolinks("https://a.com，https://b.com，end", false)).toBe(
+    "<https://a.com>，<https://b.com>，end",
+  );
+  expect(markdownWithPlatformAutolinks("See https://a.com.", false)).toBe("See https://a.com.");
 });
 
 describe("markdownParts", () => {

@@ -16,7 +16,7 @@ import {
   markdownParts,
   markdownWithHtmlImages,
   markdownWithMultilineFileLinks,
-  markdownWithNativeAutolinks,
+  markdownWithPlatformAutolinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -71,9 +71,8 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
   const markdown = markdownWithHtmlImages(text);
-  // Only the iOS renderer parses with md4c; Android's links these URLs itself.
   return markdownWithMultilineFileLinks(
-    Platform.OS === "ios" ? markdownWithNativeAutolinks(markdown) : markdown,
+    markdownWithPlatformAutolinks(markdown, Platform.OS === "ios"),
     windowsDrivePaths,
   );
 }
