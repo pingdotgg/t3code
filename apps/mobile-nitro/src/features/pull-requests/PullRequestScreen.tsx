@@ -129,7 +129,7 @@ import {
 } from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
