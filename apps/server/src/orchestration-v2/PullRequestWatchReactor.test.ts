@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -933,6 +934,135 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.equal(probes, live ? 0 : 2);
         yield* setWatching(false);
       }),
+  );
+
+  // regression: #61502 a paused GraphQL quota hid finished checks until its reset
+  it.effect("wakes on finished checks while GitHub's pull request reads are rate-limited", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("watch-github-paused-checks");
+      const projectId = ProjectId.make("watch-github-paused-project");
+      const at = "2026-10-01T00:00:00.000Z";
+      const project = {
+        title: "Watched checks",
+        workspaceRoot: "/workspace/watch-github-paused",
+        defaultModelSelection: null,
+        createdAt: at,
+      };
+      yield* seedProject({ ...project, projectId });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId,
+        title: project.title,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "team/repo", number: 471 };
+      const url = `https://github.com/${key.repository}/pull/${key.number}`;
+      const setWatching = (watching: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-${watching}`),
+          threadId,
+          ...key,
+          watching,
+          link: { url, source: "agent" },
+        });
+      let status: "pending" | "success" = "pending";
+      let paused = false;
+      const checks = () => [{ name: "ci", status, description: null, url: null }];
+      // GraphQL and REST are separate GitHub quotas: the pull request reads pause, checks do not.
+      const rateLimited = (operation: string) =>
+        Effect.fail(
+          new PullRequestProviderError({
+            provider: SourceControlProviderKind.make("github"),
+            operation,
+            reason: "rate-limited",
+            detail: "GraphQL rate limit exceeded",
+            retryAt: 3_600_000,
+          }),
+        );
+      const provider = fakePullRequestProvider("github", {
+        changeRequestEvents: () => Stream.never,
+        getChangeRequestWatchFingerprint: () =>
+          paused
+            ? rateLimited("getPullRequestWatchFingerprint")
+            : Effect.succeed({ status, remarks: "0" }),
+        getChangeRequest: () =>
+          paused
+            ? rateLimited("getChangeRequest")
+            : Effect.succeed({
+                ...watchedPullRequestDetail({ projectId, number: key.number, at }),
+                url,
+                reviewRequestLogins: [],
+                checks: checks(),
+              }),
+        getChangeRequestChecks: () => Effect.succeed({ state: "open", checks: checks() }),
+        getChangeRequestActivity: () =>
+          paused
+            ? rateLimited("getChangeRequestActivity")
+            : Effect.succeed({
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              }),
+      });
+      const { service } = yield* makePullRequestServiceHarness({
+        projects: [
+          {
+            ...project,
+            id: projectId,
+            updatedAt: at,
+            scripts: [],
+            repositoryIdentity: {
+              canonicalKey: `${key.host}/${key.repository}`,
+              displayName: key.repository,
+              provider: provider.kind,
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: `https://${key.host}/${key.repository}.git`,
+              },
+            },
+          },
+        ],
+        providers: [provider],
+      });
+      const reactor = yield* PullRequestWatchReactor.makeWithSource(service).pipe(
+        Effect.provide(NodeCrypto.layer),
+      );
+      const watch = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      const summaries = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+      yield* reactor.start();
+      yield* TestClock.adjust("10 seconds");
+      yield* setWatching(true);
+      yield* TestClock.adjust("33 seconds");
+      yield* worker.drain();
+      assert.isTrue((yield* watch)?.checksPending);
+      // GraphQL runs out, then CI finishes. The reset is an hour away.
+      paused = true;
+      status = "success";
+      yield* TestClock.adjust("5 minutes");
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, ["#471: checks passed"]);
+      yield* setWatching(false);
+    }),
   );
 
   // regression: #23701 a head no check runs on never woke the watch
