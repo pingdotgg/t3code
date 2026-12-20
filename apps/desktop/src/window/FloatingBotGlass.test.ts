@@ -14,6 +14,7 @@ import {
   computeFloatingBotResizedBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
+  FLOATING_BOT_MIN_VISIBLE_EDGE,
   FLOATING_BOT_THROW_SPEED,
   floatingBotBoxForHeadroom,
   floatingBotCollectionBehavior,
@@ -28,9 +29,11 @@ import {
   floatingBotPlacementArea,
   floatingBotThrowBoxAt,
   isCursorOnScreenEdge,
+  isFloatingBotBoxVisibleOnDisplays,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
+  recoverFloatingBotBoundsForDisplays,
   toAppKitViewRect,
   type FloatingBotCursorSample,
 } from "./FloatingBotGlass.ts";
@@ -51,7 +54,8 @@ describe("FloatingBotGlass", () => {
     expect(bounds.y + bounds.height - insets.bottom).toBe(40 + 900 - FLOATING_BOT_BOTTOM_MARGIN);
   });
 
-  it("lets the islands reach the menu bar and the screen edges while the margin hangs over", () => {
+  it("allows dragging off-screen while keeping a grabbable strip inside the displays", () => {
+    // Reopening from an overhanging offset still brings the whole panel back on screen.
     const bounds = computeFloatingBotPanelBounds(area, { x: 2000, y: 0 }, compact);
     expect(bounds.x + bounds.width - insets.right).toBe(100 + 1440);
     expect(bounds.y + insets.top).toBe(40);
@@ -62,27 +66,76 @@ describe("FloatingBotGlass", () => {
       y: 40 + 900 - panel.height + insets.bottom,
     });
 
-    // Dragging upward brings the islands flush to the menu bar.
+    // Dragging past any outer edge leaves the panel overhanging where dropped, up to the grab strip.
     expect(
       computeFloatingBotDraggedPosition(
         { x: 500, y: 600 },
-        { x: 420, y: 0 },
-        { x: 300, y: 400, ...panel },
+        { x: 420, y: 400 },
+        { x: 300, y: 100, ...panel },
         area,
       ),
-    ).toEqual({ x: 220, y: 40 - insets.top });
+    ).toEqual({ x: 220, y: -100 });
 
-    // Multi-monitor dragging straddles both horizontal and vertically stacked seams smoothly.
+    const farLeft = computeFloatingBotDraggedPosition(
+      { x: 500, y: 500 },
+      { x: -1500, y: 500 },
+      { x: 300, y: 300, ...panel },
+      area,
+    );
+    expect(farLeft.x + panel.width - insets.right).toBe(workArea.x + FLOATING_BOT_MIN_VISIBLE_EDGE);
+
+    const farRight = computeFloatingBotDraggedPosition(
+      { x: 500, y: 500 },
+      { x: 2500, y: 500 },
+      { x: 300, y: 300, ...panel },
+      area,
+    );
+    expect(farRight.x + insets.left).toBe(
+      workArea.x + workArea.width - FLOATING_BOT_MIN_VISIBLE_EDGE,
+    );
+
+    const farUp = computeFloatingBotDraggedPosition(
+      { x: 500, y: 500 },
+      { x: 500, y: -1500 },
+      { x: 300, y: 300, ...panel },
+      area,
+    );
+    expect(farUp.y + panel.height - insets.bottom).toBe(workArea.y + FLOATING_BOT_MIN_VISIBLE_EDGE);
+
+    const farDown = computeFloatingBotDraggedPosition(
+      { x: 500, y: 500 },
+      { x: 500, y: 2500 },
+      { x: 300, y: 300, ...panel },
+      area,
+    );
+    expect(farDown.y + insets.top).toBe(
+      workArea.y + workArea.height - FLOATING_BOT_MIN_VISIBLE_EDGE,
+    );
+
+    // A short conversation cropped from the top keeps its shown top grabbable at the bottom edge.
+    const croppedDown = computeFloatingBotDraggedPosition(
+      { x: 500, y: 500 },
+      { x: 500, y: 2500 },
+      { x: 300, y: 300, ...panel },
+      area,
+      [area],
+      -150,
+    );
+    expect(croppedDown.y + 150 + insets.top).toBe(
+      workArea.y + workArea.height - FLOATING_BOT_MIN_VISIBLE_EDGE,
+    );
+
+    // Multi-monitor dragging straddles horizontal and vertically stacked seams smoothly.
     const secondArea = floatingBotPlacementArea({ x: 1540, y: 40, width: 1440, height: 900 });
     expect(
       computeFloatingBotDraggedPosition(
         { x: 1300, y: 700 },
-        { x: 1580, y: 200 },
+        { x: 1580, y: 500 },
         { x: 1044, y: 300, ...panel },
         secondArea,
         [area, secondArea],
       ),
-    ).toEqual({ x: 1324, y: 40 - insets.top });
+    ).toEqual({ x: 1324, y: 100 });
 
     const upperArea = floatingBotPlacementArea({ x: 100, y: -860, width: 1440, height: 900 });
     expect(
@@ -94,6 +147,55 @@ describe("FloatingBotGlass", () => {
         [upperArea, area],
       ),
     ).toEqual({ x: 300, y: -120 });
+  });
+
+  it("recovers a visible panel only when a display change leaves it unreachable or oversized", () => {
+    const overhanging = { x: workArea.x + workArea.width - 150, y: 200, ...panel };
+    expect(isFloatingBotBoxVisibleOnDisplays(overhanging, [area])).toBe(true);
+    expect(
+      recoverFloatingBotBoundsForDisplays({
+        box: overhanging,
+        content: compact,
+        nearestArea: area,
+        allAreas: [area],
+      }),
+    ).toBeNull();
+
+    // Unplugging the second monitor leaves a panel on it off-screen: recovery brings it inside.
+    const onRemovedMonitor = { x: 2200, y: 200, ...panel };
+    expect(isFloatingBotBoxVisibleOnDisplays(onRemovedMonitor, [area])).toBe(false);
+    const recovered = recoverFloatingBotBoundsForDisplays({
+      box: onRemovedMonitor,
+      content: compact,
+      nearestArea: area,
+      allAreas: [area],
+    });
+    expect(recovered).toEqual({
+      x: area.x + area.width - panel.width,
+      y: 200,
+      ...panel,
+    });
+
+    // A cropped panel pushed under a taller Dock is also recovered inside the display.
+    const hiddenUnderDock = {
+      x: 300,
+      y: workArea.y + workArea.height - 150 - insets.top - 10,
+      ...panel,
+    };
+    expect(isFloatingBotBoxVisibleOnDisplays(hiddenUnderDock, [area], -150)).toBe(false);
+    expect(
+      recoverFloatingBotBoundsForDisplays({
+        box: hiddenUnderDock,
+        content: compact,
+        nearestArea: area,
+        allAreas: [area],
+        headroom: -150,
+      }),
+    ).toEqual({
+      x: 300,
+      y: area.y + area.height - panel.height,
+      ...panel,
+    });
   });
 
   it("expands upward when near bottom and downward when parked near the macOS menu bar without ratcheting", () => {
@@ -315,6 +417,21 @@ describe("FloatingBotGlass", () => {
       y: area.y,
       ...panel,
     });
+    // Unfolding a panel dragged partway off-screen preserves its horizontal and bottom overhang.
+    const overhangingBox = { x: area.x + area.width - 100, y: area.y + headroom, ...panel };
+    expect(floatingBotBoxForHeadroom(overhangingBox, 0, area, area.y)).toEqual({
+      x: overhangingBox.x,
+      y: area.y,
+      ...panel,
+    });
+    const bottomOverhangingBox = {
+      x: area.x + area.width - 100,
+      y: area.y + area.height - 150,
+      ...panel,
+    };
+    expect(
+      floatingBotBoxForHeadroom(bottomOverhangingBox, -50, area, bottomOverhangingBox.y - headroom),
+    ).toBe(bottomOverhangingBox);
     // A bottom-anchored box with room above stays put when unfolding.
     const bottomBox = computeFloatingBotPanelBounds(area, undefined, compact);
     expect(floatingBotBoxForHeadroom(bottomBox, 0, area)).toBe(bottomBox);
@@ -364,63 +481,141 @@ describe("FloatingBotGlass", () => {
     );
   });
 
-  it("flies a thrown panel to the edge it heads for, on across a seam to the next screen", () => {
+  it("flings a thrown panel past the screen edge and springs it back into view across displays", () => {
     const box = { x: 500, y: 300, ...panel };
     const throwAt = (velocity: { x: number; y: number }, from = box, areas = [area]) =>
       planFloatingBotThrow({ box: from, velocity, activeArea: area, allAreas: areas });
     const rightWall = area.x + area.width - panel.width;
+    const bottomWall = area.y + area.height - panel.height;
+    const sampleFlight = (flight: NonNullable<ReturnType<typeof throwAt>>) => {
+      const points: Array<{ readonly t: number; readonly x: number; readonly y: number }> = [];
+      for (let ms = 0; ms <= Math.ceil(flight.seconds * 1000); ms += 1) {
+        const at = floatingBotThrowBoxAt(flight, ms / 1000);
+        // Electron's native setPosition rejects IEEE -0 when a negative trajectory crosses 0.
+        expect(Object.is(at.x, -0)).toBe(false);
+        expect(Object.is(at.y, -0)).toBe(false);
+        points.push({ t: ms / 1000, x: at.x, y: at.y });
+      }
+      return points;
+    };
 
-    const right = throwAt({ x: 2000, y: 0 });
-    expect(right?.to).toEqual({ ...box, x: rightWall });
-    expect(right?.stash).toEqual({ x: "right", y: null });
-    // Up and to the left meets the menu bar's edge first; fast enough along it, it slides on into
-    // the corner, and slower it stops where it met the edge.
-    const up = throwAt({ x: -2000, y: -2000 });
-    expect(up?.via.y).toBe(area.y);
-    expect(up?.to).toEqual({ ...box, x: area.x, y: area.y });
-    expect(up?.stash).toEqual({ x: "left", y: "top" });
-    const steep = throwAt({ x: -1000, y: -2000 });
-    expect(steep?.to).toEqual(steep?.via);
-    expect(steep?.stash).toEqual({ x: null, y: "top" });
-    // A short slide left over from a fast throw still lands within the same second.
-    const nearCorner = throwAt({ x: -2600, y: -2600 }, { ...box, x: area.x + 140, y: area.y });
-    expect(nearCorner?.to).toEqual({ ...box, x: area.x, y: area.y });
-    // Already against the top, a throw to the left flies along it.
-    const alongTop = throwAt({ x: -2000, y: -300 }, { ...box, y: area.y });
-    expect(alongTop?.to).toEqual({ ...box, x: area.x, y: area.y });
-    expect(alongTop?.stash).toEqual({ x: "left", y: "top" });
-    // Pressed into a corner already, it shows there at once.
-    const corner = { ...box, x: rightWall, y: area.y + area.height - panel.height };
-    const cornered = throwAt({ x: 2000, y: 2000 }, corner);
-    expect(cornered?.to).toEqual(corner);
-    expect(cornered?.stash).toEqual({ x: "right", y: "bottom" });
-    expect(cornered?.seconds).toBe(0);
+    // Cardinal throws carry release speed & direction past each screen edge, then return inside.
+    const slowRight = throwAt({ x: 1500, y: 0 })!;
+    const fastRight = throwAt({ x: 3500, y: 0 })!;
+    const left = throwAt({ x: -2000, y: 0 })!;
+    const up = throwAt({ x: 0, y: -2000 })!;
+    const down = throwAt({ x: 0, y: 2000 })!;
+
+    expect(slowRight.to).toEqual({ ...box, x: rightWall });
+    expect(slowRight.stash).toEqual({ x: "right", y: null });
+    expect(left.to).toEqual({ ...box, x: area.x });
+    expect(left.stash).toEqual({ x: "left", y: null });
+    expect(up.to).toEqual({ ...box, y: area.y });
+    expect(up.stash).toEqual({ x: null, y: "top" });
+    expect(down.to).toEqual({ ...box, y: bottomWall });
+    expect(down.stash).toEqual({ x: null, y: "bottom" });
+
+    const slowRightMaxX = Math.max(...sampleFlight(slowRight).map((p) => p.x));
+    const fastRightMaxX = Math.max(...sampleFlight(fastRight).map((p) => p.x));
+    expect(slowRightMaxX).toBeGreaterThan(rightWall + 80);
+    expect(fastRightMaxX).toBeGreaterThan(slowRightMaxX + 100);
+    expect(Math.min(...sampleFlight(left).map((p) => p.x))).toBeLessThan(area.x - 100);
+    expect(Math.min(...sampleFlight(up).map((p) => p.y))).toBeLessThan(area.y - 100);
+    expect(Math.max(...sampleFlight(down).map((p) => p.y))).toBeGreaterThan(bottomWall + 100);
+
+    // Diagonal throw overshoots past both edges into the corner; steep throw drifts gently on X.
+    const diagonal = throwAt({ x: -2000, y: -2000 })!;
+    expect(diagonal.to).toEqual({ ...box, x: area.x, y: area.y });
+    expect(diagonal.stash).toEqual({ x: "left", y: "top" });
+    const diagonalSamples = sampleFlight(diagonal);
+    expect(Math.min(...diagonalSamples.map((p) => p.x))).toBeLessThan(area.x - 100);
+    expect(Math.min(...diagonalSamples.map((p) => p.y))).toBeLessThan(area.y - 100);
+
+    const steep = throwAt({ x: -350, y: -2000 })!;
+    expect(steep.to.y).toBe(area.y);
+    expect(steep.to.x).toBeGreaterThan(area.x);
+    expect(steep.to.x).toBeLessThan(box.x);
+    expect(steep.stash).toEqual({ x: null, y: "top" });
+
+    // Already against the top or corner, a throw still flies out past the edge and returns cleanly.
+    const alongTop = throwAt({ x: -2000, y: -300 }, { ...box, y: area.y })!;
+    expect(alongTop.to).toEqual({ ...box, x: area.x, y: area.y });
+    expect(alongTop.stash).toEqual({ x: "left", y: "top" });
+    expect(Math.min(...sampleFlight(alongTop).map((p) => p.x))).toBeLessThan(area.x - 100);
+
+    const corner = { ...box, x: rightWall, y: bottomWall };
+    const cornered = throwAt({ x: 2000, y: 2000 }, corner)!;
+    expect(cornered.to).toEqual(corner);
+    expect(cornered.stash).toEqual({ x: "right", y: "bottom" });
+    expect(Math.max(...sampleFlight(cornered).map((p) => p.x))).toBeGreaterThan(rightWall + 100);
+    expect(Math.max(...sampleFlight(cornered).map((p) => p.y))).toBeGreaterThan(bottomWall + 100);
+
+    // Throws starting already partially off-screen work outward, inward across, and perpendicular.
+    const offRight = { ...box, x: rightWall + 150 };
+    const furtherOut = throwAt({ x: 2000, y: 0 }, offRight)!;
+    expect(Math.max(...sampleFlight(furtherOut).map((p) => p.x))).toBeGreaterThan(offRight.x + 50);
+    expect(furtherOut.to).toEqual({ ...box, x: rightWall });
+
+    const backAcross = throwAt({ x: -2000, y: 0 }, offRight)!;
+    expect(Math.min(...sampleFlight(backAcross).map((p) => p.x))).toBeLessThan(area.x - 100);
+    expect(backAcross.to).toEqual({ ...box, x: area.x });
+
+    const perpendicularUp = throwAt({ x: 0, y: -2000 }, offRight)!;
+    expect(Math.min(...sampleFlight(perpendicularUp).map((p) => p.y))).toBeLessThan(area.y - 100);
+    expect(perpendicularUp.to).toEqual({ ...box, x: rightWall, y: area.y });
+
     expect(throwAt({ x: FLOATING_BOT_THROW_SPEED - 1, y: 0 })).toBeNull();
 
+    // Multi-monitor throw crosses the seam, overshoots the far display's outer edge, and returns.
     const nextScreen = floatingBotPlacementArea({ x: 1540, y: 40, width: 1440, height: 900 });
-    expect(throwAt({ x: 3000, y: 0 }, box, [area, nextScreen])?.to.x).toBe(
-      nextScreen.x + nextScreen.width - panel.width,
-    );
+    const nextRightWall = nextScreen.x + nextScreen.width - panel.width;
+    const across = throwAt({ x: 3000, y: 0 }, box, [area, nextScreen])!;
+    expect(across.to.x).toBe(nextRightWall);
+    expect(Math.max(...sampleFlight(across).map((p) => p.x))).toBeGreaterThan(nextRightWall + 150);
 
-    // Each flight leaves at the release speed, never turns back, and lands within a second. One
-    // already against the edge keeps only the speed along it.
-    expect(alongTop?.startSpeed).toBe(2000);
-    expect(nearCorner?.startSpeed).toBe(2600);
-    for (const flight of [right!, up!, alongTop!, nearCorner!]) {
-      const { from } = flight;
-      const moved = (seconds: number) => {
-        const at = floatingBotThrowBoxAt(flight, seconds);
-        return Math.abs(at.x - from.x) + Math.abs(at.y - from.y);
-      };
+    // Initial velocity vector matches release speed and direction, and return from peak is monotonic.
+    for (const [flight, velocity] of [
+      [slowRight, { x: 1500, y: 0 }],
+      [fastRight, { x: 3500, y: 0 }],
+      [left, { x: -2000, y: 0 }],
+      [up, { x: 0, y: -2000 }],
+      [down, { x: 0, y: 2000 }],
+      [diagonal, { x: -2000, y: -2000 }],
+      [steep, { x: -350, y: -2000 }],
+    ] as const) {
+      expect(floatingBotThrowBoxAt(flight, 0)).toEqual(flight.from);
       const early = floatingBotThrowBoxAt(flight, 0.004);
-      expect(moved(0)).toBe(0);
-      expect(
-        Math.abs(Math.hypot(early.x - from.x, early.y - from.y) - flight.startSpeed * 0.004),
-      ).toBeLessThanOrEqual(2);
+      expect(Math.abs(early.x - flight.from.x - velocity.x * 0.004)).toBeLessThanOrEqual(2);
+      expect(Math.abs(early.y - flight.from.y - velocity.y * 0.004)).toBeLessThanOrEqual(2);
       expect(floatingBotThrowBoxAt(flight, flight.seconds)).toEqual(flight.to);
-      expect(flight.seconds).toBeLessThan(1);
-      for (let ms = 1; ms <= flight.seconds * 1000; ms += 1) {
-        expect(moved(ms / 1000)).toBeGreaterThanOrEqual(moved((ms - 1) / 1000));
+
+      // After peak overshoot on X or Y, distance to `to` decreases monotonically back into screen.
+      const samples = sampleFlight(flight);
+      const distX = samples.map((p) => Math.abs(p.x - flight.to.x));
+      if (flight.stash.x !== null) {
+        const peakIdx = samples.reduce(
+          (best, p, idx) =>
+            (flight.stash.x === "right" ? p.x > samples[best]!.x : p.x < samples[best]!.x)
+              ? idx
+              : best,
+          0,
+        );
+        for (let i = peakIdx + 1; i < distX.length; i += 1) {
+          expect(distX[i]!).toBeLessThanOrEqual(distX[i - 1]!);
+        }
+      }
+      const distY = samples.map((p) => Math.abs(p.y - flight.to.y));
+      if (flight.stash.y !== null) {
+        const peakIdx = samples.reduce(
+          (best, p, idx) =>
+            (flight.stash.y === "bottom" ? p.y > samples[best]!.y : p.y < samples[best]!.y)
+              ? idx
+              : best,
+          0,
+        );
+        for (let i = peakIdx + 1; i < distY.length; i += 1) {
+          expect(distY[i]!).toBeLessThanOrEqual(distY[i - 1]!);
+        }
       }
     }
   });
