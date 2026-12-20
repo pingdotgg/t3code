@@ -177,6 +177,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
@@ -3831,27 +3832,60 @@ export default function ChatView(props: ChatViewProps) {
         pendingDraftWork.end(draftKey);
       });
   });
-  const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
-    context: { terminalFocus: false },
-  });
-  const steerShortcut =
-    (steerShortcuts[0]?.key === "enter" &&
-    steerShortcuts[0].modKey &&
-    steerShortcuts[0].shiftKey &&
-    !steerShortcuts[0].altKey &&
-    !steerShortcuts[0].ctrlKey &&
-    !steerShortcuts[0].metaKey
-      ? steerShortcuts.find(
-          (shortcut) =>
-            shortcut.key === "enter" &&
-            shortcut.ctrlKey &&
-            !shortcut.metaKey &&
-            !shortcut.shiftKey &&
-            !shortcut.altKey,
-        )
-      : undefined) ??
-    steerShortcuts[0] ??
-    null;
+  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  // The queue control is mounted for every server thread but joins the footer only while it shows
+  // something, by its own rule: an optimistic message stops counting once the server has it.
+  const hasQueuedTurns =
+    queuedRunCount > 0 ||
+    optimisticUserMessages.some(
+      (message) =>
+        message.inputIntent === "queued_turn" &&
+        !serverProjection?.messages.some((committed) => committed.id === message.id),
+    );
+  // A focused draft can claim the same chord for Send and Next. Show the binding
+  // the keydown handler would actually use, including when focus alone changes.
+  const steerShortcut = useSyncExternalStore(
+    (onChange) => {
+      if (!hasQueuedTurns) return () => {};
+      const unsubscribe = useComposerDraftStore.subscribe(onChange);
+      ownerDocument.addEventListener("focusin", onChange);
+      ownerDocument.addEventListener("focusout", onChange);
+      return () => {
+        unsubscribe();
+        ownerDocument.removeEventListener("focusin", onChange);
+        ownerDocument.removeEventListener("focusout", onChange);
+      };
+    },
+    () => {
+      if (!hasQueuedTurns) return null;
+      const steerShortcuts = effectiveShortcutsForCommand(
+        keybindings,
+        "thread.steerQueuedMessage",
+        {
+          context: getShortcutContext(),
+        },
+      );
+      return (
+        (steerShortcuts[0]?.key === "enter" &&
+        steerShortcuts[0].modKey &&
+        steerShortcuts[0].shiftKey &&
+        !steerShortcuts[0].altKey &&
+        !steerShortcuts[0].ctrlKey &&
+        !steerShortcuts[0].metaKey
+          ? steerShortcuts.find(
+              (shortcut) =>
+                shortcut.key === "enter" &&
+                shortcut.ctrlKey &&
+                !shortcut.metaKey &&
+                !shortcut.shiftKey &&
+                !shortcut.altKey,
+            )
+          : undefined) ??
+        steerShortcuts[0] ??
+        null
+      );
+    },
+  );
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3924,16 +3958,6 @@ export default function ChatView(props: ChatViewProps) {
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
-  // The queue control is mounted for every server thread but joins the footer only while it shows
-  // something, by its own rule: an optimistic message stops counting once the server has it.
-  const hasQueuedTurns =
-    queuedRunCount > 0 ||
-    optimisticUserMessages.some(
-      (message) =>
-        message.inputIntent === "queued_turn" &&
-        !serverProjection?.messages.some((committed) => committed.id === message.id),
-    );
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
