@@ -59,6 +59,7 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -1755,7 +1756,7 @@ export const make = Effect.gen(function* () {
           } satisfies McpClientSession;
         }),
       ),
-      Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
+      Effect.withSpan("EnvironmentAuth.authenticateMcpClient", { attributes: routineSpan }),
     );
   };
 

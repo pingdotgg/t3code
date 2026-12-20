@@ -45,6 +45,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -751,94 +752,95 @@ const layerBase: Layer.Layer<
       return result === undefined ? [] : [result];
     }, Effect.uninterruptible);
 
-    const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
-      input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<
-          Parameters<EventSinkV2Shape["write"]>[0],
-          "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded"
-        >,
-    ) {
-      yield* Effect.annotateCurrentSpan({
-        "orchestration_v2.command_id": input.commandId ?? null,
-        "orchestration_v2.event_count": input.events.length,
-        "orchestration_v2.thread_id": input.events[0]?.threadId ?? null,
-      });
-
-      const batch = yield* CurrentProviderBatch;
-      if (batch !== undefined) batch.eventCount += input.events.length;
-      const event = input.events[0];
-      const prepareInsert = eventStore.prepareProgressInsert;
-      if (
-        batch === undefined &&
-        event !== undefined &&
-        input.events.length === 1 &&
-        input.effects.length === 0 &&
-        input.onlyIf === undefined &&
-        input.commandId === undefined &&
-        input.unlessNativeThreadOwned === undefined &&
-        prepareInsert &&
-        projectionStore.prepareProgress &&
-        Option.isNone(yield* Effect.serviceOption(sql.transactionService))
+    const writeEffect = Effect.fn("orchestrationV2.EventSink.write", { attributes: routineSpan })(
+      function* (
+        input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
+          Pick<
+            Parameters<EventSinkV2Shape["write"]>[0],
+            "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded"
+          >,
       ) {
-        const position =
-          event.type === "turn-item.updated" &&
-          (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
-          input.moveTurnItemToEnd === undefined
-            ? TurnItemPositionStore.preparePosition(sql, {
-                threadId: event.payload.threadId,
-                turnItemId: event.payload.id,
-                runId: event.payload.runId,
-                keepExisting: event.payload.status === "pending",
-              })
-            : undefined;
-        // A complete snapshot has no dependent reads, answer merge or outbox work.
+        yield* Effect.annotateCurrentSpan({
+          "orchestration_v2.command_id": input.commandId ?? null,
+          "orchestration_v2.event_count": input.events.length,
+          "orchestration_v2.thread_id": input.events[0]?.threadId ?? null,
+        });
+
+        const batch = yield* CurrentProviderBatch;
+        if (batch !== undefined) batch.eventCount += input.events.length;
+        const event = input.events[0];
+        const prepareInsert = eventStore.prepareProgressInsert;
         if (
-          position ||
-          event.type === "node.updated" ||
-          event.type === "message.updated" ||
-          event.type === "plan.updated" ||
-          (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+          batch === undefined &&
+          event !== undefined &&
+          input.events.length === 1 &&
+          input.effects.length === 0 &&
+          input.onlyIf === undefined &&
+          input.commandId === undefined &&
+          input.unlessNativeThreadOwned === undefined &&
+          prepareInsert &&
+          projectionStore.prepareProgress &&
+          Option.isNone(yield* Effect.serviceOption(sql.transactionService))
         ) {
-          const insert = yield* prepareInsert(
-            event,
-            position?.ordinal,
-            input.skipUnchangedNode,
-            input.decoded,
-          );
-          const projections = yield* projectionStore.prepareProgress(
-            event,
-            insert.payloadJson,
-            position?.ordinal,
-          );
-          return yield* coordinator.barrier(
-            writeProgress({
-              event,
-              prefix: position?.writes ?? [],
-              insert: insert.statement,
-              payloadLength: insert.payloadJson.length,
-              projections,
-            }),
-            [event.threadId],
-          );
-        }
-      }
-      const { committed } = yield* commitThenPublish(
-        projectedThreadIds(input.events),
-        Effect.gen(function* () {
+          const position =
+            event.type === "turn-item.updated" &&
+            (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
+            input.moveTurnItemToEnd === undefined
+              ? TurnItemPositionStore.preparePosition(sql, {
+                  threadId: event.payload.threadId,
+                  turnItemId: event.payload.id,
+                  runId: event.payload.runId,
+                  keepExisting: event.payload.status === "pending",
+                })
+              : undefined;
+          // A complete snapshot has no dependent reads, answer merge or outbox work.
           if (
-            input.skipUnchangedNode &&
-            event?.type === "node.updated" &&
-            input.events.length === 1 &&
-            (yield* projectionStore.isNodeStored(event.payload))
-          )
-            return { committed: [], outcomes: [] };
-          if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            position ||
+            event.type === "node.updated" ||
+            event.type === "message.updated" ||
+            event.type === "plan.updated" ||
+            (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+          ) {
+            const insert = yield* prepareInsert(
+              event,
+              position?.ordinal,
+              input.skipUnchangedNode,
+              input.decoded,
+            );
+            const projections = yield* projectionStore.prepareProgress(
+              event,
+              insert.payloadJson,
+              position?.ordinal,
+            );
+            return yield* coordinator.barrier(
+              writeProgress({
+                event,
+                prefix: position?.writes ?? [],
+                insert: insert.statement,
+                payloadLength: insert.payloadJson.length,
+                projections,
+              }),
+              [event.threadId],
+            );
           }
-          // Check ownership in the same transaction that claims the native session.
-          const imported = input.unlessNativeThreadOwned;
-          if (imported?.nativeThreadRef != null) {
-            const owners = yield* sql`
+        }
+        const { committed } = yield* commitThenPublish(
+          projectedThreadIds(input.events),
+          Effect.gen(function* () {
+            if (
+              input.skipUnchangedNode &&
+              event?.type === "node.updated" &&
+              input.events.length === 1 &&
+              (yield* projectionStore.isNodeStored(event.payload))
+            )
+              return { committed: [], outcomes: [] };
+            if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
+              return { committed: [], outcomes: [] };
+            }
+            // Check ownership in the same transaction that claims the native session.
+            const imported = input.unlessNativeThreadOwned;
+            if (imported?.nativeThreadRef != null) {
+              const owners = yield* sql`
               SELECT 1
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
@@ -851,41 +853,42 @@ const layerBase: Layer.Layer<
                 ) = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: [] };
-          }
-          // Checkpoint capture can finish after a cohort writer reads its parent run.
-          // Merge in this transaction so the event log and projection keep that completion.
-          const events = input.updateDelegatedCompletionOnly
-            ? yield* updateDelegatedCompletionOnly(input.events, () => true)
-            : input.events;
-          const normalized = yield* normalizeEvents(
-            input.guardPendingRequestCancellations === true
-              ? yield* guardRequestCancellations(events)
-              : events,
-            input.moveTurnItemToEnd,
-            input.keepStoredContextUsage,
-          );
-          const committed = yield* eventStore.append({
-            ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-            events: normalized,
-          });
-          const outcomes = yield* applyStoredEvents(committed);
-          yield* effectOutbox.enqueue(input.effects);
-          return { committed, outcomes };
-        }).pipe(Effect.withTracerEnabled(false)),
-        ({ committed, outcomes }) =>
-          Effect.gen(function* () {
-            if (input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(
-                EffectOutbox.lanesForEffects(input.effects),
-                input.effects.length,
-              );
+              if (owners.length > 0) return { committed: [], outcomes: [] };
             }
-            yield* publishStoredEvents(committed, outcomes);
-          }),
-      );
-      return committed;
-    });
+            // Checkpoint capture can finish after a cohort writer reads its parent run.
+            // Merge in this transaction so the event log and projection keep that completion.
+            const events = input.updateDelegatedCompletionOnly
+              ? yield* updateDelegatedCompletionOnly(input.events, () => true)
+              : input.events;
+            const normalized = yield* normalizeEvents(
+              input.guardPendingRequestCancellations === true
+                ? yield* guardRequestCancellations(events)
+                : events,
+              input.moveTurnItemToEnd,
+              input.keepStoredContextUsage,
+            );
+            const committed = yield* eventStore.append({
+              ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+              events: normalized,
+            });
+            const outcomes = yield* applyStoredEvents(committed);
+            yield* effectOutbox.enqueue(input.effects);
+            return { committed, outcomes };
+          }).pipe(Effect.withTracerEnabled(false)),
+          ({ committed, outcomes }) =>
+            Effect.gen(function* () {
+              if (input.effects.length > 0) {
+                yield* effectOutbox.notifyAvailable(
+                  EffectOutbox.lanesForEffects(input.effects),
+                  input.effects.length,
+                );
+              }
+              yield* publishStoredEvents(committed, outcomes);
+            }),
+        );
+        return committed;
+      },
+    );
 
     const cancelUnsettledEffects = (threadId: ThreadId, cancellation?: EffectCancellation) =>
       cancellation === undefined
@@ -1524,6 +1527,7 @@ const layerBase: Layer.Layer<
 
     const withProviderBatch: EventSinkV2Shape["withProviderBatch"] = Effect.fn(
       "orchestrationV2.EventSink.providerBatch",
+      { attributes: routineSpan },
     )(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {

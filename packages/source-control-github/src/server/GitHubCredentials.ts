@@ -27,6 +27,7 @@ import {
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { routineSpan } from "@t3tools/shared/routineSpan";
 
 /**
  * Every gh run on the server shares this. A burst of them (a status poll across many checkouts)
@@ -322,7 +323,9 @@ export const make = Effect.gen(function* () {
   const cacheKey = (host: string, accounts: ReadonlyArray<string>) =>
     [host, ...accounts].join("\u0000");
 
-  const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
+  const lookup = Effect.fn("GitHubCredentials.lookup", { attributes: routineSpan })(function* (
+    key: string,
+  ) {
     const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
     let selected: { readonly token: string; readonly account: string | undefined } | null =
@@ -358,7 +361,9 @@ export const make = Effect.gen(function* () {
           : MISSING_TTL,
   });
 
-  const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {
+  const saved = Effect.fn("GitHubCredentials.saved", { attributes: routineSpan })(function* (
+    rawHost: string,
+  ) {
     const host = normalizeHost(rawHost);
     if (!isGitHubHost(host)) return yield* new GitHubNotSignedInError({ host });
     if ((yield* hostChoice(host))?.enabled === false) {
@@ -375,22 +380,24 @@ export const make = Effect.gen(function* () {
   });
 
   return GitHubCredentials.of({
-    get: Effect.fn("GitHubCredentials.get")(function* (rawHost, repository) {
-      const host = normalizeHost(rawHost);
-      const fromSettings = yield* saved(host);
-      if (Option.isSome(fromSettings)) return fromSettings.value;
-      const choice = yield* hostChoice(host);
-      const credential = yield* Cache.get(
-        cache,
-        cacheKey(host, hostAccountsFor(choice, repository)),
-      );
-      const { account: _hostAccount, ...rules } = choice ?? {};
-      return credential.source === "gh" &&
-        credential.account !== undefined &&
-        hostAccountsFor({ enabled: true, ...rules }, repository).includes(credential.account)
-        ? { ...credential, ruled: true }
-        : credential;
-    }),
+    get: Effect.fn("GitHubCredentials.get", { attributes: routineSpan })(
+      function* (rawHost, repository) {
+        const host = normalizeHost(rawHost);
+        const fromSettings = yield* saved(host);
+        if (Option.isSome(fromSettings)) return fromSettings.value;
+        const choice = yield* hostChoice(host);
+        const credential = yield* Cache.get(
+          cache,
+          cacheKey(host, hostAccountsFor(choice, repository)),
+        );
+        const { account: _hostAccount, ...rules } = choice ?? {};
+        return credential.source === "gh" &&
+          credential.account !== undefined &&
+          hostAccountsFor({ enabled: true, ...rules }, repository).includes(credential.account)
+          ? { ...credential, ruled: true }
+          : credential;
+      },
+    ),
     saved,
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
