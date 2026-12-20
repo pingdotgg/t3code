@@ -33,6 +33,7 @@ import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks"
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { sshEnvironments } from "../../state/sshEnvironments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { LINK_ACCESS_CHOICES } from "../threads/LinkRequestCard";
@@ -82,7 +83,11 @@ function LinkSeveralSheet(props: {
     peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
   const linksState = linkListState(links);
-  const machineIds = machines.map((machine) => machine.environmentId).join("\n");
+  const machineIds = [
+    ...new Set(
+      machines.map((machine) => machine.bridge?.viaEnvironmentId ?? machine.environmentId),
+    ),
+  ].join("\n");
   const scoped = useMemo(
     () =>
       machineIds
@@ -101,6 +106,16 @@ function LinkSeveralSheet(props: {
   const link = useAtomCommand(peerLinkEnvironment.linkInBatch, {
     label: "link several environments",
     // The failure cause holds the request, and with it the code; keep it out of the console.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const mintBridgePeer = useAtomCommand(sshEnvironments.mintBridgePeerPairing, {
+    label: "mint ssh bridge peer pairing",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const revokeBridgeToken = useAtomCommand(sshEnvironments.revokeBridgePeerToken, {
+    label: "revoke ssh bridge peer token",
     reportFailure: false,
     reportDefect: false,
   });
@@ -127,6 +142,30 @@ function LinkSeveralSheet(props: {
       machines: chosen,
       access,
       mint: (targetId, access) => mintPairingCodeOn(targetId, access, props.environmentId),
+      mintBridge: async (machine, linkAccess) => {
+        const minted = await mintBridgePeer({
+          environmentId: machine.bridge.viaEnvironmentId,
+          input: {
+            bridgeId: machine.bridge.bridgeId,
+            access: linkAccess,
+            includeBridgeToken: !machine.bridge.directFromHost,
+          },
+        });
+        return minted._tag === "Success"
+          ? Result.succeed({
+              code: minted.value.credential,
+              ...(minted.value.bridgeToken !== null
+                ? { bridgeToken: minted.value.bridgeToken }
+                : {}),
+              ...(minted.value.bridgeTokenId !== null
+                ? { bridgeTokenId: minted.value.bridgeTokenId }
+                : {}),
+            })
+          : Result.fail(squashAtomCommandFailure(minted));
+      },
+      revokeBridgeToken: async (viaEnvironmentId, tokenId) => {
+        await revokeBridgeToken({ environmentId: viaEnvironmentId, input: { tokenId } });
+      },
       link: async (input) => {
         const result = await link({ environmentId: props.environmentId, input });
         return result._tag === "Success"

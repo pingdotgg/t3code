@@ -1,5 +1,7 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  buildSshBridgePathPrefix,
+  SSH_BRIDGE_INTERNAL_SCHEME,
   type AuthMcpClientAccess,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -8,11 +10,13 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
   type PeerLinkClientPairingResult,
+  type SharedSshEnvironmentSummary,
+  type SshBridgeId,
   readNoisePin,
   resolveEnvironmentMachineKind,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -21,6 +25,7 @@ import {
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
+import { environmentEndpointUrl } from "./environment/endpoint.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -130,6 +135,23 @@ export interface LinkableMachine {
    * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
+  /**
+   * Present when this machine is reached through a relay host's SSH bridge (`C -> A -> B`)
+   * or directly over `ssh-bridge://<bridgeId>` from host A itself (`directFromHost: true`).
+   */
+  readonly bridge?: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly viaLabel: string;
+    readonly bridgeId: SshBridgeId;
+    readonly directFromHost: boolean;
+    readonly viaConnected: boolean;
+  };
+}
+
+export interface SharedSshLinkCandidate {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly viaLabel: string;
+  readonly item: SharedSshEnvironmentSummary;
 }
 
 /** A loopback address names whichever machine opens it: the linking server, not this one. */
@@ -137,6 +159,30 @@ const isLoopbackUrl = (url: string) => {
   const hostname = parsedUrl(url)?.hostname;
   return hostname !== undefined && isLocalLoopbackHost(hostname);
 };
+
+const isPeerLinkableDirectUrl = (url: string): boolean => {
+  const parsed = URL.parse(url);
+  if (parsed === null) return false;
+  if (parsed.protocol === "https:") return true;
+  return parsed.protocol === "http:" && isTailnetHost(parsed.hostname);
+};
+
+function environmentReachableUrls(
+  environment: EnvironmentPresentation & { readonly environmentId: EnvironmentId },
+  connect: ReadonlyMap<string, RelayDiscoveredEnvironment>,
+): ReadonlyArray<string> {
+  const reported = (environment.serverConfig?.directEndpoints ?? []).map(
+    (endpoint) => endpoint.httpBaseUrl,
+  );
+  const routes = connectionRoutes(environment.entry).flatMap((route) => {
+    const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
+    return url === null ? [] : [url];
+  });
+  const relay = connect.get(environment.environmentId)?.environment.endpoint;
+  return [
+    ...new Set([...reported, ...routes, ...(relay === undefined ? [] : [relay.httpBaseUrl])]),
+  ].filter((url) => !isLoopbackUrl(url));
+}
 
 /**
  * The catalog's machines other than the thread's own, in catalog order, then those only T3
@@ -152,21 +198,97 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  readonly sharedSsh?: ReadonlyArray<SharedSshLinkCandidate>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
   );
+  const envById = new Map(input.environments.map((env) => [env.environmentId, env]));
+  const bridgeUrlsFor = (viaEnvironmentId: EnvironmentId, bridgeId: SshBridgeId) => {
+    if (input.threadEnvironmentId === viaEnvironmentId) {
+      return [`${SSH_BRIDGE_INTERNAL_SCHEME}${bridgeId}`];
+    }
+    const viaEnv = envById.get(viaEnvironmentId);
+    const viaUrls = (
+      viaEnv !== undefined
+        ? environmentReachableUrls(viaEnv, input.connect)
+        : (() => {
+            const relay = input.connect.get(viaEnvironmentId)?.environment.endpoint;
+            return relay !== undefined && !isLoopbackUrl(relay.httpBaseUrl)
+              ? [relay.httpBaseUrl]
+              : [];
+          })()
+    ).filter(isPeerLinkableDirectUrl);
+    const prefix = buildSshBridgePathPrefix(bridgeId);
+    return viaUrls.map((url) => environmentEndpointUrl(url, prefix));
+  };
+
+  const scoreBridgeOption = (option: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly viaLabel: string;
+    readonly bridgeId: SshBridgeId;
+  }) => {
+    const urls = bridgeUrlsFor(option.viaEnvironmentId, option.bridgeId);
+    const directFromHost = input.threadEnvironmentId === option.viaEnvironmentId;
+    const viaConnected = input.environments.some(
+      (env) =>
+        env.environmentId === option.viaEnvironmentId && env.connection.phase === "connected",
+    );
+    // Prefer local host (`ssh-bridge://`), then connected relays with peer-linkable URLs.
+    const score = (urls.length > 0 ? 4 : 0) + (directFromHost ? 2 : 0) + (viaConnected ? 1 : 0);
+    return { ...option, urls, directFromHost, viaConnected, score };
+  };
+
+  const bestSharedByEnvId = new Map<
+    EnvironmentId,
+    ReturnType<typeof scoreBridgeOption> & { readonly candidate: SharedSshLinkCandidate }
+  >();
+  for (const candidate of input.sharedSsh ?? []) {
+    const envId = candidate.item.environmentId;
+    if (envId === null || envId === input.threadEnvironmentId) continue;
+    const ranked = {
+      ...scoreBridgeOption({
+        viaEnvironmentId: candidate.viaEnvironmentId,
+        viaLabel: candidate.viaLabel,
+        bridgeId: candidate.item.bridgeId,
+      }),
+      candidate,
+    };
+    const prev = bestSharedByEnvId.get(envId);
+    if (prev === undefined || ranked.score > prev.score) {
+      bestSharedByEnvId.set(envId, ranked);
+    }
+  }
+
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
-      const reported = (environment.serverConfig?.directEndpoints ?? []).map(
-        (endpoint) => endpoint.httpBaseUrl,
+      const directUrls = environmentReachableUrls(environment, input.connect);
+      const savedBridgeOptions = connectionRoutes(environment.entry).flatMap((route) =>
+        Option.isSome(route.profile) && route.profile.value._tag === "BridgedConnectionProfile"
+          ? [
+              scoreBridgeOption({
+                viaEnvironmentId: route.profile.value.viaEnvironmentId,
+                viaLabel: route.profile.value.viaLabel,
+                bridgeId: route.profile.value.bridgeId,
+              }),
+            ]
+          : [],
       );
-      const routes = connectionRoutes(environment.entry).flatMap((route) => {
-        const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
-        return url === null ? [] : [url];
-      });
-      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const sharedBest = bestSharedByEnvId.get(environment.environmentId);
+      const allBridgeOptions =
+        sharedBest === undefined ? savedBridgeOptions : [...savedBridgeOptions, sharedBest];
+      let bestBridge: ReturnType<typeof scoreBridgeOption> | null = null;
+      for (const option of allBridgeOptions) {
+        if (bestBridge === null || option.score > bestBridge.score) {
+          bestBridge = option;
+        }
+      }
+      // PeerLinks refuses plain-HTTP LAN endpoints, so ignore non-HTTPS/non-Tailscale
+      // directEndpoints when deciding whether to route peer links over the SSH bridge.
+      const linkableDirectUrls =
+        bestBridge !== null ? directUrls.filter(isPeerLinkableDirectUrl) : directUrls;
+      const chosenBridge = linkableDirectUrls.length === 0 ? bestBridge : null;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -175,13 +297,18 @@ export function linkableMachines(input: {
         connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
-        urls: [
-          ...new Set([
-            ...reported,
-            ...routes,
-            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
-          ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        urls: chosenBridge !== null ? chosenBridge.urls : directUrls,
+        ...(chosenBridge !== null
+          ? {
+              bridge: {
+                viaEnvironmentId: chosenBridge.viaEnvironmentId,
+                viaLabel: chosenBridge.viaLabel,
+                bridgeId: chosenBridge.bridgeId,
+                directFromHost: chosenBridge.directFromHost,
+                viaConnected: chosenBridge.viaConnected,
+              },
+            }
+          : {}),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -206,7 +333,35 @@ export function linkableMachines(input: {
         urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
       };
     });
-  return [...saved, ...connectOnly];
+  const knownIds = new Set<string>([
+    ...savedIds,
+    ...connectOnly.map((machine) => machine.environmentId),
+  ]);
+  const sharedOnly: Array<LinkableMachine> = [];
+  for (const [envId, { candidate, urls, viaConnected }] of bestSharedByEnvId) {
+    if (knownIds.has(envId) || urls.length === 0) {
+      continue;
+    }
+    knownIds.add(envId);
+    sharedOnly.push({
+      environmentId: envId,
+      label: candidate.item.label,
+      machine: candidate.item.machine ?? "linux",
+      connected: false,
+      connectOnly: false,
+      linked: linkedIds.has(envId),
+      saved: null,
+      urls,
+      bridge: {
+        viaEnvironmentId: candidate.viaEnvironmentId,
+        viaLabel: candidate.viaLabel,
+        bridgeId: candidate.item.bridgeId,
+        directFromHost: input.threadEnvironmentId === candidate.viaEnvironmentId,
+        viaConnected,
+      },
+    });
+  }
+  return [...saved, ...connectOnly, ...sharedOnly];
 }
 
 const words = (text: string) =>
@@ -522,6 +677,7 @@ export function linkRequestAnswerInput(
           | { readonly url: string };
         readonly access: AuthMcpClientAccess;
         readonly pairingCode: string;
+        readonly bridgeToken?: string;
       }
     | { readonly type: "use-existing"; readonly environmentId: EnvironmentId }
     | { readonly type: "decline" },
@@ -530,11 +686,21 @@ export function linkRequestAnswerInput(
   if (answer.type !== "link") return { ...base, answer };
   const pairingCode = answer.pairingCode.trim();
   if (pairingCode.length === 0) return null;
+  const bridgeToken = answer.bridgeToken?.trim();
   const { target } = answer;
   if ("url" in target) {
     const url = target.url.trim();
     if (url.length === 0) return null;
-    return { ...base, answer: { type: "link", urls: [url], access: answer.access, pairingCode } };
+    return {
+      ...base,
+      answer: {
+        type: "link",
+        urls: [url],
+        access: answer.access,
+        pairingCode,
+        ...(bridgeToken ? { bridgeToken } : {}),
+      },
+    };
   }
   const [first, ...rest] = target.urls;
   if (first === undefined) return null;
@@ -547,6 +713,7 @@ export function linkRequestAnswerInput(
       urls: [first, ...rest],
       access: answer.access,
       pairingCode,
+      ...(bridgeToken ? { bridgeToken } : {}),
     },
   };
 }
@@ -554,6 +721,8 @@ export function linkRequestAnswerInput(
 /** Failures whose message is written for the user and never echoes the request payload. */
 const USER_FACING_FAILURE_TAGS = new Set([
   "PeerLinkRequestError",
+  "PeerLinkError",
+  "SshEnvironmentError",
   "EnvironmentAuthorizationError",
   "PeerPairingCodeError",
 ]);

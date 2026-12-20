@@ -3,6 +3,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   type NoiseMediaControl,
   NOISE_MEDIA_MAX_MESSAGE_BYTES,
+  SSH_BRIDGE_ROUTE_PREFIX,
   decodeNoiseMediaFrame,
   encodeNoiseMediaControl,
   encodeNoiseMediaData,
@@ -23,6 +24,22 @@ class BrowserMediaClosed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("BrowserMediaClosed", {}) {}
 const closed = () => new BrowserMediaClosed();
+
+const sshBridgeClientRequestHeaders = [
+  "authorization",
+  "dpop",
+  "x-t3-orchestration-protocol",
+  "if-none-match",
+  "if-modified-since",
+  "content-encoding",
+];
+
+const sshBridgeClientResponseHeaders = [
+  "www-authenticate",
+  "x-t3-orchestration-protocol",
+  "retry-after",
+  "x-t3-bridge-auth",
+];
 
 export const serveBrowserNoiseMedia = Effect.fn("connectNoise.browserMedia")(
   function* (
@@ -98,6 +115,7 @@ export const serveBrowserNoiseMedia = Effect.fn("connectNoise.browserMedia")(
       return;
     }
 
+    const isBridgeRequest = request.path.startsWith(`${SSH_BRIDGE_ROUTE_PREFIX}/`);
     const headers = request.headers ?? {};
     if (
       Object.entries(headers).some(
@@ -109,6 +127,7 @@ export const serveBrowserNoiseMedia = Effect.fn("connectNoise.browserMedia")(
             "range",
             "if-range",
             ...(peer ? peerRequestHeaders : []),
+            ...(!peer && isBridgeRequest ? sshBridgeClientRequestHeaders : []),
           ].includes(key) || /[\r\n]/.test(value),
       )
     )
@@ -180,6 +199,7 @@ export const serveBrowserNoiseMedia = Effect.fn("connectNoise.browserMedia")(
         "cache-control",
         "content-security-policy",
         ...(peer ? peerResponseHeaders : []),
+        ...(!peer && isBridgeRequest ? sshBridgeClientResponseHeaders : []),
       ]) {
         const value = response.headers[field];
         if (typeof value === "string") headers[field] = value;

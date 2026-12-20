@@ -1262,12 +1262,18 @@ const resolveWorkspaceDocument = Effect.fn("AssetAccess.resolveWorkspaceDocument
 });
 
 export const resolveNoisePreviewDocument = Effect.fn("AssetAccess.resolveNoisePreviewDocument")(
-  function* (token: string, relativePath: string, context: string) {
+  function* (token: string, relativePath: string, context?: string) {
     const claims = yield* verifyAssetClaims(token, context);
     const decoded = decodeRelativePath(relativePath);
-    if (!decoded || (claims?.kind !== "workspace-file" && claims?.kind !== "workspace-file-exact"))
-      return null;
-    return yield* resolveWorkspaceDocument(claims, decoded);
+    if (!decoded || !claims) return null;
+    if (claims.kind === "workspace-file" || claims.kind === "workspace-file-exact") {
+      return yield* resolveWorkspaceDocument(claims, decoded);
+    }
+    if (claims.kind === "media-file-exact") {
+      const asset = yield* resolveAsset(token, relativePath, context);
+      return asset?.kind === "file" ? asset : null;
+    }
+    return null;
   },
 );
 

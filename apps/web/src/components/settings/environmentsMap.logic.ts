@@ -258,14 +258,22 @@ export function buildFleetGraph(input: {
       const to = fleetEnvironmentNodeId(link.environmentId);
       const id = `link:${from}>${to}`;
       if (to === from || edges.has(id)) continue;
-      if (!nodes.has(to)) {
+      const existingNode = nodes.get(to);
+      const nonBridgedAddress = link.bridged === true ? null : (link.urls[0] ?? null);
+      if (existingNode === undefined) {
         nodes.set(to, {
           id: to,
           kind: "target",
           environmentId: link.environmentId,
           label: link.label,
-          address: link.urls[0] ?? null,
+          address: nonBridgedAddress,
         });
+      } else if (
+        existingNode.kind === "target" &&
+        existingNode.address === null &&
+        nonBridgedAddress !== null
+      ) {
+        nodes.set(to, { ...existingNode, address: nonBridgedAddress });
       }
       edges.set(id, {
         id,
@@ -333,6 +341,14 @@ export const worseLinkHealth = (left: PeerLinkHealth, right: PeerLinkHealth) =>
  * Whether the map offers to link a one-way link's target back to its source: the same rule
  * the link dialogs use, read from what the map knows of the two machines.
  */
+const isBridgedOnlyNode = (graph: FleetGraph, nodeId: string): boolean => {
+  const routes = graph.edges.filter(
+    (edge): edge is Extract<FleetEdge, { readonly kind: "route" }> =>
+      edge.kind === "route" && edge.to === nodeId,
+  );
+  return routes.length > 0 && routes.every((edge) => edge.routeKind === "ssh-bridge");
+};
+
 export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): boolean {
   const source = graph.nodes.find((node) => node.id === edge.from);
   const target = graph.nodes.find((node) => node.id === edge.to);
@@ -343,6 +359,7 @@ export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): bo
       connected: source.phase === "connected",
       writable: source.canWriteAccess,
       urls: source.hasLinkAddress ? [""] : [],
+      bridged: isBridgedOnlyNode(graph, source.id),
     },
     target: {
       connected: target.phase === "connected",
@@ -355,6 +372,7 @@ export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): bo
               .filter((other) => other.from === target.id)
               .map((other) => other.link)
           : null,
+      bridged: isBridgedOnlyNode(graph, target.id),
     },
   });
   return offer.kind === "offered";
@@ -676,6 +694,7 @@ export function fleetLinkOffer(
         edge.kind === "link" &&
         edge.to === target.id &&
         edge.from !== source.id &&
+        edge.link.bridged !== true &&
         edge.link.access === "full-access" &&
         edge.health.kind === "reachable" &&
         graph.nodes.some(
@@ -686,17 +705,19 @@ export function fleetLinkOffer(
             node.canWriteAccess,
         ),
     );
-    // A link the source has keeps its own addresses, even if the client thinks it expired.
-    const ownUrls = own?.link.urls.filter((url) => url.trim() !== "") ?? [];
+    // A direct link the source already holds keeps its own addresses; a bridged link cannot be
+    // renewed via bare addresses (no bridgeToken / internal ssh-bridge:// URL).
+    const ownDirect = own !== undefined && own.link.bridged !== true;
+    const ownUrls = ownDirect ? own.link.urls.filter((url) => url.trim() !== "") : [];
     return {
       ...base,
       path: via === undefined ? "pairing-code" : "through-link",
       target: {
         kind: "address",
-        addresses: own !== undefined ? ownUrls : target.address === null ? [] : [target.address],
+        addresses: ownDirect ? ownUrls : target.address === null ? [] : [target.address],
         saved: ownUrls.length > 0,
         // A link the source has without an address of its own names no machine at another's.
-        ...(known && (own === undefined || ownUrls.length > 0)
+        ...(known && (!ownDirect || ownUrls.length > 0)
           ? { expected: { environmentId: target.environmentId, label: target.label } }
           : {}),
         ...(via === undefined

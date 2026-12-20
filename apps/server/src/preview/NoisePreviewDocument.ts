@@ -8,7 +8,7 @@ import { assetFileResponse } from "../http.ts";
 
 export const makeNoisePreviewDocument = Effect.fn("preview.noiseDocument")(function* (
   entry: URL,
-  context: string,
+  context: string | undefined,
   signal: AbortSignal,
 ) {
   const parts = /^\/api\/assets\/([\w.-]+)\/[^/]+\.(?:html?|pdf)$/i.exec(entry.pathname);

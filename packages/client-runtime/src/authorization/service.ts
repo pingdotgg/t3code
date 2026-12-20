@@ -34,7 +34,7 @@ import {
 } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import { environmentDpopTargetUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
@@ -90,6 +90,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly httpClient?: HttpClient.HttpClient;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDpop: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
@@ -106,10 +107,12 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
+      readonly httpClient?: HttpClient.HttpClient;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
       rejectedAccessToken?: string,
+      httpClient?: HttpClient.HttpClient,
     ) => Effect.Effect<
       Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>,
       ConnectionAttemptError
@@ -140,6 +143,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly expectedEnvironmentId: EnvironmentId;
       readonly expiresAtEpochMs: number;
       readonly directConnection?: DirectDpopConnection;
+      readonly httpClient?: HttpClient.HttpClient;
     }) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
@@ -327,9 +331,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly httpClient?: HttpClient.HttpClient;
     }) {
+      const client = input.httpClient ?? httpClient;
       const checked = checkedDescriptors.get(input.httpBaseUrl);
       checkedDescriptors.delete(input.httpBaseUrl);
+      const isBridged =
+        input.httpClient !== undefined || input.httpBaseUrl.includes("/api/ssh-bridge/");
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
       const descriptor =
@@ -340,11 +348,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           : yield* fetchDescriptor(
               input.httpBaseUrl,
               input.connectionMethod,
-              // An SSH forward listens on loopback but reaches a remote host.
-              input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
+              // An SSH forward or SSH bridge may need to wake a remote SSH tunnel beyond 3s.
+              input.connectionMethod === "direct" &&
+                !isBridged &&
+                isNearbyAddress(input.httpBaseUrl)
                 ? NEARBY_DESCRIPTOR_TIMEOUT_MS
                 : undefined,
-            ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+            ).pipe(Effect.provideService(HttpClient.HttpClient, client));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         return yield* environmentMismatchError({
           expected: input.expectedEnvironmentId,
@@ -364,7 +374,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly httpClient?: HttpClient.HttpClient;
     }) {
+      const client = input.httpClient ?? httpClient;
       const descriptor = yield* verifyDirectEndpoint(input);
       const socket =
         options.directWebSocketHeaders === true
@@ -383,7 +395,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                 connectionMethod: input.connectionMethod,
               }).pipe(
                 Effect.mapError(mapRemoteEnvironmentError),
-                Effect.provideService(HttpClient.HttpClient, httpClient),
+                Effect.provideService(HttpClient.HttpClient, client),
               ),
             };
       return {
@@ -535,7 +547,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const bootstrapProof = yield* signer
         .createProof({
           method: "POST",
-          url: environmentEndpointUrl(bootstrap.endpoint.httpBaseUrl, "/oauth/token"),
+          url: environmentDpopTargetUrl(bootstrap.endpoint.httpBaseUrl, "/oauth/token"),
         })
         .pipe(
           Effect.mapError(
@@ -819,7 +831,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
     rejectedAccessToken?: string,
+    overrideClient?: HttpClient.HttpClient,
   ) {
+    const client = overrideClient ?? httpClient;
     return yield* directTokenLocks.withLock(
       connection.connectionId,
       Effect.gen(function* () {
@@ -838,7 +852,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const proof = yield* signer
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
+            url: environmentDpopTargetUrl(connection.httpBaseUrl, "/oauth/token"),
           })
           .pipe(
             Effect.mapError(
@@ -852,7 +866,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           dpopProof: proof,
         }).pipe(
           Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(HttpClient.HttpClient, client),
           Effect.withSpan("environment.authorization.directRenewal"),
         );
         const renewed = new DpopConnectionCredential({
@@ -880,10 +894,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
+      const client = input.httpClient ?? httpClient;
       const descriptor = yield* verifyDirectEndpoint({
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
+        ...(input.httpClient !== undefined ? { httpClient: input.httpClient } : {}),
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
@@ -899,8 +915,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                   proofError(msg("Could not create the websocket authorization proof.")),
                 ),
               ),
-        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
-      let credential = yield* directDpopToken(connection);
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.result);
+      let credential = yield* directDpopToken(connection, undefined, input.httpClient);
       let socket = yield* openSocket(credential);
       // A token the host refuses before its expiry, such as after a clock jump, renews once.
       if (
@@ -910,7 +926,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         socket.failure.credentialFailureReason !== "session_revoked" &&
         socket.failure.dpopFailureReason === undefined
       ) {
-        credential = yield* directDpopToken(connection, credential.accessToken);
+        credential = yield* directDpopToken(connection, credential.accessToken, input.httpClient);
         socket = yield* openSocket(credential);
       }
       if (Result.isFailure(socket)) {
@@ -1249,8 +1265,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }),
     authorizeDirectDpop,
     authorizeDirectDpopHttp: Effect.fn("environment.authorization.directHttp")(
-      function* (connection, rejectedAccessToken) {
-        const credential = yield* directDpopToken(connection, rejectedAccessToken);
+      function* (connection, rejectedAccessToken, overrideClient) {
+        const credential = yield* directDpopToken(connection, rejectedAccessToken, overrideClient);
         return directHttpAuthorization(connection, credential);
       },
     ),
@@ -1280,7 +1296,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             ? getDpopToken({ expectedEnvironmentId: input.expectedEnvironmentId }).pipe(
                 Effect.map(({ token }) => token.expiresAtEpochMs),
               )
-            : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
+            : directDpopToken(direct, undefined, input.httpClient).pipe(
+                Effect.map((credential) => credential.expiresAtEpochMs),
+              )
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           // A relay blip retries until expiry; a blocked credential ends the loop.

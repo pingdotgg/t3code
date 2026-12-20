@@ -143,7 +143,7 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <
 }: {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly viaNoise?: (origin: string) => Effect.Effect<A, E3, R3>;
-  readonly viaServer: (client: ServerClient) => Effect.Effect<A, E, R>;
+  readonly viaServer: (client: ServerClient, origin: string) => Effect.Effect<A, E, R>;
   readonly locally: Effect.Effect<A, E2, R2>;
 }) {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
@@ -164,7 +164,7 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <
   const { origin } = running.value;
   const execute = Effect.gen(function* () {
     if (running.value.noiseOnly && viaNoise) return yield* viaNoise(origin);
-    return yield* viaServer(yield* serverClient(origin, scopes));
+    return yield* viaServer(yield* serverClient(origin, scopes), origin);
   });
   return yield* execute.pipe(
     Effect.timeout(REQUEST_TIMEOUT),

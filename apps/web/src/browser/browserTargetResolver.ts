@@ -82,8 +82,19 @@ const resolveLoopbackUrlOrThrow = (
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
   if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
-  const target = readPreparedConnection(environmentId)?.target;
-  if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
+  const connection = readPreparedConnection(environmentId);
+  if (connection?.target && reachesEnvironmentLoopback(connection.target)) return normalizedUrl;
+  const environmentUrl = readEnvironmentUrl(environmentId);
+  // A bridged connection's HTTP origin belongs to relay Host A, never Host B.
+  if (
+    connection?.target?._tag === "BridgedConnectionTarget" ||
+    connection?.bridgeAuth !== undefined ||
+    environmentUrl.pathname.includes("/api/ssh-bridge/")
+  ) {
+    throw new Error(
+      "This environment port needs the planned authenticated preview gateway; its server address is not directly private-network reachable.",
+    );
+  }
   return resolveEnvironmentPortTarget(
     environmentId,
     {
@@ -92,7 +103,7 @@ const resolveLoopbackUrlOrThrow = (
       protocol: parsed.protocol === "https:" ? "https" : "http",
       path: `${parsed.pathname}${parsed.search}${parsed.hash}`,
     },
-    readEnvironmentUrl(environmentId),
+    environmentUrl,
     rawUrl,
     parsed,
   ).resolvedUrl;

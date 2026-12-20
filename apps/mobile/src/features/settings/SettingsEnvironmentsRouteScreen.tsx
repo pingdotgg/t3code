@@ -17,6 +17,7 @@ import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { RelayCompatibilitySwitch } from "../connection/RelayCompatibilitySwitch";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
+import { SharedSshEnvironmentsSection } from "../connection/SharedSshEnvironmentsSection";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -212,6 +213,17 @@ export function SettingsEnvironmentsRouteScreen() {
             <RelayCompatibilitySwitch environments={connectedCloudEnvironments} />
           </View>
         ) : null}
+        {!SHOWCASE_ENABLED
+          ? connectedEnvironments
+              .filter((environment) => environment.connectionState === "connected")
+              .map((environment) => (
+                <SharedSshEnvironmentsSection
+                  key={environment.environmentId}
+                  environmentId={environment.environmentId}
+                  environmentLabel={environment.environmentLabel}
+                />
+              ))
+          : null}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

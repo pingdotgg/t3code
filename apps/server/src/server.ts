@@ -145,6 +145,8 @@ import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as ServerSshEnvironmentManager from "./ssh/ServerSshEnvironmentManager.ts";
+import * as SshBridgeProxy from "./ssh/SshBridgeProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -1091,6 +1093,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(BrowserCookieReader.layer),
   Layer.provideMerge(DesktopBrowserChannel.layer),
+  // Server-hosted SSH environments and single-port bridge tickets/proxy.
+  Layer.provideMerge(ServerSshEnvironmentManager.layer.pipe(Layer.provide(NetService.layer))),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(
@@ -1157,6 +1161,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
+    SshBridgeProxy.layer,
     ServerBrowserStream.routeLayer,
     BrowserBridgeStream.routeLayer,
     PreviewTunnel.routeLayer,

@@ -55,6 +55,19 @@ describe("previewPdfAssetUrl", () => {
     const source = "https://environment.test/api/assets/token/guide.pdf#page=2";
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
   });
+
+  it("preserves SSH bridge asset path prefixes for PDF previews", () => {
+    const bridgedBase = "https://host-a.test/api/ssh-bridge/bridge_1234/a/asset-ticket-1";
+    expect(
+      previewPdfAssetUrl(
+        "http://127.0.0.1:14537/api/assets/signed-token/guide.pdf?revision=2#page=3",
+        bridgedBase,
+      ),
+    ).toBe(`${bridgedBase}/api/assets/signed-token/guide.pdf?revision=2#page=3`);
+    expect(
+      previewPdfAssetUrl(`${bridgedBase}/api/assets/signed-token/guide.pdf#page=4`, bridgedBase),
+    ).toBe(`${bridgedBase}/api/assets/signed-token/guide.pdf#page=4`);
+  });
 });
 
 describe("resolveAddressBarInput", () => {

@@ -67,3 +67,17 @@ export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
     ),
 });
+
+export const connectBridgedEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:connection:connect-bridged",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.BridgedConnectionInput) =>
+      `${input.viaEnvironmentId}:${input.bridgeId}`,
+  },
+  execute: (input: ConnectionOnboarding.BridgedConnectionInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.registerBridged(input)),
+    ),
+});

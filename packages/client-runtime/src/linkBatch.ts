@@ -4,6 +4,7 @@ import {
   type PeerLinkCreateInput,
   type PeerLinkFailureKind,
   type PeerLinkSummary,
+  type SshBridgePeerTokenId,
   peerLinkFailureKind,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -56,9 +57,9 @@ export const linkBatchCandidates = (
         ? "links_unknown"
         : machine.linked
           ? "linked"
-          : !machine.connected
+          : !(machine.bridge !== undefined ? machine.bridge.viaConnected : machine.connected)
             ? "not_connected"
-            : !writable.has(machine.environmentId)
+            : !writable.has(machine.bridge?.viaEnvironmentId ?? machine.environmentId)
               ? "no_access"
               : machine.urls.length === 0
                 ? "no_address"
@@ -84,6 +85,7 @@ export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mSourc
 export type LinkBackBlock =
   | "target_links_off"
   | "target_no_access"
+  | "target_bridged"
   | "source_no_access"
   | "source_no_address";
 
@@ -111,6 +113,8 @@ export const linkBackOffer = (input: {
     readonly writable: boolean;
     /** Its own links: null until they are known. */
     readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">> | null;
+    /** Bridged SSH machines only support one-way access from this host in v1. */
+    readonly bridged?: boolean;
   } | null;
   readonly source: {
     readonly environmentId: EnvironmentId;
@@ -118,10 +122,15 @@ export const linkBackOffer = (input: {
     /** The client's session there may create pairing codes: `access:write`. */
     readonly writable: boolean;
     readonly urls: ReadonlyArray<string>;
+    /** Bridged SSH machines only support one-way access in v1. */
+    readonly bridged?: boolean;
   };
 }): LinkBackOffer => {
   const { target, source } = input;
   if (target === null || !target.connected || !source.connected) return { kind: "hidden" };
+  if (target.bridged === true || source.bridged === true) {
+    return { kind: "blocked", reason: "target_bridged" };
+  }
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
@@ -151,6 +160,10 @@ export const linkBackBlockLabel = (
     case "target_no_access":
       return resolve(
         msg`${{ target: names.target }} cannot link back: your session there cannot create links.`,
+      );
+    case "target_bridged":
+      return resolve(
+        msg`${{ target: names.target }} cannot link back: SSH-bridged machines only support one-way links in this version.`,
       );
     case "source_no_access":
       return resolve(
@@ -209,13 +222,29 @@ const linkFailure = (failure: unknown): LinkAttemptOutcome & { readonly kind: "f
   return { kind: "failed", failure: "other", detail: null };
 };
 
-type BatchMachine = Pick<LinkableMachine, "environmentId" | "label" | "urls">;
+type BatchMachine = Pick<LinkableMachine, "environmentId" | "label" | "urls" | "bridge">;
 
 type MintPairingCode = (
   environmentId: EnvironmentId,
   access: AuthMcpClientAccess,
   recipientId?: EnvironmentId,
 ) => Promise<Result.Result<string, unknown>>;
+
+export interface MintedBridgePairing {
+  readonly code: string;
+  readonly bridgeToken?: string;
+  readonly bridgeTokenId?: SshBridgePeerTokenId;
+}
+
+type MintBridgePairing = (
+  machine: BatchMachine & { readonly bridge: NonNullable<LinkableMachine["bridge"]> },
+  access: AuthMcpClientAccess,
+) => Promise<Result.Result<MintedBridgePairing, unknown>>;
+
+type RevokeBridgeToken = (
+  viaEnvironmentId: EnvironmentId,
+  tokenId: SshBridgePeerTokenId,
+) => Promise<void>;
 
 /**
  * One link to `machine`: a one-use code minted there with the client's session, handed to
@@ -225,24 +254,64 @@ export async function linkWithMintedCode(input: {
   readonly machine: BatchMachine;
   readonly access: AuthMcpClientAccess;
   readonly mint: MintPairingCode;
+  readonly mintBridge?: MintBridgePairing;
+  readonly revokeBridgeToken?: RevokeBridgeToken;
   readonly link: (input: PeerLinkCreateInput) => Promise<Result.Result<unknown, unknown>>;
 }): Promise<LinkAttemptOutcome> {
   const { machine } = input;
   const [url, ...alternateUrls] = machine.urls;
   if (url === undefined) return { kind: "failed", failure: "unreachable", detail: null };
+  let mintedBridgeToken: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly tokenId: SshBridgePeerTokenId;
+  } | null = null;
   try {
-    const minted = await input.mint(machine.environmentId, input.access);
-    if (Result.isFailure(minted)) return { kind: "failed", failure: "no_code", detail: null };
+    let pairingCode: string;
+    let bridgeToken: string | undefined;
+    if (machine.bridge !== undefined && input.mintBridge !== undefined) {
+      const minted = await input.mintBridge(
+        machine as BatchMachine & { readonly bridge: NonNullable<LinkableMachine["bridge"]> },
+        input.access,
+      );
+      if (Result.isFailure(minted)) return { kind: "failed", failure: "no_code", detail: null };
+      pairingCode = minted.success.code;
+      bridgeToken = minted.success.bridgeToken;
+      if (minted.success.bridgeTokenId !== undefined) {
+        mintedBridgeToken = {
+          viaEnvironmentId: machine.bridge.viaEnvironmentId,
+          tokenId: minted.success.bridgeTokenId,
+        };
+      }
+    } else {
+      const minted = await input.mint(machine.environmentId, input.access);
+      if (Result.isFailure(minted)) return { kind: "failed", failure: "no_code", detail: null };
+      pairingCode = minted.success;
+    }
     const linked = await input.link({
       url,
       ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
       expectedEnvironmentId: machine.environmentId,
       expectedLabel: machine.label,
-      pairingCode: minted.success,
+      pairingCode,
+      ...(bridgeToken !== undefined ? { bridgeToken } : {}),
       access: input.access,
     });
-    return Result.isSuccess(linked) ? { kind: "linked" } : linkFailure(linked.failure);
+    if (Result.isSuccess(linked)) {
+      return { kind: "linked" };
+    }
+    if (mintedBridgeToken !== null) {
+      await input.revokeBridgeToken?.(
+        mintedBridgeToken.viaEnvironmentId,
+        mintedBridgeToken.tokenId,
+      );
+    }
+    return linkFailure(linked.failure);
   } catch {
+    if (mintedBridgeToken !== null) {
+      await input
+        .revokeBridgeToken?.(mintedBridgeToken.viaEnvironmentId, mintedBridgeToken.tokenId)
+        .catch(() => {});
+    }
     return { kind: "failed", failure: "other", detail: null };
   }
 }
@@ -257,6 +326,8 @@ export async function runLinkBatch(input: {
   readonly machines: ReadonlyArray<BatchMachine>;
   readonly access: AuthMcpClientAccess;
   readonly mint: MintPairingCode;
+  readonly mintBridge?: MintBridgePairing;
+  readonly revokeBridgeToken?: RevokeBridgeToken;
   readonly link: (input: PeerLinkCreateInput) => Promise<Result.Result<unknown, unknown>>;
   /**
    * Also links each of `targets` back to `source` once its own link is made. `link` creates
@@ -275,9 +346,16 @@ export async function runLinkBatch(input: {
   readonly onOutcome?: (environmentId: EnvironmentId, outcome: LinkBatchOutcome) => void;
 }): Promise<ReadonlyMap<EnvironmentId, LinkBatchOutcome>> {
   const outcomes = new Map<EnvironmentId, LinkBatchOutcome>();
-  const { access, mint, back } = input;
+  const { access, mint, mintBridge, revokeBridgeToken, back } = input;
   const linkOne = async (machine: BatchMachine): Promise<LinkBatchOutcome> => {
-    const outcome = await linkWithMintedCode({ machine, access, mint, link: input.link });
+    const outcome = await linkWithMintedCode({
+      machine,
+      access,
+      mint,
+      ...(mintBridge !== undefined ? { mintBridge } : {}),
+      ...(revokeBridgeToken !== undefined ? { revokeBridgeToken } : {}),
+      link: input.link,
+    });
     if (outcome.kind !== "linked" || !back?.targets.has(machine.environmentId)) return outcome;
     return {
       kind: "linked",

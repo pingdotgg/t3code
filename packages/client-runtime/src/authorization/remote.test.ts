@@ -346,4 +346,35 @@ describe("remote environment authorization", () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
+
+  it.effect(
+    "preserves SSH bridge path prefix on HTTP and WS URLs while signing DPoP against relay origin path",
+    () =>
+      Effect.gen(function* () {
+        const fetch = recordedFetch(
+          Response.json({ ticket: "b-ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        );
+        const proofs: Array<{ readonly method: string; readonly url: string }> = [];
+        const wsUrl = yield* resolveRemoteDpopWebSocketConnectionUrl({
+          wsBaseUrl: "wss://a.example.com/api/ssh-bridge/bridge_box_b",
+          httpBaseUrl: "https://a.example.com/api/ssh-bridge/bridge_box_b",
+          accessToken: "dpop-access-token",
+          createProof: (input) => {
+            proofs.push({ method: input.method, url: input.url });
+            return Effect.succeed("proof-bridge");
+          },
+        }).pipe(provideRemoteHttp(fetch.fetchFn));
+
+        expect(String(fetch.calls[0]?.[0])).toBe(
+          "https://a.example.com/api/ssh-bridge/bridge_box_b/api/auth/websocket-ticket/rpc",
+        );
+        expect(proofs).toEqual([
+          { method: "POST", url: "https://a.example.com/api/auth/websocket-ticket/rpc" },
+          { method: "GET", url: "https://a.example.com/ws" },
+        ]);
+        expect(wsUrl).toBe(
+          "wss://a.example.com/api/ssh-bridge/bridge_box_b/ws?wsTicket=b-ws-ticket&dpop=proof-bridge",
+        );
+      }),
+  );
 });

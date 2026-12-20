@@ -218,6 +218,8 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
       return "VPN";
     case "ssh":
       return "SSH";
+    case "ssh-bridge":
+      return gt`SSH bridge`;
     case "public":
       return gt({ context: "kind of network route: a public internet address" })`Public`;
   }

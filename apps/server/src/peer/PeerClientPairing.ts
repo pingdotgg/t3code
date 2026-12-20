@@ -6,6 +6,8 @@ import {
   AuthStandardClientScopes,
   EnvironmentHttpApi,
   managedCapabilityDenial,
+  parseInternalSshBridgeUrl,
+  parseSshBridgeBaseUrl,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
@@ -204,6 +206,22 @@ const make = Effect.gen(function* () {
       urls,
       reason,
     });
+    // Bridged C -> A -> B links and internal A -> B SSH links cannot issue direct client pairings:
+    // clients pair with B via relay host A's SSH discovery flow instead.
+    if (
+      stored.value.bridged === true ||
+      urls.some(
+        (url) => parseSshBridgeBaseUrl(url) !== null || parseInternalSshBridgeUrl(url) !== null,
+      )
+    ) {
+      return {
+        type: "unsupported" as const,
+        environmentId,
+        label,
+        urls: [],
+        reason: "refused" as const,
+      };
+    }
     const pinned = trusted?.peers.find(
       (peer) => peer.environmentId === environmentId && urls.includes(peer.origin),
     );

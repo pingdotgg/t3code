@@ -1661,7 +1661,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (sshStartedAt !== undefined) deadline += event.at - sshStartedAt;
           sshStartedAt =
             event.progress.stage === "preparing" &&
-            event.progress.target?._tag === "SshConnectionTarget"
+            (event.progress.target?._tag === "SshConnectionTarget" ||
+              event.progress.target?._tag === "BridgedConnectionTarget")
               ? event.at
               : undefined;
           if (event.progress.stage === "synchronizing") {

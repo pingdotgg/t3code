@@ -49,9 +49,11 @@ import {
   useEnvironmentScopeDenied,
   usePreparedConnection,
 } from "~/state/session";
+import { sshEnvironments } from "~/state/sshEnvironments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -209,6 +211,11 @@ function LinkedEnvironmentRow({
             <h3 className="text-sm font-medium text-foreground" dir={textDirection(link.label)}>
               {link.label}
             </h3>
+            {link.bridged === true ? (
+              <Badge variant="outline">
+                <T>SSH bridge</T>
+              </Badge>
+            ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
             {t(messages(accessConfig[link.access].label))} · {status}
@@ -345,6 +352,16 @@ export function LinkEnvironmentDialog({
     reportFailure: false,
     reportDefect: false,
   });
+  const mintBridgePeer = useAtomCommand(sshEnvironments.mintBridgePeerPairing, {
+    label: "mint ssh bridge peer pairing",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const revokeBridgeToken = useAtomCommand(sshEnvironments.revokeBridgePeerToken, {
+    label: "revoke ssh bridge peer token",
+    reportFailure: false,
+    reportDefect: false,
+  });
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
@@ -380,12 +397,33 @@ export function LinkEnvironmentDialog({
     setMintFailed((failed) => new Set([...failed].filter((id) => id !== targetId)));
   }
   if (stale.pasteChosen) setManualFor(null);
-  const canMint = pairing.kind === "mint";
+  const bridgeTarget = machine !== null && "bridge" in machine ? (machine.bridge ?? null) : null;
+  const mayMintViaBridge = useAtomValue(
+    sshEnvironments.mintBridgePeerPairing.permissionAtom(
+      bridgeTarget?.viaEnvironmentId ?? null,
+      bridgeTarget === null ? undefined : { bridgeId: bridgeTarget.bridgeId, access },
+    ),
+  );
+  // Linking a third-party server through Host A's bridge always requires Host A to mint a
+  // revocable bridge peer token; falling back to Host B's code or a pasted code always 401s.
+  const requiresBridgeMint = bridgeTarget !== null && !bridgeTarget.directFromHost && !needsAddress;
+  const canMintBridge =
+    bridgeTarget !== null &&
+    bridgeTarget.viaConnected &&
+    !needsAddress &&
+    (requiresBridgeMint || !pairingInput.pasted) &&
+    mayMintViaBridge;
+  const bridgeHostOffline = requiresBridgeMint && !bridgeTarget.viaConnected;
+  const bridgeAccessDenied = requiresBridgeMint && bridgeTarget.viaConnected && !mayMintViaBridge;
+  const bridgeBlocked = bridgeHostOffline || bridgeAccessDenied;
+  const canMint = requiresBridgeMint ? canMintBridge : pairing.kind === "mint" || canMintBridge;
   // Minting with this client's own session there comes first: it needs no third machine. A pasted
   // code wins over a route, even one that shows up after the paste.
-  const throughCandidate = pairingInput.pasted
-    ? null
-    : (prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null)));
+  const throughCandidate =
+    pairingInput.pasted || requiresBridgeMint
+      ? null
+      : (prefilledThrough ??
+        (targetId === null || canMint ? null : (routes.get(targetId) ?? null)));
   const via = useEnvironment(throughCandidate?.viaEnvironmentId ?? null);
   // The environment holding the link refuses a level this client's session there does not hold.
   const mayPairThrough = useAtomValue(
@@ -407,7 +445,10 @@ export function LinkEnvironmentDialog({
       ? throughCandidate
       : null;
   const waiting =
-    through === null && (pairing.kind === "checking" || pairing.kind === "unavailable")
+    through === null &&
+    !canMintBridge &&
+    !bridgeBlocked &&
+    (pairing.kind === "checking" || pairing.kind === "unavailable")
       ? pairing
       : null;
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
@@ -415,6 +456,7 @@ export function LinkEnvironmentDialog({
   const ready =
     through !== null ||
     (selected !== null &&
+      !bridgeBlocked &&
       (!needsAddress || address.trim().length > 0) &&
       (canMint || pairingCode.trim().length > 0));
   const handleOpenChange = (next: boolean) => {
@@ -470,11 +512,53 @@ export function LinkEnvironmentDialog({
     );
     return null;
   };
-  // Settles to the code to link with, or null after reporting why there is none.
-  const resolvePairingCode = async () => {
-    if (!canMint || targetId === null) return pairingCode.trim();
+  // Settles to the code (and optional SSH bridge peer token) to link with, or null on failure.
+  const resolvePairingCredentials = async (): Promise<{
+    readonly code: string;
+    readonly bridgeToken?: string;
+    readonly mintedBridgeToken?: {
+      readonly viaEnvironmentId: EnvironmentId;
+      readonly tokenId: NonNullable<
+        Extract<
+          Awaited<ReturnType<typeof mintBridgePeer>>,
+          { _tag: "Success" }
+        >["value"]["bridgeTokenId"]
+      >;
+    };
+  } | null> => {
+    if (canMintBridge && bridgeTarget !== null) {
+      const minted = await mintBridgePeer({
+        environmentId: bridgeTarget.viaEnvironmentId,
+        input: {
+          bridgeId: bridgeTarget.bridgeId,
+          access,
+          includeBridgeToken: !bridgeTarget.directFromHost,
+          ...(source?.label ? { label: source.label } : {}),
+        },
+      });
+      if (minted._tag === "Success") {
+        return {
+          code: minted.value.credential,
+          ...(minted.value.bridgeToken !== null ? { bridgeToken: minted.value.bridgeToken } : {}),
+          ...(minted.value.bridgeTokenId !== null
+            ? {
+                mintedBridgeToken: {
+                  viaEnvironmentId: bridgeTarget.viaEnvironmentId,
+                  tokenId: minted.value.bridgeTokenId,
+                },
+              }
+            : {}),
+        };
+      }
+      if (!isAtomCommandInterrupted(minted)) {
+        failureToast(gt`Could not link the environment`, String(squashAtomCommandFailure(minted)));
+      }
+      return null;
+    }
+    if (requiresBridgeMint) return null;
+    if (!canMint || targetId === null) return { code: pairingCode.trim() };
     const minted = await mintPairingCodeOn(targetId, access, environmentId);
-    if (Result.isSuccess(minted)) return minted.success;
+    if (Result.isSuccess(minted)) return { code: minted.success };
     setMintFailed((failed) => new Set(failed).add(targetId));
     failureToast(gt`Could not link the environment`, linkRequestFailureMessage(minted.failure, m));
     return null;
@@ -496,13 +580,13 @@ export function LinkEnvironmentDialog({
             through,
             prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
           );
-    const code = through === null ? await resolvePairingCode() : null;
+    const resolvedCredentials = through === null ? await resolvePairingCredentials() : null;
     const result =
       through !== null
         ? throughInput === null
           ? null
           : await link({ environmentId, input: { ...throughInput, access } })
-        : code === null
+        : resolvedCredentials === null
           ? null
           : await link({
               environmentId,
@@ -519,7 +603,10 @@ export function LinkEnvironmentDialog({
                         expectedLabel: prefilledExpected.label,
                       }
                     : {}),
-                pairingCode: code,
+                pairingCode: resolvedCredentials.code,
+                ...(resolvedCredentials.bridgeToken !== undefined
+                  ? { bridgeToken: resolvedCredentials.bridgeToken }
+                  : {}),
                 access,
               },
             });
@@ -544,6 +631,12 @@ export function LinkEnvironmentDialog({
             },
           })
         : null;
+    if (result?._tag !== "Success" && resolvedCredentials?.mintedBridgeToken !== undefined) {
+      void revokeBridgeToken({
+        environmentId: resolvedCredentials.mintedBridgeToken.viaEnvironmentId,
+        input: { tokenId: resolvedCredentials.mintedBridgeToken.tokenId },
+      });
+    }
     inFlight.current = false;
     setBusy(false);
     if (result === null) return;
@@ -656,8 +749,19 @@ export function LinkEnvironmentDialog({
             {needsAddress && through === null && address.trim() ? (
               <LinkAddressWarning address={address} />
             ) : null}
-            {selected === null || canMint || through !== null ? null : waiting !== null &&
-              machine !== null ? (
+            {selected === null || canMint || through !== null ? null : bridgeBlocked &&
+              bridgeTarget !== null ? (
+              <p className="text-xs text-muted-foreground">
+                {bridgeHostOffline
+                  ? t("Connect to {host} first to link machines through its SSH bridge.", {
+                      host: bridgeTarget.viaLabel,
+                    })
+                  : t(
+                      "Your session on {host} cannot create SSH bridge credentials. Sign in with access management on {host} to link other machines through its bridge.",
+                      { host: bridgeTarget.viaLabel },
+                    )}
+              </p>
+            ) : waiting !== null && machine !== null ? (
               <LinkPairingWait
                 machine={machine}
                 pairing={waiting}

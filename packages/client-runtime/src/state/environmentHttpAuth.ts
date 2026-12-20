@@ -15,6 +15,7 @@ import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { environmentDpopTargetUrl } from "../environment/endpoint.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeEnvironmentHttpRequest,
@@ -170,6 +171,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     | "target"
     | "transport"
     | "noiseHttpClient"
+    | "bridgeAuth"
   >;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<
@@ -266,9 +268,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             cause,
           });
         const direct = authorization.directConnection;
+        const bridgeHttp = input.prepared.bridgeAuth?.httpClient;
         if (direct !== undefined) {
           authorization = yield* remote.value
-            .authorizeDirectDpopHttp(direct, rejectedAccessToken)
+            .authorizeDirectDpopHttp(direct, rejectedAccessToken, bridgeHttp)
             .pipe(Effect.mapError(authFetchError));
         } else {
           const current = yield* remote.value
@@ -291,14 +294,24 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
+      const bridgeHttp = input.prepared.bridgeAuth?.httpClient;
       const groupClient = makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const client = yield* noise && encryptedHttp
         ? groupClient.pipe(Effect.provideService(HttpClient.HttpClient, encryptedHttp))
-        : groupClient;
+        : bridgeHttp !== undefined
+          ? groupClient.pipe(Effect.provideService(HttpClient.HttpClient, bridgeHttp))
+          : groupClient;
+      const proofUrl =
+        input.prepared.bridgeAuth !== undefined
+          ? environmentDpopTargetUrl(
+              httpBaseUrl,
+              requestUrlFor(new URL(httpBaseUrl).origin).slice(new URL(httpBaseUrl).origin.length),
+            )
+          : requestUrl;
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
-        requestUrl,
+        proofUrl,
         input.signer,
       );
       requestInFlight = true;

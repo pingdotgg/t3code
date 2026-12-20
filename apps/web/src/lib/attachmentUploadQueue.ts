@@ -5,9 +5,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  SSH_BRIDGE_AUTH_HEADER,
   type ChatAttachment,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { resolveBridgeApiTicket } from "@t3tools/client-runtime/connection";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -150,6 +152,7 @@ function uploadBytes(input: {
   readonly url: string;
   readonly file: File;
   readonly mimeType: string;
+  readonly extraHeaders?: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
   readonly onTransportFailure: () => void;
@@ -159,6 +162,11 @@ function uploadBytes(input: {
     xhr.open("POST", input.url, true);
     xhr.timeout = UPLOAD_STALL_TIMEOUT_MS;
     xhr.setRequestHeader("Content-Type", input.mimeType);
+    if (input.extraHeaders) {
+      for (const [name, value] of Object.entries(input.extraHeaders)) {
+        xhr.setRequestHeader(name, value);
+      }
+    }
     const startedAt = performance.now();
     xhr.upload.addEventListener("progress", (event) => {
       // `timeout` counts from the start of the request. Moving it forward with each progress
@@ -349,13 +357,46 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
             ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl)
             : null;
         },
-        transport: (url) =>
-          Effect.tryPromise({
+        transport: Effect.fn("WebAttachmentUploads.transport")(function* (url) {
+          const connection = readPreparedConnection(job.environmentId);
+          if (connection?.browserMedia !== undefined) {
+            // Bridged over browser Noise: upload through the encrypted browser media transport
+            // instead of XHR against `https://noise.invalid/...`.
+            const browserMedia = connection.browserMedia;
+            yield* Effect.tryPromise({
+              try: async (signal) => {
+                const response = await browserMedia.fetch(url, {
+                  method: "POST",
+                  headers: { "content-type": mimeType },
+                  body: new Uint8Array(await file.arrayBuffer()),
+                  signal,
+                });
+                if (response.status < 200 || response.status >= 300) {
+                  throw translatableError(msg`Upload rejected (${{ status: response.status }})`);
+                }
+                if (!signal.aborted) onProgress(1);
+              },
+              catch: (cause) => {
+                transportFailed = true;
+                return attachmentUploadError(cause);
+              },
+            });
+            return;
+          }
+          let extraHeaders: Record<string, string> | undefined;
+          if (connection?.bridgeAuth !== undefined && connection.mediaOrigins === undefined) {
+            const bridgeTicket = yield* resolveBridgeApiTicket(connection.bridgeAuth);
+            if (bridgeTicket !== undefined) {
+              extraHeaders = { [SSH_BRIDGE_AUTH_HEADER]: `Bearer ${bridgeTicket}` };
+            }
+          }
+          yield* Effect.tryPromise({
             try: (signal) =>
               uploadBytes({
                 url,
                 file,
                 mimeType,
+                ...(extraHeaders !== undefined ? { extraHeaders } : {}),
                 signal,
                 onTransportFailure: () => {
                   transportFailed = true;
@@ -365,7 +406,8 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
                 },
               }),
             catch: attachmentUploadError,
-          }),
+          });
+        }),
       });
   if (result.status === "uploaded") {
     setUploadState(job.image.id, {

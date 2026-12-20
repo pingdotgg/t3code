@@ -11,7 +11,10 @@ import {
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentConnectionPhase,
+  PreparedConnection,
+} from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -24,6 +27,13 @@ import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+
+export function preparedAssetBaseUrl(
+  connection: Pick<PreparedConnection, "httpBaseUrl" | "bridgeAuth"> | null | undefined,
+): string | null {
+  if (!connection) return null;
+  return connection.bridgeAuth?.assetBaseUrl ?? connection.httpBaseUrl;
+}
 
 export type AssetUrlState = RuntimeAssetUrlState & { readonly waiting?: boolean };
 
@@ -54,7 +64,7 @@ export function useAssetUrlState(
   return {
     ...assetUrlStateFromResult(
       result,
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+      preparedAssetBaseUrl(preparedConnection._tag === "Some" ? preparedConnection.value : null),
     ),
     ...(result.waiting ? { waiting: true } : {}),
   };
@@ -89,8 +99,8 @@ export function useShownImageAssetUrlState(
 }
 
 function resolveLiveAssetUrl(environmentId: EnvironmentId, relativeUrl: string): string | null {
-  const connection = readPreparedConnection(environmentId);
-  return connection === null ? null : resolveAssetUrl(connection.httpBaseUrl, relativeUrl);
+  const base = preparedAssetBaseUrl(readPreparedConnection(environmentId));
+  return base === null ? null : resolveAssetUrl(base, relativeUrl);
 }
 
 export function useAssetUrlRefresh(
@@ -149,9 +159,10 @@ export function useAssetUrls(
     }
     const result = results[resultIndex];
     resultIndex += 1;
+    const base = preparedAssetBaseUrl(preparedConnection.value);
     urls.push(
-      result && AsyncResult.isSuccess(result)
-        ? resolveAssetUrl(preparedConnection.value.httpBaseUrl, result.value.relativeUrl)
+      result && AsyncResult.isSuccess(result) && base !== null
+        ? resolveAssetUrl(base, result.value.relativeUrl)
         : null,
     );
   }

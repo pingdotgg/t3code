@@ -131,6 +131,10 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
 
     const result = yield* Effect.scoped(
       Effect.gen(function* () {
+        const effectiveWebSocketConstructor: typeof webSocketConstructor =
+          prepared.bridgeAuth?.openBrowserSocket !== undefined
+            ? (url) => prepared.bridgeAuth!.openBrowserSocket!(url) as unknown as WebSocket
+            : webSocketConstructor;
         const protocolContext = yield* Layer.build(
           Layer.effect(
             RpcClient.Protocol,
@@ -146,7 +150,9 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
                   openTimeout: SOCKET_OPEN_TIMEOUT,
                   ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
                 }).pipe(
-                  Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
+                  Layer.provide(
+                    Layer.succeed(Socket.WebSocketConstructor, effectiveWebSocketConstructor),
+                  ),
                 ),
                 RpcSerialization.layerJson,
               ),
@@ -230,10 +236,15 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
               descriptor.environmentId === environmentId && isCompatibleDescriptor(descriptor),
             () => "not-ready" as const,
           ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            httpBaseUrl === prepared.httpBaseUrl
+              ? (prepared.bridgeAuth?.httpClient ?? httpClient)
+              : httpClient,
+          ),
         ),
       ),
     ).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.option,
       Effect.repeat({
         schedule: Schedule.spaced(Duration.seconds(1)),

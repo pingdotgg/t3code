@@ -37,6 +37,20 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     ),
 });
 
+export const connectBridgedEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:connect-bridged",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.BridgedConnectionInput) =>
+      `${input.viaEnvironmentId}:${input.bridgeId}`,
+  },
+  execute: (input: ConnectionOnboarding.BridgedConnectionInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.registerBridged(input)),
+    ),
+});
+
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>

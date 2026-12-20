@@ -1,8 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { isBridgedOnlyEntry } from "@t3tools/client-runtime/connection";
 import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
+  type SharedSshLinkCandidate,
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
@@ -22,6 +24,7 @@ import { environmentPresentations } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { useEnvironmentsWithScope } from "./session";
+import { sshEnvironments } from "./sshEnvironments";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -29,6 +32,10 @@ export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtom
 /** Each environment's link list as the settings list loads it, in the order of the ids. */
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
   peerLinkEnvironment.list({ environmentId, input: {} }),
+);
+
+const sharedSshListsAtom = environmentAtomList("ssh-environments:shared-lists", (environmentId) =>
+  sshEnvironments.listShared({ environmentId, input: {} }),
 );
 
 /** Whether `environmentId` offers links, so its threads may name another machine. */
@@ -105,11 +112,35 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const sshBridgeHosts = enabled
+    ? environments.filter(
+        (environment) =>
+          environment.connection.phase === "connected" &&
+          environment.serverConfig?.environment.capabilities.sshBridge === true,
+      )
+    : [];
+  const sharedSshLists = useAtomValue(
+    sharedSshListsAtom(environmentIdsKey(sshBridgeHosts.map((host) => host.environmentId))),
+  );
+  const sharedSsh: Array<SharedSshLinkCandidate> = [];
+  for (let index = 0; index < sshBridgeHosts.length; index += 1) {
+    const host = sshBridgeHosts[index]!;
+    const result = sharedSshLists[index];
+    if (result?._tag !== "Success") continue;
+    for (const item of result.value.environments) {
+      sharedSsh.push({
+        viaEnvironmentId: host.environmentId,
+        viaLabel: host.label,
+        item,
+      });
+    }
+  }
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    sharedSsh,
   });
 }
 
@@ -177,6 +208,7 @@ export function useLinkBackOffers(
     .map((target) => target.environmentId);
   const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(listed)));
   const offers = new Map<EnvironmentId, LinkBackOffer>();
+  const sourceEnv = environments.find((environment) => environment.environmentId === sourceId);
   for (const target of targets) {
     if (source === undefined) break;
     const list = lists[listed.indexOf(target.environmentId)];
@@ -188,12 +220,17 @@ export function useLinkBackOffers(
           connected: source.connected,
           writable: writable.has(sourceId),
           urls: source.urls,
+          bridged:
+            sourceEnv !== undefined
+              ? isBridgedOnlyEntry(sourceEnv.entry)
+              : source.bridge !== undefined,
         },
         target: {
           connected: target.connection.phase === "connected",
           offersLinks: offersLinkedEnvironments(target.serverConfig),
           writable: writable.has(target.environmentId),
           links: list?._tag === "Success" ? list.value.links : null,
+          bridged: isBridgedOnlyEntry(target.entry),
         },
       }),
     );

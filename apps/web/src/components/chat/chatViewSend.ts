@@ -228,7 +228,7 @@ export function prefetchRevertedMessageAttachments(input: {
   const files = prepareRevertedMessageAttachments({
     message: { ...input.message, attachments },
     environmentId: input.environmentId,
-    httpBaseUrl: connection.httpBaseUrl,
+    httpBaseUrl: connection.bridgeAuth?.assetBaseUrl ?? connection.httpBaseUrl,
     createAssetUrl: input.createAssetUrl,
   }).then(
     (prepared) =>
@@ -475,7 +475,7 @@ export async function rewindToMessage(input: {
             return prepareRevertedMessageAttachments({
               message: { ...message, attachments: requested },
               environmentId,
-              httpBaseUrl: connection.httpBaseUrl,
+              httpBaseUrl: connection.bridgeAuth?.assetBaseUrl ?? connection.httpBaseUrl,
               createAssetUrl: input.createAssetUrl,
             });
           })();

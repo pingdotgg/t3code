@@ -41,11 +41,20 @@ export class SshConnectionTarget extends Schema.TaggedClass<
   connectionId: Schema.String,
 }) {}
 
+export class BridgedConnectionTarget extends Schema.TaggedClass<
+  BridgedConnectionTarget,
+  { readonly brand: unique symbol }
+>()("BridgedConnectionTarget", {
+  ...ConnectionTargetBase,
+  connectionId: Schema.String,
+}) {}
+
 export const ConnectionTarget = Schema.Union([
   PrimaryConnectionTarget,
   BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  BridgedConnectionTarget,
 ]);
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 
@@ -53,6 +62,7 @@ export const PersistedConnectionTarget = Schema.Union([
   BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  BridgedConnectionTarget,
 ]);
 export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
 
@@ -168,12 +178,37 @@ export interface DirectDpopConnection {
   readonly httpBaseUrl: string;
 }
 
-export type NoiseMediaOrigins = Readonly<Record<"asset" | "device" | "browser" | "tunnel", string>>;
+export type NoiseMediaOrigins = Readonly<
+  Record<"asset" | "device" | "browser" | "tunnel", string>
+> & {
+  readonly bridge?: string;
+};
+
+/** Outer transport state for an SSH-bridged connection (`Client C -> Host A -> Host B`). */
+export interface PreparedBridgeAuth {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly viaLabel: string;
+  readonly bridgeId: string;
+  /** HTTP client that attaches A's outer bridge auth (ticket header or Noise media fetch). */
+  readonly httpClient?: import("effect/http/HttpClient").HttpClient;
+  /** Path-prefixed asset base URL (includes `/a/<assetTicket>` on non-Noise HTTP/HTTPS). */
+  readonly assetBaseUrl?: string;
+  /** Current outer bridge ticket for non-Noise WS query params (`?t3BridgeTicket=`). */
+  readonly wsTicketParam?: string;
+  /** Refreshes a fresh outer API/asset ticket on demand when A is on non-Noise HTTP/HTTPS. */
+  readonly refreshTickets?: () => import("effect/Effect").Effect<
+    { readonly apiTicket: string; readonly assetBaseUrl: string },
+    ConnectionAttemptError
+  >;
+  /** Opens a WebSocket through A's browser Noise media transport when A is over browser Noise. */
+  readonly openBrowserSocket?: (url: string) => import("../device/hubAccess.ts").DeviceMediaSocket;
+}
 
 export interface PreparedConnection {
   readonly browserMedia?: import("../device/hubAccess.ts").DeviceMediaTransport;
   readonly mediaOrigins?: NoiseMediaOrigins;
   readonly noiseHttpClient?: import("effect/http/HttpClient").HttpClient;
+  readonly bridgeAuth?: PreparedBridgeAuth;
   readonly transport?: "noise";
   readonly environmentId: EnvironmentId;
   readonly label: string;

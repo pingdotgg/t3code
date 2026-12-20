@@ -13,6 +13,8 @@ import {
 } from "../rpc/http.ts";
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
+// Cold SSH bridge wakeups on Host A may need to open an SSH tunnel and start remote T3.
+const BRIDGED_REMOTE_REQUEST_TIMEOUT_MS = 45_000;
 const MIN_HEDGE_TIMEOUT_MS = 3_000;
 
 const readRemoteEnvironmentDescriptor = (input: {
@@ -20,12 +22,16 @@ const readRemoteEnvironmentDescriptor = (input: {
   readonly timeoutMs?: number;
   readonly hedge?: boolean;
 }) => {
-  const timeoutMs = input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS;
+  const isBridged = input.httpBaseUrl.includes("/api/ssh-bridge/");
+  const timeoutMs =
+    input.timeoutMs ??
+    (isBridged ? BRIDGED_REMOTE_REQUEST_TIMEOUT_MS : DEFAULT_REMOTE_REQUEST_TIMEOUT_MS);
+  const hedge = input.hedge ?? !isBridged;
   return Effect.flatMap(
     makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "metadata"),
     (client) => {
       const request =
-        input.hedge === false || timeoutMs <= MIN_HEDGE_TIMEOUT_MS
+        hedge === false || timeoutMs <= MIN_HEDGE_TIMEOUT_MS
           ? client.descriptor()
           : hedgeIdempotentRequest(client.descriptor());
       return executeEnvironmentHttpRequest(

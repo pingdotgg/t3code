@@ -14,6 +14,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
   BearerConnectionTarget,
+  BridgedConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
   type SupervisorConnectionState,
@@ -157,7 +158,9 @@ export function createEnvironmentPresentationAtoms<E>(input: {
                       ? new BearerConnectionTarget({ ...target, label })
                       : target._tag === "RelayConnectionTarget"
                         ? new RelayConnectionTarget({ ...target, label })
-                        : new SshConnectionTarget({ ...target, label }),
+                        : target._tag === "BridgedConnectionTarget"
+                          ? new BridgedConnectionTarget({ ...target, label })
+                          : new SshConnectionTarget({ ...target, label }),
               };
       }
       // The supervisor never publishes this placeholder; an enabled one starts out connecting.

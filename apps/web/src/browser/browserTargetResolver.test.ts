@@ -47,6 +47,22 @@ describe("browser target resolver", () => {
     ).toBe("http://192.168.1.25:3000/app");
   });
 
+  it("never rewrites bridged localhost URLs onto relay Host A's LAN or loopback address", async () => {
+    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-bridged");
+    readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://192.168.1.25:3773/api/ssh-bridge/bridge_1234",
+      target: { _tag: "BridgedConnectionTarget", connectionId: "bridge:1" },
+    });
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:5173/app"),
+    ).toThrow();
+    expect(resolveDiscoveredServerUrl(environmentId, "http://localhost:5173/app")).toBe(
+      "http://localhost:5173/app",
+    );
+  });
+
   it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
     const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");

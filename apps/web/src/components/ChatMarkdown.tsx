@@ -731,7 +731,12 @@ function useChatMarkdownState(
         // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
         // context.
         httpBaseUrl:
-          environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
+          environmentId === null
+            ? undefined
+            : (() => {
+                const conn = readPreparedConnection(environmentId);
+                return conn ? (conn.bridgeAuth?.assetBaseUrl ?? conn.httpBaseUrl) : undefined;
+              })(),
         createAssetUrl,
         onOpenFile: threadRef
           ? (path) => useRightPanelStore.getState().openFile(threadRef, path)

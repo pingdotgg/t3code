@@ -7,6 +7,7 @@ const routes = {
   device: "/api/device-hub/",
   browser: "/api/preview-stream/",
   tunnel: "/api/preview/tunnel",
+  bridge: "/api/ssh-bridge/",
 } as const;
 const headerLimit = 32 * 1024;
 
@@ -72,7 +73,7 @@ export async function createNoiseMediaListener(origin: string): Promise<LocalNoi
         throw new Error("Invalid local media origin");
       if (method === "OPTIONS") {
         socket.end(
-          `HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: ${origin}\r\nAccess-Control-Allow-Methods: GET, HEAD, POST\r\nAccess-Control-Allow-Headers: content-type, range, if-range\r\nAccess-Control-Allow-Private-Network: true\r\nConnection: close\r\n\r\n`,
+          `HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: ${origin}\r\nAccess-Control-Allow-Methods: GET, HEAD, POST\r\nAccess-Control-Allow-Headers: content-type, range, if-range, authorization, dpop, x-t3-orchestration-protocol, b3, traceparent, if-none-match, if-modified-since, content-encoding\r\nAccess-Control-Allow-Private-Network: true\r\nConnection: close\r\n\r\n`,
         );
         return;
       }
@@ -147,6 +148,7 @@ export async function createNoiseMediaListener(origin: string): Promise<LocalNoi
           .split("\r\n")
           .filter((line) => !/^access-control-/i.test(line));
         lines.push("Access-Control-Allow-Origin: " + origin);
+        lines.push("Access-Control-Expose-Headers: etag, x-t3-bridge-auth");
         bytes = Buffer.concat([
           Buffer.from(lines.join("\r\n") + "\r\n\r\n", "latin1"),
           head.subarray(end + 4),

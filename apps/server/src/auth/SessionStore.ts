@@ -479,6 +479,10 @@ export class SessionStore extends Context.Service<
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
+    /** Fast live check for short-lived signed tickets bound to a session. */
+    readonly isSessionActive: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<boolean, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<boolean, SessionCredentialInternalError>;
@@ -1347,6 +1351,19 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const isSessionActive = Effect.fn("SessionStore.isSessionActive")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const row = yield* authSessions
+      .getById({ sessionId })
+      .pipe(
+        Effect.mapError((cause) => new SessionCredentialVerificationError({ sessionId, cause })),
+      );
+    if (Option.isNone(row) || row.value.revokedAt !== null) return false;
+    const now = yield* DateTime.now;
+    return row.value.expiresAt.epochMilliseconds > now.epochMilliseconds;
+  });
+
   return SessionStore.of({
     cookieName,
     legacyCookieName,
@@ -1358,6 +1375,7 @@ const make = Effect.gen(function* () {
     verifyWebSocketToken,
     listActive,
     awaitInvalidation,
+    isSessionActive,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },

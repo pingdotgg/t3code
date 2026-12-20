@@ -353,6 +353,7 @@ export const make = Effect.gen(function* () {
       linkClientPairing: true,
       linkPairingForLink: true,
       noisePeerLink: true,
+      sshBridge: true,
       threadImport: true,
       threadImportProjectSubpath: true,
       threadImportAttachments: true,

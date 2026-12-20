@@ -19,6 +19,8 @@ export const PeerLink = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
   lastReachedAt: Schema.NullOr(Schema.DateTimeUtc),
   lastError: Schema.NullOr(Schema.String),
+  /** True when this link reaches its peer through another host's SSH bridge or local SSH tunnel. */
+  bridged: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLink = typeof PeerLink.Type;
 
@@ -61,6 +63,8 @@ export const PeerLinkCreateInput = Schema.Struct({
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */
   pairingCode: TrimmedNonEmptyString,
+  /** Outer bridge peer token issued by the relay host A when linking to an SSH-bridged target B. */
+  bridgeToken: Schema.optionalKey(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
   /**
    * The environment the user means. Addresses that answer as another one are
@@ -294,6 +298,8 @@ export const PeerLinkRequestAnswerInput = Schema.Struct({
       urls: Schema.NonEmptyArray(TrimmedNonEmptyString),
       access: AuthMcpClientAccess,
       pairingCode: TrimmedNonEmptyString,
+      /** Optional SSH bridge peer token for authenticating to a relay host's outer gate. */
+      bridgeToken: Schema.optionalKey(TrimmedNonEmptyString),
     }),
     /** Answers with a machine this environment is already linked to, as it is. */
     Schema.Struct({ type: Schema.Literal("use-existing"), environmentId: EnvironmentId }),

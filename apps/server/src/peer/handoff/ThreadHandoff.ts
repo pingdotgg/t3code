@@ -560,7 +560,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fromRemote));
     const send = Effect.fn("ThreadHandoff.uploadFile.send")(function* () {
       const request = HttpClientRequest.post(`${input.resolved.url}${prepared.relativeUrl}`).pipe(
-        HttpClientRequest.setHeader("authorization", `Bearer ${input.resolved.token}`),
+        HttpClientRequest.setHeaders(PeerLinks.peerAuthHeaders(input.resolved)),
         HttpClientRequest.setBody(
           HttpBody.stream(fileSystem.stream(input.filePath), input.mimeType, input.sizeBytes),
         ),
@@ -611,9 +611,14 @@ const make = Effect.gen(function* () {
             const text = new TextDecoder().decode(prefix.subarray(0, length));
             // A word cut at the read limit can contain only the beginning of a credential.
             const completeWords = length === prefix.length ? text.replace(/\S+$/, "") : text;
-            return completeWords
+            const redacted = completeWords
               .replaceAll(prepared.relativeUrl, "[redacted upload path]")
-              .replaceAll(input.resolved.token, "[redacted token]")
+              .replaceAll(input.resolved.token, "[redacted token]");
+            return (
+              input.resolved.bridgeToken === undefined
+                ? redacted
+                : redacted.replaceAll(input.resolved.bridgeToken, "[redacted bridge token]")
+            )
               .trim()
               .slice(0, 300);
           }),

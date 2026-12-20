@@ -37,6 +37,26 @@ describe("environment HTTP API clients", () => {
       expect(makeEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
         "https://b.test/.well-known/t3/environment",
       );
+
+      const bridgedClient = yield* metadataClient(
+        first,
+        "https://a.test/api/ssh-bridge/bridge_1234/",
+      );
+      expect(bridgedClient).not.toBe(client);
+      expect(yield* metadataClient(first, "https://a.test/api/ssh-bridge/bridge_1234")).toBe(
+        bridgedClient,
+      );
+      expect(
+        makeEnvironmentHttpApiUrlBuilder(
+          "https://a.test/api/ssh-bridge/bridge_1234",
+        ).metadata.descriptor(),
+      ).toBe("https://a.test/api/ssh-bridge/bridge_1234/.well-known/t3/environment");
+
+      const loopbackNoiseBridge =
+        "http://127.0.0.1:45678/11111111-2222-3333-4444-555555555555/api/ssh-bridge/bridge_1234";
+      expect(makeEnvironmentHttpApiUrlBuilder(loopbackNoiseBridge).metadata.descriptor()).toBe(
+        `${loopbackNoiseBridge}/.well-known/t3/environment`,
+      );
     }),
   );
 });

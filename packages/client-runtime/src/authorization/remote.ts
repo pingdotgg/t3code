@@ -7,13 +7,14 @@ import {
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
+  parseSshBridgeBaseUrl,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import { environmentDpopTargetUrl, environmentEndpointUrl } from "../environment/endpoint.ts";
 import {
   executeEnvironmentHttpRequest,
   hedgeIdempotentRequest,
@@ -206,8 +207,11 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 
 function rpcSocketUrl(wsBaseUrl: string): URL {
   const url = new URL(wsBaseUrl);
-  if (url.pathname === "" || url.pathname === "/") {
+  const basePath = url.pathname.replace(/\/+$/u, "");
+  if (basePath === "" || basePath === "/") {
     url.pathname = "/ws";
+  } else if (!basePath.endsWith("/ws")) {
+    url.pathname = `${basePath}/ws`;
   }
   return url;
 }
@@ -272,7 +276,7 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
 }) {
   const ticketProof = yield* input.createProof({
     method: "POST",
-    url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
+    url: environmentDpopTargetUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
     accessToken: input.accessToken,
   });
   const issued = yield* issueRemoteDpopWebSocketTicket({
@@ -283,16 +287,20 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     fallbackProof: Effect.suspend(() =>
       input.createProof({
         method: "POST",
-        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
+        url: environmentDpopTargetUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
         accessToken: input.accessToken,
       }),
     ),
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
   const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeHttpUrl = `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`;
   const upgradeProof = yield* input.createProof({
     method: "GET",
-    url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
+    url:
+      parseSshBridgeBaseUrl(input.httpBaseUrl) !== null
+        ? environmentDpopTargetUrl(input.httpBaseUrl, "/ws")
+        : upgradeHttpUrl,
     accessToken: Redacted.value(issued.ticket),
   });
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));

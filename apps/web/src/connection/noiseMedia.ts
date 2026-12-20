@@ -10,6 +10,7 @@ import {
   encodeNoiseMediaControl,
   encodeNoiseMediaData,
   NOISE_MEDIA_MAX_MESSAGE_BYTES,
+  SSH_BRIDGE_ROUTE_PREFIX,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -41,7 +42,8 @@ function pathFrom(
     target.hash ||
     (guest
       ? !isNoiseGuestRoute(guest.method, target.pathname + target.search, guest.share)
-      : !/^\/api\/(device-hub|preview-stream)\//.test(target.pathname) &&
+      : !target.pathname.startsWith(`${SSH_BRIDGE_ROUTE_PREFIX}/`) &&
+        !/^\/api\/(device-hub|preview-stream)\//.test(target.pathname) &&
         !(scheme === "https:" && target.pathname.startsWith("/api/assets/")))
   )
     throw invalid();
@@ -64,8 +66,23 @@ function mediaFetch<E>(
   const method = request.method;
   if (method === "POST" && path.startsWith("/api/assets/")) return Promise.reject(invalid());
   if (method !== "GET" && method !== "HEAD" && method !== "POST") return Promise.reject(invalid());
+  const isBridgeRequest = path.startsWith(`${SSH_BRIDGE_ROUTE_PREFIX}/`);
+  const allowedHeaderNames = isBridgeRequest
+    ? [
+        "accept",
+        "content-type",
+        "range",
+        "if-range",
+        "authorization",
+        "dpop",
+        "x-t3-orchestration-protocol",
+        "if-none-match",
+        "if-modified-since",
+        "content-encoding",
+      ]
+    : ["accept", "content-type", "range", "if-range"];
   const headers: Record<string, string> = {};
-  for (const key of ["accept", "content-type", "range", "if-range"]) {
+  for (const key of allowedHeaderNames) {
     const value = request.headers.get(key);
     if (value !== null) headers[key] = value;
   }
@@ -130,15 +147,32 @@ class BrowserMediaSocket<E> implements DeviceMediaSocket {
   addEventListener<K extends keyof DeviceMediaSocketEvents>(
     type: K,
     listener: (event: DeviceMediaSocketEvents[K]) => void,
+    options?: boolean | AddEventListenerOptions,
   ) {
-    this.events.addEventListener(type, listener as EventListener);
+    this.events.addEventListener(type, listener as EventListener, options);
   }
 
-  send(data: string | Uint8Array<ArrayBuffer>) {
+  removeEventListener<K extends keyof DeviceMediaSocketEvents>(
+    type: K,
+    listener: (event: DeviceMediaSocketEvents[K]) => void,
+    options?: boolean | EventListenerOptions,
+  ) {
+    this.events.removeEventListener(type, listener as EventListener, options);
+  }
+
+  send(data: string | Uint8Array<ArrayBuffer> | ArrayBuffer | ArrayBufferView) {
     const write = this.write;
     if (this.readyState !== WebSocket.OPEN || !write)
       throw new DOMException("Socket is closed", "InvalidStateError");
-    const frame = encodeNoiseMediaData(data);
+    const payload: string | Uint8Array =
+      typeof data === "string"
+        ? data
+        : data instanceof Uint8Array
+          ? data
+          : data instanceof ArrayBuffer
+            ? new Uint8Array(data)
+            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const frame = encodeNoiseMediaData(payload);
     if (this.buffered + frame.byteLength > NOISE_MEDIA_MAX_MESSAGE_BYTES + 1) {
       this.fail();
       return;

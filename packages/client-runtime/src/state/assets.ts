@@ -29,6 +29,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { joinUrlPath } from "../environment/endpoint.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -49,8 +50,16 @@ function parseAssetCollectionKey(key: string) {
 }
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
+  if (
+    relativeUrl.startsWith("http://") ||
+    relativeUrl.startsWith("https://") ||
+    relativeUrl.startsWith("blob:") ||
+    relativeUrl.startsWith("data:")
+  ) {
+    return relativeUrl;
+  }
   try {
-    return new URL(relativeUrl, httpBaseUrl).toString();
+    return joinUrlPath(httpBaseUrl, relativeUrl);
   } catch {
     return null;
   }
@@ -588,6 +597,7 @@ export function createProjectFaviconUrlAtomFamily(input: {
     Option.Option<{
       readonly httpBaseUrl: string;
       readonly mediaOrigins?: { readonly asset: string };
+      readonly bridgeAuth?: { readonly assetBaseUrl?: string };
     }>
   >;
   readonly projectClones?: (
@@ -626,7 +636,9 @@ export function createProjectFaviconUrlAtomFamily(input: {
       const connection = get(input.preparedConnection(environmentId));
       const state = assetUrlStateFromResult(
         result,
-        Option.isSome(connection) ? connection.value.httpBaseUrl : null,
+        Option.isSome(connection)
+          ? (connection.value.bridgeAuth?.assetBaseUrl ?? connection.value.httpBaseUrl)
+          : null,
         Option.isSome(connection) ? connection.value.mediaOrigins?.asset : undefined,
       );
       return state._tag === "Success" ? state.url : Option.getOrNull(get.self<string | null>());

@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
@@ -267,7 +268,12 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    client: HttpClient.HttpClient = httpClient,
+  ) =>
     probeRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
@@ -284,7 +290,7 @@ export const make = Effect.gen(function* () {
       ),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, client),
     );
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
@@ -304,6 +310,7 @@ export const make = Effect.gen(function* () {
           prepared.httpBaseUrl,
           prepared.environmentId,
           prepared.httpBaseUrl.startsWith("https:"),
+          prepared.bridgeAuth?.httpClient ?? httpClient,
         ).pipe(
           Effect.withSpan("ConnectionDriver.checkHost", {
             attributes: { "connection.target.kind": prepared.target._tag },
@@ -370,7 +377,7 @@ export const make = Effect.gen(function* () {
           prepared.target._tag === "SshConnectionTarget" ? "ssh" : "direct",
         ),
       ),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, prepared.bridgeAuth?.httpClient ?? httpClient),
       Effect.matchEffect({
         onSuccess: () => Effect.fail(transportError),
         onFailure: (mapped) =>
@@ -487,6 +494,28 @@ export const make = Effect.gen(function* () {
           const opened = yield* sessions.connect(prepared);
           yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
           yield* opened.ready;
+          const refreshBridgeTickets = prepared.bridgeAuth?.refreshTickets;
+          if (refreshBridgeTickets !== undefined) {
+            // Proactively rotate bridge asset tickets before their 1-hour TTL expires;
+            // retry shortly on transient failure instead of waiting another 45 minutes.
+            let nextDelay = Duration.minutes(45);
+            yield* Effect.suspend(() => Effect.sleep(nextDelay)).pipe(
+              Effect.andThen(
+                refreshBridgeTickets().pipe(
+                  Effect.match({
+                    onFailure: () => {
+                      nextDelay = Duration.minutes(1);
+                    },
+                    onSuccess: () => {
+                      nextDelay = Duration.minutes(45);
+                    },
+                  }),
+                ),
+              ),
+              Effect.forever,
+              Effect.forkScoped,
+            );
+          }
           return opened;
         }).pipe(
           Effect.catchIf(
@@ -506,6 +535,9 @@ export const make = Effect.gen(function* () {
               expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
               ...(prepared.httpAuthorization.directConnection
                 ? { directConnection: prepared.httpAuthorization.directConnection }
+                : {}),
+              ...(prepared.bridgeAuth?.httpClient !== undefined
+                ? { httpClient: prepared.bridgeAuth.httpClient }
                 : {}),
             })
             .pipe(

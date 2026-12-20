@@ -58,6 +58,11 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
+import {
+  BridgePeerTokensSection,
+  SharedSshDiscoveryRows,
+  SshHostedEnvironmentsSection,
+} from "./SshBridgeSettings";
 import { Input } from "../ui/input";
 import {
   Dialog,
@@ -1396,6 +1401,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     return (
       <SettingsPageContainer>
         {primarySettings}
+        {accessEnvironmentId !== null &&
+        accessServerConfig?.environment.capabilities.sshBridge === true ? (
+          <>
+            <SshHostedEnvironmentsSection
+              environmentId={accessEnvironmentId}
+              environmentLabel={accessEnvironment?.label ?? null}
+            />
+            <BridgePeerTokensSection environmentId={accessEnvironmentId} />
+          </>
+        ) : null}
         {accessEnvironmentId !== null ? (
           <SettingsSection id="wechat" title={t("WeChat")}>
             <WechatSettings
@@ -1522,6 +1537,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           </>
         )}
+        <SharedSshDiscoveryRows savedEnvironments={savedEnvironments} />
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
@@ -1545,6 +1561,19 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           ))
         : null}
+      {environments
+        .filter(
+          (environment) =>
+            environment.connection.phase === "connected" &&
+            environment.serverConfig?.environment.capabilities.sshBridge === true,
+        )
+        .map((environment) => (
+          <SshHostedEnvironmentsSection
+            key={`ssh-hosts-${environment.environmentId}`}
+            environmentId={environment.environmentId}
+            environmentLabel={environments.length > 1 ? environment.label : null}
+          />
+        ))}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>

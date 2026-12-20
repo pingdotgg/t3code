@@ -1,9 +1,11 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type {
-  DesktopSshEnvironmentTarget,
-  EnvironmentId,
-  ExecutionEnvironmentDescriptor,
+import {
+  WS_METHODS,
+  type DesktopSshEnvironmentTarget,
+  type EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
+  type SshBridgeId,
 } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
@@ -22,16 +24,19 @@ import {
 } from "../authorization/remote.ts";
 import {
   deriveWsBaseUrl,
-  environmentEndpointUrl,
+  environmentDpopTargetUrl,
   normalizeHttpBaseUrl,
 } from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { prepareBridgeTransport, SshBridgeHostGateway } from "./bridgeHost.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
+  BridgedConnectionProfile,
+  BridgedConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionCredential,
   DpopConnectionCredential,
@@ -42,6 +47,7 @@ import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
+  BridgedConnectionTarget,
   ConnectionBlockedError,
   ConnectionTransientError,
   SshConnectionTarget,
@@ -75,6 +81,16 @@ export interface SshConnectionInput {
   readonly password?: import("effect/Redacted").Redacted<string>;
 }
 
+export interface BridgedConnectionInput {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly viaLabel: string;
+  readonly bridgeId: SshBridgeId;
+  readonly expectedEnvironmentId?: EnvironmentId;
+  readonly label?: string;
+  /** Optional manual pairing code from B for non-admin clients on A without `access:write`. */
+  readonly pairingCode?: string;
+}
+
 export interface DirectPairingInput {
   readonly environmentId: EnvironmentId;
   /** A route T3 Connect found (`isRelayLearnedRoute`). */
@@ -97,6 +113,12 @@ export class ConnectionOnboarding extends Context.Service<
     >;
     readonly registerSsh: (
       input: SshConnectionInput,
+    ) => Effect.Effect<
+      EnvironmentId,
+      ConnectionAttemptError | Persistence.ConnectionPersistenceError
+    >;
+    readonly registerBridged: (
+      input: BridgedConnectionInput,
     ) => Effect.Effect<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
@@ -200,7 +222,7 @@ const preparePairingRegistration = Effect.fn(
       ? yield* signer.value
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+            url: environmentDpopTargetUrl(target.httpBaseUrl, "/oauth/token"),
           })
           .pipe(Effect.option)
       : Option.none<string>();
@@ -556,6 +578,101 @@ const registerSshConnection = Effect.fn(
   );
 });
 
+const bridgedConnectionId = (viaEnvironmentId: EnvironmentId, bridgeId: SshBridgeId) =>
+  `ssh-bridge:${viaEnvironmentId}:${bridgeId}`;
+
+const registerBridgedConnection = Effect.fn(
+  "clientRuntime.connection.onboarding.registerBridgedConnection",
+)(function* (input: BridgedConnectionInput) {
+  const gateway = yield* SshBridgeHostGateway;
+  const host = yield* gateway.getHost(input.viaEnvironmentId);
+  if (host === null) {
+    return yield* new ConnectionTransientError({
+      reason: "remote-unavailable",
+      ...translatableDetail(msg`${{ host: input.viaLabel }} must be connected before pairing.`),
+    });
+  }
+  const baseHttpClient = yield* HttpClient.HttpClient;
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const manualCode = input.pairingCode?.trim();
+  const minted =
+    manualCode && manualCode.length > 0
+      ? null
+      : yield* host.session.client[WS_METHODS.sshEnvironmentsMintBridgeClientPairing]({
+          bridgeId: input.bridgeId,
+          ...(presentation.metadata.label ? { clientLabel: presentation.metadata.label } : {}),
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ConnectionBlockedError({
+                reason: "permission",
+                ...translatableDetail(
+                  msg`Could not mint a pairing code via ${{ host: input.viaLabel }} (${{ cause: cause.message }}).`,
+                ),
+              }),
+          ),
+        );
+  const credential = minted?.credential ?? manualCode!;
+  const expectedEnvironmentId = input.expectedEnvironmentId ?? minted?.environmentId;
+  const transport = yield* prepareBridgeTransport({
+    host,
+    viaEnvironmentId: input.viaEnvironmentId,
+    viaLabel: input.viaLabel,
+    bridgeId: input.bridgeId,
+    baseHttpClient,
+  });
+  const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+    httpBaseUrl: transport.httpBaseUrl,
+  }).pipe(
+    Effect.mapError(mapRemoteEnvironmentError),
+    Effect.provideService(HttpClient.HttpClient, transport.httpClient),
+  );
+  if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
+    return yield* differentMachineError(descriptor.label);
+  }
+  const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+    return yield* compatibilityError;
+  }
+  // Always establish a bearer session on B so host A can fail over between LAN/Tailscale and
+  // Noise E2EE without breaking DPoP `htu` binding.
+  const savedCredential: ConnectionCredential = yield* bootstrapRemoteBearerSession({
+    httpBaseUrl: transport.httpBaseUrl,
+    credential,
+    clientMetadata: presentation.metadata,
+  }).pipe(
+    Effect.provideService(HttpClient.HttpClient, transport.httpClient),
+    Effect.mapError(mapRemoteEnvironmentError),
+    Effect.map((access) => new BearerConnectionCredential({ token: access.access_token })),
+  );
+  const label = descriptor.label || input.label || minted?.label || descriptor.environmentId;
+  const connectionId = bridgedConnectionId(input.viaEnvironmentId, input.bridgeId);
+  const registration = new BridgedConnectionRegistration({
+    target: new BridgedConnectionTarget({
+      environmentId: descriptor.environmentId,
+      label,
+      connectionId,
+    }),
+    profile: new BridgedConnectionProfile({
+      connectionId,
+      environmentId: descriptor.environmentId,
+      label,
+      viaEnvironmentId: input.viaEnvironmentId,
+      viaLabel: input.viaLabel,
+      bridgeId: input.bridgeId,
+    }),
+    credential: savedCredential,
+  });
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  if (yield* registry.register(registration)) {
+    yield* registry.setCompatibility(descriptor.environmentId, null);
+    yield* registry
+      .setEnabled(descriptor.environmentId, true)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  }
+  return descriptor.environmentId;
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -563,6 +680,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const bridgeHostGateway = yield* SshBridgeHostGateway;
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -588,6 +706,15 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),
+    ),
+    registerBridged: Effect.fnUntraced(
+      function* (input) {
+        return yield* registerBridgedConnection(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(SshBridgeHostGateway, bridgeHostGateway),
     ),
     updateBearer: Effect.fnUntraced(
       function* (input) {

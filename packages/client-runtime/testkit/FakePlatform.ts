@@ -202,14 +202,18 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               const prevRoutes = targetsByEnv.get(environmentId) ?? [];
               const keptIds = new Set(
                 routes.flatMap((route) =>
-                  route._tag === "BearerConnectionTarget" || route._tag === "SshConnectionTarget"
+                  route._tag === "BearerConnectionTarget" ||
+                  route._tag === "SshConnectionTarget" ||
+                  route._tag === "BridgedConnectionTarget"
                     ? [route.connectionId]
                     : [],
                 ),
               );
               for (const prev of prevRoutes) {
                 if (
-                  (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") &&
+                  (prev._tag === "BearerConnectionTarget" ||
+                    prev._tag === "SshConnectionTarget" ||
+                    prev._tag === "BridgedConnectionTarget") &&
                   !keptIds.has(prev.connectionId)
                 ) {
                   profiles.delete(prev.connectionId);
@@ -225,7 +229,8 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
                 const target = registration.target;
                 if (
                   target._tag === "BearerConnectionTarget" ||
-                  target._tag === "SshConnectionTarget"
+                  target._tag === "SshConnectionTarget" ||
+                  target._tag === "BridgedConnectionTarget"
                 ) {
                   credentials.set(target.connectionId, registration.credential);
                 }
@@ -240,14 +245,18 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               const prevRoutes = targetsByEnv.get(environmentId) ?? [];
               const keptIds = new Set(
                 routes.flatMap((route) =>
-                  route._tag === "BearerConnectionTarget" || route._tag === "SshConnectionTarget"
+                  route._tag === "BearerConnectionTarget" ||
+                  route._tag === "SshConnectionTarget" ||
+                  route._tag === "BridgedConnectionTarget"
                     ? [route.connectionId]
                     : [],
                 ),
               );
               for (const prev of prevRoutes) {
                 if (
-                  (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") &&
+                  (prev._tag === "BearerConnectionTarget" ||
+                    prev._tag === "SshConnectionTarget" ||
+                    prev._tag === "BridgedConnectionTarget") &&
                   !keptIds.has(prev.connectionId)
                 ) {
                   profiles.delete(prev.connectionId);
@@ -263,7 +272,11 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
             for (const prev of prevRoutes) {
-              if (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") {
+              if (
+                prev._tag === "BearerConnectionTarget" ||
+                prev._tag === "SshConnectionTarget" ||
+                prev._tag === "BridgedConnectionTarget"
+              ) {
                 profiles.delete(prev.connectionId);
                 credentials.delete(prev.connectionId);
               }

@@ -227,7 +227,10 @@ export function useComposerContextImport(input: {
       });
       const url =
         result._tag === "Success"
-          ? resolveAssetUrl(sourceConnection.httpBaseUrl, result.value.relativeUrl)
+          ? resolveAssetUrl(
+              sourceConnection.bridgeAuth?.assetBaseUrl ?? sourceConnection.httpBaseUrl,
+              result.value.relativeUrl,
+            )
           : null;
       if (!url) {
         const cause = result._tag === "Failure" ? Cause.squash(result.cause) : null;

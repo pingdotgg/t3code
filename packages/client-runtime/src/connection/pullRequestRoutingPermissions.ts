@@ -52,6 +52,15 @@ function routeConnectionKey(
     const { alias, hostname, username, port } = profile.target;
     return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
   }
+  if (target._tag === "BridgedConnectionTarget") {
+    if (profile?._tag !== "BridgedConnectionProfile") return null;
+    return JSON.stringify([
+      target._tag,
+      target.environmentId,
+      profile.viaEnvironmentId,
+      profile.bridgeId,
+    ]);
+  }
   const baseUrls =
     target._tag === "PrimaryConnectionTarget"
       ? [target.httpBaseUrl, target.wsBaseUrl]

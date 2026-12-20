@@ -22,6 +22,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 
+import * as NetService from "@t3tools/shared/Net";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -30,6 +31,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSshEnvironmentManager from "../ssh/ServerSshEnvironmentManager.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -51,6 +53,21 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+  const layerPersistence = Layer.mergeAll(
+    ServerSecretStore.layer,
+    SqlitePersistence.layerCliConfig,
+  );
+  const layerSettings = ServerSettings.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerPersistence, ManagedPolicy.layer)),
+  );
+  const layerEnvironment = ServerEnvironment.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerSettings, ServerSecretStore.layer)),
+  );
+  const layerSshManager = ServerSshEnvironmentManager.layer.pipe(
+    Layer.provide(NetService.layer),
+    Layer.provide(layerEnvironment),
+    Layer.provide(layerPersistence),
+  );
   return yield* PeerLinks.PeerLinks.pipe(
     Effect.flatMap(run),
     // A refused or unreachable link is an expected outcome: print its message, not a stack.
@@ -59,19 +76,10 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
     ),
     Effect.provide(
       PeerLinks.layer.pipe(
-        Layer.provide(Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig)),
-        Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        Layer.provide(
-          ServerSettings.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                ServerSecretStore.layer,
-                SqlitePersistence.layerCliConfig,
-                ManagedPolicy.layer,
-              ),
-            ),
-          ),
-        ),
+        Layer.provide(layerSshManager),
+        Layer.provide(layerPersistence),
+        Layer.provide(layerEnvironment),
+        Layer.provide(layerSettings),
         Layer.provide(ServerConfig.layer(config)),
         Layer.provide(
           Layer.succeed(References.MinimumLogLevel, options?.quietLogs ? "Error" : config.logLevel),
@@ -139,16 +147,16 @@ const linkBatchEntryName = (entry: { readonly line: number; readonly url: string
     : `line ${entry.line}`;
 };
 
-/** One `<url> <pairing-code>` per line; blank lines and `#` comments are skipped. */
+/** One `<url> <pairing-code> [<bridge-token>]` per line; blank lines and `#` comments are skipped. */
 const parseLinkBatch = (text: string) =>
   text.split(/\r?\n/).flatMap((raw, index) => {
     const fields = raw.trim().split(/\s+/);
     if (raw.trim().length === 0 || raw.trim().startsWith("#")) return [];
-    const [url, pairingCode] = fields;
+    const [url, pairingCode, bridgeToken] = fields;
     return [
-      url !== undefined && pairingCode !== undefined && fields.length === 2
-        ? { line: index + 1, url, pairingCode }
-        : { line: index + 1, url: url ?? "", pairingCode: null },
+      url !== undefined && pairingCode !== undefined && (fields.length === 2 || fields.length === 3)
+        ? { line: index + 1, url, pairingCode, bridgeToken }
+        : { line: index + 1, url: url ?? "", pairingCode: null, bridgeToken: undefined },
     ];
   });
 
@@ -172,20 +180,27 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
             linked: false,
             text: `line ${entry.line}: failed: expected \`<url> <pairing-code>\``,
           })
-        : links.linkUnlessLinked({ url: entry.url, pairingCode: entry.pairingCode, access }).pipe(
-            Effect.map(({ link, alreadyLinked }) => ({
-              linked: true,
-              text: alreadyLinked
-                ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
-                : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
-            })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                linked: false,
-                text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
-              }),
+        : links
+            .linkUnlessLinked({
+              url: entry.url,
+              pairingCode: entry.pairingCode,
+              ...(entry.bridgeToken === undefined ? {} : { bridgeToken: entry.bridgeToken }),
+              access,
+            })
+            .pipe(
+              Effect.map(({ link, alreadyLinked }) => ({
+                linked: true,
+                text: alreadyLinked
+                  ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
+                  : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
+              })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  linked: false,
+                  text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
+                }),
+              ),
             ),
-          ),
     { concurrency: LINK_BATCH_CONCURRENCY },
   );
   const failed = outcomes.filter((outcome) => !outcome.linked).length;
@@ -223,6 +238,12 @@ const environmentLinkCommand = Command.make("link", {
     Flag.withDescription("A pairing code from the other environment (`t3 pair` there)."),
     Flag.optional,
   ),
+  bridgeToken: Flag.String("bridge-token").pipe(
+    Flag.withDescription(
+      "SSH bridge peer token from the relay host (`t3 ssh bridge-token create` there) when linking via `/api/ssh-bridge/<id>`.",
+    ),
+    Flag.optional,
+  ),
   from: Flag.String("from").pipe(
     Flag.withDescription(
       "Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.",
@@ -245,6 +266,7 @@ const environmentLinkCommand = Command.make("link", {
         if (
           Option.isSome(flags.url) ||
           Option.isSome(flags.pairingCode) ||
+          Option.isSome(flags.bridgeToken) ||
           flags.alternateUrl.length > 0
         ) {
           return yield* new EnvironmentLinkUsageError({
@@ -267,6 +289,7 @@ const environmentLinkCommand = Command.make("link", {
             url,
             alternateUrls: flags.alternateUrl,
             pairingCode,
+            ...(Option.isSome(flags.bridgeToken) ? { bridgeToken: flags.bridgeToken.value } : {}),
             access: flags.access,
           });
           yield* Console.log(

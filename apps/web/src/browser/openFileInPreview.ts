@@ -156,7 +156,14 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
   }
-  const base = input.httpBaseUrl.startsWith("t3noise:") ? NOISE_PREVIEW_ORIGIN : input.httpBaseUrl;
+  const parsedBase = URL.parse(input.httpBaseUrl);
+  const base =
+    input.httpBaseUrl.startsWith("t3noise:") ||
+    parsedBase === null ||
+    parsedBase.hostname.endsWith(".invalid") ||
+    parsedBase.pathname.includes("/api/ssh-bridge/")
+      ? NOISE_PREVIEW_ORIGIN
+      : input.httpBaseUrl;
   const assetUrl = resolveAssetUrl(base, assetResult.value.relativeUrl);
   if (assetUrl === null) {
     return AsyncResult.failure(

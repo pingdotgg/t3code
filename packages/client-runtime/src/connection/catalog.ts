@@ -1,9 +1,10 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t3tools/contracts";
+import { DesktopSshEnvironmentTargetSchema, EnvironmentId, SshBridgeId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
   BearerConnectionTarget,
+  BridgedConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
@@ -45,7 +46,21 @@ export class SshConnectionProfile extends Schema.TaggedClass<
   target: DesktopSshEnvironmentTargetSchema,
 }) {}
 
-export const ConnectionProfile = Schema.Union([BearerConnectionProfile, SshConnectionProfile]);
+export class BridgedConnectionProfile extends Schema.TaggedClass<
+  BridgedConnectionProfile,
+  { readonly brand: unique symbol }
+>()("BridgedConnectionProfile", {
+  ...ConnectionProfileBase,
+  viaEnvironmentId: EnvironmentId,
+  viaLabel: Schema.String,
+  bridgeId: SshBridgeId,
+}) {}
+
+export const ConnectionProfile = Schema.Union([
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  BridgedConnectionProfile,
+]);
 export type ConnectionProfile = typeof ConnectionProfile.Type;
 
 export interface ConnectionRoute {
@@ -118,10 +133,20 @@ export class SshConnectionRegistration extends Schema.TaggedClass<
   credential: BearerConnectionCredential,
 }) {}
 
+export class BridgedConnectionRegistration extends Schema.TaggedClass<
+  BridgedConnectionRegistration,
+  { readonly brand: unique symbol }
+>()("BridgedConnectionRegistration", {
+  target: BridgedConnectionTarget,
+  profile: BridgedConnectionProfile,
+  credential: ConnectionCredential,
+}) {}
+
 export const ConnectionRegistration = Schema.Union([
   RelayConnectionRegistration,
   BearerConnectionRegistration,
   SshConnectionRegistration,
+  BridgedConnectionRegistration,
 ]);
 export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 
@@ -150,6 +175,7 @@ export function connectionRegistrationCatalogEntry(
       };
     case "BearerConnectionRegistration":
     case "SshConnectionRegistration":
+    case "BridgedConnectionRegistration":
       return {
         target: registration.target,
         profile: Option.some(registration.profile),

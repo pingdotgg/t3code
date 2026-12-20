@@ -15,6 +15,7 @@ import {
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
+  BridgedConnectionTarget,
   type ConnectionTarget,
   type PreparedConnection,
   PrimaryConnectionTarget,
@@ -31,7 +32,20 @@ export type ConnectionRouteKind =
   | "tailnet"
   | "vpn"
   | "public"
-  | "ssh";
+  | "ssh"
+  | "ssh-bridge";
+
+/** Every saved route for this entry goes through an SSH bridge host. */
+export function isBridgedOnlyEntry(entry: ConnectionCatalogEntry): boolean {
+  const routes = connectionRoutes(entry);
+  return (
+    routes.length > 0 &&
+    routes.every(
+      (route) =>
+        Option.isSome(route.profile) && route.profile.value._tag === "BridgedConnectionProfile",
+    )
+  );
+}
 
 const RELAY_ROUTE_ID = "relay";
 
@@ -43,6 +57,7 @@ export function connectionRouteId(target: ConnectionTarget): string {
       return RELAY_ROUTE_ID;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "BridgedConnectionTarget":
       return target.connectionId;
   }
 }
@@ -85,6 +100,8 @@ function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTar
       return new RelayConnectionTarget({ ...target, label });
     case "SshConnectionTarget":
       return new SshConnectionTarget({ ...target, label });
+    case "BridgedConnectionTarget":
+      return new BridgedConnectionTarget({ ...target, label });
   }
 }
 
@@ -134,6 +151,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "relay";
     case "SshConnectionTarget":
       return "ssh";
+    case "BridgedConnectionTarget":
+      return "ssh-bridge";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
       const hostname = routeHostname(route);
@@ -197,6 +216,7 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   public: 3,
   ssh: 4,
   relay: 5,
+  "ssh-bridge": 6,
 };
 
 export function insertRoute(
@@ -242,6 +262,8 @@ function routeAddressKey(route: ConnectionRoute): string | null {
       return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
+    case "BridgedConnectionProfile":
+      return `ssh-bridge:${profile.viaEnvironmentId}:${profile.bridgeId}`;
     default:
       return null;
   }
@@ -272,6 +294,12 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
         ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
         : "SSH";
     }
+    case "ssh-bridge": {
+      const profile = Option.getOrNull(route.profile);
+      return profile?._tag === "BridgedConnectionProfile"
+        ? resolve(msg`Via ${{ host: profile.viaLabel }} (SSH)`)
+        : resolve(msg("Via SSH bridge"));
+    }
     case "public":
       return routeHostname(route) ?? resolve(msg("Remote link"));
   }
@@ -281,6 +309,10 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
   if (route.target._tag === "SshConnectionTarget") {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
+  }
+  if (route.target._tag === "BridgedConnectionTarget") {
+    const profile = Option.getOrNull(route.profile);
+    return profile?._tag === "BridgedConnectionProfile" ? profile.viaLabel : null;
   }
   return routeHttpBaseUrl(route);
 }

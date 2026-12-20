@@ -41,6 +41,7 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import type { MessageResolver } from "../../i18n/messages";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
+import { sshEnvironments } from "../../state/sshEnvironments";
 import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
@@ -237,6 +238,11 @@ function LinkRequestSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const linkDirect = useAtomCommand(peerLinkEnvironment.link, {
+    label: "link bridged environment",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(item, machines, selected, m);
   const targetName =
@@ -272,13 +278,47 @@ function LinkRequestSheet(props: {
     setError(null);
   }
   if (stale.pasteChosen) setManualFor(null);
-  const canMint = pairing.kind === "mint";
-  const waiting = pairing.kind === "checking" || pairing.kind === "unavailable" ? pairing : null;
+  const mintBridgePeer = useAtomCommand(sshEnvironments.mintBridgePeerPairing, {
+    label: "mint ssh bridge peer pairing",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const revokeBridgeToken = useAtomCommand(sshEnvironments.revokeBridgePeerToken, {
+    label: "revoke ssh bridge peer token",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const bridgeTarget = machine?.bridge ?? null;
+  const mayMintViaBridge = useAtomValue(
+    sshEnvironments.mintBridgePeerPairing.permissionAtom(
+      bridgeTarget?.viaEnvironmentId ?? null,
+      bridgeTarget === null ? undefined : { bridgeId: bridgeTarget.bridgeId, access },
+    ),
+  );
+  const requiresBridgeMint = bridgeTarget !== null && !bridgeTarget.directFromHost && !needsAddress;
+  const canMintBridge =
+    bridgeTarget !== null &&
+    bridgeTarget.viaConnected &&
+    !needsAddress &&
+    (requiresBridgeMint || !pairingInput.pasted) &&
+    mayMintViaBridge;
+  const bridgeHostOffline = requiresBridgeMint && !bridgeTarget.viaConnected;
+  const bridgeAccessDenied = requiresBridgeMint && bridgeTarget.viaConnected && !mayMintViaBridge;
+  const bridgeBlocked = bridgeHostOffline || bridgeAccessDenied;
+  const canMint = requiresBridgeMint ? canMintBridge : pairing.kind === "mint" || canMintBridge;
+  const waiting =
+    !canMintBridge &&
+    !bridgeBlocked &&
+    (pairing.kind === "checking" || pairing.kind === "unavailable")
+      ? pairing
+      : null;
   const useExisting = target.kind === "machine" && target.linked;
   const ready =
     target.kind !== "none" &&
     (useExisting ||
-      ((!needsAddress || address.trim().length > 0) && (canMint || pairingCode.trim().length > 0)));
+      (!bridgeBlocked &&
+        (!needsAddress || address.trim().length > 0) &&
+        (canMint || pairingCode.trim().length > 0)));
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
@@ -288,6 +328,57 @@ function LinkRequestSheet(props: {
         environmentId: target.environmentId,
       });
     }
+    if (canMintBridge && bridgeTarget !== null) {
+      const targetUrls =
+        target.kind === "machine" && target.urls.length > 0 ? target.urls : [address.trim()];
+      const [url, ...alternateUrls] = targetUrls;
+      if (!url) return null;
+      const minted = await mintBridgePeer({
+        environmentId: bridgeTarget.viaEnvironmentId,
+        input: {
+          bridgeId: bridgeTarget.bridgeId,
+          access,
+          includeBridgeToken: !bridgeTarget.directFromHost,
+        },
+      });
+      if (minted._tag === "Failure") {
+        if (!isAtomCommandInterrupted(minted)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(minted), m));
+        }
+        return null;
+      }
+      // Establish the link directly first so server-side PeerLinkErrors surface here and trigger
+      // immediate bridge token revocation on Host A (PeerLinkRequests.answer swallows PeerLinkError).
+      const linked = await linkDirect({
+        environmentId: props.environmentId,
+        input: {
+          url,
+          ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
+          pairingCode: minted.value.credential,
+          ...(minted.value.bridgeToken !== null ? { bridgeToken: minted.value.bridgeToken } : {}),
+          access,
+          expectedEnvironmentId: minted.value.environmentId,
+          expectedLabel: target.kind === "machine" ? target.label : minted.value.label,
+        },
+      });
+      if (linked._tag === "Failure") {
+        if (minted.value.bridgeTokenId !== null) {
+          void revokeBridgeToken({
+            environmentId: bridgeTarget.viaEnvironmentId,
+            input: { tokenId: minted.value.bridgeTokenId },
+          });
+        }
+        if (!isAtomCommandInterrupted(linked)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(linked), m));
+        }
+        return null;
+      }
+      return linkRequestAnswerInput(item, {
+        type: "use-existing",
+        environmentId: linked.value.environmentId,
+      });
+    }
+    if (requiresBridgeMint) return null;
     let code = pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access, props.environmentId);
@@ -432,7 +523,18 @@ function LinkRequestSheet(props: {
           </Text>
         ) : target.kind === "none" ? null : (
           <>
-            {canMint ? null : waiting !== null && machine !== undefined ? (
+            {canMint ? null : bridgeBlocked && bridgeTarget !== null ? (
+              <Text className="font-sans text-xs text-foreground-muted">
+                {bridgeHostOffline
+                  ? t("Connect to {host} first to link machines through its SSH bridge.", {
+                      host: bridgeTarget.viaLabel,
+                    })
+                  : t(
+                      "Your session on {host} cannot create SSH bridge credentials. Sign in with access management on {host} to link other machines through its bridge.",
+                      { host: bridgeTarget.viaLabel },
+                    )}
+              </Text>
+            ) : waiting !== null && machine !== undefined ? (
               <LinkPairingWait
                 machine={machine}
                 pairing={waiting}

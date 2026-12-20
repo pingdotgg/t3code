@@ -6029,6 +6029,10 @@ const zhCN: Readonly<Record<string, string>> = {
   "From Sharing & access there, or t3 pair": "从目标环境的“共享与访问”获取，或在该环境运行 t3 pair",
   "Create a link on {environment}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.":
     "在 {environment} 中打开“设置 → 共享与访问 → 已授权客户端 → 创建链接”，然后将配对码粘贴到此处。",
+  "Your session on {host} cannot create SSH bridge credentials. Sign in with access management on {host} to link other machines through its bridge.":
+    "你在 {host} 上的会话无法创建 SSH 桥接凭据。请使用具备访问管理权限的会话登录 {host} 后再通过其桥接关联其他机器。",
+  "Connect to {host} first to link machines through its SSH bridge.":
+    "请先连接到 {host}，再通过其 SSH 桥接关联其他机器。",
   "Linking…": "正在关联…",
   "Expires in {count} day. Link it again to renew.": "将在 {count} 天后过期，重新关联可续期。",
   "Expires in {count} days. Link it again to renew.": "将在 {count} 天后过期，重新关联可续期。",

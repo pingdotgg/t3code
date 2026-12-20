@@ -6,7 +6,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { CloudSpeechError, SPEECH_STREAM_PATH } from "@t3tools/contracts";
+import {
+  CloudSpeechError,
+  SPEECH_STREAM_PATH,
+  SSH_BRIDGE_TICKET_QUERY_PARAM,
+} from "@t3tools/contracts";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -19,7 +23,9 @@ import type {
 } from "@t3tools/contracts";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { resolveBridgeApiTicket } from "../connection/bridgeHost.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
@@ -169,26 +175,27 @@ export const transcribeCloudPcm = (
   );
 };
 
-export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
-  let endpoint = prepared.httpBaseUrl;
-  return request({
+export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) =>
+  request({
     group: "auth",
     prepared,
     method: "POST",
-    path: (urls) => {
-      endpoint = urls.webSocketTicketFor({ params: { use: "media" } });
-      return endpoint;
-    },
+    path: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
     run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
   }).pipe(
-    Effect.map(({ ticket }) => {
-      const url = new URL(SPEECH_STREAM_PATH, endpoint);
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      url.searchParams.set("wsTicket", Redacted.value(ticket));
-      return url.toString();
-    }),
+    Effect.flatMap(({ ticket }) =>
+      Effect.gen(function* () {
+        const url = new URL(environmentEndpointUrl(prepared.httpBaseUrl, SPEECH_STREAM_PATH));
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        url.searchParams.set("wsTicket", Redacted.value(ticket));
+        const bridgeTicket = yield* resolveBridgeApiTicket(prepared.bridgeAuth);
+        if (bridgeTicket !== undefined) {
+          url.searchParams.set(SSH_BRIDGE_TICKET_QUERY_PARAM, bridgeTicket);
+        }
+        return url.toString();
+      }),
+    ),
   );
-};
 
 export const getEnvironmentSpeechModels = (
   prepared: PreparedConnection,

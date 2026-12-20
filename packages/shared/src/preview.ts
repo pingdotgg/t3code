@@ -24,26 +24,42 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
   try {
     const url = new URL(rawUrl);
     const baseUrl = new URL(httpBaseUrl);
+    const bridgedAssetMatch =
+      /^(?:\/[^/]+)?\/api\/ssh-bridge\/[^/]+(?:\/a\/[^/]+)?(\/api\/assets\/.+)$/u.exec(
+        url.pathname,
+      );
+    const assetPath = url.pathname.startsWith("/api/assets/")
+      ? url.pathname
+      : (bridgedAssetMatch?.[1] ?? null);
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
-      !url.pathname.startsWith("/api/assets/") ||
-      !/\.pdf$/i.test(url.pathname)
+      assetPath === null ||
+      !/\.pdf$/i.test(assetPath)
     ) {
       return null;
     }
     // Any site can serve a page at this path; one the client embedded would run in the user's
     // own browser instead of the preview's. Only this environment's assets are loaded here.
+    const isBridgedBase = baseUrl.pathname.includes("/api/ssh-bridge/");
     if (
       url.origin !== baseUrl.origin &&
-      !(baseUrl.protocol === "t3noise:" && url.origin === NOISE_PREVIEW_ORIGIN) &&
+      !(
+        (baseUrl.protocol === "t3noise:" || isBridgedBase) &&
+        url.origin === NOISE_PREVIEW_ORIGIN
+      ) &&
       !isLocalLoopbackHost(url.hostname) &&
       url.hostname !== "0.0.0.0"
     ) {
       return null;
     }
     // The browser may run on the host's loopback address. Fetch signed bytes
-    // through this client's environment connection, including remote routes.
-    return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
+    // through this client's environment connection, preserving any SSH bridge path prefix.
+    const basePath = baseUrl.pathname.replace(/\/+$/u, "");
+    const resolved = new URL(baseUrl.origin);
+    resolved.pathname = `${basePath}${assetPath}`;
+    resolved.search = url.search;
+    resolved.hash = url.hash;
+    return resolved.href;
   } catch {
     return null;
   }

@@ -137,6 +137,7 @@ export function createBrowserVoiceInputPlatform(input: {
     const batch = { locale: batchLocale, transcribe: transcribeRecording };
     if (
       input.prepared.transport === "noise" ||
+      input.prepared.browserMedia !== undefined ||
       !canStream() ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
     ) {

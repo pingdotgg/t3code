@@ -43,6 +43,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as ServerSshEnvironmentManager from "./ssh/ServerSshEnvironmentManager.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1353,6 +1354,23 @@ const ASSETS_CREATE_URL_WS_RPC_TAGS = [
 ] as const;
 export const AssetsCreateUrlWsRpcGroup = pickServerWsRpcGroup(ASSETS_CREATE_URL_WS_RPC_TAGS);
 
+const SSH_ENVIRONMENTS_WS_RPC_TAGS = [
+  WS_METHODS.sshEnvironmentsList,
+  WS_METHODS.sshEnvironmentsListShared,
+  WS_METHODS.sshEnvironmentsDiscover,
+  WS_METHODS.sshEnvironmentsAdd,
+  WS_METHODS.sshEnvironmentsRemove,
+  WS_METHODS.sshEnvironmentsSetBridgeEnabled,
+  WS_METHODS.sshEnvironmentsConnect,
+  WS_METHODS.sshEnvironmentsDisconnect,
+  WS_METHODS.sshEnvironmentsIssueBridgeTicket,
+  WS_METHODS.sshEnvironmentsMintBridgeClientPairing,
+  WS_METHODS.sshEnvironmentsMintBridgePeerPairing,
+  WS_METHODS.sshEnvironmentsListBridgePeerTokens,
+  WS_METHODS.sshEnvironmentsRevokeBridgePeerToken,
+] as const;
+const SshEnvironmentsWsRpcGroup = pickServerWsRpcGroup(SSH_ENVIRONMENTS_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1362,6 +1380,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
   ...ASSETS_CREATE_URL_WS_RPC_TAGS,
+  ...SSH_ENVIRONMENTS_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1371,7 +1390,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
   | (typeof TERMINAL_WS_RPC_TAGS)[number]
-  | (typeof ASSETS_CREATE_URL_WS_RPC_TAGS)[number];
+  | (typeof ASSETS_CREATE_URL_WS_RPC_TAGS)[number]
+  | (typeof SSH_ENVIRONMENTS_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3525,6 +3545,47 @@ export const layerAssetsCreateUrlWsRpc = (currentSession: EnvironmentAuth.Authen
     }),
   );
 
+const layerSshEnvironmentsWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+  SshEnvironmentsWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const sshEnvironments = yield* ServerSshEnvironmentManager.ServerSshEnvironmentManager;
+      return {
+        [WS_METHODS.sshEnvironmentsList]: () =>
+          sshEnvironments.list.pipe(Effect.map((environments) => ({ environments }))),
+        [WS_METHODS.sshEnvironmentsListShared]: () =>
+          sshEnvironments.listShared.pipe(Effect.map((environments) => ({ environments }))),
+        [WS_METHODS.sshEnvironmentsDiscover]: () =>
+          sshEnvironments.discoverHosts.pipe(Effect.map((hosts) => ({ hosts }))),
+        [WS_METHODS.sshEnvironmentsAdd]: (input) => sshEnvironments.add(input),
+        [WS_METHODS.sshEnvironmentsRemove]: (input) =>
+          sshEnvironments.remove(input.id).pipe(Effect.map((removed) => ({ removed }))),
+        [WS_METHODS.sshEnvironmentsSetBridgeEnabled]: (input) =>
+          sshEnvironments.setBridgeEnabled(input.id, input.bridgeEnabled),
+        [WS_METHODS.sshEnvironmentsConnect]: (input) => sshEnvironments.connect(input),
+        [WS_METHODS.sshEnvironmentsDisconnect]: (input) => sshEnvironments.disconnect(input.id),
+        [WS_METHODS.sshEnvironmentsIssueBridgeTicket]: (input) =>
+          sshEnvironments.issueBridgeTicket({
+            bridgeId: input.bridgeId,
+            sessionId: currentSession.sessionId,
+          }),
+        [WS_METHODS.sshEnvironmentsMintBridgeClientPairing]: (input) =>
+          sshEnvironments.mintBridgeClientPairing({
+            bridgeId: input.bridgeId,
+            callerScopes: currentSession.scopes,
+            clientLabel: input.clientLabel ?? "T3 Code client",
+          }),
+        [WS_METHODS.sshEnvironmentsMintBridgePeerPairing]: (input) =>
+          sshEnvironments.mintBridgePeerPairing(input),
+        [WS_METHODS.sshEnvironmentsListBridgePeerTokens]: () =>
+          sshEnvironments.listBridgePeerTokens.pipe(Effect.map((tokens) => ({ tokens }))),
+        [WS_METHODS.sshEnvironmentsRevokeBridgePeerToken]: (input) =>
+          sshEnvironments
+            .revokeBridgePeerToken(input.tokenId)
+            .pipe(Effect.map((revoked) => ({ revoked }))),
+      };
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3551,6 +3612,7 @@ const layerWsRpc = (
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
     layerAssetsCreateUrlWsRpc(currentSession),
+    layerSshEnvironmentsWsRpc(currentSession),
     Layer.effectContext(
       Effect.gen(function* () {
         const noiseHttp = makeNoiseHttpBridge(currentSession, router);
@@ -3558,11 +3620,9 @@ const layerWsRpc = (
           currentSession.subject === SessionStore.NOISE_SESSION_SUBJECT
             ? noiseAssetSigningContext(currentSession)
             : undefined;
-        const previewLifetime = noiseAssetContext
-          ? yield* Effect.abortSignal.pipe(
-              Effect.provideService(Scope.Scope, socketScope ?? (yield* Effect.scope)),
-            )
-          : undefined;
+        const previewLifetime = yield* Effect.abortSignal.pipe(
+          Effect.provideService(Scope.Scope, socketScope ?? (yield* Effect.scope)),
+        );
         const currentSessionId = currentSession.sessionId;
         const attachmentUploads = yield* AttachmentTransfer.makeUploads(
           socketScope ?? (yield* Effect.scope),
@@ -5141,10 +5201,11 @@ const layerWsRpc = (
           [WS_METHODS.previewOpen]: Effect.fn("preview.open")(function* (input) {
             const entry = input.url && URL.parse(input.url);
             if (entry && entry.origin === NOISE_PREVIEW_ORIGIN) {
-              const noiseDocument =
-                noiseAssetContext && previewLifetime
-                  ? yield* makeNoisePreviewDocument(entry, noiseAssetContext, previewLifetime)
-                  : undefined;
+              const noiseDocument = yield* makeNoisePreviewDocument(
+                entry,
+                noiseAssetContext,
+                previewLifetime,
+              );
               if (!noiseDocument)
                 return yield* new PreviewInvalidUrlError({
                   inputLength: entry.href.length,
@@ -5508,6 +5569,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const sshEnvironments = yield* ServerSshEnvironmentManager.ServerSshEnvironmentManager;
     const sql = yield* SqlClient.SqlClient;
     const sharedRpcDependencies = Layer.mergeAll(
       Layer.succeed(ThreadPrediction.ThreadPrediction, threadPrediction),
@@ -5535,6 +5597,7 @@ export const layer = Layer.unwrap(
       Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
       Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay),
       Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
+      Layer.succeed(ServerSshEnvironmentManager.ServerSshEnvironmentManager, sshEnvironments),
       SourceControlDiscovery.layer.pipe(
         Layer.provide(
           SourceControlProviderRegistry.layer.pipe(
