@@ -7,6 +7,7 @@ import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  markdownWithAngledGroupedDriveDestinations,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -663,9 +664,11 @@ interface DestinationToken {
  * both parsers here the same path.
  * Expects authored Markdown: already escaped output would be escaped twice.
  */
-function markdownWithWindowsPathDestinations(markdown: string): string {
+function markdownWithWindowsPathDestinations(authored: string): string {
   // Skips the extra parse for the common message that has no Windows destination.
-  if (!WINDOWS_DESTINATION.test(markdown)) return markdown;
+  if (!WINDOWS_DESTINATION.test(authored)) return authored;
+  // micromark ends `C:\app\(group)\a.ts` at the `)` after `group`, where web keeps the path.
+  const markdown = markdownWithAngledGroupedDriveDestinations(authored);
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   function record(

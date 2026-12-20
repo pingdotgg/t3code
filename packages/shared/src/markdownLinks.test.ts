@@ -223,6 +223,15 @@ describe("extractMarkdownLinkHrefs", () => {
       "[a](/x/app/(a)/page.tsx) [b](/x/app/(b)/page.tsx)",
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
+    [
+      String.raw`[a](C:\app\(a)\(b)\page.tsx:4) ![b](C:/app\(b)\b.png "t") [c](C:\c\)`,
+      [String.raw`C:\app\(a)\(b)\page.tsx:4`, String.raw`C:/app\(b)\b.png`],
+    ],
+    // A `)` that would close a folder group is the link's own when nothing else closes the link.
+    [String.raw`[draft](C:\app\(draft.txt) end`, [String.raw`C:\app\(draft.txt`]],
+    [String.raw`[a](C:\app\(a) (b)`, [String.raw`C:\app\(a`]],
+    // Only a drive path separates with backslashes.
+    [String.raw`[a](/x/app\(a)/page.tsx)`, [String.raw`/x/app\(a`]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });

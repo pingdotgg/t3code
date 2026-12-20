@@ -4,6 +4,7 @@ import {
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownLinkDestinationScanner,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
@@ -435,6 +436,7 @@ function parseMarkdownImageAt(
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
+    const open = pos;
     pos += 1;
     while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
     if (pos >= text.length) return null;
@@ -459,25 +461,12 @@ function parseMarkdownImageAt(
       url = text.slice(destStart, destEnd).trim();
       pos += 1;
     } else {
-      destStart = pos;
-      let parenDepth = 0;
-      while (pos < text.length) {
-        const ch = text[pos]!;
-        if (ch === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        if (ch === "(") {
-          parenDepth += 1;
-        } else if (ch === ")") {
-          if (parenDepth === 0) break;
-          parenDepth -= 1;
-        } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-          break;
-        }
-        pos += 1;
-      }
-      destEnd = pos;
+      // Ends where link metadata and the web renderer end it, parenthesized folders included.
+      const destination = markdownLinkDestinationScanner(text)(open);
+      if (destination === null) return null;
+      destStart = destination.hrefStart;
+      destEnd = destination.hrefEnd;
+      pos = destEnd;
       url = text.slice(destStart, destEnd);
     }
 

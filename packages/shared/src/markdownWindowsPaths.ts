@@ -1,6 +1,6 @@
 import type { Processor } from "unified";
 import { decodeString } from "micromark-util-decode-string";
-import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { groupedDriveDestinations, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 
 interface DestinationCompileContext {
@@ -9,14 +9,60 @@ interface DestinationCompileContext {
   sliceSerialize(token: unknown): string;
 }
 
-function keepWindowsPathDestination(this: DestinationCompileContext, token: unknown) {
-  const decoded = this.resume();
-  const authored = this.sliceSerialize(token);
-  const node = this.stack.at(-1);
+const windowsPathDestination = (
+  context: DestinationCompileContext,
+  token: unknown,
+  authoredGroups?: GroupedSource["authored"],
+) => {
+  const decoded = context.resume();
+  const parsed = context.sliceSerialize(token);
+  const authored = authoredGroups?.get(parsed) ?? parsed;
+  const node = context.stack.at(-1);
   if (node)
     node.url = isWindowsAbsolutePath(authored)
       ? decodeString(authored.replaceAll("\\", "\\\\"))
       : decoded;
+  return authored !== parsed;
+};
+
+interface GroupedSource {
+  readonly document: string;
+  /** The authored destination for each one micromark is given. */
+  readonly authored: ReadonlyMap<string, string>;
+  readonly count: number;
+}
+
+/**
+ * micromark reads the `\(` in `[a](C:\app\(group)\a.ts)` as an escape and ends the link at the
+ * `)` after `group`. In a drive path `/` separates as well, and `/(group)` is a balanced group
+ * to micromark, so it parses a copy with that spelling. The copy is as long as the source,
+ * which keeps every position.
+ */
+function groupedSource(document: string): GroupedSource | null {
+  const destinations = groupedDriveDestinations(document);
+  if (destinations.length === 0) return null;
+  const authored = new Map<string, string>();
+  let copy = "";
+  let copied = 0;
+  for (const { start, end } of destinations) {
+    const destination = document.slice(start, end);
+    let readable = "";
+    let depth = 0;
+    for (let index = 0; index < destination.length; index++) {
+      const char = destination[index]!;
+      const next = destination[index + 1];
+      if (char === "(") depth += 1;
+      else if (char === ")") depth -= 1;
+      if (char !== "\\") readable += char;
+      else if (next === "(" || (next === ")" && depth > 0)) readable += "/";
+      else if (next === "\\" || next === ")") readable += char + destination[++index]!;
+      else readable += char;
+    }
+    authored.set(readable, destination);
+    copy += document.slice(copied, start) + readable;
+    copied = end;
+  }
+  return { document: copy + document.slice(copied), authored, count: destinations.length };
 }
 
 interface EscapeCompileContext {
@@ -70,11 +116,31 @@ export function remarkKeepWindowsProsePaths(this: Processor) {
  * Windows paths keep the text as written, and so do escapes inside drive paths.
  */
 export function remarkKeepWindowsPaths(this: Processor) {
+  let groups: GroupedSource | undefined;
+  let kept = 0;
+  function keepDestination(this: DestinationCompileContext, token: unknown) {
+    if (windowsPathDestination(this, token, groups?.authored)) kept += 1;
+  }
   (this.data().fromMarkdownExtensions ??= []).push({
     exit: {
-      resourceDestinationString: keepWindowsPathDestination,
-      definitionDestinationString: keepWindowsPathDestination,
+      resourceDestinationString: keepDestination,
+      definitionDestinationString: keepDestination,
       characterEscape: keepWindowsPathEscape,
     },
   });
+  const parse = this.parser;
+  if (!parse) return;
+  this.parser = (document, file) => {
+    groups = groupedSource(document) ?? undefined;
+    if (!groups) return parse(document, file);
+    kept = 0;
+    try {
+      const tree = parse(groups.document, file);
+      // A destination micromark did not read as one would show its `/` as text.
+      if (kept >= groups.count) return tree;
+    } finally {
+      groups = undefined;
+    }
+    return parse(document, file);
+  };
 }

@@ -1050,7 +1050,13 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+// `grouped` is the drive path reading: its backslashes are separators, so `\(` opens a group
+// and `\)` closes an open one. Otherwise both are CommonMark escapes.
+function bareMarkdownLinkDestinationEnd(
+  markdown: string,
+  start: number,
+  grouped: boolean,
+): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
@@ -1059,7 +1065,9 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
     const index = delimiter.exec(markdown)?.index ?? markdown.length;
     const char = markdown[index];
     if (char === "\\") {
-      if (/[()\\]/.test(markdown[index + 1] ?? "")) delimiter.lastIndex = index + 2;
+      const next = markdown[index + 1] ?? "";
+      if (grouped && (next === "(" || (next === ")" && depth > 0))) continue;
+      if (/[()\\]/.test(next)) delimiter.lastIndex = index + 2;
     } else if (char === "(") {
       if (depth === MAX_BARE_DESTINATION_PAREN_DEPTH) return null;
       depth += 1;
@@ -1071,11 +1079,15 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
   }
 }
 
+const DRIVE_ROOT_AT = /[A-Za-z]:[\\/]/y;
+
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
-  // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
+  // Separate caches keep scans moving forward when one reading of a destination falls back to
+  // the next.
   const angleTail = markdownLinkTailScanner(markdown);
+  const groupedTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
   return (start: number) => {
     if (markdown[start] !== "(") return null;
@@ -1084,13 +1096,24 @@ export function markdownLinkDestinationScanner(markdown: string) {
       const hrefEnd = angleEnd(hrefStart + 1);
       if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
         const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
+        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end, grouped: false };
       }
     }
-    const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
+    const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart, false);
+    DRIVE_ROOT_AT.lastIndex = hrefStart;
+    if (DRIVE_ROOT_AT.test(markdown)) {
+      // `C:\app\(group)\page.tsx` names a folder, where CommonMark's escapes would end the path
+      // at `group)`. That reading holds only while it still closes the link: the `)` after
+      // `C:\app\(draft.txt` is the link's own.
+      const groupedEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart, true);
+      if (groupedEnd !== null && groupedEnd !== hrefEnd) {
+        const end = groupedTail(groupedEnd);
+        if (end !== null) return { hrefStart, hrefEnd: groupedEnd, end, grouped: true };
+      }
+    }
     if (hrefEnd === null) return null;
     const end = bareTail(hrefEnd);
-    return end === null ? null : { hrefStart, hrefEnd, end };
+    return end === null ? null : { hrefStart, hrefEnd, end, grouped: false };
   };
 }
 
@@ -1118,7 +1141,14 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    destination: { hrefStart: number; hrefEnd: number; grouped: boolean },
+  ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1170,7 +1200,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, destination);
     }
   }
 }
@@ -1199,6 +1229,33 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     if (href) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
+}
+
+/**
+ * Where the drive path destinations that hold a parenthesized folder (`C:\app\(group)\a.ts`)
+ * start and end. A CommonMark parser ends them at the folder's `)`, so each one needs the
+ * source rewritten for it.
+ */
+export function groupedDriveDestinations(text: string): Array<{ start: number; end: number }> {
+  if (!/\\[()]/.test(text)) return [];
+  const destinations: Array<{ start: number; end: number }> = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, _to, _start, _image, found) => {
+    if (found.grouped) destinations.push({ start: found.hrefStart, end: found.hrefEnd });
+  });
+  return destinations;
+}
+
+/** Wraps those destinations in `<…>`, which a CommonMark parser reads through to the `>`. */
+export function markdownWithAngledGroupedDriveDestinations(markdown: string): string {
+  let angled = "";
+  let copied = 0;
+  for (const { start, end } of groupedDriveDestinations(markdown)) {
+    const destination = markdown.slice(start, end);
+    if (/[<>]/.test(destination)) continue;
+    angled += `${markdown.slice(copied, start)}<${destination}>`;
+    copied = end;
+  }
+  return copied === 0 ? markdown : angled + markdown.slice(copied);
 }
 
 export function resolveMarkdownFileLinkTarget(

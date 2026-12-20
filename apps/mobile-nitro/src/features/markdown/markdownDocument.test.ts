@@ -128,6 +128,17 @@ describe("markdownParts", () => {
       { kind: "image", line: 2, image: { alt: "HTML Shot", url: "/Users/julius/html.png" } },
     ]);
 
+    // A drive path's `\(group)` is a folder, unless its `)` is the only one closing the image.
+    const grouped = String.raw`C:\a\(b)\c.png`;
+    const openParen = String.raw`C:\a\(b.png`;
+    expect(markdownParts(`![shot](${grouped})\n\n![draft](${openParen})`)).toEqual([
+      { kind: "image", line: 0, image: { alt: "shot", url: grouped } },
+      { kind: "image", line: 2, image: { alt: "draft", url: openParen } },
+    ]);
+    expect(
+      extractInlineMarkdownImageUrls(`- ![shot](${grouped}) and ![draft](${openParen})`),
+    ).toEqual([grouped, openParen]);
+
     // A `>` inside a quoted attribute does not end the tag, in a list item either.
     const listed = `- <img title='a > b' src="/tmp/a.png" data-by=it's alt="Shot"> after`;
     expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/tmp/a.png"]);
