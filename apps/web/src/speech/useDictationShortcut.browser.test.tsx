@@ -325,9 +325,12 @@ it("ignores unfocused Enter when a modal dialog, side chat, or terminal has focu
   dialog.setAttribute("aria-modal", "true");
   document.body.append(dialog);
   try {
+    timeline.focus();
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(submit).toHaveBeenCalledTimes(1);
   } finally {
     dialog.remove();
   }
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(2);
 });
