@@ -3,28 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
-type ReactNativeWebSocketCtor = new (
-  url: string,
-  protocols?: string | ReadonlyArray<string> | null,
-  options?: { readonly headers?: Readonly<Record<string, string>> },
-) => Socket.WebSocketLike;
-
-const layerSocketRocketFallback: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
-  Socket.WebSocketConstructor,
-  (url, options) => {
-    const Ctor = globalThis.WebSocket as unknown as ReactNativeWebSocketCtor;
-    if (options === undefined || typeof options === "string" || Array.isArray(options)) {
-      return new Ctor(url, options);
-    }
-    const headers =
-      options.headers !== undefined && Object.keys(options.headers).length > 0
-        ? options.headers
-        : undefined;
-    return headers === undefined
-      ? new Ctor(url, options.protocols)
-      : new Ctor(url, options.protocols ?? null, { headers });
-  },
-);
+import * as ReactNativeWebSocket from "./reactNativeWebSocket";
 
 type EventType = "open" | "message" | "error" | "close";
 
@@ -232,4 +211,4 @@ export const supportsHeaders: boolean =
 
 // A dev client built before this module shipped still has SocketRocket, which accepts 3rd-arg headers.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
-  native === null ? layerSocketRocketFallback : layerFromModule(native);
+  native === null ? ReactNativeWebSocket.layer : layerFromModule(native);

@@ -360,7 +360,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       token: TokenStore.RemoteDpopAccessToken,
       timeoutMs?: number,
       directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
-    ) {
+    ): Effect.fn.Return<
+      { readonly socketUrl: string; readonly socketHeaders?: Readonly<Record<string, string>> },
+      ConnectionAttemptError | RemoteEnvironmentAuthError,
+      HttpClient.HttpClient
+    > {
       const endpoint = directEndpoint ?? token.endpoint;
       const connectionMethod = directEndpoint === undefined ? "relay" : "direct";
       if (yield* usesDirectHeaders(endpoint.httpBaseUrl)) {
@@ -371,10 +375,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           clientMetadata: presentation.metadata,
           connectionMethod,
         });
-        return direct as {
-          readonly socketUrl: string;
-          readonly socketHeaders?: Readonly<Record<string, string>>;
-        };
+        return direct;
       }
       return {
         socketUrl: yield* resolveRemoteDpopWebSocketConnectionUrl({
@@ -386,9 +387,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           connectionMethod,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
         }),
-      } as {
-        readonly socketUrl: string;
-        readonly socketHeaders?: Readonly<Record<string, string>>;
       };
     },
     Effect.provideService(HttpClient.HttpClient, httpClient),
