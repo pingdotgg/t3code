@@ -54,6 +54,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import {
   withCheckpointRestoreReservation,
+  withGitCheckoutLease,
   withTurnStartLease,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
@@ -205,17 +206,24 @@ function startWithMissingWorktree(
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
-            Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+            Effect.succeedSome({
+              workspaceRoot: "/tmp/provider-turn-start-project",
+              trackedFolders: [],
+            } as never),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () =>
-            Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+            Effect.succeedSome({
+              workspaceRoot: "/tmp/provider-turn-start-project",
+              trackedFolders: [],
+            } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(projection.runs.map((run) => run.id)),
@@ -349,13 +357,17 @@ const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
       } as never),
       layerWorktreeLocation(),
       Layer.mock(GitWorkflow.GitWorkflowService)({
+        repositoryRoot: () => Effect.succeed(null),
         pruneWorktrees: () => Effect.void,
         createWorktree: restoreLeaseCreateWorktree,
         listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
       }),
       Layer.mock(ProjectService.ProjectService)({
         getById: () =>
-          Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+          Effect.succeedSome({
+            workspaceRoot: "/tmp/provider-turn-start-project",
+            trackedFolders: [],
+          } as never),
       }),
     ),
   ),
@@ -427,13 +439,17 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
             }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
-                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+                Effect.succeedSome({
+                  workspaceRoot: "/tmp/provider-turn-start-project",
+                  trackedFolders: [],
+                } as never),
             }),
           ),
         ),
@@ -478,7 +494,9 @@ it.each([
               worktreesDir: managedWorktreesDir,
             } as ServerConfig.ServerConfig["Service"]),
             ServerSettings.layerTest(),
-            Layer.mock(GitWorkflow.GitWorkflowService)({}),
+            Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
+            }),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
                 Effect.succeedSome({
@@ -1446,9 +1464,12 @@ function makeLocalCommandHarness(input: {
   const resolveRuntimePolicy = vi.fn(
     ({ thread }: Parameters<RuntimePolicy.RuntimePolicyV2Shape["resolve"]>[0]) =>
       Effect.succeed({
-        cwd: thread.worktreePath ?? "/tmp/native-account-command",
+        cwd: thread.worktreePath ?? input.workspaceRoot ?? "/tmp/native-account-project",
         runtimeMode: thread.runtimeMode,
       } as never),
+  );
+  const repositoryRoot = vi.fn<GitWorkflow.GitWorkflowService["Service"]["repositoryRoot"]>(() =>
+    Effect.succeed(null),
   );
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
@@ -1553,6 +1574,7 @@ function makeLocalCommandHarness(input: {
               return {
                 project: {
                   workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+                  trackedFolders: [],
                 } as never,
                 worktreePath: input.worktreePath,
               };
@@ -1565,6 +1587,7 @@ function makeLocalCommandHarness(input: {
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot,
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -1574,12 +1597,14 @@ function makeLocalCommandHarness(input: {
           getById: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+              trackedFolders: [],
             } as never),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+              trackedFolders: [],
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -1666,6 +1691,7 @@ function makeLocalCommandHarness(input: {
       projection = next;
     },
     resolveRuntimePolicy,
+    repositoryRoot,
     createWorktree,
     open,
     fallbackEnsureThread,
@@ -3526,6 +3552,51 @@ effectIt.effect("reads current startup state after waiting for the workspace lea
   }),
 );
 
+effectIt.effect("waits for a branch switch in a policy folder outside the project", () =>
+  Effect.gen(function* () {
+    const policyFolder = "/tmp/provider-start-policy-folder";
+    const switchEntered = yield* Deferred.make<void>();
+    const releaseSwitch = yield* Deferred.make<void>();
+    const startRetried = yield* Deferred.make<void>();
+    let switching = true;
+    const resolvedWhileSwitching: Array<boolean> = [];
+    const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+    harness.resolveRuntimePolicy.mockImplementation(() =>
+      Effect.sync(() => {
+        resolvedWhileSwitching.push(switching);
+        return { cwd: policyFolder } as never;
+      }),
+    );
+    harness.repositoryRoot.mockImplementation((cwd) =>
+      (cwd === policyFolder ? Deferred.succeed(startRetried, undefined) : Effect.void).pipe(
+        Effect.as(null),
+      ),
+    );
+    const branchSwitch = yield* withGitCheckoutLease(
+      policyFolder,
+      Deferred.succeed(switchEntered, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseSwitch)),
+        Effect.andThen(Effect.sync(() => (switching = false))),
+      ),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(switchEntered);
+
+    const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(startRetried);
+    // An unrelated lease takes as long to acquire, so an unleased start would resolve by now.
+    yield* withTurnStartLease(`${policyFolder}-other`, Effect.void).pipe(
+      Effect.repeat({ times: 2 }),
+    );
+    expect(resolvedWhileSwitching).toEqual([true]);
+    yield* Deferred.succeed(releaseSwitch, undefined);
+    yield* Fiber.join(branchSwitch);
+    yield* Fiber.join(startup);
+
+    expect(resolvedWhileSwitching).toEqual([true, false]);
+    expect(harness.startRootRun).toHaveBeenCalledOnce();
+  }),
+);
+
 // regression: #15784 superseded provider startups kept running
 effectIt.effect.each([
   { boundary: "policy resolution", loss: "replaced" },
@@ -3553,7 +3624,7 @@ effectIt.effect.each([
     );
     if (boundary === "policy resolution") {
       harness.resolveRuntimePolicy.mockReturnValue(
-        gate.pipe(Effect.as({ cwd: "/tmp/native-account-command" } as never)),
+        gate.pipe(Effect.as({ cwd: "/tmp/native-account-project" } as never)),
       );
     }
 

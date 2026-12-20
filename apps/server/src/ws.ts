@@ -1594,6 +1594,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+const captureBeforeCheckout = (operation: string, cwd: string) =>
+  Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+    Effect.map((services) => assertCheckoutIdle(operation, cwd).pipe(Effect.provide(services))),
+  );
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3635,18 +3640,15 @@ export const layerWsRpc = (
             GitManagerServiceError,
             Effect.Services<ReturnType<typeof assertCheckoutIdle>>
           >((queue) =>
-            Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
-              Effect.flatMap((services) =>
+            captureBeforeCheckout("GitWorkflowService.runStackedAction", input.cwd).pipe(
+              Effect.flatMap((beforeCheckout) =>
                 gitWorkflow.runStackedAction(input, {
                   actionId: input.actionId,
                   progressReporter: {
                     publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
                   },
                   // Checked once the branch name is ready: preparing it can take a while.
-                  beforeCheckout: assertCheckoutIdle(
-                    "GitWorkflowService.runStackedAction",
-                    input.cwd,
-                  ).pipe(Effect.provide(services)),
+                  beforeCheckout,
                 }),
               ),
               Effect.matchCauseEffect({
@@ -3686,12 +3688,13 @@ export const layerWsRpc = (
         [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
           (input.mode === "local"
-            ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
-            : Effect.void
-          ).pipe(
-            Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
-            Effect.tap(() => refreshGitStatus(input.cwd)),
-          ),
+            ? captureBeforeCheckout("GitWorkflowService.preparePullRequestThread", input.cwd).pipe(
+                Effect.flatMap((beforeCheckout) =>
+                  gitWorkflow.preparePullRequestThread(input, { beforeCheckout }),
+                ),
+              )
+            : gitWorkflow.preparePullRequestThread(input)
+          ).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         ...(yield* GitHistoryRpc.handlers),
         [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
         [WS_METHODS.vcsCreateWorktree]: (input) =>
@@ -3742,10 +3745,13 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
-            ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
-            : Effect.void
+            ? captureBeforeCheckout("GitWorkflowService.createRef", input.cwd).pipe(
+                Effect.flatMap((beforeCheckout) =>
+                  gitWorkflow.createRef(input, { beforeCheckout }),
+                ),
+              )
+            : gitWorkflow.createRef(input)
           ).pipe(
-            Effect.andThen(gitWorkflow.createRef(input)),
             Effect.tap(() =>
               input.switchRef
                 ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
@@ -3753,8 +3759,8 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.vcsSwitchRef]: (input) =>
-          assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd).pipe(
-            Effect.andThen(gitWorkflow.switchRef(input)),
+          captureBeforeCheckout("GitWorkflowService.switchRef", input.cwd).pipe(
+            Effect.flatMap((beforeCheckout) => gitWorkflow.switchRef(input, { beforeCheckout })),
             Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
           ),
         [WS_METHODS.vcsInit]: (input) =>
