@@ -2218,9 +2218,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
+    type ShellOwnership = {
+      readonly target: ReturnType<typeof requestTurn>;
+      readonly recoveredRunId: RunId | null | undefined;
+    };
+    const captureShellOwnership = (owner: ThreadState): ShellOwnership => {
+      const target = requestTurn(owner.sessionId);
+      return {
+        target,
+        recoveredRunId:
+          target === undefined
+            ? owner.providerThread.lastRunOrdinal === null
+              ? null
+              : idAllocator.derive.run({
+                  threadId: owner.providerThread.appThreadId ?? input.threadId,
+                  ordinal: owner.providerThread.lastRunOrdinal,
+                })
+            : undefined,
+      };
+    };
+
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
-      function* (state: ThreadState) {
+      function* (state: ThreadState, capturedOwnership?: ReadonlyMap<ThreadState, ShellOwnership>) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
+        // Capture ownership before inventory I/O: a late result must not attach an
+        // older background shell to a turn that started while the read was pending.
+        const ownershipAtStart = yield* lock.withPermit(
+          Effect.sync(() => {
+            if (threads.get(state.sessionId) !== state) return undefined;
+            return (
+              capturedOwnership ??
+              new Map(
+                sessionsOf(state).map(
+                  (session) => [session, captureShellOwnership(session)] as const,
+                ),
+              )
+            );
+          }),
+        );
+        if (ownershipAtStart === undefined) return;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
           connection.shellJobs !== undefined
@@ -2242,6 +2278,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // threads cannot make another thread's recovery expire waiting for the lock.
         const snapshots = yield* lock.withPermit(
           Effect.sync(() => {
+            if (threads.get(state.sessionId) !== state) return [];
             for (const info of data) {
               const sessionId = stringField(info.metadata, "sessionID");
               const owner =
@@ -2256,7 +2293,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   state.sessionScopedBackground = true;
                   delete state.publishedBackgroundWork;
                 }
-                const target = requestTurn(owner.sessionId);
+                const identity = ownershipAtStart.get(owner) ?? captureShellOwnership(owner);
+                const target = identity.target;
                 const marked = state.providerThread.pendingBackgroundTasks?.find(
                   (task) => task.taskId === info.id,
                 );
@@ -2264,15 +2302,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 shells.set(info.id, {
                   state: owner,
                   ...(target === undefined
-                    ? {
-                        recoveredRunId:
-                          owner.providerThread.lastRunOrdinal === null
-                            ? null
-                            : idAllocator.derive.run({
-                                threadId: owner.providerThread.appThreadId ?? input.threadId,
-                                ordinal: owner.providerThread.lastRunOrdinal,
-                              }),
-                      }
+                    ? { recoveredRunId: identity.recoveredRunId ?? null }
                     : {
                         turn: target.turn,
                         toolId: info.id,
@@ -2376,12 +2406,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           { discard: true },
         );
       },
-      (effect, state) =>
+      (effect, state, _capturedOwnership) =>
         effect.pipe(
           Effect.timeout(INVENTORY_TIMEOUT),
           Effect.ensuring(
             lock.withPermit(
               Effect.gen(function* () {
+                if (threads.get(state.sessionId) !== state) return;
                 for (const [id, shell] of shells) {
                   if (
                     shell.running &&
@@ -4397,6 +4428,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.goalRevision += 1;
         for (const prompt of state.externalPrompts.values()) prompt.leads = false;
       }
+      const shellOwnership = yield* lock.withPermit(
+        Effect.sync(
+          () =>
+            new Map(
+              [...threads.values()].map((state) => [state, captureShellOwnership(state)] as const),
+            ),
+        ),
+      );
       yield* runRecoveryPass(
         "connectivity",
         Effect.gen(function* () {
@@ -4413,7 +4452,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           yield* Effect.forEach(
             [...threads.values()],
-            (state) => recoverShells(state).pipe(Effect.ignore({ log: true })),
+            (state) => recoverShells(state, shellOwnership).pipe(Effect.ignore({ log: true })),
             { concurrency: RECOVERY_CONCURRENCY, discard: true },
           );
         }),
@@ -4479,6 +4518,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 "Could not reconnect to the OpenCode event stream; failing the session.",
                 result.cause,
               ).pipe(Effect.annotateLogs({ errorTag: causeErrorTag(result.cause) }));
+              // Stop background recovery before settling, outside the lock so an
+              // interrupted pass can finish its own locked cleanup without deadlock.
+              for (const fiber of recoveryFibers.values()) {
+                yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+              }
+              recoveryFibers.clear();
               return yield* lock.withPermit(
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
@@ -5659,7 +5704,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             );
           }
-          if (!loaded) yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+          if (!loaded) yield* recoverShells(state, undefined).pipe(Effect.ignore({ log: true }));
           if (!loaded && compareSemverVersions(connection.version, "2.3.1") >= 0) {
             if (!hasBackground(state)) state.sessionScopedBackground = true;
             state.pendingScriptDiscovery = new Set();

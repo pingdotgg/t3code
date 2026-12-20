@@ -2489,6 +2489,170 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("rejects late shell inventory for a thread unloaded during reconnect recovery", () =>
+    Effect.gen(function* () {
+      const listed = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const query = { sessionID: SESSION, kind: "shell", descendants: "true" };
+      let jobLists = 0;
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...req("job.list", query, {
+            data: [
+              {
+                kind: "shell",
+                shellID: "sh_late",
+                sessionID: SESSION,
+                command: "sleep 600",
+                status: "running",
+              },
+            ],
+          }),
+        ],
+        {
+          version: "2.2.6",
+          shellRecovery: [...req("job.list", query, { data: [] })],
+          beforeResponse: (path) => {
+            if (path !== "/api/experimental/job") return Effect.void;
+            jobLists += 1;
+            return jobLists === 2
+              ? Deferred.succeed(listed, undefined).pipe(
+                  Effect.asVoid,
+                  Effect.andThen(Deferred.await(release)),
+                )
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const connecting = yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.startupPhase === "connecting",
+      );
+      yield* Deferred.await(listed);
+      yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      yield* Deferred.succeed(release, undefined);
+      const index = harness.events().indexOf(connecting);
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => harness.events().indexOf(e) > index && e.providerSession.startupPhase === undefined,
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      assert.isFalse(
+        harness
+          .eventsOf("turn_item.updated")
+          .some((e) => e.turnItem.nativeItemRef?.nativeId === "sh_late"),
+      );
+    }),
+  );
+
+  it.effect(
+    "keeps recovered shell ownership on its pre-reconnect run after a new turn starts",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const rpcStarted = yield* Deferred.make<void>();
+        const releaseGoal = yield* Deferred.make<void>();
+        const shellListed = yield* Deferred.make<void>();
+        const releaseShellList = yield* Deferred.make<void>();
+        const query = { sessionID: SESSION, kind: "shell", descendants: "true" };
+        let rpcCalls = 0;
+        let jobLists = 0;
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execOk(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...req("job.list", query, {
+              data: [
+                {
+                  kind: "shell",
+                  shellID: "sh_old",
+                  sessionID: SESSION,
+                  command: "sleep 600",
+                  status: "running",
+                },
+              ],
+            }),
+            ...promptSeq("hello"),
+            ...req("shell.get", { id: "sh_old" }, dirResp(shellInfo("sh_old"))),
+            ...shellOut("", 0, 0, { id: "sh_old" }),
+            execStart(),
+            execOk(),
+            ...shellOut("", 0, 0, { id: "sh_old" }),
+            ...req("shell.remove", { id: "sh_old" }),
+          ],
+          {
+            version: "2.2.6",
+            shellRecovery: [...req("job.list", query, { data: [] })],
+            beforeResponse: (path) => {
+              if (path.startsWith("/api/rpc/") && ++rpcCalls === 2) {
+                return Deferred.succeed(rpcStarted, undefined).pipe(
+                  Effect.asVoid,
+                  Effect.andThen(Deferred.await(releaseGoal)),
+                );
+              }
+              if (path === "/api/experimental/job" && ++jobLists === 2) {
+                return Deferred.succeed(shellListed, undefined).pipe(
+                  Effect.asVoid,
+                  Effect.andThen(Deferred.await(releaseShellList)),
+                );
+              }
+              return Effect.void;
+            },
+          },
+        );
+        const turnA = yield* thread.startTurn("hi");
+        assert.equal((yield* turnA.awaitTerminal()).status, "completed");
+        const connecting = yield* harness.awaitEventOf(
+          "provider_session.updated",
+          (e) => e.providerSession.startupPhase === "connecting",
+        );
+        yield* Deferred.await(rpcStarted);
+        yield* TestClock.adjust("4 seconds");
+        yield* Deferred.succeed(releaseGoal, undefined);
+        yield* Deferred.await(shellListed);
+        yield* TestClock.adjust("1 second");
+        const connectIndex = harness.events().indexOf(connecting);
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          (e) =>
+            harness.events().indexOf(e) > connectIndex &&
+            e.providerSession.startupPhase === undefined,
+        );
+        const turnB = yield* thread.startTurn("hello");
+        yield* Deferred.succeed(releaseShellList, undefined);
+        const shellItem = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "sh_old" && e.turnItem.status === "running",
+        );
+        assert.equal(
+          shellItem.turnItem.runId,
+          idAllocator.derive.run({ threadId, ordinal: turnA.runOrdinal }),
+        );
+        assert.isNull(shellItem.turnItem.providerTurnId);
+        assert.isFalse(
+          harness
+            .eventsOf("turn_item.updated")
+            .some(
+              (e) => e.turnItem.runId === turnB.runId && e.turnItem.type === "command_execution",
+            ),
+        );
+        assert.equal((yield* turnB.awaitTerminal()).status, "completed");
+        const pt = thread.currentProviderThread();
+        yield* session.stopTask!({ providerThread: pt, taskId: "sh_old" });
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+      }),
+  );
+
   it.effect("fails the session and active turn when reconnect dies with a defect", () =>
     Effect.gen(function* () {
       let subscriptions = 0;
