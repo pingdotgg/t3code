@@ -1,4 +1,4 @@
-import type { Component } from "effect/ui";
+import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
@@ -51,6 +51,8 @@ export const List = <M, V extends string>(
       readonly value: V;
       readonly label: string;
       readonly description?: string | undefined;
+      /** Leads the label, such as a project's icon. */
+      readonly icon?: View.Input<M> | undefined;
       readonly disabled?: boolean | undefined;
     }>;
     readonly onChange: (value: V) => M | undefined;
@@ -87,7 +89,14 @@ export const List = <M, V extends string>(
                 h.span
                   .class("flex min-w-0 flex-col gap-0.5")
                   .children(
-                    h.span.attr("dir", textDirection(option.label)).children(option.label),
+                    option.icon === undefined
+                      ? h.span.attr("dir", textDirection(option.label)).children(option.label)
+                      : h.span
+                          .class("flex items-center gap-1.5")
+                          .children(
+                            option.icon,
+                            h.span.attr("dir", textDirection(option.label)).children(option.label),
+                          ),
                     option.description === undefined
                       ? null
                       : h.span.class("text-xs text-muted-foreground").children(option.description),
