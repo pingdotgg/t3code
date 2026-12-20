@@ -551,8 +551,8 @@ export const make = Effect.gen(function* () {
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
-      // A continuing shared scope cannot attribute a tool's OOM to one thread.
-      // Clear the launch thread's previous scope instead.
+      // A shared scope serves other threads: on systemd 253+ it is neither force-stopped
+      // nor reported for its launch thread, which only clears its previous scope.
       const owned = threadId !== undefined && !(shared === true && scope.supportsOomPolicy);
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
