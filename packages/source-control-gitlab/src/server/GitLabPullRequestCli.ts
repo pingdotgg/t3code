@@ -1,4 +1,6 @@
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as Clock from "effect/Clock";
 import { isCommitSha } from "@t3tools/source-control-core/server/pullRequestUtils";
 import {
   diffFileSection,
@@ -12,7 +14,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@t3tools/contracts";
+import {
+  resolvePullRequestAuthorFilter,
+  SourceControlProviderKind,
+  VcsProcessExitError,
+} from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import type {
   PullRequestAction,
@@ -421,6 +427,11 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly host?: string | undefined;
     }) => Effect.Effect<boolean, GitLabPullRequestCliError>;
+
+    /** The REST record alone, without reads for detail-panel actions and pipeline jobs. */
+    readonly getMergeRequestBase: (
+      input: ProviderRepositoryRef & { readonly number: number },
+    ) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDetail: (input: {
       readonly cwd: string;
@@ -1086,6 +1097,32 @@ function actionArgs(
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const digest = yield* Digest.Digest;
+  const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+
+  // Leave the last 10% for interactive reads. glab can also return plain JSON.
+  const readQuota = Effect.fnUntraced(function* (host: string, raw: string) {
+    const end = raw.startsWith("HTTP/") ? /\r?\n\r?\n/u.exec(raw) : null;
+    if (!end) return raw;
+    const headers = raw.slice(0, end.index);
+    const limit = Number(/^ratelimit-limit:[ \t]*(\d+)[ \t]*\r?$/imu.exec(headers)?.[1]);
+    const remaining = Number(/^ratelimit-remaining:[ \t]*(\d+)[ \t]*\r?$/imu.exec(headers)?.[1]);
+    const retryAt = Number(/^ratelimit-reset:[ \t]*(\d+)[ \t]*\r?$/imu.exec(headers)?.[1]) * 1000;
+    const waitMs = retryAt - (yield* Clock.currentTimeMillis);
+    if (
+      Number.isSafeInteger(limit) &&
+      limit > 0 &&
+      remaining <= limit * 0.1 &&
+      waitMs > 0 &&
+      waitMs <= 60 * 60 * 1000
+    ) {
+      const key = { provider: SourceControlProviderKind.make("gitlab"), host };
+      const lease = yield* Effect.option(limits.check(key));
+      if (Option.isSome(lease)) {
+        yield* limits.recordRateLimit({ ...key, lease: lease.value, retryAt });
+      }
+    }
+    return raw.slice(end.index + end[0].length);
+  });
 
   const api = (input: {
     readonly cwd: string;
@@ -1094,6 +1131,7 @@ export const make = Effect.gen(function* () {
     readonly method?: string;
     readonly stdin?: string;
     readonly headers?: ReadonlyArray<string>;
+    readonly includeHeaders?: boolean;
     readonly maxOutputBytes?: number;
     readonly timeoutMs?: number;
   }) =>
@@ -1103,6 +1141,7 @@ export const make = Effect.gen(function* () {
       args: [
         "api",
         input.path,
+        ...(input.includeHeaders ? ["--include"] : []),
         ...(input.method === undefined ? [] : ["--method", input.method]),
         // glab --input keeps payloads out of argv/logs but omits GitLab's required Content-Type.
         ...(input.stdin === undefined
@@ -1621,21 +1660,30 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const mergeRequestDetail = (input: {
-    readonly cwd: string;
-    readonly host?: string | undefined;
-    readonly repository: string;
-    readonly number: number;
-  }): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
+  const mergeRequestDetail = (
+    input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    },
+    includeHeaders = false,
+  ): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
     api({
       cwd: input.cwd,
       host: input.host,
+      includeHeaders,
       path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}?${query([
         ["include_diverged_commits_count", "true"],
       ])}`,
     }).pipe(
-      Effect.flatMap((result) => {
-        const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
+      Effect.flatMap((result) =>
+        includeHeaders && input.host
+          ? readQuota(input.host, result.stdout)
+          : Effect.succeed(result.stdout),
+      ),
+      Effect.flatMap((body) => {
+        const decoded = decodeMergeRequestDetailJson(body.trim());
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -2451,6 +2499,10 @@ export const make = Effect.gen(function* () {
         variables: {},
         decode: decodeGraphqlListSupportJson,
       }),
+    ),
+
+    getMergeRequestBase: Effect.fn("GitLabPullRequestCli.getMergeRequestBase")((input) =>
+      mergeRequestDetail(input, true),
     ),
 
     getMergeRequestDetail: Effect.fn("GitLabPullRequestCli.getMergeRequestDetail")(

@@ -337,6 +337,82 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
+  it.effect("spreads known GitLab branches across sweeps but refreshes on a checkpoint", () =>
+    Effect.gen(function* () {
+      const project = defaultProject();
+      const threads = Array.from({ length: 19 }, (_, i) =>
+        makeThread(`gitlab-${i}`, {
+          branch: `feature/${i}`,
+          branchPullRequest: {
+            projectId: project.id,
+            repository: "acme/project",
+            number: i + 1,
+            url: `https://code.example.test/acme/project/-/merge_requests/${i + 1}`,
+          },
+        }),
+      );
+      const sweeps = yield* Queue.unbounded<void>();
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const refreshed = yield* Deferred.make<void>();
+      const reads: string[] = [];
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads,
+        domainEvents: Stream.fromQueue(events),
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+        resolveRepositoryIdentity: () =>
+          Effect.succeed({
+            ...acmeIdentity,
+            canonicalKey: "code.example.test/acme/project",
+            locator: {
+              ...acmeIdentity.locator,
+              remoteUrl: "git@code.example.test:acme/project.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+          }),
+        gitManager: {
+          branchPullRequest: ({ branch }, options) =>
+            Effect.gen(function* () {
+              if (options?.refresh) yield* Deferred.succeed(refreshed, undefined);
+              reads.push(branch);
+              const ref = threads.find((thread) => thread.branch === branch)!.branchPullRequest!;
+              return {
+                ...ref,
+                title: branch,
+                baseRef: "main",
+                headRef: branch,
+                state: "open" as const,
+                repositoryKey: "code.example.test/acme/project",
+                updatedAt: "2026-09-19T00:00:00Z",
+                closedAt: null,
+                mergedAt: null,
+              };
+            }),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        reads.length = 0;
+        for (let i = 0; i < 5; i++) {
+          const before = reads.length;
+          yield* TestClock.adjust("1 minute");
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+          expect(reads.length - before).toBeLessThan(threads.length);
+        }
+        expect(reads.toSorted()).toEqual(threads.map((thread) => thread.branch).toSorted());
+        yield* Queue.offer(events, checkpointCapturedEvent(threads[0]!.id));
+        yield* Deferred.await(refreshed);
+        yield* service.drain;
+        expect(reads.at(-1)).toBe(threads[0]!.branch);
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
   it.effect("refreshes linked-thread readers at most every 10s while activity reorders them", () =>
     Effect.gen(function* () {
       const link = {

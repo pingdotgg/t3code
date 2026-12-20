@@ -14,6 +14,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -113,6 +114,7 @@ function projectWorkspaceMatchesSnapshot(
 const BACKFILL_ATTEMPTS = 5;
 const BACKFILL_THREADS = 64;
 const REPOSITORY_LOOKUP_CONCURRENCY = 4;
+const GITLAB_BRANCH_RECHECK_SWEEPS = 5;
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -132,6 +134,7 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  let gitLabSweep = 0;
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -298,6 +301,8 @@ export const make = Effect.gen(function* () {
     );
 
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
+    const periodic = request.threadId === null && !request.backfill;
+    if (periodic) gitLabSweep = (gitLabSweep + 1) % GITLAB_BRANCH_RECHECK_SWEEPS;
     const scheduled = new Map(
       request.threadId !== null
         ? []
@@ -325,6 +330,22 @@ export const make = Effect.gen(function* () {
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
+          // glab lists each branch separately. Spread checks for replacement MRs over
+          // five sweeps while the linked MR's own status keeps syncing independently.
+          if (
+            periodic &&
+            first.branch !== null &&
+            Math.abs(Hash.string(key)) % GITLAB_BRANCH_RECHECK_SWEEPS !== gitLabSweep &&
+            group.every(
+              (thread) =>
+                !pendingBackfill.has(thread.id) &&
+                thread.branchPullRequest != null &&
+                sourceControlDefinitions.findByChangeRequestUrl(thread.branchPullRequest.url)
+                  ?.kind === "gitlab",
+            )
+          ) {
+            return;
+          }
           const { project: resolvedProject, repository } =
             yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
               refresh: request.refresh,

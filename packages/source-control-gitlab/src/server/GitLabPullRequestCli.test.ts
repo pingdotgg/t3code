@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
-import { VcsProcessExitError } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsProcessExitError } from "@t3tools/contracts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
@@ -18,6 +20,7 @@ const layer = it.layer(
       }),
     ),
     Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(SourceControlRateLimit.layer),
   ),
 );
 
@@ -155,6 +158,43 @@ afterEach(() => {
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
+  it.effect("keeps the MR and reserves the last 10% of the host quota until GitLab's reset", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+      const key = {
+        provider: SourceControlProviderKind.make("gitlab"),
+        host: "gitlab.example.test",
+      };
+      const ref = { cwd: "/w", host: key.host, repository: "acme/web", number: 7 };
+      yield* TestClock.setTime(1_800_000_000_000);
+      const body = mergeRequestJson({ description: "RateLimit-Remaining: 0" });
+      for (const [remaining, reset] of [
+        [11, 1800000060],
+        [1, "unknown"],
+        [1, 1799999999],
+        [1, 1800000060000],
+        [10, 1800000060],
+      ] as const) {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              `HTTP/2 200 OK\r\nRateLimit-Limit: 100\r\nratelimit-remaining: ${remaining}\r\nRateLimit-Reset: ${reset}\r\n\r\n${body}`,
+            ),
+          ),
+        );
+        expect((yield* cli.getMergeRequestBase(ref)).number).toBe(7);
+        if (remaining !== 10) yield* limits.check(key);
+      }
+      expect(argsOfCall(0)).toContain("--include");
+      expect(yield* Effect.flip(limits.check(key))).toMatchObject({ retryAt: 1_800_000_060_000 });
+      yield* limits.check({ ...key, host: "other.example.test" });
+      yield* limits.check(key, { allowPaused: true });
+      yield* TestClock.adjust("1 minute");
+      yield* limits.check(key);
+    }),
+  );
+
   it.effect("batches approval reads at GitLab's page limit and skips an empty list", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ stdin }) => {

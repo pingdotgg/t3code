@@ -4,6 +4,8 @@ import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestActor,
@@ -20,6 +22,8 @@ import {
   type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestSummary,
+  type ProviderRepositoryRef,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { definition } from "../shared/definition.ts";
@@ -136,6 +140,12 @@ const isOutdated = (
     thread.startSha !== current.startSha ||
     thread.headSha !== current.headSha);
 
+class SummaryFields extends Request.Class<
+  ProviderRepositoryRef & { readonly number: number },
+  Pick<ProviderChangeRequestSummary, "reviewDecision" | "checksState" | "additions" | "deletions">,
+  GitLabPullRequestCli.GitLabPullRequestCliError
+> {}
+
 export const make = Effect.gen(function* () {
   const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
@@ -251,7 +261,7 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
-  // Optional endpoints may lose part of the activity, but an unusable CLI or account must
+  // Optional endpoints may lose part of the response, but an unusable CLI or account must
   // reach the caller so it can report authentication failures and pause a throttled host.
   const recoverRead = <A>(
     read: Effect.Effect<A, GitLabPullRequestCli.GitLabPullRequestCliError>,
@@ -279,19 +289,43 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // REST omits line counts; the CLI recovers optional stats failures per batch.
-  const mergeRequestWithStats = (
-    input: {
-      readonly cwd: string;
-      readonly host: string;
-      readonly repository: string;
-      readonly number: number;
-    },
-    detail = cli.getMergeRequestDetail(input),
-  ) =>
+  // A sweep's cache checks finish at different times. Collect nearby reads while REST runs,
+  // keeping checkouts separate because glab can select a different account in each.
+  const summaryFieldsResolver = RequestResolver.makeGrouped<SummaryFields, string>({
+    key: ({ request }) => JSON.stringify([request.cwd, request.host, request.repository]),
+    resolver: Effect.fnUntraced(function* (entries) {
+      const { cwd, host, repository } = entries[0].request;
+      const numbers = [...new Set(entries.map(({ request }) => request.number))];
+      const [states, stats] = yield* Effect.all(
+        [
+          recoverRead(
+            cli.getListStates({ cwd, host, repository, numbers }),
+            new Map<number, GitLabMergeRequestListState>(),
+          ),
+          cli.listMergeRequestStats({
+            cwd,
+            host,
+            changeRequests: numbers.map((number) => ({ repository, number })),
+          }),
+        ],
+        { concurrency: 2 },
+      );
+      const counts = new Map(
+        stats.map(({ number, additions, deletions }) => [number, { additions, deletions }]),
+      );
+      for (const entry of entries) {
+        const { number } = entry.request;
+        entry.completeUnsafe(Exit.succeed({ ...states.get(number), ...counts.get(number) }));
+      }
+    }),
+  }).pipe(RequestResolver.setDelay("10 millis"));
+
+  const readSummaryFields = Effect.request(summaryFieldsResolver);
+
+  const mergeRequestWithStats = (input: ProviderRepositoryRef & { readonly number: number }) =>
     Effect.all(
       [
-        detail,
+        mergeRequestDetail(input),
         cli.listMergeRequestStats({ cwd: input.cwd, host: input.host, changeRequests: [input] }),
       ],
       {
@@ -382,29 +416,17 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestSummary: (input) =>
-      Effect.all(
-        [
-          mergeRequestWithStats(
-            input,
-            cli.getMergeRequestDetail({ ...input, maintainerEdits: false }),
-          ),
-          listStates({
-            cwd: input.cwd,
-            host: input.host,
-            repository: input.repository,
-            numbers: [input.number],
-          }),
-        ],
-        { concurrency: 2 },
-      ).pipe(
-        Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)),
+      Effect.all([cli.getMergeRequestBase(input), readSummaryFields(new SummaryFields(input))], {
+        concurrency: 2,
+      }).pipe(
+        Effect.map(([mergeRequest, fields]) => ({ ...mergeRequest, ...fields })),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 
     getChangeRequest: (input) =>
       Effect.all(
         [
-          mergeRequestWithStats(input, mergeRequestDetail(input)),
+          mergeRequestWithStats(input),
           Cache.get(
             projectMergeCapabilities,
             JSON.stringify([input.cwd, input.repository, input.host]),
@@ -454,7 +476,7 @@ export const make = Effect.gen(function* () {
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
-            cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+            cli.getMergeRequestBase(input).pipe(
               Effect.map((mergeRequest) => ({
                 url: mergeRequest.url,
                 diffRefs: mergeRequest.diffRefs,
