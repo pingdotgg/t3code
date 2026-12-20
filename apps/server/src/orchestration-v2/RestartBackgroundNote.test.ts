@@ -1,12 +1,19 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EventId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
+  ThreadId,
   TurnItemId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -14,9 +21,14 @@ import {
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
+import * as ServerSettings from "../serverSettings.ts";
 import {
   cancelledTurnItemWork,
+  continuationFailedBeforePrompt,
+  continuationStartRetryDelayMs,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
   isRestartNoteContinuation,
@@ -24,10 +36,13 @@ import {
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartContinuationBlockReason,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { continueRestartedRun } from "./RestartContinuation.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
 const codexThread = ProviderThreadId.make("provider-thread:codex");
@@ -505,3 +520,112 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
   );
 });
+
+it.effect(
+  "retries a prompt-dropped restart continuation and keeps ended turns and retry caps",
+  () =>
+    Effect.gen(function* () {
+      const at = (s: number) => DateTime.makeUnsafe(s * 1_000);
+      const threadId = ThreadId.make("thread:dropped-prompt");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
+      const lineage = { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId };
+      const thread = {
+        id: threadId,
+        projectId: ProjectId.make("project:dropped-prompt"),
+        providerInstanceId,
+        lineage,
+        forkedFrom: null,
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        snoozedUntil: null,
+      } as unknown as OrchestrationV2AppThread;
+      const mkRun = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
+        run(ordinal, codexThread, {
+          threadId,
+          providerInstanceId,
+          modelSelection,
+          requestedAt: at(ordinal * 60),
+          completedAt: at(ordinal * 60 + 5),
+          ...extra,
+        });
+      const mkTurn = (
+        source: OrchestrationV2Run,
+        status: OrchestrationV2ProviderTurn["status"],
+        promptDropped?: true,
+      ) =>
+        ({
+          id: ProviderTurnId.make(`provider-turn:${source.ordinal}`),
+          runAttemptId: source.activeAttemptId!,
+          providerThreadId: codexThread,
+          ordinal: 1,
+          status,
+          ...(promptDropped ? { promptDropped: true as const } : {}),
+        }) as OrchestrationV2ProviderTurn;
+
+      const root = mkRun(1, { status: "cancelled" });
+      const cont1 = mkRun(2, { status: "failed", restartContinuationOfRunId: root.id });
+      const cont2 = mkRun(3, { status: "failed", restartContinuationOfRunId: cont1.id });
+      const cont3 = mkRun(4, { status: "failed", restartContinuationOfRunId: cont2.id });
+      const [d1, d2, d3] = [cont1, cont2, cont3].map((c) => mkTurn(c, "failed", true));
+      const base = { thread, runtimeRequests: [], turnItems: [] };
+      const blockFor = (providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
+        restartContinuationBlockReason({ ...base, providerTurns }, cont1, at(300), false);
+      assert.isTrue(continuationFailedBeforePrompt(cont1, [d1!]));
+      assert.isUndefined(blockFor([d1!]));
+      for (const ended of [
+        mkTurn(cont1, "completed"),
+        mkTurn(cont1, "failed"),
+        mkTurn(cont1, "interrupted"),
+        mkTurn(cont1, "interrupted", true),
+      ]) {
+        assert.equal(blockFor([ended]), "provider-turn-ended");
+      }
+
+      const delay = (
+        s: OrchestrationV2Run,
+        runs: OrchestrationV2Run[],
+        providerTurns: OrchestrationV2ProviderTurn[],
+      ) => continuationStartRetryDelayMs(s, { runs, providerTurns, turnItems: [] });
+      assert.equal(delay(cont1, [root, cont1], [d1!]), 60_000);
+      assert.equal(delay(cont2, [root, cont1, cont2], [d1!, d2!]), 180_000);
+      assert.isUndefined(delay(cont3, [root, cont1, cont2, cont3], [d1!, d2!, d3!]));
+
+      const runContinue = (
+        source: OrchestrationV2Run,
+        runs: ReadonlyArray<OrchestrationV2Run>,
+        providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+        processLossCount?: number,
+      ) => {
+        const dispatched: Array<RunId | undefined> = [];
+        const records = { ...base, messages: [], runs, providerTurns, attempts: [], subagents: [] };
+        const layer = Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+            getThreadRecords: () => Effect.succeed(records),
+            dispatch: (cmd: { readonly restartContinuationOfRunId?: RunId }) => {
+              dispatched.push(cmd.restartContinuationOfRunId);
+              const runId = RunId.make(`run:retry:${source.id}`);
+              const id = EventId.make(`event:retry:${source.id}`);
+              const payload = { restartContinuationOfRunId: cmd.restartContinuationOfRunId };
+              return Effect.succeed({
+                replayed: false,
+                storedEvents: [{ event: { type: "run.created", runId, payload, id } }],
+              });
+            },
+            recoverDelegatedTask: () => Effect.void,
+          } as unknown as ThreadManagementService.ThreadManagementServiceShape),
+        );
+        const input = { threadId, sourceRunId: source.id };
+        return continueRestartedRun(
+          processLossCount === undefined ? input : { ...input, processLossCount },
+        ).pipe(Effect.provide(layer), Effect.as(dispatched));
+      };
+
+      assert.deepEqual(yield* runContinue(cont1, [root, cont1], [d1!], 1), [cont1.id]);
+      assert.deepEqual(yield* runContinue(cont1, [root, cont1], [mkTurn(cont1, "failed")], 1), []);
+      assert.deepEqual(yield* runContinue(cont1, [root, cont1], [d1!], 4), []);
+      assert.deepEqual(yield* runContinue(cont3, [root, cont1, cont2, cont3], [d1!, d2!, d3!]), []);
+    }),
+);
