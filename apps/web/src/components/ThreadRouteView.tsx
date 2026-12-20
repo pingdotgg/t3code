@@ -191,7 +191,7 @@ export function ThreadRouteView({
         <ThreadDeck
           background={background}
           draftId={target.draftId}
-          projectId={draftSession.projectId}
+          draftProjectId={draftSession.projectId}
           worktreePath={draftSession.worktreePath}
           environmentId={draftSession.environmentId}
           threadId={draftSession.threadId}

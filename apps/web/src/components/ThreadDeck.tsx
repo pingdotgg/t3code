@@ -33,10 +33,10 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { TerminalDrawerHost } from "./chat/ChatTerminalDrawers";
 import { useThreadIntent } from "./sidebar/useThreadIntentPrefetch";
 
-type DraftLocation = Pick<
-  DraftSessionState,
-  "environmentId" | "threadId" | "projectId" | "worktreePath"
->;
+// scopedThreadKey treats a ref with a projectId field as a project, even if it has a threadId.
+type DraftLocation = Pick<DraftSessionState, "environmentId" | "threadId" | "worktreePath"> & {
+  draftProjectId: DraftSessionState["projectId"];
+};
 type Chat = ComponentProps<typeof ChatView> &
   ({ routeKind: "server" } | ({ routeKind: "draft" } & DraftLocation));
 
@@ -44,7 +44,7 @@ function ownsDraft(chat: DraftLocation, draft: DraftSessionState | null) {
   return (
     draft?.environmentId === chat.environmentId &&
     draft.threadId === chat.threadId &&
-    draft.projectId === chat.projectId &&
+    draft.projectId === chat.draftProjectId &&
     draft.worktreePath === chat.worktreePath
   );
 }
