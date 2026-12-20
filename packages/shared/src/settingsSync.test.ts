@@ -6,13 +6,14 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerSettings,
+  ServerSettings,
   type ServerSettingsPatch,
   type SettingsSyncEntries,
   type SettingsSyncStamp,
   type SnoozePresetSetting,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyLocalPatchToSyncedSettings,
@@ -166,6 +167,26 @@ describe("settingsSync", () => {
       enabled.textGenerationModelSelection,
     );
     expect(ready.settings.deferredSyncedKeys).toEqual([]);
+  });
+
+  it("distinguishes first opt-in from resuming an empty map after restart", () => {
+    const first = edit(
+      envA,
+      { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true },
+      { syncSettingsEnabled: true },
+      1,
+    );
+    expect(first.syncedSettings.threadGroupsEnabled?.stamp).toEqual(stamp(0, 0, envA));
+    const enrolled = edit(envA, DEFAULT_SERVER_SETTINGS, { syncSettingsEnabled: true }, 1);
+    expect(enrolled.syncedSettings).toEqual({});
+    const paused = edit(envA, enrolled, { syncSettingsEnabled: false }, 2);
+    const local = edit(envA, paused, { threadGroupsEnabled: true }, 3);
+    const json = Schema.fromJsonString(ServerSettings);
+    const restored = Schema.decodeSync(json)(Schema.encodeSync(json)(local));
+    const resumed = edit(envA, restored, { syncSettingsEnabled: true }, 4);
+    expect(resumed.syncedSettings.threadGroupsEnabled).toBeUndefined();
+    expect(getSyncedKeyState(resumed, envA, "threadGroupsEnabled").localOverride).toBe(true);
+    expect(merge(envB, enabled, resumed.syncedSettings).threadGroupsEnabled).toBe(false);
   });
 
   it("does not publish a paused local edit over a shared preference on rejoin", () => {

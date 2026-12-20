@@ -14,14 +14,12 @@ const target = (id: string, overrides: Partial<UsagePriceTarget> = {}): UsagePri
 });
 
 describe("model price writes", () => {
-  it("sends all table changes in one patch per environment and skips unchanged destinations", async () => {
+  it("pins only the edited map for selected machines and skips unchanged destinations", async () => {
     const write = vi.fn(async () => ({ _tag: "Success" as const }));
     const onResult = vi.fn();
     await writeUsagePrices({
-      targets: [
-        target("edited", { pinned: ["usagePriceOverrides", "usageModelAliases"] }),
-        target("unchanged"),
-      ],
+      scope: "selected",
+      targets: [target("edited", { syncEnabled: true }), target("unchanged")],
       changes: new Map([
         [
           EnvironmentId.make("edited"),
@@ -44,5 +42,34 @@ describe("model price writes", () => {
       },
     });
     expect(onResult).toHaveBeenCalledWith("unchanged", { status: "saved" });
+  });
+  it("keeps All edits shared on a single retry and sends plain edits to older servers", async () => {
+    const write = vi.fn(async () => ({ _tag: "Success" as const }));
+    const a = target("retry", { syncEnabled: true });
+    const old = target("old");
+    const edits = [{ model: "alias", alias: "target" }];
+    for (const [scope, targets] of [
+      ["all", [a]],
+      ["selected", [a, old]],
+    ] as const) {
+      await writeUsagePrices({
+        scope,
+        targets,
+        changes: new Map(targets.map((t) => [t.environmentId, edits])),
+        write,
+        onResult: vi.fn(),
+      });
+    }
+    const patch = { usageModelAliases: { alias: "target" } };
+    expect(write.mock.calls).toEqual([
+      [{ environmentId: "retry", input: { patch } }],
+      [
+        {
+          environmentId: "retry",
+          input: { patch: { ...patch, settingsSyncLocalOverrides: { usageModelAliases: true } } },
+        },
+      ],
+      [{ environmentId: "old", input: { patch } }],
+    ]);
   });
 });

@@ -1746,6 +1746,7 @@ const make = Effect.gen(function* () {
 
   const reapplySyncedSettings: ServerSettingsService["Service"]["reapplySyncedSettings"] =
     Effect.fn("serverSettings.reapplySyncedSettings")(function* (applyOptions) {
+      const available = applyOptions?.isModelAvailable;
       let appliedKeys: ReadonlyArray<string> = [];
       yield* updateAndPersistSettings(
         {},
@@ -1753,7 +1754,13 @@ const make = Effect.gen(function* () {
           const reapplied = reapplyPendingSyncedSettings({
             selfEnvId: environmentId,
             currentSettings: current,
-            options: { ...syncOptions, ...applyOptions },
+            options: available
+              ? {
+                  ...syncOptions,
+                  isModelAvailable: (key, selection, settings) =>
+                    available(key, selection, toEffective(settings)),
+                }
+              : syncOptions,
           });
           appliedKeys = reapplied.appliedKeys;
           return Effect.succeed(reapplied.settings);
