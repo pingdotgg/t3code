@@ -172,4 +172,36 @@ describe("Enter in a list item", () => {
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe("9. Bu\n10. ild\n    5. Keep\n    6. Next");
   });
+
+  it("keeps an existing nested ordered start on multi-item lifts and empty checkbox items", () => {
+    const keepStart = (editor: Editor) => {
+      let start: number | undefined;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "orderedList" && node.firstChild?.textContent === "Keep") {
+          start = node.attrs.start;
+        }
+      });
+      return start;
+    };
+
+    using ranged = makeEditor("1. Plan\n   1. \n      5. Keep\n   2. Middle\n   3. Third");
+    let from = -1;
+    let to = -1;
+    ranged.state.doc.descendants((node, pos) => {
+      if (from < 0 && node.type.name === "paragraph" && node.content.size === 0) from = pos + 1;
+      if (to < 0 && node.isText && node.text === "Middle") to = pos + node.nodeSize;
+    });
+    ranged.view.dispatch(
+      ranged.state.tr.setSelection(TextSelection.create(ranged.state.doc, from, to)),
+    );
+    expect(splitOrLiftListItem(ranged, () => true)).toBe(true);
+    expect(keepStart(ranged)).toBe(5);
+    expect(serializeEditorDoc(ranged.state.doc).value).toContain("5. Keep");
+
+    using task = makeEditor("1. Plan\n   1. [ ] \n      5. Keep\n   2. Third");
+    placeCaret(task, "[ ]", 4);
+    expect(splitOrLiftListItem(task, () => true)).toBe(true);
+    expect(keepStart(task)).toBe(5);
+    expect(serializeEditorDoc(task.state.doc).value).toContain("5. Keep");
+  });
 });

@@ -1632,6 +1632,7 @@ function renumberAdoptedOrderedList(tr: Transaction, before: ResolvedPos): void 
   const after = tr.selection.$from;
   if (before.depth < 3 || after.depth < 3 || before.node(-2).type.name !== "orderedList") return;
   if (before.index(-2) + 1 >= before.node(-2).childCount) return;
+  if (before.node(-1).lastChild?.type.name === "orderedList") return;
   const item = after.node(-1);
   const last = item.lastChild;
   if (last?.type.name !== "orderedList" || last.childCount === 0) return;
@@ -1655,7 +1656,7 @@ export function splitOrLiftListItem(editor: Editor, prepare: Command): boolean {
     const emptyTask = task && checkbox === $pos.parent.content.size;
     const empty = emptyItem || emptyTask;
     // Lift before clearing the checkbox: liftListItem reads positions through tr.mapping.
-    const before = empty ? tr.selection.$from : null;
+    const before = empty && $pos.sameParent(tr.selection.$to) ? $pos : null;
     const moved =
       (!emptyTask &&
         commands.splitListItem(
