@@ -18,6 +18,7 @@ const forCheckout = (input: {
     { readonly account?: string; readonly owners?: Record<string, string> }
   >;
   readonly credential: Omit<GitHubCredentials.GitHubCredential, "host" | "fingerprint">;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
 }) =>
   Effect.gen(function* () {
     const make = yield* GitHubAgentEnvironment.make;
@@ -63,7 +64,7 @@ const forCheckout = (input: {
         ),
       ),
     ),
-    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(HostProcess.Environment, input.environment ?? {}),
   );
 
 describe("GitHubAgentEnvironment", () => {
@@ -108,6 +109,41 @@ describe("GitHubAgentEnvironment", () => {
           remote: "https://ghe.example.test/acme/web.git",
           hosts: { "ghe.example.test": { owners: { acme: "work" } } },
           credential: work,
+        }),
+      ).toEqual({});
+      // Empty or blank GH_HOST falls back to github.com, matching gh for an empty value and sibling host normalization.
+      for (const ghHost of ["", "   "]) {
+        expect(
+          yield* forCheckout({
+            remote: "https://github.com/acme/web.git",
+            hosts: owners,
+            credential: work,
+            environment: { GH_HOST: ghHost, GH_REPO: "acme/web" },
+          }),
+        ).toEqual({ GH_TOKEN: "work-token" });
+      }
+      expect(
+        yield* forCheckout({
+          remote: "https://github.com/acme/web.git",
+          hosts: owners,
+          credential: work,
+          environment: { GH_HOST: "GITHUB.COM", GH_REPO: "acme/web" },
+        }),
+      ).toEqual({ GH_TOKEN: "work-token" });
+      expect(
+        yield* forCheckout({
+          remote: "https://github.com/acme/web.git",
+          hosts: { ...owners, "ghe.internal": { owners: { acme: "work" } } },
+          credential: work,
+          environment: { GH_HOST: "ghe.internal", GH_REPO: "acme/web" },
+        }),
+      ).toEqual({});
+      expect(
+        yield* forCheckout({
+          remote: "https://github.com/acme/web.git",
+          hosts: { ...owners, "ghe.internal": { owners: { acme: "work" } } },
+          credential: work,
+          environment: { GH_HOST: "", GH_REPO: "ghe.internal/acme/web" },
         }),
       ).toEqual({});
     }),

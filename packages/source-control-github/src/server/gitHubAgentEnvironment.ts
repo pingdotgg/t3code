@@ -45,7 +45,7 @@ export const make = Effect.gen(function* () {
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
   const repositoryOf = Effect.fnUntraced(function* (cwd: string) {
-    const defaultHost = (environment.GH_HOST ?? "github.com").toLowerCase();
+    const defaultHost = environment.GH_HOST?.trim().toLowerCase() || "github.com";
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
