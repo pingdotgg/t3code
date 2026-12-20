@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/shared-settings";
 
 describe("settings selection across disconnected environments", () => {
   const a = EnvironmentId.make("a");

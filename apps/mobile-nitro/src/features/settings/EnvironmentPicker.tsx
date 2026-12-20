@@ -17,7 +17,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { ChoiceRow } from "./controls.tsx";
-import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/shared-settings";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;
@@ -185,6 +185,7 @@ export function useSettingsEnvironmentMenu(): {
   // A selection whose environments are all gone keeps the menu so the user can pick a remaining one.
   if (
     availableTargets.length >= 2 ||
+    availableTargets[0]?.serverConfig.environment.capabilities.settingsSync === true ||
     (availableTargets.length > 0 && selectedTargets.length === 0)
   ) {
     items.push({

@@ -1038,7 +1038,26 @@ describe("synced settings local override planning", () => {
     expect(local.serverWrites[0]?.patch).toEqual({ storageCleanup: { logsAfterDays: 30 } });
   });
 
-  it("pins in multi-env machine scope, preserves existing pins in single-env mode, and sends plain writes in all scope", () => {
+  it("keeps a named write local when a sole server enables sync before applying it", () => {
+    const a = syncedEnv("Laptop");
+    const disabled = {
+      ...a,
+      serverConfig: {
+        ...a.serverConfig,
+        settings: { ...a.serverConfig.settings, syncSettingsEnabled: false },
+      },
+    };
+    const scope = resolveSettingsScope({ machine: a.environmentId }, [], [disabled]);
+    expect(
+      planScopedSettingsPatch(scope, [disabled], { threadGroupsEnabled: true }).serverWrites[0]
+        ?.patch,
+    ).toEqual({
+      threadGroupsEnabled: true,
+      settingsSyncLocalOverrides: { threadGroupsEnabled: true },
+    });
+  });
+
+  it("pins machine edits and sends plain writes in All scope", () => {
     const [a, b, pinnedA] = [syncedEnv("Laptop"), syncedEnv("Server"), syncedEnv("Laptop", true)];
     const cases = [
       [
@@ -1058,7 +1077,7 @@ describe("synced settings local override planning", () => {
       [
         resolveSettingsScope({}, [], [pinnedA]),
         [pinnedA],
-        { singleEnvironment: true, hasMultipleEnvironments: false },
+        { singleEnvironment: true },
         [
           {
             environmentId: pinnedA.environmentId,

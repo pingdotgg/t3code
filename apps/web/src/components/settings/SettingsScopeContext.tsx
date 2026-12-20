@@ -109,7 +109,6 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     scope,
     groups,
     search,
-    allEnvironments: availableEnvironments,
     hasSyncPeers:
       availableEnvironments.filter(
         (env) =>

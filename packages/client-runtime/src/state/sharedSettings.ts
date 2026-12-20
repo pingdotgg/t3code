@@ -1,12 +1,24 @@
-import type {
-  CodexMcpToolApproval,
-  EnvironmentId,
-  ProjectId,
-  ServerSettings,
+import {
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  SYNCED_SERVER_SETTING_KEYS,
+  isManagedSettingPath,
+  isNullableProjectSettingsOverride,
+  type ServerSettingsPatch,
+  type ProjectScopedServerSettingKey,
+  type SyncedServerSettingKey,
+  type CodexMcpToolApproval,
+  type EnvironmentId,
+  type ProjectId,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import { clearProjectSettingsOverrides } from "@t3tools/shared/projectSettings";
+import { getSyncedKeyState, touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentServerConfig,
+} from "../connection/presentation.ts";
 
 export function supportsSharedSettingsSync(environment: {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
@@ -72,5 +84,207 @@ export function revokeToolApprovalWrites(
   return Array.from(byEnvironment, ([environmentId, approvals]) => ({
     environmentId,
     patch: { revokeCodexMcpToolApprovals: approvals },
+  }));
+}
+
+export type SettingsWriteScope = "all" | "selected";
+
+export function settingsWriteScope(
+  selectedIds: ReadonlySet<EnvironmentId> | null,
+): SettingsWriteScope {
+  return selectedIds === null ? "all" : "selected";
+}
+
+// Only the explicit All action follows newly connected environments. A full named set stays local.
+export function toggleSettingsEnvironment(
+  selected: ReadonlySet<EnvironmentId> | null,
+  available: readonly { readonly environmentId: EnvironmentId }[],
+  toggledId: EnvironmentId,
+  known: readonly { readonly environmentId: EnvironmentId }[] = available,
+): ReadonlySet<EnvironmentId> | null {
+  if (!available.some((entry) => entry.environmentId === toggledId)) return selected;
+  const ids = known.map((entry) => entry.environmentId);
+  const next = new Set(selected ?? ids);
+  if (next.has(toggledId)) next.delete(toggledId);
+  else next.add(toggledId);
+  return next;
+}
+
+// Sync can change before the write arrives. The server applies local intent only while enabled.
+export function scopeSettingsPatch(
+  patch: ServerSettingsPatch,
+  scope: SettingsWriteScope,
+  supportsSync: boolean,
+): ServerSettingsPatch {
+  if (scope === "all" || !supportsSync || patch.settingsSyncLocalOverrides !== undefined)
+    return patch;
+  const keys = touchedSyncedKeysForPatch(patch);
+  return keys.length === 0
+    ? patch
+    : {
+        ...patch,
+        settingsSyncLocalOverrides: Object.fromEntries(keys.map((key) => [key, true])),
+      };
+}
+
+export const SETTINGS_SYNC_TITLE = msg("Sync settings across environments");
+const syncedSettingTitles = {
+  responseStreamingMode: msg("Response streaming"),
+  continueThreadsAfterServerUpdate: msg("Continue after restart"),
+  speechProjectCustomWords: msg("Custom words"),
+  speechPostProcessingModelSelection: msg("Cleanup model"),
+  defaultAutoPull: msg("Automatically pull"),
+  defaultModelSelection: msg("Default model"),
+  fallbackModelSelection: msg("Fallback model"),
+  githubStarPromptDismissed: msg("GitHub star prompt"),
+  sidebarAutoSettleAfterDays: msg("Days before auto-settle"),
+  idleCompaction: msg("Compact idle threads"),
+  snoozeLimitedThreads: msg("Snooze until limits reset"),
+  autoResumeLimitedThreads: msg("Resume after usage limits"),
+  snoozePresets: msg("Snooze options"),
+  hiddenThreadTags: msg("Hidden thread tags"),
+  hideTaggedThreads: msg("Hide tagged threads"),
+  threadGroupsEnabled: msg("Thread groups"),
+  promptSuggestionsEnabled: msg("Suggest next prompt"),
+  backgroundCompactionEnabled: msg("Background compaction"),
+  sidebarAutoSettleKeepPullRequests: msg("Keep threads with a PR"),
+  sidebarAutoSettleOnMerge: msg("Auto-settle merged threads"),
+  defaultThreadEnvMode: msg("Default workspace"),
+  newWorktreesStartFromOrigin: msg("Start from remote"),
+  worktreeSubmodules: msg("Worktree submodules"),
+  ghqCloneLayout: msg("Clone into host folders"),
+  textGenerationModelSelection: msg("Text generation model"),
+  threadTitleInstructions: msg("Thread title instructions"),
+  branchNamingMode: msg("Worktree branch naming"),
+  branchNamePrefix: msg("Branch prefix"),
+  branchNameInstructions: msg("Branch naming instructions"),
+  removeAgentCreditsOnMerge: msg("Remove agent credits when merging"),
+  sourceControlWritingStyle: msg("Commit and pull request writing"),
+  sourceControlWriterModelSelection: msg("Source control writer model"),
+  reviewGuidesEnabled: msg("Review guides (beta)"),
+  reviewGuideModelSelection: msg("Review guide model"),
+  reviewGuideInstructions: msg("Review guide instructions"),
+  pullRequestMergeMethod: msg("Default merge method"),
+  usagePriceOverrides: msg("Custom model prices"),
+  usageModelAliases: msg("Model mappings"),
+} satisfies Record<SyncedServerSettingKey, string>;
+
+/** An older server without the sync capability has no switch to show. */
+export function settingsSyncEnabled(config: {
+  readonly environment: { readonly capabilities: { readonly settingsSync?: boolean } };
+  readonly settings: Pick<ServerSettings, "syncSettingsEnabled">;
+}) {
+  return config.environment.capabilities.settingsSync === true
+    ? config.settings.syncSettingsEnabled
+    : undefined;
+}
+
+export function settingsSyncControls(
+  environmentId: EnvironmentId,
+  config: EnvironmentServerConfig,
+) {
+  const enabled = settingsSyncEnabled(config);
+  if (enabled === undefined) return null;
+  const { settings, managedPolicy } = config;
+  const managed = isManagedSettingPath(managedPolicy, "syncSettingsEnabled");
+  return {
+    enabled,
+    managed,
+    description: managed
+      ? msg`Managed by ${{ organization: managedPolicy?.organization }}.`
+      : msg("Share preferences with other connected environments that have sync turned on."),
+    entries: enabled
+      ? SYNCED_SERVER_SETTING_KEYS.flatMap((key) => {
+          if (isManagedSettingPath(managedPolicy, key)) return [];
+          const { localOverride, unapplied } = getSyncedKeyState(settings, environmentId, key);
+          if (!localOverride && !unapplied) return [];
+          return [
+            {
+              key,
+              title: syncedSettingTitles[key],
+              detail: localOverride ? msg("Use synced value") : msg("Not applied here"),
+              patch: localOverride ? { settingsSyncLocalOverrides: { [key]: false } } : null,
+            },
+          ];
+        })
+      : [],
+  };
+}
+
+interface MobileSettingsDestination {
+  readonly environment: {
+    readonly environmentId: EnvironmentId;
+    readonly serverConfig: EnvironmentServerConfig;
+  };
+  readonly projectId: ProjectId | null;
+}
+
+export function planMobileScopedSettingsPatch(
+  targets: readonly MobileSettingsDestination[],
+  scope: SettingsWriteScope | "project",
+  patch: ServerSettingsPatch,
+): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
+  if (scope !== "project") {
+    return targets.map(({ environment }) => ({
+      environmentId: environment.environmentId,
+      patch: scopeSettingsPatch(
+        patch,
+        scope,
+        environment.serverConfig.environment.capabilities.settingsSync === true,
+      ),
+    }));
+  }
+  const keys = Object.keys(patch);
+  if (
+    keys.some(
+      (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
+    )
+  ) {
+    return [];
+  }
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  for (const target of targets) {
+    if (target.projectId === null) continue;
+    const current =
+      target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
+    const next: Record<string, unknown> = { ...current };
+    for (const [key, value] of Object.entries(patch)) {
+      if (
+        value === null &&
+        !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
+      ) {
+        delete next[key];
+      } else {
+        next[key] = value;
+      }
+    }
+    const overrides = writes.get(target.environment.environmentId) ?? {};
+    overrides[target.projectId] = next;
+    writes.set(target.environment.environmentId, overrides);
+  }
+  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
+    environmentId,
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+  }));
+}
+
+export function planMobileScopedSettingsClear(
+  targets: readonly MobileSettingsDestination[],
+  keys: readonly ProjectScopedServerSettingKey[],
+): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
+  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  for (const target of targets) {
+    if (target.projectId === null) continue;
+    const overrides = writes.get(target.environment.environmentId) ?? {};
+    overrides[target.projectId] = clearProjectSettingsOverrides(
+      target.environment.serverConfig.settings,
+      target.projectId,
+      keys,
+    );
+    writes.set(target.environment.environmentId, overrides);
+  }
+  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
+    environmentId,
+    patch: { projectSettingsOverrides } as ServerSettingsPatch,
   }));
 }

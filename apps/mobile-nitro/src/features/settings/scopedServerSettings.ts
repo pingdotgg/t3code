@@ -2,23 +2,15 @@ import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import {
   isManagedSettingPath,
-  isNullableProjectSettingsOverride,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
   type ProjectId,
-  type ProjectScopedServerSettingKey,
   type ServerSettings,
-  type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import {
-  clearProjectSettingsOverrides,
-  resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -51,33 +43,12 @@ export interface AutoSettleSyncTarget {
   readonly settings: AutoSettleSettings | null;
 }
 
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-]);
-
 export function clampAutoSettleDays(value: number): number {
   if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
   return Math.min(
     MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
     Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
   );
-}
-
-export function toggleSettingsEnvironment(
-  selected: ReadonlySet<EnvironmentId> | null,
-  available: readonly { readonly environmentId: EnvironmentId }[],
-  toggledId: EnvironmentId,
-  known: readonly { readonly environmentId: EnvironmentId }[] = available,
-): ReadonlySet<EnvironmentId> | null {
-  if (!available.some((entry) => entry.environmentId === toggledId)) return selected;
-  const ids = known.map((entry) => entry.environmentId);
-  const next = new Set(selected ?? ids);
-  if (next.has(toggledId)) next.delete(toggledId);
-  else next.add(toggledId);
-  return ids.every((id) => next.has(id)) ? null : next;
 }
 
 export function managedSettingReason(
@@ -116,92 +87,6 @@ export function resolveMobileSettingsTargets<E extends ScopedSettingsEnvironment
       },
     ];
   });
-}
-
-export function planMobileScopedSettingsPatch(
-  targets: readonly ScopedMobileSettingsTarget[],
-  projectSelected: boolean,
-  patch: ServerSettingsPatch,
-): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  if (!projectSelected) {
-    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
-  }
-  const keys = Object.keys(patch);
-  if (
-    keys.some(
-      (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
-    )
-  ) {
-    return [];
-  }
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
-  for (const target of targets) {
-    if (target.projectId === null) continue;
-    const current =
-      target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
-    const next: Record<string, unknown> = { ...current };
-    for (const [key, value] of Object.entries(patch)) {
-      if (
-        value === null &&
-        !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
-      ) {
-        delete next[key];
-      } else {
-        next[key] = value;
-      }
-    }
-    const overrides = writes.get(target.environment.environmentId) ?? {};
-    overrides[target.projectId] = next;
-    writes.set(target.environment.environmentId, overrides);
-  }
-  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
-    environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
-  }));
-}
-
-export function planServerSettingsWrites(
-  targets: readonly ScopedMobileSettingsTarget[],
-  projectSelected: boolean,
-  patch: ServerSettingsPatch,
-): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  const syncEligible = (target: ScopedMobileSettingsTarget) =>
-    supportsSharedSettingsSync({
-      connection: target.environment.connection ?? { phase: "connected" },
-      serverConfig: target.environment.serverConfig,
-    });
-  const capable = targets.filter(syncEligible);
-  const others = targets.filter((target) => !syncEligible(target));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
-}
-
-export function planMobileScopedSettingsClear(
-  targets: readonly ScopedMobileSettingsTarget[],
-  keys: readonly ProjectScopedServerSettingKey[],
-): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch }> {
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
-  for (const target of targets) {
-    if (target.projectId === null) continue;
-    const overrides = writes.get(target.environment.environmentId) ?? {};
-    overrides[target.projectId] = clearProjectSettingsOverrides(
-      target.environment.serverConfig.settings,
-      target.projectId,
-      keys,
-    );
-    writes.set(target.environment.environmentId, overrides);
-  }
-  return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
-    environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
-  }));
 }
 
 export function uniformMobileSetting<K extends keyof ServerSettings>(

@@ -15,6 +15,7 @@ import type { AtomRegistry } from "effect/reactivity";
 import { type M, msg } from "gt-i18n";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import { settingsSyncEnabled } from "./sharedSettings.ts";
 
 interface ItemConfig {
   readonly environment: { readonly capabilities: { readonly settingsSync?: boolean } };
@@ -73,12 +74,6 @@ function itemControl(
   };
 }
 
-function optedIn(config: ItemConfig | null | undefined): config is ItemConfig {
-  return (
-    config?.environment.capabilities.settingsSync === true && config.settings.syncSettingsEnabled
-  );
-}
-
 export function syncedItemControl(
   environmentId: EnvironmentId,
   config: ItemConfig | null | undefined,
@@ -86,7 +81,7 @@ export function syncedItemControl(
   collection: SyncedItemCollection,
   itemId: string,
 ) {
-  if (!optedIn(config)) return null;
+  if (!config || !settingsSyncEnabled(config)) return null;
   const exists =
     collection === "defaultProjectScripts"
       ? config.settings.defaultProjectScripts.some((script) => script.id === itemId)
@@ -126,7 +121,7 @@ export function syncedItemRows(
   config: ItemConfig,
   environmentCount: number,
 ) {
-  if (!optedIn(config)) return [];
+  if (!settingsSyncEnabled(config)) return [];
   const rows = new Map<string, SyncedItemRow>();
   const add = (collection: SyncedItemCollection, id: string, label?: string) => {
     const item = itemControl(environmentId, config, environmentCount, collection, id, true);
