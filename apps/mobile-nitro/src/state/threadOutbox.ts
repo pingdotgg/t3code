@@ -198,6 +198,12 @@ let mutations: Promise<void> = Promise.resolve();
 const removalEpochs = new Map<EnvironmentId, number>();
 let pendingDiskCleanup: Array<QueuedNewChat["attachments"][number]> | undefined;
 
+// Removal invalidates work immediately, even while cleanup waits for a pending write.
+function watchRemoval(environmentId: EnvironmentId) {
+  const epoch = removalEpochs.get(environmentId);
+  return () => removalEpochs.get(environmentId) !== epoch;
+}
+
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   const result = mutations.then(fn);
   mutations = result.then(
@@ -332,6 +338,7 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
+  const removed = watchRemoval(chat.environmentId);
   inFlight.add(chat.messageId);
   try {
     const delivered = appAtomRegistry
@@ -342,13 +349,14 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
+    if (removed()) return;
     if (uploaded._tag === "Failed") {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
       else await fail(chat, uploaded.message);
       return;
     }
-    const workspace = await pullRequestWorkspace(chat);
-    if (workspace === null) return;
+    const workspace = await pullRequestWorkspace(chat, removed);
+    if (workspace === null || removed()) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -400,6 +408,7 @@ async function deliver(chat: QueuedNewChat) {
       },
       { reportFailure: false },
     );
+    if (removed()) return;
     if (result._tag === "Success") {
       await finish(chat, uploaded.references);
       return;
@@ -426,7 +435,7 @@ function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback:
  * Where the thread runs. A thread started from a pull request first gets the PR's worktree at its
  * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
  */
-async function pullRequestWorkspace(chat: QueuedNewChat) {
+async function pullRequestWorkspace(chat: QueuedNewChat, removed: () => boolean) {
   // Older builds saved the pull request even for a Current checkout chat.
   if (chat.pullRequestReference === undefined || chat.workspaceMode !== "worktree")
     return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
@@ -439,6 +448,7 @@ async function pullRequestWorkspace(chat: QueuedNewChat) {
     },
     { reportFailure: false },
   );
+  if (removed()) return null;
   if (checkout._tag !== "Success") {
     await retryOrFail(
       chat,
@@ -530,8 +540,7 @@ export function startThreadOutbox(): Promise<boolean> {
 export async function enqueueNewChat(
   chat: QueuedNewChat,
 ): Promise<{ readonly queued: boolean } | "removed" | null> {
-  const startEpoch = removalEpochs.get(chat.environmentId);
-  const removed = () => removalEpochs.get(chat.environmentId) !== startEpoch;
+  const removed = watchRemoval(chat.environmentId);
   if (!(await startThreadOutbox())) return removed() ? "removed" : null;
   return runSerialized(async () => {
     const pairings = await readPairings();
