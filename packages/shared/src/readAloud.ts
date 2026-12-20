@@ -67,6 +67,12 @@ export interface ReadAloudSpeech {
     readonly end: number;
     readonly text: string;
   }>;
+  /** Markdown ranges of paths read as their file's chip, each with the path as written. */
+  readonly paths: ReadonlyArray<{
+    readonly start: number;
+    readonly end: number;
+    readonly text: string;
+  }>;
 }
 
 type Run = { text: string; sources: number[] };
@@ -369,6 +375,7 @@ export function readAloudSpeech(
   const formulas: Array<{ start: number; end: number }> = [];
   const named: Array<{ start: number; end: number }> = [];
   const escapes: Array<{ start: number; end: number; text: string }> = [];
+  const paths: Array<{ start: number; end: number; text: string }> = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -499,9 +506,9 @@ export function readAloudSpeech(
         parts.push(
           sayProse({ text: run.text.slice(from, index), sources: run.sources.slice(from, index) }),
         );
-      parts.push(
-        sayFileRun(file, { text: path, sources: run.sources.slice(index, index + path.length) }),
-      );
+      const sources = run.sources.slice(index, index + path.length);
+      paths.push({ start: sources[0]!, end: sources.at(-1)! + 1, text: path });
+      parts.push(sayFileRun(file, { text: path, sources }));
       from = index + path.length;
     }
     if (!parts.length) return sayProse(run);
@@ -519,7 +526,12 @@ export function readAloudSpeech(
     if (node.type === "inlineCode") {
       const path = inlineCodeFilePathCandidate(node.value);
       const file = path ? spokenFile(path) : undefined;
-      if (file) return sayFile(file, node);
+      if (file) {
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (start !== undefined && end !== undefined) paths.push({ start, end, text: node.value });
+        return sayFile(file, node);
+      }
     }
     if (node.type === "link") {
       const label = nodeText(node);
@@ -572,7 +584,7 @@ export function readAloudSpeech(
     : undefined;
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
-  return { text, sources, blocks, formulas, named, escapes };
+  return { text, sources, blocks, formulas, named, escapes, paths };
 }
 
 export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?: ReadAloudWords) {
@@ -853,6 +865,24 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     return { ...word, sourceStart, sourceEnd, drawn };
   });
   const shownWords = comparedWords(shown);
+  // A native view can keep a chip's path as its text while the chip is read as its file's name, so
+  // the words read for it stand for the whole path.
+  let cursor = 0;
+  for (const path of speech.paths) {
+    const at = shown.indexOf(path.text, cursor);
+    if (at < 0) continue;
+    cursor = at + path.text.length;
+    const first = shownWords.findIndex((word) => word.end > at);
+    const count = shownWords.slice(first).findIndex((word) => word.start >= cursor);
+    const said = spoken.filter(
+      (word) => word.sourceStart >= path.start && word.sourceEnd <= path.end,
+    );
+    shownWords.splice(
+      first,
+      count < 0 ? shownWords.length : count,
+      ...said.map((word) => ({ key: word.key, start: at, end: cursor })),
+    );
+  }
   const matchable = spoken.flatMap((word, index) => (word.drawn ? [] : [index]));
   const matched = alignWords(
     matchable.map((index) => spoken[index]!),

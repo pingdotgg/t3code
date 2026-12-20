@@ -250,6 +250,25 @@ it.each([
   expect(readAloudText(`See ${path}`, true)).toBe("See app.ts line 42.");
 });
 
+it.each([
+  ["inline code", "See `/home/me/app.ts#L42` then proceed"],
+  ["prose", "See /home/me/app.ts#L42 then proceed"],
+])("matches a %s chip read as its name to a native view that shows its path", (_, markdown) => {
+  // Android keeps the path as the text under its chip.
+  const shown = "See /home/me/app.ts#L42 then proceed";
+  const speech = readAloudSpeech(markdown, false);
+  const at = (word: string) => {
+    const start = speech.text.indexOf(word);
+    return readAloudPosition(speech, start, start + word.length)!;
+  };
+  const locate = readAloudShownText(markdown, shown);
+  expect(locate(at("See")).word).toEqual({ start: 0, end: 3 });
+  expect(locate(at("app.ts")).word).toEqual({ start: 4, end: 23 });
+  expect(readAloudTapAtShown(markdown, shown, 0)).toEqual({ from: 0, word: true });
+  expect(readAloudSourceAtShown(markdown, shown, 0)).toBe(0);
+  expect(readAloudSourceAtShown(markdown, shown, 25)).toBe(markdown.indexOf("then"));
+});
+
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
   const markdown = "See [app.ts](src/app.ts#L12) and `lib/b.ts:10-20` to line 20 of app.ts";
   const speech = readAloudSpeech(markdown, false);
