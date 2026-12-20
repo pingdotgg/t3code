@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback } from "react";
+import { memo, type ReactNode, useCallback, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -147,7 +147,19 @@ const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
+/**
+ * What the text parts of one split message share for Cite. One object for the
+ * life of the message, read when the user cites, so a new delta or a new `onCite`
+ * rebinds no native listener.
+ */
+interface CitationGroup {
+  readonly views: Map<number, T3MarkdownView>;
+  parts: ReturnType<typeof markdownParts>;
+  cite: MarkdownProps["onCite"];
+}
+
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = props.renderImage ? markdownParts(props.text) : null;
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
@@ -171,8 +183,9 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  const cite = props.onCite;
-  const views = cite ? new Map<number, T3MarkdownView>() : undefined;
+  group.parts = parts;
+  group.cite = props.onCite;
+  const citationGroup = props.onCite ? group : undefined;
   let imageIndex = 0;
   return (
     <View layout={PARTS_LAYOUT}>
@@ -188,28 +201,8 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
             linkMenusJson={props.linkMenusJson}
-            bindCitationView={
-              views
-                ? (view) => {
-                    if (view) views.set(index, view);
-                    else views.delete(index);
-                  }
-                : undefined
-            }
-            onCite={
-              cite && views
-                ? (text, start, end) => {
-                    const range = markdownCitationRange(
-                      parts,
-                      index,
-                      (i) => (i === index ? text : (views.get(i)?.citationText() ?? "")),
-                      start,
-                      end,
-                    );
-                    cite(range.text, range.start, range.end);
-                  }
-                : undefined
-            }
+            citationGroup={citationGroup}
+            citationIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
@@ -230,7 +223,9 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
-  readonly bindCitationView?: ((view: T3MarkdownView | null) => void) | undefined;
+  /** Set on the text parts of a split message, which cite across their siblings. */
+  readonly citationGroup?: CitationGroup | undefined;
+  readonly citationIndex?: number | undefined;
   readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
@@ -253,7 +248,8 @@ const MarkdownText = memo(function MarkdownText(props: {
     markdownLinksJson(preparedText, fileLinkColor(theme)),
   );
   const {
-    bindCitationView,
+    citationGroup,
+    citationIndex = 0,
     onCite,
     onLinkPress,
     onLinkMenuAction,
@@ -265,8 +261,21 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      bindCitationView?.(view);
-      if (onCite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), onCite);
+      citationGroup?.views.set(citationIndex, view);
+      const cite = citationGroup
+        ? (text: string, start: number, end: number) => {
+            const range = markdownCitationRange(
+              citationGroup.parts,
+              citationIndex,
+              (i) =>
+                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              start,
+              end,
+            );
+            citationGroup.cite?.(range.text, range.start, range.end);
+          }
+        : onCite;
+      if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
       }
@@ -283,8 +292,8 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        bindCitationView?.(null);
-        if (onCite) view.setOnCite("", undefined);
+        citationGroup?.views.delete(citationIndex);
+        if (cite) view.setOnCite("", undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
         view.setOnImagePress(undefined);
@@ -293,7 +302,8 @@ const MarkdownText = memo(function MarkdownText(props: {
       };
     },
     [
-      bindCitationView,
+      citationGroup,
+      citationIndex,
       m,
       onCite,
       onLinkPress,
