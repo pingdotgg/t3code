@@ -2666,9 +2666,41 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
-        // Convert line endings with the checkpoint's .gitattributes, not ones a turn left on disk.
-        // Git before 2.41 ignores this and reads them from the index and worktree.
-        const attributeSource = { GIT_ATTR_SOURCE: commitOid };
+        // Checkout can read a turn's .gitattributes before clean removes it. Don't override
+        // ignored or parent rules the checkpoint may lack, including encodings and filters.
+        const list = ["ls-files", "--others", "--exclude-standard", "-z"];
+        const attributes = [
+          "--",
+          ":(top,glob)**/.gitattributes",
+          ...excludedPathspecs(input.excludePaths),
+        ];
+        const listed = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...list, "--cached", ...attributes],
+          outputMode: "truncate",
+        });
+        const paths = splitNullSeparatedGitStdoutPaths(listed);
+        const attributeSource: NodeJS.ProcessEnv = {};
+        if (
+          !listed.stdoutTruncated &&
+          paths.some((entry) => !entry.startsWith("../")) &&
+          !paths.some((entry) => /^(?:\.\.\/)+\.gitattributes$/.test(entry))
+        ) {
+          // --directory collapses ignored trees such as node_modules to a trailing slash.
+          const ignored = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...list, "--ignored", "--directory", ...attributes],
+            outputMode: "truncate",
+          });
+          if (
+            !ignored.stdoutTruncated &&
+            splitNullSeparatedGitStdoutPaths(ignored).every((entry) => entry.endsWith("/"))
+          ) {
+            attributeSource.GIT_ATTR_SOURCE = commitOid;
+          }
+        }
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreAll = execute({
