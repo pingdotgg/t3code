@@ -1,4 +1,6 @@
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { useGT } from "gt-react";
+import { CircleDashedIcon, CircleDotDashedIcon } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
@@ -79,15 +81,35 @@ export function SidebarDragBoundary(props: {
   marker: "pinned-header" | "pinned-divider";
   label: string;
   visible: boolean;
+  persistent: boolean;
   isDropTarget: boolean;
+  toggle: {
+    expanded: boolean;
+    onToggle: () => void;
+  };
 }) {
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
+      className={cn(
+        "relative mx-0.5 -mb-px",
+        props.persistent
+          ? "h-8"
+          : props.visible
+            ? "pointer-events-none h-6"
+            : "pointer-events-none h-0",
+      )}
     >
-      {props.visible ? (
+      {props.persistent ? (
+        <CollapsibleSectionHeader
+          expanded={props.toggle.expanded}
+          onClick={props.toggle.onToggle}
+          tone={props.isDropTarget ? "accent" : "emphasized"}
+        >
+          {props.label}
+        </CollapsibleSectionHeader>
+      ) : props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
           <span
             className={cn(
@@ -111,37 +133,91 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "working-header" | "snoozed-header" | "settled-header";
+  marker: "working-header" | "watching-header" | "snoozed-header" | "settled-header";
   label: string;
-  /** A muted trailing count. */
-  count: number;
+  /** A muted trailing count, or the Working shelf's split by row status. */
+  count: number | { readonly working: number; readonly waiting: number };
   className?: string;
   dragging?: boolean;
   isDropTarget?: boolean;
-  toggle: { expanded: boolean; onToggle: () => void };
+  toggle: {
+    expanded: boolean;
+    onToggle: () => void;
+  };
+  onContextMenu?: (position: { x: number; y: number }) => void;
 }) {
   const shelf =
-    props.marker === "working-header"
-      ? "working"
-      : props.marker === "snoozed-header"
-        ? "snoozed"
-        : "settled";
+    props.marker === "watching-header"
+      ? "watching"
+      : props.marker === "working-header"
+        ? "working"
+        : props.marker === "snoozed-header"
+          ? "snoozed"
+          : "settled";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8", props.className)}
+      className={cn("mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
+        onContextMenu={
+          props.onContextMenu
+            ? (event) => {
+                event.preventDefault();
+                props.onContextMenu?.({
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              }
+            : undefined
+        }
+        onKeyDown={
+          props.onContextMenu
+            ? (event) => {
+                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  props.onContextMenu?.({
+                    x: rect.left,
+                    y: rect.bottom,
+                  });
+                }
+              }
+            : undefined
+        }
         expanded={props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        accessory={
+          typeof props.count === "number" ? (
+            <span className="font-normal tabular-nums">{props.count}</span>
+          ) : (
+            <WorkingShelfCounts {...props.count} />
+          )
+        }
       >
         {props.label}
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
+  );
+}
+
+function WorkingShelfCounts(props: { working: number; waiting: number }) {
+  const gt = useGT();
+  return (
+    <span className="flex items-center gap-2 font-normal tabular-nums">
+      <span className="sr-only">{gt`${{ working: props.working }} working, ${{ waiting: props.waiting }} waiting`}</span>
+      <span aria-hidden className="flex items-center gap-0.5 text-info-foreground">
+        <CircleDashedIcon className="size-3 shrink-0" />
+        {props.working}
+      </span>
+      <span aria-hidden className="flex items-center gap-0.5">
+        <CircleDotDashedIcon className="size-3 shrink-0" />
+        {props.waiting}
+      </span>
+    </span>
   );
 }

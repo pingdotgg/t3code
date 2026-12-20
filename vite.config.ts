@@ -315,6 +315,7 @@ export const untranslatedCopy = {
 };
 
 export default defineConfig({
+  assetsInclude: ["**/*.wasm"],
   run: {
     cache: taskCacheConfig,
     tasks: {

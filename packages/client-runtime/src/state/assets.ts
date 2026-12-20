@@ -38,6 +38,15 @@ function parseAssetCollectionKey(key: string) {
   return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
 
+/** Host files can be overwritten at the same path; uploads and snapshots are immutable. */
+export function isMutableAssetResource(resource: AssetResource | null): boolean {
+  return (
+    resource?._tag === "workspace-file" ||
+    resource?._tag === "media-file" ||
+    resource?._tag === "draft-workspace-file"
+  );
+}
+
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("asset-url:empty"),
 );

@@ -655,7 +655,7 @@ function Toasts({ position }: { position: ToastPosition }) {
   const gt = useGT();
   const isTop = position.startsWith("top");
   const visibleToasts = toasts.filter((toast) =>
-    shouldRenderThreadScopedToast(toast.data, activeThreadRef),
+    shouldRenderThreadScopedToast(toast, activeThreadRef),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
 
@@ -819,7 +819,7 @@ function AnchoredToasts() {
   const targetDocument = workingPopout?.window.document ?? document;
   const visibleToasts = toasts.filter(
     (toast) =>
-      shouldRenderThreadScopedToast(toast.data, activeThreadRef) &&
+      shouldRenderThreadScopedToast(toast, activeThreadRef) &&
       toast.positionerProps?.anchor?.ownerDocument === targetDocument,
   );
 

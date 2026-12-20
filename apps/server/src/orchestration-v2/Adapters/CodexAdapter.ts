@@ -222,7 +222,6 @@ import {
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 
-const CODEX_CAPACITY_MAX_RETRIES = 5;
 const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
@@ -574,6 +573,7 @@ function codexNativeSubagentDetail(task: OrchestrationV2Subagent): string {
 }
 
 export interface CodexDynamicToolProjection extends McpToolPresentation {
+  readonly viewedImagePath?: string;
   readonly toolName: string;
   readonly title?: string;
   readonly input: unknown;
@@ -643,35 +643,44 @@ function codexDynamicToolOutput(
   return item.success === false ? { success: false } : undefined;
 }
 
-const projectCodexDynamicToolItem = Effect.fn("CodexAdapter.projectDynamicToolItem")(function* (
-  item: CodexDynamicToolItem,
-): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
-  const output =
-    item.type === "mcpToolCall" ? codexMcpToolOutput(item) : codexDynamicToolOutput(item);
-  const toolName =
-    item.type === "mcpToolCall"
-      ? `${item.server}.${item.tool}`
-      : [trimText(item.namespace), item.tool].filter(Boolean).join(".");
-  const presentation: McpToolPresentation =
-    item.type === "mcpToolCall" ? yield* mcpToolPresentation(item) : {};
-  const title =
-    dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
-  const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
-  const toolSource =
-    toolSurface === "computer" && presentation.toolSource?.kind !== "computer"
-      ? COMPUTER_USE_TOOL_SOURCE
-      : presentation.toolSource;
-  const projection: CodexDynamicToolProjection = {
-    ...presentation,
-    ...(toolSurface ? { toolSurface } : {}),
-    ...(toolSource ? { toolSource } : {}),
-    toolName,
-    ...(title ? { title } : {}),
-    input: item.arguments,
-    status: codexItemStatus(item.status).turnItem,
-  };
-  return output === undefined ? projection : { ...projection, output };
-});
+export const projectCodexDynamicToolItem = Effect.fn("CodexAdapter.projectDynamicToolItem")(
+  function* (
+    item: CodexDynamicToolItem,
+  ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
+    const output =
+      item.type === "mcpToolCall" ? codexMcpToolOutput(item) : codexDynamicToolOutput(item);
+    const toolName =
+      item.type === "mcpToolCall"
+        ? `${item.server}.${item.tool}`
+        : [trimText(item.namespace), item.tool].filter(Boolean).join(".");
+    const presentation: McpToolPresentation =
+      item.type === "mcpToolCall" ? yield* mcpToolPresentation(item) : {};
+    const title =
+      dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
+    const imagePath =
+      typeof item.arguments === "object" && item.arguments !== null && "path" in item.arguments
+        ? item.arguments.path
+        : undefined;
+    const viewedImagePath =
+      toolName === "view_image" && typeof imagePath === "string" ? trimText(imagePath) : undefined;
+    const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
+    const toolSource =
+      toolSurface === "computer" && presentation.toolSource?.kind !== "computer"
+        ? COMPUTER_USE_TOOL_SOURCE
+        : presentation.toolSource;
+    const projection: CodexDynamicToolProjection = {
+      ...presentation,
+      ...(toolSurface ? { toolSurface } : {}),
+      ...(toolSource ? { toolSource } : {}),
+      toolName,
+      ...(title ? { title } : {}),
+      input: item.arguments,
+      status: codexItemStatus(item.status).turnItem,
+      ...(viewedImagePath ? { viewedImagePath } : {}),
+    };
+    return output === undefined ? projection : { ...projection, output };
+  },
+);
 
 function codexNativeItemRef(nativeItemId: string) {
   return {
@@ -1570,9 +1579,12 @@ interface ActiveCodexProviderRetry {
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
   readonly id: TurnItemId | undefined;
+  /** Capacity retries continue without a deadline. */
+  readonly unbounded?: true;
 }
 
 function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
+  if (state.unbounded) return Number.MAX_SAFE_INTEGER;
   return Math.max(
     0,
     DateTime.toEpochMillis(state.startedAt) +
@@ -5377,6 +5389,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
         );
 
+        const emitImageView = Effect.fn("CodexAdapter.emitImageView")(function* (
+          context: ActiveCodexTurnContext,
+          item: { readonly id: string; readonly path: string },
+          completed: boolean,
+          nativeTurnId: string,
+        ) {
+          const tool: CodexDynamicToolItem = {
+            type: "dynamicToolCall",
+            id: item.id,
+            tool: "view_image",
+            arguments: { path: item.path },
+            status: completed ? "completed" : "inProgress",
+          };
+          if (completed) yield* clearRunningDynamicTool(nativeTurnId, item.id);
+          else yield* trackRunningDynamicTool(nativeTurnId, tool);
+          const artifacts = yield* buildDynamicToolArtifacts(context, tool);
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: artifacts.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: artifacts.turnItem,
+          });
+        });
+
         /**
          * The item stays running until then, which keeps the run's event
          * ingestion open past turn/completed; it runs off the notification
@@ -6638,6 +6678,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
+            if (payload.item.type === "imageView") {
+              yield* emitImageView(context, payload.item, false, payload.turnId);
+              return;
+            }
+
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               if (!codexItemStatus(payload.item.status).completed) {
                 yield* trackRunningDynamicTool(payload.turnId, payload.item);
@@ -6839,6 +6884,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
+            if (payload.item.type === "imageView") {
+              yield* emitImageView(context, payload.item, true, payload.turnId);
+              if (settled) yield* releaseSettledTurnIfIdle(payload.turnId);
+              return;
+            }
+
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               const item = payload.item;
               const appResourceUri = codexMcpAppResourceUri(item);
@@ -6949,27 +7000,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (settled) {
                 yield* releaseSettledTurnIfIdle(payload.turnId);
               }
-              return;
-            }
-
-            if (payload.item.type === "imageView") {
-              const artifacts = yield* buildDynamicToolArtifacts(context, {
-                type: "dynamicToolCall",
-                id: payload.item.id,
-                tool: "view_image",
-                arguments: { path: payload.item.path },
-                status: "completed",
-              });
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: { ...artifacts.turnItem, viewedImagePath: payload.item.path },
-              });
               return;
             }
 
@@ -8581,27 +8611,31 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Option.isSome(decodeLateInterrupt(message));
           if (code !== "serverOverloaded" && !lateInterrupt) return false;
           const reason = lateInterrupt ? "lateInterrupt" : "capacity";
-          const maxAttempts = lateInterrupt
-            ? CODEX_LATE_INTERRUPT_MAX_RETRIES
-            : CODEX_CAPACITY_MAX_RETRIES;
+          // Capacity failures retry without a limit, doubling a 10-second wait.
+          const maxAttempts = lateInterrupt ? CODEX_LATE_INTERRUPT_MAX_RETRIES : null;
 
           return yield* turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
               if ((yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context) return true;
               if (context.turnRetryPending !== undefined) return true;
               const attempt = (context.turnRetryAttempts?.[reason] ?? 0) + 1;
-              const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              const backoff =
+                maxAttempts === null
+                  ? 10_000 * 2 ** (attempt - 1)
+                  : Math.min(2_000 * 2 ** (attempt - 1), 30_000);
+              // Spread delegated agents' capacity retries so they do not hit Codex together.
               const retryDelayMs =
                 reason === "capacity" &&
                 context.input.message.createdBy === "agent" &&
                 isDelegatedAppThread(context.input.appThread)
-                  ? Math.min(30_000, backoff + (yield* Random.nextIntBetween(0, 1_000)))
+                  ? backoff + (yield* Random.nextIntBetween(0, 1_000))
                   : backoff;
               const now = yield* DateTime.now;
               const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
               if (
-                attempt > maxAttempts ||
-                (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs) ||
+                (maxAttempts !== null &&
+                  (attempt > maxAttempts ||
+                    (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs))) ||
                 (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
               )
                 return false;
@@ -8621,6 +8655,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   retryable: true,
                 }),
                 retry: { attempt, maxAttempts, retryDelayMs },
+                ...(maxAttempts === null ? { unbounded: true as const } : {}),
                 itemOrdinal:
                   previous?.itemOrdinal ??
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),

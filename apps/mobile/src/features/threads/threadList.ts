@@ -23,7 +23,13 @@ import {
   threadSearchMatchKey,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
-import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  createInboxReturnTracker,
+  isThreadWatchingPullRequest,
+  isThreadWorking,
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import {
   buildProjectFolderSections,
   createMemoizedSettledThreadSorter,
@@ -78,6 +84,7 @@ import {
   type PendingThreadOrder,
 } from "./threadOrder";
 
+export { snoozeWakeLabel };
 export const threadListInboxReturns = createInboxReturnTracker();
 
 export function resolveThreadListProviderStack(
@@ -267,6 +274,7 @@ export function threadListRowAccessibilityLabel(
     readonly snoozeWakeLabel: string | undefined;
     readonly providerNameLabel: string | null;
     readonly hasQueuedMessages: boolean;
+    readonly hasUnsentDraft: boolean;
     readonly regeneratingTitle: boolean;
   },
   resolve: MessageResolver = mSource,
@@ -284,6 +292,7 @@ export function threadListRowAccessibilityLabel(
     meta,
     input.providerNameLabel,
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
+    input.hasUnsentDraft ? resolve(msg("unsent draft")) : null,
     input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
   ]
     .filter(Boolean)
@@ -297,25 +306,40 @@ export function getThreadListOrderedSection(input: {
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly workingShelfEnabled?: boolean;
+  readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
+  readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
 }): EnvironmentThreadShell[] {
+  // An empty set is treated as absent so `?.` skips building the key.
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
     const snoozed = effectiveSnoozed(thread, { now: input.now });
-    const settled =
-      thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
-    return (
-      resolveThreadListSection({ snoozed, settled, pinned: thread.pinnedAt != null }) ===
-      input.section
-    );
+    const queued = queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
+    const settled = thread.settledOverride === "settled" && !queued;
+    const pinned = thread.pinnedAt != null;
+    const section = resolveThreadListSection({
+      snoozed,
+      settled,
+      pinned,
+      working:
+        !snoozed &&
+        !settled &&
+        !pinned &&
+        input.workingShelfEnabled === true &&
+        (input.isWorking ?? isThreadWorking)(thread),
+    });
+    if (section === "active" && !queued && isThreadWatchingPullRequest(thread)) return false;
+    return section === input.section;
   });
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads, undefined, visible);
+      : input.workingShelfEnabled
+        ? sortInboxThreadsByReturn(threads, input.inboxReturnAt, visible)
+        : sortActiveThreadsByOrderKey(threads, undefined, visible);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
@@ -338,6 +362,7 @@ export interface ThreadListItem {
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
   readonly snoozed: boolean;
+  /** Pinned-block row: renders the pin glyph and offers Unpin. */
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
@@ -350,10 +375,18 @@ export interface ThreadListLayout {
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
+  readonly watchingCount: number;
+  /** Index in `items` where the Working shelf header belongs. */
   readonly workingShelfHeaderIndex: number | null;
+  readonly watchingShelfHeaderIndex: number | null;
+  /** Snoozed threads matching the current filters. */
   readonly snoozedCount: number;
+  /** Index in `items` where the Snoozed shelf header belongs. The header is
+      still rendered when the shelf is collapsed and no snoozed rows exist. */
   readonly snoozedShelfHeaderIndex: number | null;
+  /** Total settled threads in scope, including rows hidden by collapse/paging. */
   readonly settledCount: number;
+  /** Index in `items` where the Settled shelf header belongs. */
   readonly settledShelfHeaderIndex: number | null;
   /** Arm a timeout here to repartition at snooze expiry rather than the next minute tick. */
   readonly nextSnoozeWakeAt: string | null;
@@ -368,8 +401,18 @@ export interface ThreadListThreadRow {
   readonly key: string;
   readonly item: ThreadListItem;
   readonly snoozeWakeLabelText: string | undefined;
+  /** Row timestamp precomputed against the parent clock so the recycler's
+      equality only sees a change on rows that actually draw a time. Blank
+      while the row renders a status label or the wake countdown instead. */
   readonly timeLabel: string;
+  /** Minute clock feeding the row's native snooze menu, carried only on rows
+      whose menu holds snooze presets (capability-gated cards the user may
+      snooze). Keeping it out of the list's `extraData` means the minute tick
+      re-renders just these rows instead of every visible one. */
   readonly snoozePresetMinute: string | undefined;
+  /** Inset hairline drawn under the row. Precomputed from the final order so
+      a neighbour change (e.g. the queued block appearing) updates the row
+      through recycled-list equality instead of leaving a stale divider. */
   readonly showTrailingDivider: boolean;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
@@ -382,7 +425,10 @@ export interface ThreadListPendingListItem {
   readonly type: "list-pending";
   readonly key: string;
   readonly pendingTask: PendingNewTask;
+  /** First queued row after the active block draws the PENDING divider. */
   readonly showPendingDivider: boolean;
+  /** Same rule as the thread rows: a hairline unless the next row carries its
+      own section rule or none follows. */
   readonly showTrailingDivider: boolean;
 }
 
@@ -391,6 +437,7 @@ export interface ThreadListWorkingShelfListItem {
   readonly key: "list-working-shelf";
   readonly count: number;
   readonly expanded: boolean;
+  /** See the snoozed shelf header's field. */
   readonly disabled: boolean;
 }
 
@@ -408,7 +455,26 @@ export interface ThreadListSettledShelfListItem {
   readonly key: "list-settled-shelf";
   readonly count: number;
   readonly expanded: boolean;
+  /** See the snoozed shelf header's field. */
   readonly disabled: boolean;
+}
+
+export interface ThreadListWatchingShelfListItem {
+  readonly type: "list-watching-shelf";
+  readonly key: "list-watching-shelf";
+  readonly count: number;
+  readonly expanded: boolean;
+  /** See the snoozed shelf header's field. */
+  readonly disabled: boolean;
+}
+
+export interface ThreadListSectionListItem {
+  readonly type: "list-section";
+  readonly key: "list-pinned-header" | "list-active-header";
+  readonly label: "Pinned" | "Active";
+  readonly count?: number;
+  readonly expanded?: boolean;
+  readonly disabled?: boolean;
 }
 
 export type ThreadListRowItem =
@@ -418,17 +484,21 @@ export type ThreadListRowItem =
   | ThreadListProjectFolderListItem
   | ThreadListProjectFolderMoreListItem
   | ThreadListWorkingShelfListItem
+  | ThreadListWatchingShelfListItem
   | ThreadListSnoozedShelfListItem
-  | ThreadListSettledShelfListItem;
+  | ThreadListSettledShelfListItem
+  | ThreadListSectionListItem;
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {
   return (
+    value.type === "list-section" ||
     value.type === "list-thread" ||
     value.type === "list-group" ||
     value.type === "list-pending" ||
     value.type === "list-project-folder" ||
     value.type === "list-project-folder-more" ||
     value.type === "list-working-shelf" ||
+    value.type === "list-watching-shelf" ||
     value.type === "list-snoozed-shelf" ||
     value.type === "list-settled-shelf"
   );
@@ -440,6 +510,14 @@ export function threadListRowsAreEqual(
   item: ThreadListRowItem,
 ): boolean {
   switch (item.type) {
+    case "list-section":
+      return (
+        previous.type === "list-section" &&
+        previous.key === item.key &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
     case "list-thread":
       return (
         previous.type === "list-thread" &&
@@ -481,6 +559,13 @@ export function threadListRowsAreEqual(
     case "list-working-shelf":
       return (
         previous.type === "list-working-shelf" &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.disabled === item.disabled
+      );
+    case "list-watching-shelf":
+      return (
+        previous.type === "list-watching-shelf" &&
         previous.count === item.count &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
@@ -529,9 +614,16 @@ export function buildThreadListRowItems(input: {
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
+  readonly pinnedShelfExpanded?: boolean;
+  readonly activeShelfExpanded?: boolean;
+  readonly selectedThreadKey?: string | null;
   readonly workingCount?: number;
+  readonly workingShelfEnabled?: boolean;
+  readonly watchingCount?: number;
   readonly workingShelfExpanded?: boolean;
+  readonly watchingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly watchingShelfHeaderIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
@@ -539,12 +631,17 @@ export function buildThreadListRowItems(input: {
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
+  /** Environments whose server supports thread.snooze. Rows on other
+      environments never carry the minute clock that feeds the snooze menu.
+      Absent = no gating (tests). */
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly workingShelfEnabled?: boolean;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  /** Move availability rides on each item because recycled cells ignore render-closure changes. */
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
+  /** True while the shelf expansion preferences are still loading; stamped
+      onto both shelf headers so the disabled state reaches recycled cells. */
   readonly shelfPreferencesLoading?: boolean;
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
   readonly resolve?: MessageResolver;
@@ -556,7 +653,19 @@ export function buildThreadListRowItems(input: {
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
-  const threadItems = input.items.map((item): ThreadListRowItem => {
+  const workingCount = input.workingCount ?? 0;
+  const watchingCount = input.watchingCount ?? 0;
+  const watchingShelfHeaderIndex = input.watchingShelfHeaderIndex ?? null;
+  const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
+  const snoozedCount = input.snoozedCount ?? 0;
+  const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
+  const settledCount = input.settledCount ?? 0;
+  const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
+  const snoozedEnd = settledShelfHeaderIndex ?? input.items.length;
+  const watchingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
+  const workingEnd = watchingShelfHeaderIndex ?? watchingEnd;
+  const activeEnd = workingShelfHeaderIndex ?? workingEnd;
+  const threadItems = input.items.map((item, index): ThreadListRowItem => {
     const snoozeWakeLabelText =
       item.snoozed &&
       item.thread.snoozedUntil != null &&
@@ -580,7 +689,8 @@ export function buildThreadListRowItems(input: {
       !item.snoozed &&
       (item.pinned
         ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
-        : input.workingShelfEnabled !== true &&
+        : // Active rows reorder beside the Working shelf; settled rows only join Active without it.
+          (index < activeEnd || (input.workingShelfEnabled !== true && index >= snoozedEnd)) &&
           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
     return {
       type: "list-thread",
@@ -604,15 +714,15 @@ export function buildThreadListRowItems(input: {
     showPendingDivider: index === 0,
     showTrailingDivider: false,
   }));
-  const workingCount = input.workingCount ?? 0;
-  const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
-  const snoozedCount = input.snoozedCount ?? 0;
-  const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
-  const settledCount = input.settledCount ?? 0;
-  const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
-  const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
-  const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
-  const activeEnd = workingShelfHeaderIndex ?? workingEnd;
+  // A pinned group brings its unpinned members into Pinned.
+  const pinnedGroupIds = new Set(
+    input.items.flatMap((item) => (item.pinned && item.thread.group ? [item.thread.group.id] : [])),
+  );
+  const firstUnpinned = input.items.findIndex(
+    (item) => !item.pinned && !(item.thread.group && pinnedGroupIds.has(item.thread.group.id)),
+  );
+  const pinnedCount = firstUnpinned === -1 ? input.items.length : firstUnpinned;
+  const result: ThreadListRowItem[] = [];
   const shelfDisabled = input.shelfPreferencesLoading === true;
   const toGroupItem = (heading: ThreadListGroupHeading): ThreadListGroupListItem => ({
     type: "list-group",
@@ -625,20 +735,63 @@ export function buildThreadListRowItems(input: {
   });
   const section = (start: number, end: number, sections: ReadonlyArray<ThreadListSection>) =>
     withThreadGroupHeadings(threadItems, start, end, headings, sections, toGroupItem);
-  const folders = input.projectFolders;
+  const visibleRows = (rows: ThreadListRowItem[], expanded: boolean) =>
+    expanded
+      ? rows
+      : rows.filter((row) => {
+          if (row.type !== "list-thread") return false;
+          const thread = row.item.thread;
+          const status = resolveThreadListStatus(thread);
+          return (
+            `${thread.environmentId}:${thread.id}` === input.selectedThreadKey ||
+            status === "input" ||
+            (status === "ready" && hasUnseenCompletion(thread))
+          );
+        });
+  if (pinnedCount > 0) {
+    result.push({
+      type: "list-section",
+      key: "list-pinned-header",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- section id; ThreadListSectionDivider translates it.
+      label: "Pinned",
+      count: pinnedCount,
+      expanded: input.pinnedShelfExpanded !== false,
+      disabled: shelfDisabled,
+    });
+    result.push(
+      ...visibleRows(section(0, pinnedCount, ["pinned"]), input.pinnedShelfExpanded !== false),
+    );
+  }
+  if (
+    pinnedCount > 0 ||
+    activeEnd > pinnedCount ||
+    pendingItems.length > 0 ||
+    // Collapsed project folders list no rows, but collapsing Active must stay reversible.
+    (input.projectFolders?.length ?? 0) > 0
+  ) {
+    result.push({
+      type: "list-section",
+      key: "list-active-header",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- section id; ThreadListSectionDivider translates it.
+      label: "Active",
+      count: activeEnd - pinnedCount + pendingItems.length,
+      expanded: input.activeShelfExpanded !== false,
+      disabled: shelfDisabled,
+    });
+  }
+  // Folder splicing passes the pinned rows through first; they are already listed above.
   // Folders list only the active section, whose rows have no headings.
-  const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
-  const result: ThreadListRowItem[] = [
-    ...pendingItems,
-    ...(folders != null
-      ? [
-          ...section(0, pinnedEnd, ["pinned"]),
-          ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
-            pinnedEnd,
-          ),
-        ]
-      : section(0, activeEnd, ["pinned", "active"])),
-  ];
+  const activeRows =
+    input.projectFolders != null
+      ? spliceProjectFolderListItems(
+          threadItems,
+          activeEnd,
+          input.projectFolders,
+          shelfDisabled,
+        ).slice(pinnedCount)
+      : section(pinnedCount, activeEnd, ["active"]);
+  result.push(...visibleRows(activeRows, input.activeShelfExpanded !== false));
+  if (input.activeShelfExpanded !== false) result.push(...pendingItems);
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
       type: "list-working-shelf",
@@ -648,6 +801,16 @@ export function buildThreadListRowItems(input: {
       disabled: shelfDisabled,
     });
     result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+  }
+  if (watchingShelfHeaderIndex !== null && watchingCount > 0) {
+    result.push({
+      type: "list-watching-shelf",
+      key: "list-watching-shelf",
+      count: watchingCount,
+      expanded: input.watchingShelfExpanded === true,
+      disabled: shelfDisabled,
+    });
+    result.push(...threadItems.slice(watchingShelfHeaderIndex, watchingEnd));
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -669,6 +832,8 @@ export function buildThreadListRowItems(input: {
     });
     result.push(...section(settledShelfHeaderIndex, threadItems.length, ["settled"]));
   }
+  // Hairlines depend on the final neighbour, so they are stamped after the
+  // splice: a recycled cell only re-renders when its divider actually flips.
   return result.map((entry, index) => {
     if (entry.type !== "list-thread" && entry.type !== "list-pending") return entry;
     const next = result[index + 1];
@@ -696,15 +861,30 @@ export function buildThreadListItems(input: {
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
   readonly settledLimit?: number;
+  /** Second-precise clock used for time-based classification. */
   readonly now: string;
+  /** Working section beta: unpinned working threads fold into the Working
+      shelf, and the inbox orders by when each thread came back to the user
+      instead of the saved arrangement. */
   readonly workingShelfEnabled?: boolean;
+  /** Expands the Working shelf into rows. Collapsed is the default. */
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
+  readonly watchingShelfExpanded?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
+  /** Returns this device observed but the server does not stamp, such as an
+      approval request mid-turn. Only read while the beta is on. */
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
+  /** Expands the snoozed shelf into rows. Collapsed is the default. */
   readonly snoozedShelfExpanded?: boolean;
+  /** Expands the settled shelf into rows. Expanded is the default. */
   readonly settledShelfExpanded?: boolean;
+  /** The selected thread remains visible on an otherwise collapsed shelf so
+      a split-view detail can never lose its navigation row. */
   readonly selectedThreadKey?: string | null;
+  /** Thread keys (`environmentId:threadId`) with a message waiting in the
+      outbox. Such a thread has work the user is waiting on, so it stays in
+      the active block even when the server has settled it. */
   readonly queuedThreadKeys?: ReadonlySet<string>;
   /** Whether the shelf may list a settled row yet; older settled rows load in pages. */
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
@@ -789,6 +969,8 @@ export function buildThreadListItems(input: {
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
+      watchingCount: 0,
+      watchingShelfHeaderIndex: null,
       workingShelfHeaderIndex: null,
       snoozedCount: 0,
       snoozedShelfHeaderIndex: null,
@@ -799,20 +981,27 @@ export function buildThreadListItems(input: {
     };
   }
 
+  // Threads waiting only on a watched pull request get their own shelf; queued sends keep a thread active.
+  const isWatching = (thread: EnvironmentThreadShell) =>
+    input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true &&
+    isThreadWatchingPullRequest(thread);
+  const orderedWatching = sortWorkingThreadsBySend([
+    ...partition.activeThreads.filter(isWatching),
+    ...partition.workingThreads.filter(isWatching),
+  ]);
+  const watchingThreads = new Set(orderedWatching);
+  const activeThreads = partition.activeThreads.filter((thread) => !watchingThreads.has(thread));
   // A pending reorder can split a group, so its members are put back together.
   const orderedPinned = adjacentGroupMembers(
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
   const orderedActive =
-    projectFolders !== null || workingShelfEnabled
-      ? partition.activeThreads
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(partition.activeThreads, "active", pending),
-          true,
-        );
+    projectFolders !== null
+      ? activeThreads
+      : adjacentGroupMembers(applyPendingThreadOrder(activeThreads, "active", pending), true);
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
+    workingThreads: partition.workingThreads.filter((thread) => !watchingThreads.has(thread)),
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     workingShelfExpanded: input.workingShelfExpanded === true,
@@ -824,6 +1013,12 @@ export function buildThreadListItems(input: {
     isListedSettled: input.isListedSettled,
     unloadedSettledCount: input.unloadedSettledCount,
   });
+  const visibleWatching =
+    input.watchingShelfExpanded === true
+      ? orderedWatching
+      : orderedWatching.filter(
+          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+        );
 
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
@@ -888,6 +1083,17 @@ export function buildThreadListItems(input: {
     { variant: "card", snoozed: false, pinned: false },
     input.workingShelfExpanded ? partition.workingThreads : null,
   );
+  const watchingShelfHeaderIndex = orderedWatching.length > 0 ? items.length : null;
+  for (const thread of visibleWatching) {
+    items.push({
+      thread,
+      variant: "card",
+      snoozed: false,
+      pinned: false,
+      wokeAt: resolveThreadListWokeAt(thread, { now }),
+      isLast: false,
+    });
+  }
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",
@@ -912,6 +1118,8 @@ export function buildThreadListItems(input: {
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
+    watchingCount: orderedWatching.length,
+    watchingShelfHeaderIndex,
     workingShelfHeaderIndex,
     snoozedCount: shelves.snoozedCount,
     snoozedShelfHeaderIndex,

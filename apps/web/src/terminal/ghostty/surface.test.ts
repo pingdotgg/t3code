@@ -407,6 +407,19 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(announcement?.textContent).toBe("");
   });
 
+  it("passes the right-clicked link to the terminal context menu", async () => {
+    const harness = createHarness();
+    const onContextMenu = vi.fn();
+    const surface = await harness.create({ onContextMenu });
+    surface.write("https://t3.codes plain");
+    harness.flushFrame();
+
+    harness.pointer("contextmenu", 28, 0, false, 2);
+    harness.pointer("contextmenu", 156, 0, false, 2);
+
+    expect(onContextMenu.mock.calls.map(([, link]) => link)).toEqual(["https://t3.codes", null]);
+  });
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
@@ -560,6 +573,29 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.focus();
     blur();
     expect(reports()).toEqual([]);
+  });
+
+  it("scrolls a selection drag held at the terminal edge, even when the window ends there", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write(Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\r\n"));
+    harness.flushFrame();
+    const latest = harness.renderedSnapshot.rowData[0]?.text;
+
+    harness.pointer("pointerdown", 5, 1, {}, 0, 50);
+    harness.pointer("pointermove", 5, 1, {}, 0, 1);
+    vi.advanceTimersByTime(400);
+    harness.flushFrame();
+    expect(surface.isAtBottom()).toBe(false);
+
+    harness.pointer("pointermove", 5, 1, {}, 0, 103);
+    vi.advanceTimersByTime(2_000);
+    harness.pointer("pointerup", 5, 0, {}, 0, 103);
+    harness.flushFrame();
+    expect(surface.isAtBottom()).toBe(true);
+    expect(harness.renderedSnapshot.rowData[0]?.text).toBe(latest);
+    expect(surface.getSelection()).not.toBe("");
+    expect(surface.getSelectionPosition()?.end.y).toBe(39);
   });
 
   function paste(surface: GhosttyTerminalSurface, text: string) {
@@ -791,6 +827,58 @@ describe("GhosttyTerminalSurface visibility", () => {
     ["WSLg's pen moves", { pointerId: 2, pointerType: "pen" }],
   ])("drags terminal selection, links, scrollbar, and mouse tracking with %s", async (_, move) => {
     await runPointerDrags(move);
+  });
+
+  it("still opens a terminal path with an unmodified click", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("/tmp/example.txt");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(onLinkActivate).toHaveBeenCalledOnce();
+    expect(onLinkActivate.mock.calls[0]?.[0]).toBe("/tmp/example.txt");
+  });
+
+  it("still activates a URL with Ctrl held", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("https://example.com");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1, { ctrlKey: true });
+    harness.pointer("pointerup", 5, 0, { ctrlKey: true });
+    expect(onLinkActivate).toHaveBeenCalledOnce();
+    expect(onLinkActivate.mock.calls[0]?.[0]).toBe("https://example.com");
+  });
+
+  it("opens a terminal path on Ctrl-click", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("/tmp/example.txt");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1, { ctrlKey: true });
+    harness.pointer("pointerup", 5, 0, { ctrlKey: true });
+    expect(onLinkActivate).toHaveBeenCalledExactlyOnceWith("/tmp/example.txt", expect.any(Event));
+  });
+
+  it("allows Ctrl-dragging from a terminal path to select text", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("/tmp/example.txt");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1, { ctrlKey: true });
+    harness.pointer("pointermove", 37, 1, { ctrlKey: true });
+    harness.pointer("pointerup", 37, 0, { ctrlKey: true });
+    expect(onLinkActivate).not.toHaveBeenCalled();
+    expect(surface.getSelection()).toBe("/tmp/");
   });
 
   it("keeps a selection through redraws until the selected text changes", async () => {

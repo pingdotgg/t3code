@@ -176,18 +176,22 @@ describe("newTaskDestination", () => {
     });
   }
 
-  it("starts in the current thread's project ahead of the filtered and remembered ones", () => {
-    const projects = [makeProject("remembered"), makeProject("current", "other-environment")];
+  it("keeps the last new-thread project ahead of current and filtered projects", () => {
+    const projects = [
+      makeProject("remembered"),
+      makeProject("current", "other-environment"),
+      makeProject("filtered"),
+    ];
     expect(
       destination({
         useLastProject: true,
         projects,
         current: projects[1],
-        filtered: projects[0],
+        filtered: projects[2],
         last: { environmentId: "environment", projectId: "remembered" },
       }),
     ).toEqual({
-      draft: { requestId: "request", environmentId: "other-environment", projectId: "current" },
+      draft: { requestId: "request", environmentId: "environment", projectId: "remembered" },
     });
   });
 

@@ -87,7 +87,9 @@ export function DesktopWebLinkCoordinator() {
   const router = useRouter();
   const gt = useGT();
   const primaryEnvironment = usePrimaryEnvironment();
-  const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const openPullRequestsInApp = useClientSettings(
+    (settings) => settings.pullRequestLinkTarget === "app",
+  );
   const openChangeRequest = useOpenChangeRequestLink();
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openThread = useNewThreadHandler();

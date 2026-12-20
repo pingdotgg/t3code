@@ -1,6 +1,7 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   markdownForNativeRendering,
+  markdownWithBlockImages,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
   markdownWithInlineFileLinks,
@@ -286,7 +287,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
+      markdown: markdownWithTextDirection(
+        markdownWithBlockImages(markdownWithTableBreaks(files.markdown)),
+        mathEnabled,
+      ),
     };
   }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);

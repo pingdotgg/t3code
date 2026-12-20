@@ -802,6 +802,36 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
   ),
 );
 
+it.live("keeps the temporary branch name when automatic naming is disabled", () =>
+  withGitRepo("launch-no-branch-name-", ({ repo }) =>
+    Effect.gen(function* () {
+      let generated = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { autoGenerateBranchNames: false },
+        generateBranchName: () => {
+          generated++;
+          return Effect.succeed({ branch: "generated-branch" });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:no-branch-name",
+            message: "Build the feature",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.notEqual(settled.thread.branch, "generated-branch");
+        assert.equal(generated, 0);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {

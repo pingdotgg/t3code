@@ -204,6 +204,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
     }),
+    withdrawSteer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:withdraw-steer",
+      tag: ORCHESTRATION_V2_WS_METHODS.withdrawSteer,
+    }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,

@@ -7,7 +7,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { hasPendingKeys } from "./components/chat/pendingKeys";
@@ -19,6 +19,23 @@ import { readProjects, readThreadShell, readVisibleThreadShells } from "./state/
 import { readEnvironment, readPrimaryEnvironmentId } from "./state/environments";
 import { environmentSummaries } from "./state/presentation";
 import { resolveThreadRouteTarget } from "./threadRoutes";
+import { useUiStateStore } from "./uiStateStore";
+
+/** The project the user last started a thread in, while it still exists. */
+export function findRememberedHomeProject(
+  projects: ReadonlyArray<EnvironmentProject>,
+  rememberedProjectRef: ScopedProjectRef | null | undefined,
+): EnvironmentProject | null {
+  if (!rememberedProjectRef) return null;
+  return (
+    projects.find(
+      (project) =>
+        project.archivedAt == null &&
+        project.environmentId === rememberedProjectRef.environmentId &&
+        project.id === rememberedProjectRef.projectId,
+    ) ?? null
+  );
+}
 
 /** The project whose draft the home page opens. */
 export function pickHomeProject(input: {
@@ -29,7 +46,10 @@ export function pickHomeProject(input: {
     readonly environmentId: EnvironmentId;
     readonly connection: { readonly phase: string };
   } | null;
+  rememberedProjectRef?: ScopedProjectRef | null;
 }): EnvironmentProject | null {
+  const rememberedProject = findRememberedHomeProject(input.projects, input.rememberedProjectRef);
+  if (rememberedProject) return rememberedProject;
   const recentProjects = sortScopedProjectsForSidebar(
     input.projects.filter((project) => project.archivedAt == null),
     input.threads,
@@ -57,6 +77,7 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
     threads: readVisibleThreadShells(),
     connectedEnvironmentIds: appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
     primary: primaryId === null ? null : readEnvironment(primaryId),
+    rememberedProjectRef: useUiStateStore.getState().lastNewThreadProjectRef,
   });
   if (project === null) return false;
   const { getComposerDraft, getDraftSessionByLogicalProjectKey } = useComposerDraftStore.getState();

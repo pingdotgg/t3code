@@ -9,6 +9,7 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  sidebarRowShowsItem,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -105,4 +106,14 @@ it("takes the newest agent set across servers, and none older than a local edit"
   });
   expect(newestAgentSidebarRowLayout(configs, "2026-11-29")).toBeNull();
   expect(newestAgentSidebarRowLayout([config("")], "")).toBeNull();
+});
+
+describe("mobile thread row defaults", () => {
+  it("hides the branch until someone places it on a line", () => {
+    const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
+    expect(sidebarRowShowsItem(layout, "branch")).toBe(false);
+    expect(sidebarRowShowsItem(moveSidebarRowToken(layout, "branch", "bottom", 0), "branch")).toBe(
+      true,
+    );
+  });
 });

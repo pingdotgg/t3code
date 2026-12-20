@@ -5,11 +5,11 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
-
 import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -35,11 +35,13 @@ import {
   threadDropBusyAtom,
 } from "../../state/thread-order";
 import {
+  activeRowAnchor,
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
 } from "../threads/threadOrder";
-import { getThreadListOrderedSection } from "../threads/threadList";
+import { getThreadListOrderedSection, threadListInboxReturns } from "../threads/threadList";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -47,7 +49,6 @@ import { useStableCallback } from "../../lib/useStableCallback";
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
-
 function environmentSupportsAutoSettleOptOut(
   environmentId: EnvironmentThreadShell["environmentId"],
 ) {
@@ -56,7 +57,6 @@ function environmentSupportsAutoSettleOptOut(
       .threadAutoSettleOptOut === true
   );
 }
-
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
@@ -74,7 +74,6 @@ function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unkno
   }
   return m(ACTION_FAILURES[action]);
 }
-
 function selectionHaptic(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 }
@@ -223,7 +222,9 @@ function useThreadActionExecutor(
                       : deleteMutation
               )({
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id },
+                input: {
+                  threadId: thread.id,
+                },
               }),
         (result) => result._tag === "Success",
       );
@@ -245,7 +246,6 @@ function useThreadActionExecutor(
     if (latestPendingActions.current.get(key) === pending) latestPendingActions.current.delete(key);
     return succeeded;
   };
-
   return executeAction;
 }
 
@@ -270,7 +270,6 @@ function confirmThreadDeletion(
     },
   });
 }
-
 export function useThreadListActions(): {
   readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
@@ -516,7 +515,11 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      if (!canSnooze(thread, { now: new Date().toISOString() })) {
+      if (
+        !canSnooze(thread, {
+          now: new Date().toISOString(),
+        })
+      ) {
         Dialog.alert(
           m(msg("Could not snooze thread")),
           thread.hasPendingApprovals || thread.pendingSubagentRequest != null
@@ -529,7 +532,6 @@ export function useThreadListActions(): {
         );
         return false;
       }
-
       selectionHaptic();
       const sequence = ThreadUndo.nextSequence();
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
@@ -587,7 +589,6 @@ export function useThreadListActions(): {
         );
         return false;
       }
-
       selectionHaptic();
       ThreadUndo.invalidate("snooze", key);
       const result = await withThreadDismissal(
@@ -595,7 +596,10 @@ export function useThreadListActions(): {
         () =>
           unsnoozeMutation({
             environmentId: thread.environmentId,
-            input: { threadId: thread.id, reason: "user" },
+            input: {
+              threadId: thread.id,
+              reason: "user",
+            },
           }),
         (result) => result._tag === "Success",
       );
@@ -709,6 +713,23 @@ export function useThreadListActions(): {
     offerUndo(thread, "Unpinned", claim, plan, sequence);
     return true;
   };
+  const confirmAndUnpinThread = async (thread: EnvironmentThreadShell) => {
+    if (!checkThreadOperationPermission(m, thread, m(msg("Could not unpin thread")))) return false;
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    if (!AsyncResult.isSuccess(preferences) || !preferences.value.skipThreadUnpinConfirmation) {
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Dialog.confirm({
+          title: m(msg`Unpin thread "${{ title: thread.title }}"?`),
+          message: m(msg("This will move the thread out of your pinned section.")),
+          confirmText: m(msg({ context: "verb, confirm button" })`Unpin`),
+          onConfirm: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!confirmed) return false;
+    }
+    return unpinThread(liveThread(thread));
+  };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
     if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
       Dialog.alert(
@@ -724,7 +745,10 @@ export function useThreadListActions(): {
     selectionHaptic();
     const result = await setAutoSettleMutation({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id, enabled },
+      input: {
+        threadId: thread.id,
+        enabled,
+      },
     });
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
@@ -756,13 +780,14 @@ export function useThreadListActions(): {
       );
       return false;
     }
-
     titleRegenerationInFlightThreadKeys.current.add(key);
     selectionHaptic();
     return (async () => {
       const result = await regenerateTitle({
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: {
+          threadId: thread.id,
+        },
       });
       if (result._tag === "Failure") {
         const error = Cause.squash(result.cause);
@@ -788,7 +813,10 @@ export function useThreadListActions(): {
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
     const commit = (title: string) => {
-      const resolution = resolveThreadTitleRename({ title, originalTitle: thread.title });
+      const resolution = resolveThreadTitleRename({
+        title,
+        originalTitle: thread.title,
+      });
       if (resolution.action === "reject-empty") {
         Dialog.alert(m(msg("Could not rename thread")), m(msg("Thread title cannot be empty.")));
         return;
@@ -797,7 +825,10 @@ export function useThreadListActions(): {
       selectionHaptic();
       void updateThreadMetadata({
         environmentId: thread.environmentId,
-        input: { threadId: thread.id, title: resolution.title },
+        input: {
+          threadId: thread.id,
+          title: resolution.title,
+        },
       }).then((result) => {
         if (result._tag === "Success") return;
         const error = Cause.squash(result.cause);
@@ -809,7 +840,6 @@ export function useThreadListActions(): {
         );
       });
     };
-
     Dialog.prompt({
       title: m(msg("Rename thread")),
       initialValue: thread.title,
@@ -883,9 +913,14 @@ export function useThreadListActions(): {
       );
       return false;
     }
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    const workingShelfEnabled =
+      AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
     const ordered = getThreadListOrderedSection({
       threads: shells,
       section,
+      workingShelfEnabled,
+      inboxReturnAt: threadListInboxReturns.returnedAt,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
@@ -893,6 +928,7 @@ export function useThreadListActions(): {
       allThreads: shells,
       ordered,
       section,
+      activeAnchor: activeRowAnchor(workingShelfEnabled, threadListInboxReturns.returnedAt),
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
       ),
@@ -936,7 +972,14 @@ export function useThreadListActions(): {
           ThreadUndo.invalidate("snooze", scopedThreadKey(thread.environmentId, thread.id));
           const result = await pinMutation({
             environmentId: thread.environmentId,
-            input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
+            input: {
+              threadId: thread.id,
+              ...(orderKey === undefined
+                ? {}
+                : {
+                    orderKey,
+                  }),
+            },
           });
           if (result._tag === "Failure") {
             Dialog.alert(m(msg("Could not pin thread")), String(Cause.squash(result.cause)));
@@ -964,7 +1007,10 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("pin", scopedThreadKey(target.environmentId, target.id));
         const result = await reorder({
           environmentId: target.environmentId,
-          input: { threadId: target.id, orderKey: assignment.orderKey },
+          input: {
+            threadId: target.id,
+            orderKey: assignment.orderKey,
+          },
         });
         if (result._tag === "Failure") {
           const error = Cause.squash(result.cause);
@@ -984,7 +1030,6 @@ export function useThreadListActions(): {
     appAtomRegistry.set(threadDropBusyAtom, false);
     return moved;
   };
-
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
     confirmThreadDeletion(m, executeAction, thread);
 
@@ -1765,7 +1810,7 @@ export function useThreadListActions(): {
     ),
     pinThread: useStableCallback((thread: EnvironmentThreadShell) => pinThread(liveThread(thread))),
     unpinThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      unpinThread(liveThread(thread)),
+      confirmAndUnpinThread(liveThread(thread)),
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),
@@ -1789,7 +1834,6 @@ export function useThreadListActions(): {
     confirmDeleteThreads: useStableCallback(confirmDeleteThreads),
   };
 }
-
 export function useArchivedThreadListActions(
   onCompleted: (thread: EnvironmentThreadShell) => void,
 ): {

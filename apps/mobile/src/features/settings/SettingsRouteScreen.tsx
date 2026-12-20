@@ -150,7 +150,19 @@ function LocalSettingsRouteScreen() {
   const { savedConnectionsById } = useSavedRemoteConnections();
   return (
     <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
+      connections={[
+        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        ...(Platform.OS === "android"
+          ? [
+              {
+                id: "SettingsNotifications",
+                icon: "bell.badge",
+                label: gt`Notifications`,
+                target: "SettingsNotifications",
+              } as const,
+            ]
+          : []),
+      ]}
     />
   );
 }

@@ -229,7 +229,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
     case "activity-group":
     case "sent-message":
       return entry.type;
-    case "viewed-images":
+    case "viewed-image":
     case "html-render":
     case "home-widget":
     case "mcp-app":

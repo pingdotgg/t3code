@@ -792,8 +792,16 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      const autoGenerateBranchNames = yield* serverSettings.getSettings.pipe(
+        Effect.map(
+          (settings) =>
+            resolveProjectSettings(settings, input.projectId).settings.autoGenerateBranchNames,
+        ),
+        Effect.orElseSucceed(() => false),
+      );
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
+        autoGenerateBranchNames &&
         reused === undefined &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
@@ -1077,7 +1085,8 @@ const make = Effect.gen(function* () {
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch)) &&
+        autoGenerateBranchNames
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
