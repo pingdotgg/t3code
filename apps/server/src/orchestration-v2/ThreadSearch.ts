@@ -281,21 +281,32 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 /**
  * The fenced code blocks of `text` that open before `before`, from the opening run (`open`) to
  * the end of the closing run (`end`), which starts at `close`. A block never closed, or still
- * open at `before`, runs to the end of the text.
+ * open at `before`, runs to the end of the text, or of the list item it opened in.
  */
 function fencedBlocks(text: string, before: number) {
   const blocks: Array<{ open: number; close: number; end: number }> = [];
-  let fence: { open: number; run: string; indent: number } | undefined;
+  let fence: { open: number; run: string; indent: number; limit: number } | undefined;
   for (const found of text.matchAll(FENCE_LINE)) {
     if (found.index >= before) break;
     const [line, lead = "", markers = "", run = "", rest = ""] = found;
     const at = found.index + line.length - rest.length - run.length;
+    if (fence !== undefined && found.index >= fence.limit) {
+      blocks.push({ open: fence.open, close: fence.limit, end: fence.limit });
+      fence = undefined;
+    }
     if (fence === undefined) {
       // A run indented four columns or more is not a fence, except past its list item's markers.
-      const indent = markers === "" ? 3 : at - found.index + 3;
+      const column = markers === "" ? 0 : at - found.index;
       // A backtick in the info string makes the line inline code, not a fence.
-      if (lead.length <= indent && !(run.startsWith("`") && rest.includes("`"))) {
-        fence = { open: at, run, indent };
+      if (lead.length <= column + 3 && !(run.startsWith("`") && rest.includes("`"))) {
+        // A list item, and the block in it, ends at the first line indented less than its text.
+        let limit = text.length;
+        if (column > 0) {
+          const outdent = new RegExp(`^ {0,${column - 1}}\\S`, "gm");
+          outdent.lastIndex = found.index + line.length;
+          limit = outdent.exec(text)?.index ?? limit;
+        }
+        fence = { open: at, run, indent: column + 3, limit };
       }
     } else if (
       // Inside code a list marker or a deeper indent is content, so only a bare run closes.
@@ -309,7 +320,7 @@ function fencedBlocks(text: string, before: number) {
       fence = undefined;
     }
   }
-  if (fence !== undefined) blocks.push({ open: fence.open, close: text.length, end: text.length });
+  if (fence !== undefined) blocks.push({ open: fence.open, close: fence.limit, end: fence.limit });
   return blocks;
 }
 

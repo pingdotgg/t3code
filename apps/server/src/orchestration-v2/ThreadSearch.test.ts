@@ -1203,6 +1203,11 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       snippet("- ~~~md\n      ~~~~\n  **needle**\n  ~~~\n**after**", "needle"),
       "- md ~~~~ **needle** after",
     );
+    // An unclosed block in a list item ends with the item.
+    assert.equal(
+      snippet("- ~~~js\n  console.log('hello world');\n\n- **needle** and `code`", "needle"),
+      "…world'); - needle and code",
+    );
     // A match deep in a block is still code, though its fence opened paragraphs earlier.
     assert.equal(
       snippet(`~~~\n${"word\n\n".repeat(30)}**needle** x\n~~~`, "needle"),
