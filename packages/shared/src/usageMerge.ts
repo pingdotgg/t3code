@@ -456,15 +456,25 @@ export function mergeUsage(
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
+  // One history copied to another machine is a different source with equal cells; count it once.
+  const countedRecordCells = new Set<string>();
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+    const owned = ownedContribution(
       environment,
       ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
       sourceKey,
     );
+    const buckets = owned.buckets.filter((bucket) => {
+      if (bucket.recordDigest === undefined) return true;
+      const cell = `${bucketKey(bucket)}\u0000${bucket.recordDigest}`;
+      if (countedRecordCells.has(cell)) return false;
+      countedRecordCells.add(cell);
+      return true;
+    });
+    const { sessionsByProvider } = owned;
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {

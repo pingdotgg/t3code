@@ -112,6 +112,7 @@ interface MutableBucket {
   unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
+  recordDigest: [number, number];
 }
 
 export interface AggregateOptions {
@@ -220,6 +221,7 @@ export interface PreAggregatedDayBucket {
   readonly unpricedTokens: number;
   readonly providerReportedRecords: number;
   readonly sessionIds: readonly string[];
+  readonly recordDigest: readonly [number, number];
 }
 
 export interface PreAggregatedFileRollup {
@@ -299,6 +301,7 @@ export function preAggregateFileRecords(
             unpricedTokens: 0,
             providerReportedRecords: 0,
             sessions: new Set<string>(),
+            recordDigest: [0, 0],
           },
         };
         buckets.set(key, entry);
@@ -327,6 +330,7 @@ export function preAggregateFileRecords(
       unpricedTokens: bucket.unpricedTokens,
       providerReportedRecords: bucket.providerReportedRecords,
       sessionIds: [...bucket.sessions],
+      recordDigest: [...bucket.recordDigest],
     });
   }
   return { buckets: result, rawDays: [...rawDays] };
@@ -381,6 +385,45 @@ function accumulateRecord(
       record.totals.outputTokens;
   }
   if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  addRecordDigest(bucket.recordDigest, record);
+}
+
+// Only fields every host reads the same from a copied transcript: paths and some dedupe keys differ.
+function addRecordDigest(digest: [number, number], record: UsageRecord): void {
+  let a = 0x811c9dc5;
+  let b = 0x2f8a6b4d;
+  const mix = (value: number) => {
+    a = Math.imul(a ^ value, 0x01000193);
+    b = Math.imul(b ^ value, 0x5bd1e995);
+    b ^= b >>> 15;
+  };
+  const mixNumber = (value: number) => {
+    mix(value >>> 0);
+    mix(Math.floor(value / 0x1_0000_0000) >>> 0);
+  };
+  const { sessionId, totals } = record;
+  for (let index = 0; index < sessionId.length; index++) mix(sessionId.charCodeAt(index));
+  mixNumber(record.timestampMs);
+  mixNumber(totals.uncachedInputTokens);
+  mixNumber(totals.cachedInputTokens);
+  mixNumber(totals.cacheCreationTokens);
+  mixNumber(totals.outputTokens);
+  mixNumber(totals.reasoningTokens);
+  digest[0] = (digest[0] + finalizeHash(a)) >>> 0;
+  digest[1] = (digest[1] + finalizeHash(b)) >>> 0;
+}
+
+function finalizeHash(hash: number): number {
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+function formatRecordDigest([a, b]: readonly [number, number]): string {
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
 }
 
 export interface AggregateResult {
@@ -571,6 +614,8 @@ export class UsageAggregator {
     bucket.unpricedTokens += entry.unpricedTokens;
     bucket.providerReportedRecords += entry.providerReportedRecords;
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
+    bucket.recordDigest[0] = (bucket.recordDigest[0] + entry.recordDigest[0]) >>> 0;
+    bucket.recordDigest[1] = (bucket.recordDigest[1] + entry.recordDigest[1]) >>> 0;
     return true;
   }
 
@@ -654,6 +699,7 @@ export class UsageAggregator {
         unpricedTokens: 0,
         providerReportedRecords: 0,
         sessions: new Set<string>(),
+        recordDigest: [0, 0],
       };
       this.#buckets.set(key, bucket);
     }
@@ -707,6 +753,7 @@ export class UsageAggregator {
         unpricedRecords: bucket.unpricedRecords,
         unpricedTokens: bucket.unpricedTokens,
         sessions: bucket.sessions.size,
+        recordDigest: formatRecordDigest(bucket.recordDigest),
       });
     }
     buckets.sort(

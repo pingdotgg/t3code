@@ -351,6 +351,45 @@ describe("mergeUsage", () => {
     expect(merged.duplicateSources).toHaveLength(0);
   });
 
+  it("counts usage copied to another machine once and keeps each machine's own", () => {
+    const mac = { provider: "claude" as const, hostId: "mac", homePath: "/Users/theo/.claude" };
+    const linux = { provider: "claude" as const, hostId: "linux", homePath: "/home/theo/.claude" };
+    const nextDay = "2026-08-08" as UsageDay;
+    const copied = bucket({ recordDigest: "00c0ffee00c0ffee" });
+    const environments = [
+      environment(
+        "mac",
+        summary(
+          [
+            { ...copied, sourcePath: mac.homePath },
+            bucket({ day: nextDay, recordDigest: "0000000a0000000a", costUsd: 3, records: 1 }),
+          ],
+          [mac],
+        ),
+      ),
+      environment("linux", {
+        ...summary(
+          [
+            { ...copied, sourcePath: linux.homePath },
+            bucket({ day: nextDay, recordDigest: "0000000b0000000b", costUsd: 4, records: 2 }),
+          ],
+          [linux],
+        ),
+        readAt: "2026-08-08T00:00:00.000Z",
+      }),
+    ];
+
+    for (const ordered of [environments, environments.toReversed()]) {
+      const merged = mergeUsage(ordered, USAGE_CONTRACT_VERSION);
+      expect(merged.costUsd).toBe(17);
+      expect(merged.records).toBe(8);
+      expect(merged.daily.map(({ day, costUsd }) => [day, costUsd])).toEqual([
+        ["2026-08-07", 10],
+        ["2026-08-08", 7],
+      ]);
+    }
+  });
+
   describe("one directory seen from both sides of a Windows and WSL boundary", () => {
     // Fingerprints the reporter captured for one NTFS directory, read natively by
     // Windows and through the drvfs mount by WSL. Path and dev:ino both differ.

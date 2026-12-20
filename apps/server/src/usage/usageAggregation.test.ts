@@ -146,6 +146,29 @@ describe("UsageAggregator", () => {
     }
   });
 
+  it("gives the same records the same digest whatever folder or order they were read in", () => {
+    const rows = [
+      record(),
+      record({ sessionId: "s2", timestampMs: Date.parse("2026-08-07T09:00:00Z") }),
+    ];
+    const digest = (items: readonly UsageRecord[], sourcePath: string) => {
+      const aggregator = new UsageAggregator({
+        timeZone: "UTC",
+        sinceDay: "2026-08-01",
+        untilDay: "2026-08-31",
+        rates,
+      });
+      for (const item of items) aggregator.add(item, sourcePath);
+      return aggregator.finish().buckets[0]?.recordDigest;
+    };
+
+    const mac = digest(rows, "/Users/theo/.claude/projects");
+    expect(mac).toMatch(/^[0-9a-f]{16}$/);
+    expect(digest(rows.toReversed(), "/home/theo/.claude/projects")).toBe(mac);
+    const changed = { ...rows[1]!, totals: { ...rows[1]!.totals, outputTokens: 51 } };
+    expect(digest([rows[0]!, changed], "/Users/theo/.claude/projects")).not.toBe(mac);
+  });
+
   it("buckets by the day in the requested time zone", () => {
     const utc = aggregate([record()], "UTC");
     const losAngeles = aggregate([record()], "America/Los_Angeles");
