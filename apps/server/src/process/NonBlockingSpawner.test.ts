@@ -66,6 +66,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.writeFileString(`${root}/${file}`, `#!${target}\n`);
         yield* fileSystem.chmod(`${root}/${file}`, 0o755);
       }
+      // Linux reads 256 bytes and refuses an interpreter cut off there, so execvp runs `wrap-long`
+      // with the shell.
+      yield* fileSystem.writeFileString(`${root}/long-hop`, `#!${"/long".repeat(53)}/sh\n`);
+      yield* fileSystem.writeFileString(`${root}/wrap-long`, `#!${root}/long-hop\necho outer\n`);
+      yield* fileSystem.chmod(`${root}/long-hop`, 0o755);
+      yield* fileSystem.chmod(`${root}/wrap-long`, 0o755);
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -105,6 +111,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
                 [],
               ),
               "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
+              "a script chained to a truncated interpreter": ChildProcess.make(
+                `${root}/wrap-long`,
+                [],
+              ),
               "a six-script chain to a missing interpreter": ChildProcess.make(
                 `${root}/mchain-5`,
                 [],

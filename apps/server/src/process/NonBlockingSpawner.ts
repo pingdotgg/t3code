@@ -38,6 +38,9 @@ const shebangInterpreter = async (path: string | Buffer) => {
     while (start < bytesRead && isBlank(buffer[start])) start++;
     let end = start;
     while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
+    // Linux refuses an interpreter cut off by its 256-byte read with ENOEXEC, and execvp then
+    // runs the script with the shell.
+    if (end === buffer.length) return undefined;
     return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
   } catch {
     return undefined;
