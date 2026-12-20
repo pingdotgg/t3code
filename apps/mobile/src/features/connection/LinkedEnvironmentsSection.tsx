@@ -2,6 +2,7 @@ import { useGT, plural, part } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { PEER_MCP_SESSION_TIMEOUT } from "@t3tools/shared/remote";
 import { useFocusEffect } from "@react-navigation/native";
 import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -68,6 +69,9 @@ export function LinkedEnvironmentsSection(props: {
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
           const warning = health.kind === "reachable" ? health.sessionWarning : undefined;
+          const hasSessionTimeout =
+            warning !== undefined ||
+            (health.kind === "failing" && health.detail.includes(PEER_MCP_SESSION_TIMEOUT));
           const status =
             health.kind === "expired"
               ? gt`Expired. Link it again with a new pairing code.`
@@ -93,7 +97,7 @@ export function LinkedEnvironmentsSection(props: {
                     ? "text-xs text-foreground-muted"
                     : "text-xs text-danger-foreground"
                 }
-                numberOfLines={warning ? undefined : 2}
+                numberOfLines={hasSessionTimeout ? undefined : 2}
               >
                 {warning ? `${status} · ${warning}` : status}
               </Text>

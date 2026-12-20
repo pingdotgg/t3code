@@ -685,12 +685,16 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
+    const timedOut = yield* Cache.has(sessionTimeouts, pairingKey(link));
+    const lastError = !timedOut
+      ? link.lastError
+      : !link.lastError || link.lastError === PEER_MCP_SESSION_TIMEOUT
+        ? PEER_MCP_SESSION_TIMEOUT
+        : `${link.lastError} ${PEER_MCP_SESSION_TIMEOUT}`;
     return {
       ...(yield* withLabel(link, answered.value.label)),
       status: "reachable",
-      lastError:
-        link.lastError ??
-        ((yield* Cache.has(sessionTimeouts, pairingKey(link))) ? PEER_MCP_SESSION_TIMEOUT : null),
+      lastError,
     };
   });
 
