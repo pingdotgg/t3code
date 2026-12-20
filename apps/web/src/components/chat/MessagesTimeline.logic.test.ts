@@ -2831,6 +2831,72 @@ describe("linked timeline resources", () => {
     });
   });
 
+  it("keeps an agent disclosure local to the launch group it sits under", () => {
+    const child = (id: string, status: string): TimelineEntry => ({
+      id,
+      kind: "event",
+      createdAt: "2026-09-08T10:00:02Z",
+      projectedItem: {
+        item: { id, type: "subagent", runId, status, subagentId: id, childThreadId: null },
+      } as OrchestrationV2ProjectedTurnItem,
+    });
+    const work: TimelineEntry = {
+      id: "between",
+      kind: "work",
+      createdAt: "2026-09-08T10:00:03Z",
+      entry: {
+        id: "between",
+        runId,
+        createdAt: "2026-09-08T10:00:03Z",
+        label: "Ran pwd",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "completed",
+      },
+    };
+    const rowsWith = (expandedWorkGroupIds: ReadonlySet<string>) =>
+      deriveMessagesTimelineRows({
+        ...common,
+        isWorking: true,
+        runningRunId: runId,
+        expandedRunIds: new Set([runId]),
+        expandedWorkGroupIds,
+        timelineEntries: [
+          child("a", "completed"),
+          child("b", "completed"),
+          child("c", "completed"),
+          work,
+          child("d", "completed"),
+          child("e", "running"),
+          child("f", "completed"),
+          child("g", "completed"),
+        ],
+      });
+    const agentIds = (rows: ReturnType<typeof rowsWith>, id: string) => {
+      const row = rows.find(
+        (candidate) =>
+          candidate.kind === "event" &&
+          (candidate.subagents ?? [candidate.projectedItem]).some((agent) => agent.item.id === id),
+      );
+      return row?.kind === "event"
+        ? (row.subagents ?? [row.projectedItem]).map((agent) => agent.item.id)
+        : [];
+    };
+
+    const before = rowsWith(new Set());
+    const disclosureRow = before.find(
+      (row) => row.kind === "event" && row.agentDisclosure !== undefined,
+    );
+    expect(disclosureRow?.kind === "event" && agentIds(before, "e")).toEqual(["e"]);
+    const disclosure = disclosureRow?.kind === "event" ? disclosureRow.agentDisclosure : undefined;
+    // "Show N more" under E may only count what expanding reveals beside it.
+    expect(disclosure?.count).toBe(3);
+
+    const after = rowsWith(new Set([disclosure!.groupId]));
+    expect(agentIds(after, "e")).toEqual(["d", "e", "f", "g"]);
+    expect(agentIds(after, "a")).toEqual(agentIds(before, "a"));
+  });
+
   it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
     const remoteChild = { environmentId: "linked", threadId: "remote-thread", label: "Linked" };
     const child = (id: string, status: string, remote: boolean): TimelineEntry => ({
