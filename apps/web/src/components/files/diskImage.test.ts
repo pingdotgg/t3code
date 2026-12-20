@@ -11,8 +11,15 @@ const fixture = new Uint8Array(
   NodeFS.readFileSync(new URL("../../../test/fixtures/disk-images/demo.dmg", import.meta.url)),
 );
 
+function encodeUtf16Be(value: string): Uint8Array {
+  const bytes = new Uint8Array(value.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < value.length; i++) view.setUint16(i * 2, value.charCodeAt(i));
+  return bytes;
+}
+
 /** The fixture's HFS+ volume stored as one raw chunk per sector, so most reads span many chunks. */
-function sectorChunkedFixture() {
+function sectorChunkedFixture(renames: ReadonlyArray<readonly [string, string]> = []) {
   const view = new DataView(fixture.buffer, fixture.byteOffset, fixture.length);
   const plistOffset = Number(view.getBigUint64(fixture.length - 512 + 216));
   const plistLength = Number(view.getBigUint64(fixture.length - 512 + 224));
@@ -30,6 +37,20 @@ function sectorChunkedFixture() {
       fixture.subarray(offset, offset + Number(table.getBigUint64(at + 32))),
     );
     volume.set(inflated, Number(table.getBigUint64(at + 8)) * 512);
+  }
+
+  for (const [from, to] of renames) {
+    if (from.length !== to.length) throw new Error(`rename must preserve length: ${from} -> ${to}`);
+    const source = encodeUtf16Be(from);
+    const target = encodeUtf16Be(to);
+    let replaced = 0;
+    for (let at = 0; at <= volume.length - source.length; at += 2) {
+      if (source.every((byte, index) => volume[at + index] === byte)) {
+        volume.set(target, at);
+        replaced += 1;
+      }
+    }
+    if (replaced === 0) throw new Error(`missing fixture name: ${from}`);
   }
 
   const mish = new Uint8Array(204 + (sectors + 1) * 40);
@@ -82,6 +103,37 @@ describe("listDiskImage", () => {
     ]);
     expect(
       new TextDecoder().decode(await listing.readFile("Demo.app/Contents/MacOS/Demo", 1024)),
+    ).toBe("#!/bin/sh\necho demo\n");
+  });
+
+  it("keeps a slash typed in a Finder name inside that name", async () => {
+    const listing = await listDiskImage(
+      bytesSource(
+        sectorChunkedFixture([
+          ["Demo 1.0", "Demo 1/0"],
+          ["Contents", "Cont/nts"],
+          ["readme.txt", "read/e.txt"],
+        ]),
+      ),
+    );
+
+    expect(listing.volume).toBe("Demo 1:0");
+    expect(
+      listing.entries
+        .map(({ path, directory, link }) => ({ path, directory, link }))
+        .toSorted((a, b) => a.path.localeCompare(b.path)),
+    ).toEqual([
+      { path: ".background", directory: true, link: undefined },
+      { path: ".background/read:e.txt", directory: false, link: undefined },
+      { path: "Applications", directory: false, link: "/Applications" },
+      { path: "Demo.app", directory: true, link: undefined },
+      { path: "Demo.app/Cont:nts", directory: true, link: undefined },
+      { path: "Demo.app/Cont:nts/Info.plist", directory: false, link: undefined },
+      { path: "Demo.app/Cont:nts/MacOS", directory: true, link: undefined },
+      { path: "Demo.app/Cont:nts/MacOS/Demo", directory: false, link: undefined },
+    ]);
+    expect(
+      new TextDecoder().decode(await listing.readFile("Demo.app/Cont:nts/MacOS/Demo", 1024)),
     ).toBe("#!/bin/sh\necho demo\n");
   });
 });
