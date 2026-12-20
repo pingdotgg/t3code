@@ -1,5 +1,6 @@
 import {
   ClientSettingsSchema,
+  type DesktopBridge,
   DEFAULT_CLIENT_SETTINGS,
   WS_METHODS,
   EnvironmentInternalError,
@@ -25,7 +26,7 @@ import {
   isSecretReference,
 } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { desktopBridge } from "../lib/desktop.ts";
+import { DesktopBridgeRef } from "../lib/desktop.ts";
 import { DesktopBridgeError } from "./connection/desktop.ts";
 import {
   decodeThirdPartyLicenseManifest,
@@ -277,8 +278,8 @@ export type CoreVoiceEnvironment = typeof CoreVoiceEnvironment.Type;
  * apps/web's isClientHostEnvironment for the primary: the desktop app's own server, or one this
  * browser reached at a loopback address (the page's own origin).
  */
-const primaryIsClientHost = (pageOrigin: string) =>
-  desktopBridge !== undefined || isLoopbackHost(new URL(pageOrigin).hostname);
+const primaryIsClientHost = (pageOrigin: string, desktop: DesktopBridge | undefined) =>
+  desktop !== undefined || isLoopbackHost(new URL(pageOrigin).hostname);
 
 /** apps/web's key dialogs' secret sources, and the saved keys that read from one of them. */
 const cloudSpeechSecrets = (config: ServerConfigValue | null) => {
@@ -889,8 +890,8 @@ function speechModelsFrom(models: EnvironmentSpeechModels): ReadonlyArray<CoreSp
 // In Electron the desktop keeps client settings in its own store, as apps/web's localApi does.
 const loadClientSettings = Effect.gen(function* () {
   const stored = storedClientSettings.readOr(DEFAULT_CLIENT_SETTINGS);
-  if (desktopBridge === undefined) return stored;
-  const bridge = desktopBridge;
+  const bridge = yield* DesktopBridgeRef;
+  if (bridge === undefined) return stored;
   const saved = yield* Effect.tryPromise({
     try: () => bridge.getClientSettings(),
     catch: (cause) => new DesktopBridgeError({ operation: "getClientSettings", cause }),
@@ -923,19 +924,20 @@ const unreadableStoredClientSettings = (): boolean => {
   }
 };
 
-const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
-  const bridge = desktopBridge;
-  return bridge === undefined
-    ? Effect.suspend(() =>
-        unreadableStoredClientSettings()
-          ? Effect.logWarning("Kept saved client settings this version can't read.")
-          : storedClientSettings.set(settings),
-      )
-    : Effect.tryPromise({
-        try: () => bridge.setClientSettings(settings),
-        catch: (cause) => new DesktopBridgeError({ operation: "setClientSettings", cause }),
-      }).pipe(Effect.ignore({ log: "Warn" }));
-};
+const saveClientSettings = Effect.fn("SettingsCoreApi.saveClientSettings")(function* (
+  settings: ClientSettings,
+) {
+  const bridge = yield* DesktopBridgeRef;
+  if (bridge === undefined) {
+    return unreadableStoredClientSettings()
+      ? yield* Effect.logWarning("Kept saved client settings this version can't read.")
+      : yield* storedClientSettings.set(settings);
+  }
+  yield* Effect.tryPromise({
+    try: () => bridge.setClientSettings(settings),
+    catch: (cause) => new DesktopBridgeError({ operation: "setClientSettings", cause }),
+  }).pipe(Effect.ignore({ log: "Warn" }));
+});
 
 export const makeDeviceStores = Effect.gen(function* () {
   const client = yield* SubscriptionRef.make(yield* loadClientSettings);
@@ -1196,6 +1198,7 @@ const make = Effect.gen(function* () {
   const microphone = yield* Microphone.Microphone;
   const speechPrewarm = yield* SpeechPrewarm.SpeechPrewarm;
   const { origin: pageOrigin } = yield* PageLocation;
+  const desktop = yield* DesktopBridgeRef;
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, themeReadFailed, ...stores } = yield* makeDeviceStores;
@@ -1388,7 +1391,7 @@ const make = Effect.gen(function* () {
                         : config.environment.capabilities.voiceTranscription === true,
                     localDefault:
                       entry.primary &&
-                      primaryIsClientHost(pageOrigin) &&
+                      primaryIsClientHost(pageOrigin, desktop) &&
                       entry.phase === "connected" &&
                       config?.environment.capabilities.voiceTranscription === true,
                     cloudVoiceTranscription:

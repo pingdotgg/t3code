@@ -6,6 +6,8 @@ import {
   type ConnectAuthorizeRequest,
 } from "@t3tools/shared/connectAuth";
 
+import type { DesktopBridge } from "@t3tools/contracts";
+
 import { desktopBridge } from "../lib/desktop.ts";
 import {
   clerkFrontendApiUrl,
@@ -46,16 +48,20 @@ export function isHostedStaticApp(url?: URL): boolean {
 }
 
 /** A desktop with "Use this computer" switched off: nothing local registers. */
-export function isLocalEnvironmentDisabled(): boolean {
-  return desktopBridge?.getLocalEnvironmentEnabled() === false;
+export function isLocalEnvironmentDisabled(
+  bridge: DesktopBridge | undefined = desktopBridge,
+): boolean {
+  return bridge?.getLocalEnvironmentEnabled() === false;
 }
 
 /**
  * apps/web's expectsPrimaryEnvironment: the hosted app and a desktop with its local environment
  * off never have a primary, so the app runs on the environments this client saved.
  */
-export function expectsPrimaryEnvironment(): boolean {
-  return !isHostedStaticApp() && !isLocalEnvironmentDisabled();
+export function expectsPrimaryEnvironment(
+  bridge: DesktopBridge | undefined = desktopBridge,
+): boolean {
+  return !isHostedStaticApp() && !isLocalEnvironmentDisabled(bridge);
 }
 
 const cliOAuthClientId = () =>

@@ -9,7 +9,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -655,4 +657,52 @@ it.effect("disconnecting a machine that stayed unreachable hides its threads and
       }),
     ),
   ),
+);
+
+// A session the page's server wants paired; the desktop app authorizes its shell with a bearer.
+const needsPairing = (server: FakeServer) =>
+  server.host.setSessionOverride({ authenticated: false });
+const sessionChecks = Effect.map(
+  PlayServers,
+  (servers) =>
+    servers.primary.host.httpRequests.filter((request) => request.pathname === "/api/auth/session")
+      .length,
+);
+
+it.effect.each([
+  { surface: "a browser", desktop: false },
+  { surface: "the desktop app", desktop: true },
+])(
+  "$surface asks to pair only where the page's server needs it, and the desktop never does",
+  ({ desktop }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const pairing = Locator.text("Pair with this environment");
+      if (desktop) {
+        yield* play.expect(HtmlLocator.role("button", { name: /^Try Effect UI/ })).toExist();
+        yield* play.expect(pairing).toBeAbsent();
+      } else {
+        yield* play.expect(pairing).toExist();
+        assert.isAbove(yield* sessionChecks, 0);
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          composerApp({
+            primary: { setup: needsPairing },
+            ...(desktop
+              ? {
+                  desktop: {
+                    getLocalEnvironmentEnabled: () => true,
+                    getLocalEnvironmentBootstraps: () => [],
+                    onSnapShotEvent: () => () => {},
+                    listPendingSnapShots: async () => [],
+                  },
+                }
+              : {}),
+          }),
+          TestMediaQueries.layer,
+        ),
+      ),
+    ),
 );

@@ -749,9 +749,13 @@ it.effect(
   },
 );
 
-it.effect(
-  "on this computer a missing model downloads beside the mic, and a failed download opens setup, as apps/web",
-  () => {
+// The page's own server is this computer's when the page is on a loopback address, or in the desktop app.
+it.effect.each([
+  { where: "a loopback page", origin: "http://127.0.0.1:3773", desktop: false },
+  { where: "the desktop app", origin: undefined, desktop: true },
+])(
+  "on this computer ($where) a missing model downloads beside the mic, and a failed download opens setup, as apps/web",
+  ({ origin, desktop }) => {
     const download = Deferred.makeUnsafe<void, FakeUnavailable>();
     return Effect.gen(function* () {
       yield* chooseEnvironmentVoice;
@@ -768,9 +772,19 @@ it.effect(
         composerApp({
           url: "/threads/thread-1",
           primary: {
-            origin: "http://127.0.0.1:3773",
+            ...(origin === undefined ? {} : { origin }),
             voice: { model: "missing", download: () => Deferred.await(download) },
           },
+          ...(desktop
+            ? {
+                desktop: {
+                  getLocalEnvironmentEnabled: () => true,
+                  getLocalEnvironmentBootstraps: () => [],
+                  onSnapShotEvent: () => () => {},
+                  listPendingSnapShots: async () => [],
+                },
+              }
+            : {}),
         }),
       ),
     );

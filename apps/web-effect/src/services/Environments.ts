@@ -77,7 +77,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
-import { desktopBridge, isElectron } from "../lib/desktop.ts";
+import { DesktopBridgeRef } from "../lib/desktop.ts";
 import { hostEnvironmentId } from "./connection/desktop.ts";
 import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as IdleThreadPages from "./connection/idleThreadPages.ts";
@@ -605,6 +605,8 @@ const make = Effect.gen(function* () {
   );
   const sameOriginHttp = mediaHttp.pipe(HttpClient.filterStatusOk);
   const { origin: pageOrigin } = yield* ConnectionPlatform.PageLocation;
+  const desktop = yield* DesktopBridgeRef;
+  const expectsPrimary = expectsPrimaryEnvironment(desktop);
   // The page's own server takes paths relative to the page.
   const pageOriginHttp = sameOriginHttp.pipe(
     HttpClient.mapRequest((request) =>
@@ -633,15 +635,15 @@ const make = Effect.gen(function* () {
   // A desktop with its local environment off: this computer's own service, as apps/web's
   // localEnvironmentIdAtom.
   const hostId = yield* Effect.cached(
-    desktopBridge === undefined || expectsPrimaryEnvironment()
+    desktop === undefined || expectsPrimary
       ? Effect.succeed(Option.none<EnvironmentId>())
-      : hostEnvironmentId(desktopBridge),
+      : hostEnvironmentId(desktop),
   );
 
   // With no primary (the hosted app, or a desktop with its local environment off), this
   // computer's service, else the first saved machine, fills the primary's place for the app
   // root's services; the UI still knows it is not a primary.
-  const rootId: Effect.Effect<EnvironmentId> = expectsPrimaryEnvironment()
+  const rootId: Effect.Effect<EnvironmentId> = expectsPrimary
     ? primaryId
     : Effect.flatMap(hostId, (host) =>
         catalog.pipe(
@@ -819,7 +821,7 @@ const make = Effect.gen(function* () {
     // In Electron the page's origin is the app protocol, so the primary goes through its
     // connection (and the desktop's bearer) like every other environment. With no primary the
     // page's origin serves no environment, and the stand-in is a saved machine.
-    const onPage = environmentId === null && !isElectron && expectsPrimaryEnvironment();
+    const onPage = environmentId === null && desktop === undefined && expectsPrimary;
     const http = onPage
       ? pageOriginHttp
       : sameOriginHttp.pipe(
