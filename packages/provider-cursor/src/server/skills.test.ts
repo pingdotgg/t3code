@@ -115,7 +115,7 @@ describe("Cursor skills", () => {
     ));
 
   it.skipIf(!symlinksSupported)(
-    "treats a symlinked skill outside the root as a package boundary",
+    "follows the first in-root alias and treats outside skills as package boundaries",
     async () =>
       await runNode(
         Effect.gen(function* () {
@@ -146,11 +146,20 @@ describe("Cursor skills", () => {
           yield* writeSkill(path.join(library, "shared-review"), "---\ndescription: shared\n---\n");
           yield* writeSkill(path.join(library, "shared-review", "hidden"), "---\n---\n");
           const root = path.join(workspace, ".cursor", "skills");
-          yield* fileSystem.makeDirectory(root, { recursive: true });
+          const collection = path.join(root, "collection");
+          yield* writeSkill(path.join(collection, "nested"), "Nested skill");
+          yield* fileSystem.symlink(collection, path.join(root, "alias"));
+          yield* fileSystem.symlink(path.join(collection, "nested"), path.join(root, "copy"));
           yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
 
           const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
           expect(skills).toEqual([
+            {
+              name: "nested",
+              path: path.join(root, "alias", "nested", "SKILL.md"),
+              scope: "project",
+              enabled: true,
+            },
             {
               name: "review",
               description: "shared",
