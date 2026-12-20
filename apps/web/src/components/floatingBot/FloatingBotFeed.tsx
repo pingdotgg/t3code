@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
@@ -9,10 +10,12 @@ import {
   type CSSProperties,
   Fragment,
   type ReactNode,
+  type Ref,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -38,6 +41,7 @@ import { selectMessageImageResources } from "../../session-logic";
 import { botWorkspaceRootAtom } from "../../state/bot";
 import {
   useQuietThreadProjection,
+  useQuietThreadShellSelector,
   useThreadHistory,
   useTimelineVisibleTurnItems,
 } from "../../state/entities";
@@ -47,6 +51,8 @@ import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import { BotQuestionCard, useBotQuestionsByMessage } from "../botWork/BotQuestions";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
+import { MessageDeliveryStatusLabels } from "../chat/ThreadDeliveryStatusRefresh";
+import { hasThreadDeliveryStatus } from "../ThreadDeliveryStatusBadge";
 import {
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
@@ -69,12 +75,15 @@ import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
   FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX,
+  resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
   type FloatingBotBubble,
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 
 const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
+const selectDeliveryStatus = (shell: EnvironmentThreadShell | null) =>
+  shell?.deliveryStatus ?? null;
 
 // Below this the jump pill would stick out above the part of the feed the dock leaves.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
@@ -167,10 +176,12 @@ export function FloatingBotFeed({
   fadeRef,
   onGeometryChange,
   onGeometryFrame,
+  tail,
   footer,
   dock,
   feedVisible = true,
   feedRevealRef,
+  scrollToEndRef,
   startInset = 0,
   endInset = 0,
   jump = null,
@@ -184,6 +195,8 @@ export function FloatingBotFeed({
   readonly desktopPanel: boolean;
   /** The feed fills a pane of the main window: the chat's type size, on the pane's surface. */
   readonly pane?: boolean;
+  /** Pane only. Scrollable end-of-conversation content (such as queued turns) placed after the bubbles. */
+  readonly tail?: ReactNode;
   /**
    * Pane only. Pinned at the bottom with the jump pill above it, while the bubbles scroll behind
    * it, so the feed and its scrollbar still span the whole pane.
@@ -198,6 +211,8 @@ export function FloatingBotFeed({
   readonly feedVisible?: boolean;
   /** Applied to the feed scroller so the host can spring-unfold it out of the composer. */
   readonly feedRevealRef?: RefObject<HTMLDivElement | null>;
+  /** Pane only. Exposes the feed's jump-to-latest callback for the bottom status bar. */
+  readonly scrollToEndRef?: Ref<() => void>;
   /**
    * The height the host draws over the feed's top edge. The oldest message starts below it, the dock
    * never grows into it, and the top fade begins once messages scroll under it.
@@ -284,6 +299,15 @@ export function FloatingBotFeed({
   const bubbles = pane
     ? derivedBubbles.filter((bubble) => bubble.kind !== "automation")
     : derivedBubbles;
+  const rawDeliveryStatus = useQuietThreadShellSelector(
+    pane ? threadRef : null,
+    selectDeliveryStatus,
+  );
+  const deliveryStatus = hasThreadDeliveryStatus(rawDeliveryStatus) ? rawDeliveryStatus : null;
+  const deliveryStatusBubbleId =
+    pane && deliveryStatus !== null
+      ? resolveFloatingBotDeliveryStatusBubbleId({ bubbles, visibleTurnItems, deliveryStatus })
+      : null;
   const questionsByMessage = useBotQuestionsByMessage(threadRef);
   const firstBubbleId = bubbles[0]?.id ?? null;
   const firstItemId = visibleTurnItems[0]?.item.id ?? null;
@@ -807,7 +831,7 @@ export function FloatingBotFeed({
     jumpingToLatestRef.current = false;
   };
 
-  const jumpToLatest = () => {
+  const jumpToLatest = useStableCallback(() => {
     const scroller = scrollRef.current;
     if (scroller === null) return;
     const reducedMotion =
@@ -820,7 +844,9 @@ export function FloatingBotFeed({
       behavior: reducedMotion ? "auto" : "smooth",
     });
     onGeometryChange();
-  };
+  });
+
+  useImperativeHandle(scrollToEndRef, () => jumpToLatest, [jumpToLatest]);
 
   const jumpLatest = showJumpLatest ? (
     <div
@@ -934,16 +960,35 @@ export function FloatingBotFeed({
                 bubbles.map((bubble) => {
                   const questions =
                     bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+                  const bubbleDeliveryStatus =
+                    deliveryStatus !== null && bubble.id === deliveryStatusBubbleId
+                      ? deliveryStatus
+                      : null;
+                  const row = (
+                    <FloatingBotBubbleRow
+                      bubble={bubble}
+                      threadRef={threadRef}
+                      workspaceRoot={workspaceRoot}
+                      pane={pane}
+                      onExpandImage={onExpandImage}
+                      onOpenFile={onOpenFile}
+                    />
+                  );
                   return (
                     <Fragment key={bubble.id}>
-                      <FloatingBotBubbleRow
-                        bubble={bubble}
-                        threadRef={threadRef}
-                        workspaceRoot={workspaceRoot}
-                        pane={pane}
-                        onExpandImage={onExpandImage}
-                        onOpenFile={onOpenFile}
-                      />
+                      {bubbleDeliveryStatus === null ? (
+                        row
+                      ) : (
+                        <div className="flex max-w-full flex-col items-start gap-1.5">
+                          {row}
+                          <div className="px-1">
+                            <MessageDeliveryStatusLabels
+                              threadRef={threadRef}
+                              status={bubbleDeliveryStatus}
+                            />
+                          </div>
+                        </div>
+                      )}
                       {questions === undefined ? null : (
                         <BotQuestionCard
                           botRef={threadRef}
@@ -956,6 +1001,7 @@ export function FloatingBotFeed({
                 })
               )}
               {showWorking ? <FloatingBotWorkingBubble /> : null}
+              {tail}
               {hasDock ? (
                 <div aria-hidden className="shrink-0" style={{ height: dockInset }} />
               ) : null}

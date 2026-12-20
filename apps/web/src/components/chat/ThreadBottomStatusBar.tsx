@@ -1,38 +1,44 @@
 import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import { part, plural, useGT } from "gt-react";
+import { Clock3Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { InlineButton } from "../ui/button";
 import { ThreadNow, ThreadSyncStatus, type ThreadNowItem } from "./ThreadNow";
 
 export interface ThreadBottomStatusBarProps {
   readonly threadKey: string;
-  readonly deliveryStatus: ReactNode;
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly goal: ThreadNowItem | null;
   readonly threadStatusLine: ReactNode;
   readonly syncPhase: ThreadSyncPhase | null;
+  readonly queuedMessageCount: number;
+  readonly onJumpToQueuedMessages: () => void;
   readonly embedded: boolean;
 }
 
 /**
  * Full-width status bar below the chat composer. Holds thread status lines (background work,
- * attention, goal, snooze/settled, sync) and delivery labels so nothing pins above the composer,
- * and renders nothing when every slot is empty.
+ * attention, goal, snooze/settled, sync) and a jump link to queued messages at the end of the
+ * conversation, and renders nothing when every slot is empty.
  */
 export function ThreadBottomStatusBar({
   threadKey,
-  deliveryStatus,
   attention,
   work,
   goal,
   threadStatusLine,
   syncPhase,
+  queuedMessageCount,
+  onJumpToQueuedMessages,
   embedded,
 }: ThreadBottomStatusBarProps) {
+  const gt = useGT();
   const hasThreadNow = attention !== null || work !== null || goal !== null;
   const hasStatusLines = hasThreadNow || threadStatusLine !== null || syncPhase !== null;
-  if (!hasStatusLines && deliveryStatus === null) return null;
+  if (!hasStatusLines && queuedMessageCount === 0) return null;
 
   return (
     <div
@@ -64,8 +70,26 @@ export function ThreadBottomStatusBar({
             {syncPhase === null ? null : <ThreadSyncStatus phase={syncPhase} />}
           </div>
         ) : null}
-        {deliveryStatus !== null ? (
-          <div className="flex min-h-5 max-w-full shrink-0 items-center px-1">{deliveryStatus}</div>
+        {queuedMessageCount > 0 ? (
+          <div className="flex min-h-5 shrink-0 items-center px-1">
+            <InlineButton
+              tone="muted"
+              touchTarget="padded"
+              data-slot="queued-messages-jump"
+              onClick={onJumpToQueuedMessages}
+            >
+              <Clock3Icon aria-hidden className="me-1 size-3.5 shrink-0" />
+              <span>
+                {gt`${plural(
+                  { count: queuedMessageCount },
+                  {
+                    one: part`${{ count: queuedMessageCount }} queued message`,
+                    other: part`${{ count: queuedMessageCount }} queued messages`,
+                  },
+                )}`}
+              </span>
+            </InlineButton>
+          </div>
         ) : null}
       </div>
     </div>

@@ -232,7 +232,7 @@ export function ThreadDeliveryStatusLabels(props: {
 
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-1.5"
+      className="inline-flex min-w-0 flex-wrap items-center gap-1.5"
       data-testid="thread-delivery-status-labels"
     >
       {status.matches.map((match) => {
