@@ -170,7 +170,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
   readonly route?: CodexModelDiscovery["route"];
-  readonly modelListError?: string | undefined;
+  readonly discoveryError?: string | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -814,29 +814,25 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const readModels = pipe(
-    accountResponse.account?.type === "chatgpt"
-      ? requestCodexChatGptModels({
-          client,
-          codexHome: initialize.codexHome,
-          spawnedAtMs,
-          deadlineMs,
-        })
-      : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
-    Effect.map((models) => ({ models })),
-    // Keep the parallel account/config results when the CLI rejects just model/list.
-    Effect.catchIf(
-      (error) =>
-        !input.skipNativeUsage &&
-        error._tag === "CodexAppServerRequestError" &&
-        error.operation === "receive-response",
-      (error) => Effect.succeed({ models: undefined, modelListError: error.message }),
-    ),
-  );
+  // A rejected list must not discard the account and route that already identified this CLI.
   const discovery = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      readModels,
+      Effect.result(
+        withCodexDiscoveryDeadline(
+          client.request("skills/list", { cwds: [input.cwd] }),
+          deadlineMs,
+        ),
+      ),
+      Effect.result(
+        accountResponse.account?.type === "chatgpt"
+          ? requestCodexChatGptModels({
+              client,
+              codexHome: initialize.codexHome,
+              spawnedAtMs,
+              deadlineMs,
+            })
+          : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+      ),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -874,7 +870,14 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     ],
     { concurrency: "unbounded" },
   );
-  const [skillsResponse, list, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const [skills, list, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const discoveryError = Result.isFailure(list)
+    ? list.failure
+    : Result.isFailure(skills)
+      ? skills.failure
+      : undefined;
+  if (input.skipNativeUsage && discoveryError) return yield* discoveryError;
+  const skillsResponse = Result.isSuccess(skills) ? skills.success : undefined;
 
   const route = codexRouteBaseUrl(config);
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
@@ -885,7 +888,8 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
-    ...list,
+    models: Result.isSuccess(list) ? list.success : undefined,
+    discoveryError: discoveryError?.message,
     serviceTier: config?.service_tier ?? undefined,
     daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
     // An unread config cannot rule out an API key with the programs turned off.
@@ -1410,10 +1414,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      ...(snapshot.modelListError !== undefined
+      ...(snapshot.discoveryError !== undefined
         ? {
             status: "error" as const,
-            message: `Codex app-server provider probe failed: ${snapshot.modelListError}.`,
+            message: `Codex app-server provider probe failed: ${snapshot.discoveryError}.`,
           }
         : snapshot.models === undefined
           ? {
@@ -1425,7 +1429,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
-  return previous && snapshot.models === undefined
+  return (previous && snapshot.models === undefined) ||
+    (snapshot.models !== undefined && snapshot.discoveryError !== undefined)
     ? { ...provider, modelsRetained: !!sameCatalog }
     : provider;
 });

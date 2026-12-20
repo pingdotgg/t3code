@@ -534,7 +534,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ? refreshSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const { snapshot } = yield* Ref.get(snapshotStateRef);
-          if (!snapshot.enabled || snapshot.status !== "ready") return;
+          if (!snapshot.enabled || (snapshot.status !== "ready" && !snapshot.modelsRetained))
+            return;
           const cutoff = DateTime.subtractDuration(yield* DateTime.now, modelCatalogMaxAge);
           if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
             yield* applySnapshotBase(yield* input.getSettings, {
@@ -617,11 +618,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         }
       }
       const snapshot = withUsageLimits(
-        probedSwitched && state.retainedAuth
+        probedSwitched && input.modelCatalogMaxAge
           ? {
               ...state.snapshot,
               auth: nextAuth,
-              models: state.snapshot.models.filter((model) => model.isCustom),
+              // Bare custom slugs may have borrowed the old account’s capabilities.
+              models: initialSnapshot.models,
               modelsRetained: false,
             }
           : nextAuth === baseAuth

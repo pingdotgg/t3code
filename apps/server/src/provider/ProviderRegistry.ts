@@ -441,11 +441,13 @@ export const mergeProviderSnapshot = (
     previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing ||
     // A picker probe already chose the adapter's fallback using the discovery identity.
     nextProvider.modelsRetained === false ||
-    // A timed-out CLI catalog can still identify a different account or endpoint.
+    // A failed CLI catalog can still identify a different account or endpoint at startup.
     (nextProvider.driver === ProviderDriverKind.make("codex") &&
       !nextProvider.auth.subscriptionSharing &&
       nextProvider.installed &&
-      nextProvider.status === "warning" &&
+      (nextProvider.status === "warning" ||
+        (nextProvider.status === "error" &&
+          (nextProvider.auth.status !== "unknown" || nextProvider.auth.endpoint !== undefined))) &&
       !nextProvider.modelsRetained &&
       !sameCodexCatalog(previousProvider.auth, nextProvider.auth))
   ) {
