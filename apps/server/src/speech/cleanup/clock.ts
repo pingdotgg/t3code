@@ -159,6 +159,25 @@ function clockLookahead(words: ReadonlyArray<string>, at: number) {
   return words.slice(at + 1, end + 1);
 }
 
+/** A dotted range start inherits explicit timing when its second endpoint is a timed clock. */
+const dottedRangeStart = (
+  beforeLead: string,
+  lead: string,
+  word: string,
+  ahead: ReadonlyArray<string>,
+  terms: ProtectedTerms,
+) => {
+  const [next = "", following = "", ...rest] = ahead;
+  return CLOCK_DOT.exec(word)?.[5] === "" &&
+    (RANGE_WORDS.includes(norm(next)) || next === "-" || next === "–") &&
+    !terms.contains(following) &&
+    clockTime("", "", following, rest) !== undefined
+    ? lead === ""
+      ? clockTime("", "at", word, [])
+      : clockTime(beforeLead, lead, word, [])
+    : undefined;
+};
+
 /** A word that ends the previous sentence gives no context to the next one. */
 const sentenceWord = (word: string | undefined) =>
   word === undefined || endsSentence(word) ? "" : word;
@@ -179,9 +198,11 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
         timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
     const meeting =
       norm(beforeLead) === "meet" && norm(lead) === "at" && (next === "" || CLOCK_DOT.test(word));
+    const rangeStart = dottedRangeStart(beforeLead, lead, word, ahead, terms);
     if (
       !anchored &&
       !meeting &&
+      rangeStart === undefined &&
       !MERIDIEMS.includes(norm(next)) &&
       norm(next) !== "o'clock" &&
       !/\d(?:am|pm)\b/i.test(word)
@@ -190,7 +211,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
     const military = timeContext(beforeLead, lead, ahead)
       ? militaryTime(word, anchored)
       : undefined;
-    const written = military ?? clockTime(beforeLead, lead, word, ahead);
+    const written = military ?? rangeStart ?? clockTime(beforeLead, lead, word, ahead);
     if (written !== undefined) words[at] = written;
   });
 }
