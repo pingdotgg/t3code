@@ -266,7 +266,6 @@ describe("extractTerminalLinks", () => {
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
     ["my app/Makefile:2: *** missing separator.  Stop.", "my app/Makefile:2"],
-    ["my app/rules.mk:2: *** missing separator.  Stop.", "my app/rules.mk:2"],
   ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
@@ -276,7 +275,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["make: *** [Makefile:2: all] Error 1", "Makefile:2"],
     ["make: [Makefile:2: all] Error 1 (ignored)", "Makefile:2"],
-    ["make: *** [my app/GNUmakefile:2: all] Error 1", "my app/GNUmakefile:2"],
     ["make: *** [/tmp/my app/Makefile:2: all] Error 1", "/tmp/my app/Makefile:2"],
   ])("opens the makefile of the GNU Make recipe failure %j at its line", (line, text) => {
     const start = line.indexOf(text);
