@@ -8772,6 +8772,20 @@
   "a4996c0280007123": "Mention supervision",
   "eab3518a87ea573f": [["name"], " settings"],
   "6755ce76889e74b1": "Dispatch tasks across projects, watch pull requests, and handle approvals from one conversation.",
+  "1c46b1b70a778d33": [
+    "Switch Bot machine, ",
+    ["label"],
+    ", ",
+    ["count"],
+    " pending and error elsewhere"
+  ],
+  "76ac0bf75258d726": ["Switch Bot machine, ", ["label"], ", ", ["count"], " pending elsewhere"],
+  "4e3a85674f172e22": ["Switch Bot machine, ", ["label"], ", error elsewhere"],
+  "ecb4062235b4012f": ["Switch Bot machine, ", ["label"]],
+  "7e4f44908182a9ec": "Switch Bot machine",
+  "de5e64de23cfb2a5": [["label"], ", ", ["count"], " pending, error"],
+  "1dee0764e5b3c403": [["label"], ", ", ["count"], " pending"],
+  "66c6ece3071da3ba": [["label"], ", error"],
   "e6720d8d5c524542": "ONES",
   "0438e13b334d9ae7": "GitHub",
   "dbeaf897cd7b5927": [

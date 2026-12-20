@@ -52,11 +52,24 @@ const { Children, mocks } = vi.hoisted(() => ({
     permissions: true,
     threadShells: [] as ReadonlyArray<unknown>,
     retryEnvironment: vi.fn(),
+    backListeners: new Set<() => boolean>(),
+    scrollToCalls: [] as Array<{ readonly x?: number; readonly animated?: boolean }>,
   },
 }));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
+  I18nManager: { isRTL: false },
+  BackHandler: {
+    addEventListener: (_event: string, listener: () => boolean) => {
+      mocks.backListeners.add(listener);
+      return {
+        remove: () => {
+          mocks.backListeners.delete(listener);
+        },
+      };
+    },
+  },
   View: ({ children, className }: { children?: ReactNode; className?: string }) => (
     <div className={className}>{children}</div>
   ),
@@ -65,27 +78,74 @@ vi.mock("react-native", () => ({
     onPress,
     disabled,
     accessibilityLabel,
+    accessibilityRole,
     accessibilityState,
     className,
+    onLayout,
   }: {
-    children?: ReactNode;
+    children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
     onPress?: () => void;
     disabled?: boolean;
     accessibilityLabel?: string;
-    accessibilityState?: { readonly expanded?: boolean };
+    accessibilityRole?: string;
+    accessibilityState?: { readonly expanded?: boolean; readonly selected?: boolean };
     className?: string;
+    onLayout?: (event: { nativeEvent: { layout: { x: number; width: number } } }) => void;
   }) => (
     <button
+      role={accessibilityRole}
       aria-label={accessibilityLabel}
       aria-expanded={accessibilityState?.expanded}
+      aria-selected={accessibilityState?.selected}
       className={className}
       disabled={disabled}
       onClick={onPress}
+      ref={(node) => {
+        if (node && onLayout) {
+          onLayout({ nativeEvent: { layout: { x: 240, width: 100 } } });
+        }
+      }}
     >
-      {children}
+      {typeof children === "function" ? children({ pressed: false }) : children}
     </button>
   ),
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({
+    children,
+    accessibilityLabel,
+    accessibilityRole,
+    onLayout,
+    onContentSizeChange,
+    ref,
+  }: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+    accessibilityRole?: string;
+    onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
+    onContentSizeChange?: (width: number, height: number) => void;
+    ref?: { current: { scrollTo: (opts: { x?: number; animated?: boolean }) => void } | null };
+  }) => (
+    <div
+      role={accessibilityRole}
+      aria-label={accessibilityLabel}
+      ref={(node) => {
+        if (ref) {
+          ref.current = node
+            ? {
+                scrollTo: (opts) => {
+                  mocks.scrollToCalls.push(opts);
+                },
+              }
+            : null;
+        }
+        if (node) {
+          onLayout?.({ nativeEvent: { layout: { width: 260 } } });
+          onContentSizeChange?.(560, 48);
+        }
+      }}
+    >
+      {children}
+    </div>
+  ),
   KeyboardAvoidingView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   ActivityIndicator: () => <span data-testid="activity-indicator" />,
@@ -95,12 +155,15 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => mocks.permissions,
 }));
 vi.mock("@react-navigation/native", () => ({
+  useIsFocused: () => true,
   useNavigation: () => ({ dispatch: mocks.dispatch, navigate: mocks.navigate }),
   StackActions: {
     push: (name: string, params?: object) => ({ type: "PUSH", payload: { name, params } }),
   },
 }));
 vi.mock("expo-haptics", () => ({
+  impactAsync: vi.fn(),
+  ImpactFeedbackStyle: { Light: "light" },
   notificationAsync: vi.fn(),
   NotificationFeedbackType: { Success: "success" },
 }));
@@ -215,9 +278,11 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (resource: { readonly kind?: string }) =>
-    mocks.commands[resource.kind ?? ""] ?? vi.fn(async () => ({ _tag: "Success" })),
+    mocks.commands[resource.kind ?? ""] ?? vi.fn(() => new Promise(() => {})),
 }));
-vi.mock("../../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+vi.mock("../../components/ui/AppSymbol", () => ({
+  SymbolView: ({ name }: { name: string }) => <span data-symbol={name} />,
+}));
 vi.mock("../connection/useRetryEnvironment", () => ({
   useRetryEnvironment: () => mocks.retryEnvironment,
 }));
@@ -238,11 +303,29 @@ vi.mock("../../components/LoadingScreen", () => ({
 vi.mock("../../components/ui/AppBar", () => ({
   AppBar: ({
     title,
+    titleContent,
+    pillMenu,
     subtitle,
     actions,
     menus,
   }: {
     title: string;
+    titleContent?: ReactNode;
+    pillMenu?: {
+      title: string;
+      label: string;
+      accessibilityLabel: string;
+      dotTone: string;
+      badgeCount?: number;
+      badgeDanger?: boolean;
+      items: ReadonlyArray<{
+        id: string;
+        title: string;
+        subtitle?: string;
+        selected?: boolean;
+        onPress: () => void;
+      }>;
+    };
     subtitle?: string | null;
     actions?: ReadonlyArray<{ accessibilityLabel: string; onPress: () => void }>;
     menus?: ReadonlyArray<{
@@ -252,7 +335,31 @@ vi.mock("../../components/ui/AppBar", () => ({
   }) => (
     <div>
       <span data-testid="appbar-title">{title}</span>
+      {titleContent ? <div data-testid="appbar-title-content">{titleContent}</div> : null}
       <span data-testid="appbar-subtitle">{subtitle ?? ""}</span>
+      {pillMenu ? (
+        <div
+          data-testid="appbar-pill-menu"
+          data-dot-tone={pillMenu.dotTone}
+          data-badge-count={pillMenu.badgeCount ?? ""}
+          data-badge-danger={pillMenu.badgeDanger ? "true" : "false"}
+          aria-label={pillMenu.accessibilityLabel}
+        >
+          <span data-testid="appbar-pill-label">{pillMenu.label}</span>
+          {pillMenu.items.map((item) => (
+            <button
+              key={item.id}
+              role="menuitemradio"
+              aria-checked={item.selected === true}
+              aria-label={item.title}
+              data-subtitle={item.subtitle ?? ""}
+              onClick={item.onPress}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {(actions ?? []).map((action) => (
         <button
           key={action.accessibilityLabel}
@@ -379,7 +486,9 @@ vi.mock("./BotMissionInspector", () => ({
 }));
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import type { BotEnvironmentHeaderOption } from "./botEnvironmentHeader.types";
 import { BotRouteScreen, BotTabThreadScreen } from "./BotTabScreen";
+import { useBotEnvironmentHeaderChrome as useAndroidBotEnvironmentHeaderChrome } from "./useBotEnvironmentHeaderChrome.android";
 
 const renderScreen = (environmentId?: string) =>
   act(() =>
@@ -433,6 +542,8 @@ beforeEach(() => {
   mocks.permissions = true;
   mocks.threadShells = [];
   mocks.retryEnvironment.mockClear();
+  mocks.backListeners.clear();
+  mocks.scrollToCalls = [];
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -580,7 +691,7 @@ it("pushes Bot settings without an environment when no Bot is enabled", () => {
   });
 });
 
-it("opens on the preferred environment and switches it from the environment menu", () => {
+it("opens on the preferred environment and switches it from the header pill menu", () => {
   mocks.environments = [
     { environmentId: "env-a", connectionState: "connected" },
     { environmentId: "env-b", connectionState: "connected" },
@@ -595,11 +706,41 @@ it("opens on the preferred environment and switches it from the environment menu
   });
 
   mocks.preferredEnvironmentId = "env-b";
+  // Prewarm (`headerOnly`) also exposes the pill menu so iOS avoids first-entry toolbar pop-in.
   renderScreen();
-  expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
+  expect(container.querySelector('[data-testid="appbar-pill-label"]')?.textContent).toBe(
+    "Machine B",
+  );
 
-  act(() => menuItem("Machine A")!.click());
+  renderScreenContent();
+  expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
+  expect(container.querySelector('[data-testid="menu-Machine B"]')).toBeNull();
+  expect(container.querySelector('[data-testid="appbar-pill-label"]')?.textContent).toBe(
+    "Machine B",
+  );
+  const optionB = container.querySelector<HTMLButtonElement>(
+    'button[role="menuitemradio"][aria-label="Machine B"]',
+  );
+  expect(optionB?.getAttribute("aria-checked")).toBe("true");
+  expect(optionB?.getAttribute("data-subtitle")).toBe("Beta");
+
+  const optionA = container.querySelector<HTMLButtonElement>(
+    'button[role="menuitemradio"][aria-label="Machine A"]',
+  );
+  expect(optionA?.getAttribute("aria-checked")).toBe("false");
+  act(() => optionA!.click());
   expect(mocks.setPreferredBotEnvironmentId).toHaveBeenCalledWith("env-a");
+});
+
+it("hides the header machine pill when only one Bot environment is enabled", () => {
+  mocks.environments = [{ environmentId: "env-a", connectionState: "connected" }];
+  mocks.serverConfigs.set("env-a", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Alpha" },
+    environment: { label: "Machine A" },
+  });
+
+  renderScreenContent();
+  expect(container.querySelector('[data-testid="appbar-pill-menu"]')).toBeNull();
 });
 
 it("shows the pending decision count in the header subtitle", () => {
@@ -629,16 +770,20 @@ it("stays on the open Bot environment when it reconnects or another host comes o
     environment: { label: "Gmac Air" },
   });
 
-  renderScreen();
+  renderScreenContent();
   expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("七喜");
 
   mocks.environments = [
     { environmentId: "env-a", connectionState: "connected" },
     { environmentId: "env-b", connectionState: "offline" },
   ];
-  renderScreen();
+  renderScreenContent();
   expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("七喜");
-  expect(container.querySelector('[data-testid="appbar-subtitle"]')?.textContent).toBe("Gmac Air");
+  expect(
+    container
+      .querySelector('button[role="menuitemradio"][aria-label="Gmac Air"]')
+      ?.getAttribute("aria-checked"),
+  ).toBe("true");
 });
 
 it("opens the online Bot from the tab when the remembered environment is offline", () => {
@@ -881,16 +1026,208 @@ it("honors a deep-linked environmentId route param and reads that host's pending
   mocks.pendingCountByEnv.set("env:a", 0);
   mocks.pendingCountByEnv.set("env:b", 4);
 
-  renderScreen("env:b");
+  renderScreenContent("env:b");
 
   expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
-  expect(container.textContent).toContain("Machine B · 4 need your call");
+  expect(container.querySelector('[data-testid="appbar-subtitle"]')?.textContent).toBe(
+    "4 need your call",
+  );
+  expect(
+    container
+      .querySelector('button[role="menuitemradio"][aria-label="Machine B"]')
+      ?.getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    container.querySelector('[data-testid="appbar-pill-menu"]')?.getAttribute("aria-label"),
+  ).toContain("4 pending");
 
   // Also works when no preferred environment is saved and Machine A is the default.
   mocks.preferredEnvironmentId = null;
-  renderScreen("env:b");
+  renderScreenContent("env:b");
   expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
-  expect(container.textContent).toContain("Machine B · 4 need your call");
+  expect(container.querySelector('[data-testid="appbar-subtitle"]')?.textContent).toBe(
+    "4 need your call",
+  );
+});
+
+it("surfaces overview danger state on the active mobile header pill", () => {
+  mocks.environments = [
+    { environmentId: "env-a", connectionState: "connected" },
+    { environmentId: "env-b", connectionState: "connected" },
+  ];
+  mocks.serverConfigs.set("env-a", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Alpha" },
+    environment: { label: "Machine A" },
+  });
+  mocks.serverConfigs.set("env-b", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Beta" },
+    environment: { label: "Machine B" },
+  });
+  mocks.overview = overviewWith([
+    {
+      id: "watchdog:1",
+      kind: "watchdog_circuit_open" as const,
+      targetThreadId: TARGET_THREAD,
+      targetTitle: "Circuit open",
+      laneThreadId: null,
+      summary: "",
+      detail: null,
+      requestId: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      resolvedAt: null,
+    },
+  ]);
+
+  renderScreenContent("env-a");
+  const pill = container.querySelector('[data-testid="appbar-pill-menu"]');
+  expect(pill?.getAttribute("data-dot-tone")).toBe("danger");
+  expect(pill?.getAttribute("aria-label")).toBe("Switch Bot machine, Machine A, 1 pending, error");
+});
+
+it("expands, centers, switches, handles hardware back, and resets on Android header chrome", () => {
+  const envA = EnvironmentId.make("env:a");
+  const envB = EnvironmentId.make("env:b");
+  const envC = EnvironmentId.make("env:c");
+  const items: ReadonlyArray<BotEnvironmentHeaderOption> = [
+    {
+      environmentId: envA,
+      label: "GM5pro",
+      botName: "Bot",
+      status: { tone: "working", pendingCount: 0 },
+    },
+    {
+      environmentId: envB,
+      label: "MacMini",
+      botName: "Bot",
+      status: { tone: "attention", pendingCount: 2 },
+    },
+    {
+      environmentId: envC,
+      label: "Cloud-VPS",
+      botName: "Bot",
+      status: { tone: "danger", pendingCount: 0 },
+    },
+  ];
+  const onSelect = vi.fn();
+
+  function AndroidHeaderHarness(props: {
+    readonly items: ReadonlyArray<BotEnvironmentHeaderOption>;
+    readonly activeEnvironmentId: EnvironmentId | null;
+    readonly active?: boolean;
+  }) {
+    const chrome = useAndroidBotEnvironmentHeaderChrome({
+      title: "Bot",
+      items: props.items,
+      activeEnvironmentId: props.activeEnvironmentId,
+      active: props.active,
+      onSelectEnvironment: onSelect,
+    });
+    return (
+      <div>
+        <div data-testid="android-title">{chrome.renderTitleContent?.("WeChat connected")}</div>
+        <div data-testid="android-actions">
+          {(chrome.actionsOverride ?? []).map((action) => (
+            <button
+              key={action.accessibilityLabel}
+              aria-label={action.accessibilityLabel}
+              onClick={action.onPress}
+            >
+              {action.accessibilityLabel}
+            </button>
+          ))}
+        </div>
+        <span data-testid="android-menus">
+          {chrome.menusOverride === undefined ? "default" : String(chrome.menusOverride.length)}
+        </span>
+      </div>
+    );
+  }
+
+  const renderAndroid = (props?: Partial<Parameters<typeof AndroidHeaderHarness>[0]>) =>
+    act(() =>
+      root.render(
+        <NativeWorkspaceTabActivityContext
+          value={{ active: true, isActive: () => true, headerOnly: false }}
+        >
+          <AndroidHeaderHarness
+            items={props?.items ?? items}
+            activeEnvironmentId={props?.activeEnvironmentId ?? envA}
+            active={props?.active ?? true}
+          />
+        </NativeWorkspaceTabActivityContext>,
+      ),
+    );
+
+  // Single machine hides custom switcher chrome.
+  renderAndroid({ items: [items[0]!] });
+  expect(container.querySelector('[data-testid="android-title"]')?.textContent).toBe("");
+
+  // Multi-machine starts collapsed with aggregated badge + error label.
+  renderAndroid();
+  const collapsedTrigger = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Switch Bot machine, GM5pro, 2 pending and error elsewhere"]',
+  );
+  expect(collapsedTrigger).not.toBeNull();
+  expect(container.querySelector('[data-testid="android-menus"]')?.textContent).toBe("default");
+  expect(mocks.backListeners.size).toBe(0);
+
+  // Tap expands inline strip, swaps trailing controls to Close, registers hardware back, and scrolls active chip into view.
+  act(() => collapsedTrigger!.click());
+  expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="android-menus"]')?.textContent).toBe("0");
+  expect(container.querySelector('button[aria-label="Collapse machine switcher"]')).not.toBeNull();
+  expect(mocks.backListeners.size).toBe(1);
+  expect(mocks.scrollToCalls.at(-1)).toEqual({ x: 160, animated: false });
+
+  // Hardware back collapses cleanly.
+  act(() => {
+    const [listener] = [...mocks.backListeners];
+    expect(listener?.()).toBe(true);
+  });
+  expect(container.querySelector('[role="tablist"]')).toBeNull();
+  expect(mocks.backListeners.size).toBe(0);
+
+  // Re-expand and pick MacMini -> switches and auto-collapses.
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Switch Bot machine, GM5pro, 2 pending and error elsewhere"]',
+      )!
+      .click(),
+  );
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>('button[role="tab"][aria-label="MacMini, 2 pending"]')!
+      .click(),
+  );
+  expect(onSelect).toHaveBeenCalledWith(envB);
+  expect(container.querySelector('[role="tablist"]')).toBeNull();
+
+  // Disconnect to single machine resets expanded state so reconnecting stays collapsed.
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Switch Bot machine, GM5pro, 2 pending and error elsewhere"]',
+      )!
+      .click(),
+  );
+  expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+  renderAndroid({ items: [items[0]!] });
+  renderAndroid({ items });
+  expect(container.querySelector('[role="tablist"]')).toBeNull();
+
+  // Losing tab focus resets expanded state so returning stays collapsed.
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Switch Bot machine, GM5pro, 2 pending and error elsewhere"]',
+      )!
+      .click(),
+  );
+  expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+  renderAndroid({ active: false });
+  renderAndroid({ active: true });
+  expect(container.querySelector('[role="tablist"]')).toBeNull();
 });
 
 // Keep fixture imports referenced for type checking.

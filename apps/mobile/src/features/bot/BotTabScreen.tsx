@@ -1,4 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveBotEnvironmentSwitcherStatus } from "@t3tools/client-runtime/bot";
+import {
+  partitionBotRouterInboxItems,
+  reconcileBotRouterOverviewWithShells,
+  resolveBotHeaderBadgeState,
+  summarizeBotSupervisionLanes,
+} from "@t3tools/client-runtime/bot-inbox";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -10,7 +17,16 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
-import { use, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { View } from "react-native";
 
 import { LoadingScreen } from "../../components/LoadingScreen";
@@ -36,11 +52,13 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadSelectionOverrideContext } from "../../state/use-thread-selection";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { Inspector, useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRouteScreen, type BotTabChromeProps } from "../threads/ThreadRouteScreen";
+import type { BotEnvironmentHeaderOption } from "./botEnvironmentHeader.types";
+import { useBotEnvironmentHeaderChrome } from "./useBotEnvironmentHeaderChrome";
 import { BotMemorySheet } from "./BotMemorySheet";
 import { BotMissionInspector, type BotMissionTab } from "./BotMissionInspector";
 import { BotQueueBanner, useBotQueueSummary } from "./BotQueueBanner";
@@ -140,11 +158,34 @@ export function BotRouteScreen({
     activeTarget !== null ? effectiveBotName(activeTarget.settings.botName) : fallbackBotName;
 
   const activeEnvironmentId = activeTarget?.environmentId ?? null;
-  const pendingCount = useActiveBotPendingCount(activeEnvironmentId);
+  const fallbackPendingCount = useActiveBotPendingCount(activeEnvironmentId);
   const activeEnvironment = useBotEnvironmentSnapshot(activeEnvironmentId);
   const activeConnectionState = activeEnvironment?.connectionState ?? null;
   const wechatEnabled = activeTarget?.settings.botWechatEnabled === true;
   const retryEnvironment = useRetryEnvironment();
+  const threadShells = useQuietThreadShells(!headerOnly);
+  const overviewQuery = useEnvironmentQuery(
+    !headerOnly && activeEnvironmentId !== null && activeConnectionState === "connected"
+      ? serverEnvironment.botRouterOverview({ environmentId: activeEnvironmentId, input: {} })
+      : null,
+  );
+  const reconciledOverview =
+    activeEnvironmentId !== null && overviewQuery.data !== null
+      ? reconcileBotRouterOverviewWithShells(overviewQuery.data, activeEnvironmentId, threadShells)
+      : null;
+  const overviewBuckets =
+    reconciledOverview !== null
+      ? partitionBotRouterInboxItems(reconciledOverview.inboxItems)
+      : null;
+  const overviewLanes =
+    reconciledOverview !== null && Array.isArray(reconciledOverview.lanes)
+      ? summarizeBotSupervisionLanes(reconciledOverview.lanes)
+      : null;
+  const pendingCount =
+    overviewBuckets !== null ? overviewBuckets.needsYou.length : fallbackPendingCount;
+  const overviewHasDanger =
+    (overviewBuckets !== null && resolveBotHeaderBadgeState(overviewBuckets).danger) ||
+    (overviewLanes !== null && overviewLanes.failedCount > 0);
 
   const canEnsureBot = useAtomValue(
     activeEnvironmentId === null
@@ -380,31 +421,62 @@ export function BotRouteScreen({
     !botTargets.some((target) => target.environmentId === activeTarget.environmentId)
       ? [activeTarget, ...botTargets]
       : botTargets;
-  if (menuTargets.length > 1 && activeTarget !== null) {
-    menus.push({
-      title: activeTarget.label,
-      icon: "server.rack",
-      items: menuTargets.map((target) => ({
-        id: target.environmentId,
-        title: target.label,
-        subtitle: effectiveBotName(target.settings.botName),
-        selected: target.environmentId === activeTarget.environmentId,
-        onPress: () => {
-          setManualOverride({
-            forRouteEnvironmentId: routeEnvironmentId,
-            environmentId: target.environmentId,
-          });
-          setPinnedState({
-            target,
-            preferredEnvironmentId: target.environmentId,
-            workspaceEnvironmentId,
-            routeEnvironmentId,
-          });
-          setPreferredBotEnvironmentId(target.environmentId);
-        },
-      })),
+  const handleSelectEnvironment = (targetEnvironmentId: EnvironmentId) => {
+    const target = menuTargets.find((candidate) => candidate.environmentId === targetEnvironmentId);
+    if (!target || target.environmentId === activeTarget?.environmentId) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setManualOverride({
+      forRouteEnvironmentId: routeEnvironmentId,
+      environmentId: target.environmentId,
     });
-  }
+    setPinnedState({
+      target,
+      preferredEnvironmentId: target.environmentId,
+      workspaceEnvironmentId,
+      routeEnvironmentId,
+    });
+    setPreferredBotEnvironmentId(target.environmentId);
+  };
+  const selectEnvironmentRef = useRef(handleSelectEnvironment);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps retained iOS Toolbar.Custom pill callbacks bound to the latest selection handler
+  useLayoutEffect(() => {
+    selectEnvironmentRef.current = handleSelectEnvironment;
+  });
+  const selectEnvironmentFromHeader = useCallback((targetEnvironmentId: EnvironmentId) => {
+    selectEnvironmentRef.current(targetEnvironmentId);
+  }, []);
+  const switcherItems: BotEnvironmentHeaderOption[] =
+    menuTargets.length > 1 && activeTarget !== null
+      ? menuTargets.map((target) => {
+          const isCurrent = target.environmentId === activeTarget.environmentId;
+          const connected =
+            !isCurrent || activeConnectionState === null || activeConnectionState === "connected";
+          return {
+            environmentId: target.environmentId,
+            label: target.label,
+            botName: effectiveBotName(target.settings.botName),
+            status: resolveBotEnvironmentSwitcherStatus({
+              environmentId: target.environmentId,
+              settings: target.settings,
+              threads: threadShells,
+              connected,
+              ...(isCurrent
+                ? {
+                    overviewPendingCount: pendingCount,
+                    overviewHasDanger,
+                  }
+                : {}),
+            }),
+          };
+        })
+      : [];
+  const headerChrome = useBotEnvironmentHeaderChrome({
+    title: botName,
+    items: switcherItems,
+    activeEnvironmentId: activeTarget?.environmentId ?? null,
+    active: tabActive && !headerOnly,
+    onSelectEnvironment: selectEnvironmentFromHeader,
+  });
   if (wechatHeader.kind === "status" && wechatState !== null && activeEnvironmentId !== null) {
     menus.push({
       title: gt`WeChat`,
@@ -505,16 +577,16 @@ export function BotRouteScreen({
           },
         )}`
       : null;
-  const subtitleParts = [
-    menuTargets.length > 1 ? (activeTarget?.label ?? null) : null,
-    wechatStatusLabel,
-    pendingLabel,
-  ].filter((part): part is string => part !== null);
+  const subtitleParts = [wechatStatusLabel, pendingLabel].filter(
+    (part): part is string => part !== null,
+  );
   const botChrome: BotTabChromeProps = {
     title: botName,
     subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : null,
-    actions,
-    menus,
+    renderTitleContent: headerChrome.renderTitleContent,
+    pillMenu: headerChrome.pillMenu,
+    actions: headerChrome.actionsOverride ?? actions,
+    menus: headerChrome.menusOverride ?? menus,
   };
   const memorySheet =
     memoryOpen && activeEnvironmentId !== null ? (
@@ -530,6 +602,8 @@ export function BotRouteScreen({
       <View className="flex-1 bg-screen">
         <AppBar
           title={botChrome.title}
+          titleContent={botChrome.renderTitleContent?.(botChrome.subtitle ?? null)}
+          pillMenu={botChrome.pillMenu}
           subtitle={botChrome.subtitle}
           actions={botChrome.actions}
           menus={botChrome.menus}
@@ -575,9 +649,11 @@ export function BotRouteScreen({
       activeConnectionState === "connecting" || activeConnectionState === "reconnecting";
     const offline = activeConnectionState !== null && activeConnectionState !== "connected";
     return (
-      <View className="flex-1 bg-screen">
+      <View className="flex-1 bg-screen android:bg-header">
         <AppBar
           title={botChrome.title}
+          titleContent={botChrome.renderTitleContent?.(botChrome.subtitle ?? null)}
+          pillMenu={botChrome.pillMenu}
           subtitle={botChrome.subtitle}
           actions={botChrome.actions}
           menus={botChrome.menus}

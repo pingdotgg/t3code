@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveBotEnvironmentSwitcherStatus } from "@t3tools/client-runtime/bot";
 import {
   BOT_SUPERVISION_VIEWS,
   reconcileBotRouterOverviewWithShells,
@@ -18,11 +19,12 @@ import {
   type BotRouterOverviewSnapshot,
   type BotSupervisionLaneSummary,
   type EnvironmentId,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ChevronDownIcon, MonitorIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { isElectron } from "../../env";
@@ -53,9 +55,9 @@ import { useOpenThreadFamily } from "../ThreadRouteView";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { BotEnvironmentSwitcher, type BotEnvironmentSwitcherItem } from "./BotEnvironmentSwitcher";
 import { BotLaneView } from "./BotLaneView";
 import { BotLedgerView } from "./BotLedgerView";
 import type { BotMemoryTab } from "./BotMemoryInstructionsPanel";
@@ -121,53 +123,13 @@ export function BotPage() {
     );
   }
 
-  const targetEnvironmentLabel =
-    environments.find((env) => env.environmentId === resolvedTarget.environmentId)?.label ??
-    resolvedTarget.environmentId;
-  const environmentSelector =
-    botTargets.length > 1 ? (
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="shrink-0 [-webkit-app-region:no-drag]"
-            />
-          }
-        >
-          <MonitorIcon />
-          <span className="max-w-32 truncate">{targetEnvironmentLabel}</span>
-          <ChevronDownIcon className="text-muted-foreground" />
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuRadioGroup value={resolvedTarget.environmentId}>
-            {botTargets.map((candidate) => {
-              const label =
-                environments.find((env) => env.environmentId === candidate.environmentId)?.label ??
-                candidate.environmentId;
-              return (
-                <MenuRadioItem
-                  key={candidate.environmentId}
-                  value={candidate.environmentId}
-                  closeOnClick
-                  onClick={() =>
-                    void navigate({
-                      to: "/bot",
-                      search: { env: candidate.environmentId },
-                      replace: true,
-                    })
-                  }
-                >
-                  {label}
-                </MenuRadioItem>
-              );
-            })}
-          </MenuRadioGroup>
-        </MenuPopup>
-      </Menu>
-    ) : null;
+  const switcherTargets: ReadonlyArray<BotPageEnvironmentTarget> = botTargets.map((candidate) => ({
+    environmentId: candidate.environmentId,
+    label:
+      environments.find((env) => env.environmentId === candidate.environmentId)?.label ??
+      candidate.environmentId,
+    settings: candidate.settings,
+  }));
 
   return (
     <BotEnvironmentSession
@@ -176,9 +138,22 @@ export function BotPage() {
       configuredThreadId={resolvedTarget.settings.botThreadId}
       botName={effectiveBotName(resolvedTarget.settings.botName)}
       botIcon={resolvedTarget.settings.botIcon}
-      environmentSelector={environmentSelector}
+      switcherTargets={switcherTargets}
+      onSelectEnvironment={(nextEnvironmentId) => {
+        void navigate({
+          to: "/bot",
+          search: { env: nextEnvironmentId },
+          replace: true,
+        });
+      }}
     />
   );
+}
+
+interface BotPageEnvironmentTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly settings: ServerSettings;
 }
 
 function BotEnvironmentSession({
@@ -186,13 +161,15 @@ function BotEnvironmentSession({
   configuredThreadId,
   botName,
   botIcon,
-  environmentSelector,
+  switcherTargets,
+  onSelectEnvironment,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configuredThreadId: ThreadId | null;
   readonly botName: string;
   readonly botIcon: Parameters<typeof BotPetIcon>[0]["icon"];
-  readonly environmentSelector: React.ReactNode;
+  readonly switcherTargets: ReadonlyArray<BotPageEnvironmentTarget>;
+  readonly onSelectEnvironment: (environmentId: EnvironmentId) => void;
 }) {
   const navigate = useNavigate();
   const navigateBot = useNavigate({ from: "/bot" });
@@ -324,6 +301,37 @@ function BotEnvironmentSession({
       </BotWorkspaceShell>
     );
   }
+
+  const laneSummary = summarizeBotSupervisionLanes(lanes);
+  const switcherItems: BotEnvironmentSwitcherItem[] =
+    switcherTargets.length > 1
+      ? switcherTargets.map((candidate) => {
+          const isCurrent = candidate.environmentId === environmentId;
+          return {
+            environmentId: candidate.environmentId,
+            label: candidate.label,
+            status: resolveBotEnvironmentSwitcherStatus({
+              environmentId: candidate.environmentId,
+              settings: candidate.settings,
+              threads: threadShells,
+              ...(isCurrent
+                ? {
+                    overviewPendingCount: inbox.buckets.needsYou.length,
+                    overviewHasDanger: inbox.badge.danger || laneSummary.failedCount > 0,
+                  }
+                : {}),
+            }),
+          };
+        })
+      : [];
+  const environmentSelector =
+    switcherItems.length > 1 ? (
+      <BotEnvironmentSwitcher
+        items={switcherItems}
+        activeEnvironmentId={environmentId}
+        onSelectEnvironment={onSelectEnvironment}
+      />
+    ) : null;
 
   return (
     <BotWorkspaceShell>

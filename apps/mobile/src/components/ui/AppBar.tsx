@@ -12,7 +12,7 @@ import type {
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
-import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
+import { createNativeHeaderMenu, createNativeHeaderPillMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
@@ -147,13 +147,14 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const pillCount = props.pillMenu ? 1 : 0;
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailingCandidate =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
+    (props.actions?.length ?? 0) + trailingMenus.length + pillCount > 1;
   // A supervision-active menu keeps its dot and status visible in the bar; only the rest fold in.
   const directGroupedMenus = groupTrailingCandidate
     ? trailingMenus.filter((menu) => menu.statusDot === "active")
@@ -162,7 +163,9 @@ export function AppBar(props: AppBarProps) {
     ? trailingMenus.filter((menu) => menu.statusDot !== "active")
     : [];
   const groupTrailing =
-    groupTrailingCandidate && (props.actions?.length ?? 0) + foldedGroupedMenus.length > 0;
+    groupTrailingCandidate &&
+    (props.actions?.length ?? 0) + foldedGroupedMenus.length + pillCount > 0;
+  const visiblePillMenu = groupTrailing ? undefined : props.pillMenu;
   const actions = groupTrailing ? [] : (props.actions ?? []);
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
@@ -171,6 +174,16 @@ export function AppBar(props: AppBarProps) {
           title: gt`More actions`,
           icon: "ellipsis",
           items: [
+            ...(props.pillMenu
+              ? [
+                  {
+                    id: `pill:${props.pillMenu.title}`,
+                    title: props.pillMenu.label,
+                    icon: "server.rack",
+                    items: props.pillMenu.items,
+                  } satisfies AppBarMenuItem,
+                ]
+              : []),
             ...(props.actions ?? []).map((action) => ({
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
@@ -215,7 +228,7 @@ export function AppBar(props: AppBarProps) {
           props.title,
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
-          actions.length + visibleMenus.length,
+          actions.length + visibleMenus.length + (visiblePillMenu ? 1 : 0),
         )
       : props;
   return (
@@ -320,12 +333,14 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {actions.length ||
+      {visiblePillMenu ||
+      actions.length ||
       visibleMenus.length ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
+          {visiblePillMenu ? createNativeHeaderPillMenu(visiblePillMenu) : null}
           {actions.map(({ loading, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>

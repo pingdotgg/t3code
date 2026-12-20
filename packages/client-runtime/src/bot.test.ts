@@ -30,6 +30,7 @@ import {
   isThreadSupervisedByBot,
   parseLaneContract,
   rankWatchdogTargets,
+  resolveBotEnvironmentSwitcherStatus,
   summarizeBotStatus,
   watchdogHealthRank,
   watchdogTone,
@@ -606,6 +607,103 @@ describe("bot status summary", () => {
     });
     expect(enabled.botWorking).toBe(true);
     expect(enabled.workingSupervisedCount).toBe(1);
+  });
+
+  it("derives switcher tone and pending count across idle, working, attention, danger, and offline states", () => {
+    const botId = ThreadId.make("thread:bot");
+    const envSettings = settings({ botThreadId: botId, botGlobalSupervision: true });
+
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [workingShell("thread:work")],
+        connected: false,
+      }),
+    ).toEqual({ tone: "idle", pendingCount: 0 });
+
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [workingShell("thread:work")],
+      }),
+    ).toEqual({ tone: "working", pendingCount: 0 });
+
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [
+          threadShell("thread:bot", { id: botId, hasPendingUserInput: true }),
+          threadShell("thread:pending", { hasPendingApprovals: true }),
+        ],
+      }),
+    ).toEqual({ tone: "attention", pendingCount: 2 });
+
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [
+          threadShell("thread:failed", {
+            source: {
+              status: "failed",
+              pendingBackgroundTasks: [],
+            } as unknown as EnvironmentThreadShell["source"],
+            hasPendingApprovals: true,
+          }),
+        ],
+      }),
+    ).toEqual({ tone: "danger", pendingCount: 1 });
+
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [],
+        overviewPendingCount: 3,
+        overviewHasDanger: false,
+      }),
+    ).toEqual({ tone: "attention", pendingCount: 3 });
+
+    // A previously failed thread that started a fresh run recovers from danger to working.
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [
+          workingShell("thread:recovered", {
+            source: {
+              status: "failed",
+              activityRunStatus: "running",
+              pendingBackgroundTasks: [],
+            } as unknown as EnvironmentThreadShell["source"],
+          }),
+        ],
+      }),
+    ).toEqual({ tone: "working", pendingCount: 0 });
+
+    // Deleted threads do not keep the switcher in danger, attention, or working.
+    expect(
+      resolveBotEnvironmentSwitcherStatus({
+        environmentId: ENV,
+        settings: envSettings,
+        threads: [
+          threadShell("thread:deleted-failed", {
+            deletedAt: CREATED_AT,
+            hasPendingApprovals: true,
+            source: {
+              status: "failed",
+              pendingBackgroundTasks: [],
+            } as unknown as EnvironmentThreadShell["source"],
+          }),
+          workingShell("thread:deleted-working", {
+            deletedAt: CREATED_AT,
+          }),
+        ],
+      }),
+    ).toEqual({ tone: "idle", pendingCount: 0 });
   });
 });
 

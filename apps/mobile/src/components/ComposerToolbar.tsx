@@ -151,14 +151,27 @@ export function ComposerInlineControl(props: {
           </View>
         ) : null}
         {props.showChevron === false ? null : (
-          <SymbolView
-            name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
-            size={chevronSize}
-            tintColorClassName={
-              props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
-            }
-            type="monochrome"
-          />
+          <View
+            className={cn(
+              !props.iconOnly &&
+                (props.chevronDirection === "right" && !props.suffix
+                  ? Platform.OS === "android"
+                    ? "-ms-2"
+                    : "-ms-1"
+                  : Platform.OS === "android"
+                    ? "-ms-1"
+                    : "-ms-0.5"),
+            )}
+          >
+            <SymbolView
+              name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
+              size={chevronSize}
+              tintColorClassName={
+                props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
+              }
+              type="monochrome"
+            />
+          </View>
         )}
       </Pressable>
     </Animated.View>

@@ -21,6 +21,10 @@ import {
   mobileWechatHeader,
   rankMobileInboxItems,
 } from "./bot.logic";
+import {
+  resolveAndroidMachineStripScrollX,
+  summarizeOtherBotEnvironments,
+} from "./botEnvironmentHeader.types";
 
 const ENVIRONMENT_ID = "env-1" as EnvironmentId;
 
@@ -403,5 +407,86 @@ describe("Supervision summary helpers", () => {
       },
     ] as never;
     expect(rankMobileInboxItems(items).map((item) => item.id)).toEqual(["c", "m"]);
+  });
+});
+
+describe("summarizeOtherBotEnvironments", () => {
+  it("aggregates pending counts and danger across sibling hosts excluding the active host", () => {
+    const envA = "env-a" as EnvironmentId;
+    const envB = "env-b" as EnvironmentId;
+    const envC = "env-c" as EnvironmentId;
+    const items = [
+      {
+        environmentId: envA,
+        label: "GM5pro",
+        botName: "Bot",
+        status: { tone: "danger" as const, pendingCount: 5 },
+      },
+      {
+        environmentId: envB,
+        label: "MacMini",
+        botName: "Bot",
+        status: { tone: "attention" as const, pendingCount: 2 },
+      },
+      {
+        environmentId: envC,
+        label: "Cloud-VPS",
+        botName: "Bot",
+        status: { tone: "danger" as const, pendingCount: 0 },
+      },
+    ];
+    expect(summarizeOtherBotEnvironments(items, envA)).toEqual({
+      activeItem: items[0],
+      otherPendingCount: 2,
+      otherHasDanger: true,
+    });
+    expect(summarizeOtherBotEnvironments(items, envC)).toEqual({
+      activeItem: items[2],
+      otherPendingCount: 7,
+      otherHasDanger: true,
+    });
+    expect(summarizeOtherBotEnvironments(items, null)).toEqual({
+      activeItem: null,
+      otherPendingCount: 7,
+      otherHasDanger: true,
+    });
+  });
+
+  it("centers and clamps Android horizontal strip scroll offsets in physical coordinates for LTR and RTL", () => {
+    expect(
+      resolveAndroidMachineStripScrollX({
+        chipX: 120,
+        chipWidth: 80,
+        viewportWidth: 0,
+        contentWidth: 500,
+      }),
+    ).toBeNull();
+    // Left-edge chip clamps to 0.
+    expect(
+      resolveAndroidMachineStripScrollX({
+        chipX: 0,
+        chipWidth: 90,
+        viewportWidth: 260,
+        contentWidth: 560,
+      }),
+    ).toBe(0);
+    // Middle chip centers cleanly.
+    expect(
+      resolveAndroidMachineStripScrollX({
+        chipX: 200,
+        chipWidth: 100,
+        viewportWidth: 260,
+        contentWidth: 560,
+      }),
+    ).toBe(120);
+    // Rightmost chip (including RTL's first chip at x ≈ contentWidth - width) clamps to maxOffset.
+    expect(
+      resolveAndroidMachineStripScrollX({
+        chipX: 470,
+        chipWidth: 90,
+        viewportWidth: 260,
+        contentWidth: 560,
+      }),
+    ).toBe(300);
   });
 });

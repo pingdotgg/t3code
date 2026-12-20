@@ -221,6 +221,8 @@ function ThreadRouteFallbackLayout(props: {
           <>
             <AppBar
               title={botTab.title}
+              titleContent={botTab.renderTitleContent?.(props.subtitle ?? botTab.subtitle ?? null)}
+              pillMenu={botTab.pillMenu}
               {...(props.subtitle !== undefined
                 ? { subtitle: props.subtitle }
                 : botTab.subtitle !== undefined
@@ -1723,6 +1725,10 @@ function ThreadRouteContent(
             <>
               <AppBar
                 title={props.botTab.title}
+                titleContent={props.botTab.renderTitleContent?.(
+                  threadStatusLabel ?? props.botTab.subtitle ?? null,
+                )}
+                pillMenu={props.botTab.pillMenu}
                 subtitle={threadStatusLabel ?? props.botTab.subtitle ?? undefined}
                 actions={props.botTab.actions}
                 menus={props.botTab.menus}
