@@ -40,6 +40,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   BOT_SHORTCUT_CHANNEL,
+  FLOATING_BOT_COMPOSER_ONLY_CHANNEL,
   FLOATING_BOT_HEADROOM_CHANNEL,
   FLOATING_BOT_STASH_CHANNEL,
   MENU_ACTION_CHANNEL,
@@ -79,12 +80,15 @@ import {
   computeFloatingBotReleaseVelocity,
   computeFloatingBotResizedBounds,
   DEFAULT_FLOATING_BOT_ACCELERATOR,
+  floatingBotBoxForHeadroom,
   floatingBotBoxWithMinimumHeight,
+  floatingBotCollapsedRestoreBox,
   floatingBotContentSize,
   floatingBotFitHeadroom,
   floatingBotFrameFitsWindow,
   floatingBotGestureResizesHeight,
   floatingBotGestureStartBox,
+  floatingBotPanelSize,
   floatingBotPlacementArea,
   floatingBotThrowBoxAt,
   isCursorOnScreenEdge,
@@ -503,6 +507,10 @@ export const make = Effect.gen(function* () {
   // the whole box, where its stash button lands, until the page asks for that itself.
   let floatingBotFitHeight: number | null = null;
   let floatingBotFitHeldForStash = false;
+  let floatingBotComposerOnlyHeight: number | null = null;
+  let floatingBotComposerOnly = false;
+  // Ignores stale pre-ack frames right after a height drag ends in or out of composer-only.
+  let pendingFloatingBotComposerOnly: boolean | null = null;
   // While a moved window waits, transparent, for the page to draw it: the headrooms it has had.
   let floatingBotMaskHeadrooms: Set<number> | null = null;
   let floatingBotMaskGeneration = 0;
@@ -520,6 +528,11 @@ export const make = Effect.gen(function* () {
     readonly kind: FloatingBotGesture;
     readonly startCursor: FloatingBotPoint;
     readonly startBox: FloatingBotRect;
+    readonly restoreHeight: number;
+    readonly collapsedContentHeight: number | null;
+    readonly startedCollapsed: boolean;
+    collapsed: boolean;
+    moved: boolean;
     last: FloatingBotRect;
     /** The cursor's recent path, for how fast a move was released. */
     readonly samples: FloatingBotCursorSample[];
@@ -553,17 +566,50 @@ export const make = Effect.gen(function* () {
     if (gesture === null || gesture.kind === "move" || !panel || panel.isDestroyed() || !dragged) {
       return;
     }
-    const box = floatingBotBoxWithMinimumHeight(dragged);
+    if (!gesture.moved) {
+      panel.setResizable(false);
+      return;
+    }
+    const resizesHeight = floatingBotGestureResizesHeight(gesture.kind);
+    let box: FloatingBotRect;
+    if (gesture.collapsed) {
+      box = floatingBotCollapsedRestoreBox(dragged, gesture.restoreHeight);
+      floatingBotComposerOnly = true;
+      if (gesture.collapsedContentHeight !== null) {
+        floatingBotFitHeight = gesture.collapsedContentHeight;
+      }
+    } else {
+      box = floatingBotBoxWithMinimumHeight(dragged);
+      if (resizesHeight && (floatingBotComposerOnly || gesture.startedCollapsed)) {
+        floatingBotFitHeight = null;
+      }
+      floatingBotComposerOnly = false;
+    }
     // The size the user dragged to is the one the next show and resize start from.
     floatingBotTargetSize = floatingBotContentSize(box);
     // One placement gives back the room the drag took and fits the conversation again.
     const headroom = fitFloatingBotHeadroom(box);
-    if (box !== dragged || headroom !== floatingBotHeadroom) placeFloatingBot(panel, box, headroom);
+    const display = Electron.screen.getDisplayMatching(panel.getBounds());
+    const area = floatingBotPlacementArea(display.workArea);
+    const fittedBox = floatingBotBoxForHeadroom(box, headroom, area);
+    if (fittedBox !== dragged || headroom !== floatingBotHeadroom) {
+      const landed = placeFloatingBot(panel, fittedBox, headroom);
+      rememberFloatingBotOffset(display, landed);
+    }
+    if (resizesHeight) {
+      pendingFloatingBotComposerOnly = gesture.collapsed;
+      const owner = floatingBotOwner;
+      if (owner && !owner.isDestroyed()) {
+        owner.send(FLOATING_BOT_COMPOSER_ONLY_CHANNEL, gesture.collapsed);
+      }
+    }
     panel.setResizable(false);
   };
-  // Off macOS nothing hides the stale frame a moved top edge shows, so the window keeps the box.
+  // Off macOS nothing hides the stale frame a moved top edge shows, so only composer-only fits there.
   const fitFloatingBotHeadroom = (box: FloatingBotRect) =>
-    environment.platform === "darwin" ? floatingBotFitHeadroom(box, floatingBotFitHeight) : 0;
+    environment.platform === "darwin" || floatingBotComposerOnly
+      ? floatingBotFitHeadroom(box, floatingBotFitHeight)
+      : 0;
   const fitShownFloatingBot = () => {
     const panel = floatingBotWindow;
     const box = floatingBotBox;
@@ -571,7 +617,12 @@ export const make = Effect.gen(function* () {
     // A gesture or a throw places the window itself.
     if (floatingBotGestureFiber !== null) return;
     const headroom = fitFloatingBotHeadroom(box);
-    if (headroom !== floatingBotHeadroom) placeFloatingBot(panel, box, headroom);
+    if (headroom === floatingBotHeadroom) return;
+    const display = Electron.screen.getDisplayMatching(panel.getBounds());
+    const area = floatingBotPlacementArea(display.workArea);
+    const fittedBox = floatingBotBoxForHeadroom(box, headroom, area);
+    const landed = placeFloatingBot(panel, fittedBox, headroom);
+    if (fittedBox !== box) rememberFloatingBotOffset(display, landed);
   };
   /**
    * Puts the panel's box at `box`, the window reaching `headroom` above it, and returns where the
@@ -713,15 +764,30 @@ export const make = Effect.gen(function* () {
         area,
         Electron.screen.getAllDisplays().map((item) => floatingBotPlacementArea(item.workArea)),
       );
-      next = { ...gesture.startBox, ...position };
+      next =
+        gesture.startedCollapsed && floatingBotHeadroom < 0
+          ? { ...box, x: position.x, y: position.y + floatingBotHeadroom }
+          : { ...gesture.startBox, ...position };
     } else {
-      next = computeFloatingBotEdgeResizedBounds({
+      const resized = computeFloatingBotEdgeResizedBounds({
         edge: gesture.kind,
         startCursor: gesture.startCursor,
         currentCursor: cursor,
         startBounds: gesture.startBox,
         area,
+        collapsedContentHeight: gesture.collapsedContentHeight,
+        startedCollapsed: gesture.startedCollapsed,
+        wasCollapsed: gesture.collapsed,
       });
+      next = resized.bounds;
+      if (resized.collapsed !== gesture.collapsed) {
+        gesture.collapsed = resized.collapsed;
+        gesture.moved = true;
+        const owner = floatingBotOwner;
+        if (owner && !owner.isDestroyed()) {
+          owner.send(FLOATING_BOT_COMPOSER_ONLY_CHANNEL, resized.collapsed);
+        }
+      }
     }
     const last = gesture.last;
     let landed = box;
@@ -731,6 +797,7 @@ export const make = Effect.gen(function* () {
       next.width !== last.width ||
       next.height !== last.height
     ) {
+      gesture.moved = true;
       gesture.last = next;
       // The panel left the place it was expanded at, so there is no top to collapse back to.
       floatingBotCollapsedYByDisplay.clear();
@@ -796,8 +863,11 @@ export const make = Effect.gen(function* () {
     if (gesture.kind !== "move" || box === null) return;
     const cursor = Electron.screen.getCursorScreenPoint();
     const displays = Electron.screen.getAllDisplays();
+    const activeArea = floatingBotPlacementArea(
+      Electron.screen.getDisplayNearestPoint(cursor).workArea,
+    );
     const flight = planFloatingBotThrow({
-      box,
+      box: floatingBotBoxForHeadroom(box, 0, activeArea),
       velocity: computeFloatingBotReleaseVelocity(
         gesture.samples,
         performance.now(),
@@ -806,7 +876,7 @@ export const make = Effect.gen(function* () {
           displays.map((display) => display.bounds),
         ),
       ),
-      activeArea: floatingBotPlacementArea(Electron.screen.getDisplayNearestPoint(cursor).workArea),
+      activeArea,
       allAreas: displays.map((display) => floatingBotPlacementArea(display.workArea)),
     });
     if (flight !== null) startFloatingBotFlight(flight);
@@ -1418,6 +1488,9 @@ export const make = Effect.gen(function* () {
         floatingBotHeadroom = 0;
         floatingBotFitHeight = null;
         floatingBotFitHeldForStash = false;
+        floatingBotComposerOnlyHeight = null;
+        floatingBotComposerOnly = false;
+        pendingFloatingBotComposerOnly = null;
         floatingBotMaskHeadrooms = null;
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
@@ -1471,6 +1544,9 @@ export const make = Effect.gen(function* () {
             floatingBotOwner = null;
             floatingBotBox = null;
             floatingBotHeadroom = 0;
+            floatingBotComposerOnlyHeight = null;
+            floatingBotComposerOnly = false;
+            pendingFloatingBotComposerOnly = null;
             floatingBotGlass?.dispose();
             floatingBotGlass = null;
             floatingBotGlassReady = null;
@@ -1549,9 +1625,19 @@ export const make = Effect.gen(function* () {
       // A closing panel's empty frames keep the height its next show starts from.
       if (frame.interactiveRect !== null) {
         if (frame.fitHeight === null) floatingBotFitHeldForStash = false;
-        if (!floatingBotFitHeldForStash) {
-          floatingBotFitHeight = frame.fitHeight;
-          fitShownFloatingBot();
+        floatingBotComposerOnlyHeight = frame.composerOnlyHeight;
+        const staleComposerOnly =
+          pendingFloatingBotComposerOnly !== null &&
+          frame.composerOnly !== pendingFloatingBotComposerOnly;
+        if (pendingFloatingBotComposerOnly === frame.composerOnly) {
+          pendingFloatingBotComposerOnly = null;
+        }
+        if (!staleComposerOnly) {
+          floatingBotComposerOnly = frame.composerOnly;
+          if (!floatingBotFitHeldForStash) {
+            floatingBotFitHeight = frame.fitHeight;
+            fitShownFloatingBot();
+          }
         }
       }
       if (floatingBotIgnoreMouse && floatingBotGestureFiber === null) {
@@ -1612,9 +1698,11 @@ export const make = Effect.gen(function* () {
       const panel = floatingBotWindow;
       const box = floatingBotBox;
       if (Option.isNone(kind) || !panel || panel.isDestroyed() || box === null) return;
-      const startBox = floatingBotGestureStartBox(kind.value, box, floatingBotHeadroom);
+      const moveShown = kind.value === "move" && floatingBotComposerOnly && floatingBotHeadroom < 0;
+      const startBox = floatingBotGestureStartBox(kind.value, box, floatingBotHeadroom, moveShown);
       // A press that catches a thrown panel in flight leaves no stash to wait for.
       floatingBotFitHeldForStash = false;
+      pendingFloatingBotComposerOnly = null;
       stopFloatingBotGesture();
       stopFloatingBotHoverWatch();
       floatingBotIgnoreMouse = false;
@@ -1624,7 +1712,12 @@ export const make = Effect.gen(function* () {
         kind: kind.value,
         startCursor: Electron.screen.getCursorScreenPoint(),
         startBox,
-        last: startBox,
+        restoreHeight: box.height,
+        collapsedContentHeight: floatingBotComposerOnlyHeight,
+        startedCollapsed: floatingBotComposerOnly,
+        collapsed: floatingBotComposerOnly,
+        moved: false,
+        last: moveShown ? box : startBox,
         samples: [],
       };
       // Main-process 120Hz absolute OS cursor tracking eliminates Chromium event.screenX drag lag.
@@ -2227,14 +2320,20 @@ export const make = Effect.gen(function* () {
         const cursor = Electron.screen.getCursorScreenPoint();
         const display = Electron.screen.getDisplayNearestPoint(cursor);
         const area = floatingBotPlacementArea(display.workArea);
+        const headroom = fitFloatingBotHeadroom({
+          x: area.x,
+          y: area.y,
+          ...floatingBotPanelSize(floatingBotTargetSize, area),
+        });
         const box = computeFloatingBotPanelBounds(
           area,
           floatingBotOffsetByDisplay.get(display.id),
           floatingBotTargetSize,
+          headroom,
         );
         // A shown panel keeps its window: placing it again would resize it while visible.
         if (!panel.isVisible() || floatingBotBox === null) {
-          placeFloatingBot(panel, box, fitFloatingBotHeadroom(box));
+          placeFloatingBot(panel, box, headroom);
         }
         stopFloatingBotHoverWatch();
         // A click on the transparent margin must reach the app below before the pointer has moved.
@@ -2259,6 +2358,7 @@ export const make = Effect.gen(function* () {
           holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", false);
         }
         floatingBotFitHeldForStash = false;
+        pendingFloatingBotComposerOnly = null;
         const panel = floatingBotWindow;
         if (!panel || panel.isDestroyed()) return;
         panel.hide();
