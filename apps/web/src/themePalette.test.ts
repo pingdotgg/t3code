@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  EMBER_THEME,
   getThemeColorsForMode,
   getThemeModes,
+  GROVE_THEME,
+  IRIS_THEME,
+  OCEAN_THEME,
   getCustomThemes,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
@@ -372,5 +376,58 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+
+  it("keeps muted roles readable on their surfaces in the color built-in themes", () => {
+    // card -> surface, popover -> surfaceOverlay in index.css.
+    const secondarySurfaces = [
+      "canvas",
+      "surface",
+      "surfaceRaised",
+      "surfaceOverlay",
+      "sidebarRowHover",
+      "sidebarRowActive",
+      "sidebarRowSelected",
+    ] as const;
+    const roleSurfaces = {
+      mutedForeground: [
+        "canvas",
+        "surface",
+        "surfaceRaised",
+        "surfaceOverlay",
+        "messageSurface",
+        "secondary",
+        "muted",
+        "sidebarRowHover",
+        "sidebarRowActive",
+        "sidebarRowSelected",
+      ],
+      textMuted: secondarySurfaces,
+      secondaryLabel: secondarySurfaces,
+      sidebarMutedForeground: [
+        "sidebar",
+        "sidebarControlSurface",
+        "sidebarRowHover",
+        "sidebarRowActive",
+        "sidebarRowSelected",
+      ],
+    } as const;
+    for (const theme of [GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
+      for (const appearance of getThemeModes(theme)) {
+        const colors = getThemeColorsForMode(theme, appearance);
+        if (!colors) throw new Error(`Missing ${appearance} palette for ${theme.id}`);
+        expect(colors.iconMuted, `${theme.id} ${appearance}: iconMuted`).toBe(
+          colors.secondaryLabel,
+        );
+        for (const [fg, surfaces] of Object.entries(roleSurfaces)) {
+          for (const surface of surfaces) {
+            expect(
+              contrastRatio(colors[fg as keyof typeof roleSurfaces], colors[surface]),
+              `${theme.id} ${appearance}: ${fg} on ${surface}`,
+            ).toBeGreaterThanOrEqual(4.55);
+          }
+        }
+      }
+    }
   });
 });
