@@ -1,6 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { unescapeShellPath } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -68,9 +69,11 @@ const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+[.,])`;
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
-const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
+// The path runs to the line, spaces included.
+const SED_LOCATION = String.raw`(?<=^sed: file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
 // gawk and mawk name a `-f` program as given, e.g. `gawk: prog.awk:3:` and `awk: prog.awk: line 3:`.
-const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
+// The path runs to the line, spaces included.
+const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
@@ -176,8 +179,9 @@ const FLAWFINDER_LOCATION_PATTERN = new RegExp(
 // Icarus Verilog names a Verilog or SystemVerilog file as given, e.g. `bad.v:3: syntax error`.
 const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d+(?=: )`, "u");
 // Graphviz names a graph file as given, e.g. `Error: g.dot: syntax error in line 3 near '->'`.
+// The path runs to the colon, spaces included.
 const GRAPHVIZ_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  String.raw`(?<=^Error: )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
   "u",
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
@@ -703,9 +707,8 @@ function collectMatches(
     };
 
     if (rawMatch.groups?.escaped) {
-      candidate.text = candidate.text.replaceAll("\\ ", " ");
-      if (candidate.fallback)
-        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+      candidate.text = unescapeShellPath(candidate.text);
+      if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
     const from = firstOverlapping(candidate);

@@ -416,11 +416,31 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["sed: file my app/fix.sed line 2: unknown command: `k'", "my app/fix.sed"],
+    ["sed: file /tmp/my app/fix.sed line 2: unknown command: `k'", "/tmp/my app/fix.sed"],
+  ])("opens the spaced script path of the GNU sed error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text: `${path}:2`, start: 10, end: 10 + path.length },
+    ]);
+  });
+
+  it.each([
     ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
     ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
   ])("opens the program of the awk error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["gawk: my app/sum.awk:3: x = (", "my app/sum.awk:3", "my app/sum.awk:3"],
+    ["gawk: /tmp/my app/sum.awk:3: x = (", "/tmp/my app/sum.awk:3", "/tmp/my app/sum.awk:3"],
+    ["mawk: my app/m.awk: line 1: missing ) near end of line", "my app/m.awk", "my app/m.awk:1"],
+  ])("opens the spaced program path of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
   });
@@ -640,10 +660,19 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+    ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
+    ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
   ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
+  });
+
+  it.each([
+    "Error: <stdin>: syntax error in line 3 near ';'",
+    "Error:  g.dot: syntax error in line 3 near ';'",
+  ])("does not open a Graphviz error line without a plain leading file name %j", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
   });
 
   it.each([
