@@ -632,11 +632,6 @@ export const make = Effect.gen(function* () {
     const box = floatingBotBox;
     if (!panel || panel.isDestroyed() || gesture === null || box === null) return;
     const cursor = Electron.screen.getCursorScreenPoint();
-    if (gesture.kind === "move") {
-      const t = performance.now();
-      gesture.samples.push({ t, x: cursor.x, y: cursor.y });
-      while (t - gesture.samples[0]!.t > 250) gesture.samples.shift();
-    }
     // A move follows the cursor across displays; a resize stays on the display the panel is on.
     const display =
       gesture.kind === "move"
@@ -1554,11 +1549,19 @@ export const make = Effect.gen(function* () {
           ) {
             return false;
           }
-          syncFloatingBotGesture();
           if (floatingBotGlass?.isPrimaryMouseButtonDown() === false) {
             releaseFloatingBotGesture();
             return false;
           }
+          // Only a held button's cursor counts toward the release speed.
+          const gesture = floatingBotGesture;
+          if (gesture.kind === "move") {
+            const t = performance.now();
+            const cursor = Electron.screen.getCursorScreenPoint();
+            gesture.samples.push({ t, x: cursor.x, y: cursor.y });
+            while (t - gesture.samples[0]!.t > 250) gesture.samples.shift();
+          }
+          syncFloatingBotGesture();
           return true;
         }).pipe(
           Effect.repeat({

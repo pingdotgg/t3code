@@ -178,11 +178,6 @@ describe("FloatingBotGlass", () => {
     expect(Math.round(released.y / 100)).toBe(-6);
     // A hand that rests before letting go puts the panel down.
     expect(computeFloatingBotReleaseVelocity(flick, 208, false)).toEqual({ x: 0, y: 0 });
-    // The cursor stopped as the button went up, and the next sample noticed the release.
-    const noticedLate = [...flick, { ...flick[20]!, t: 168 }];
-    expect(computeFloatingBotReleaseVelocity(noticedLate, 169, false).x).toBeGreaterThan(
-      FLOATING_BOT_THROW_SPEED,
-    );
 
     // A placement slows down to aim, so even a release before it stops stays far below a throw.
     const placement = Array.from({ length: 58 }, (_, index) => {
