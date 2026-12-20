@@ -43,7 +43,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert } from "../../ui/uikit.ts";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
-import { Note, SettingsPage } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -150,8 +150,9 @@ function EnvironmentTools(props: {
     return result;
   };
 
+  // SettingsPage spaces only its own blocks, and this component is one block.
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {error === null ? null : <Note tone="danger">{error}</Note>}
       <McpServerSections
         environmentId={environmentId}
@@ -175,7 +176,7 @@ function EnvironmentTools(props: {
           run={run}
         />
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -233,8 +234,9 @@ function McpServerSections(props: {
     );
   }
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
+  // SettingsPage spaces only its own blocks, and this component is one block.
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {groups.map(({ group, servers }, index) => (
         <GroupedSection
           key={group}
@@ -263,7 +265,7 @@ function McpServerSections(props: {
           ))}
         </GroupedSection>
       ))}
-    </>
+    </View>
   );
 }
 

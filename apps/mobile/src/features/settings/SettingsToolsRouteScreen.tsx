@@ -194,7 +194,7 @@ function McpServerSection(props: {
   }
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
   return (
-    <View className="gap-4">
+    <View className="gap-6">
       {groups.map(({ group, servers }, index) => (
         <SettingsSection
           key={group}
