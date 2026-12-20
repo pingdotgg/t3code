@@ -331,7 +331,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provide(
       Layer.succeed(DesktopNetworkCost.DesktopNetworkCost, {
-        isMetered: Effect.succeed(options.metered === true),
+        isMetered: Effect.fn("DesktopNetworkCost.isMetered")(function* () {
+          return yield* Effect.succeed(options.metered === true);
+        }),
       }),
     ),
     Layer.provideMerge(layerUpdater),

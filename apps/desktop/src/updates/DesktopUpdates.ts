@@ -1286,7 +1286,7 @@ export const make = Effect.gen(function* () {
     const state = yield* Ref.get(updateStateRef);
     if (state.status !== "available" || state.availableVersion === previousInstallTarget) return;
     // The offer stays on screen, so the user can still download it by hand.
-    if (yield* networkCost.isMetered) {
+    if (yield* networkCost.isMetered()) {
       yield* logUpdaterInfo("skipping background download on a metered network", {
         version: state.availableVersion,
       });

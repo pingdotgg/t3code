@@ -9,26 +9,18 @@ export class DesktopNetworkCost extends Context.Service<
   DesktopNetworkCost,
   {
     /** False when the OS cannot say, so background work runs as it did before. */
-    readonly isMetered: Effect.Effect<boolean>;
+    readonly isMetered: () => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/app/DesktopNetworkCost") {}
 
 const commandOptions = { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" } as const;
 
-// WinRT types load only in Windows PowerShell 5.1, not pwsh. Prints Unrestricted, Fixed, Variable
-// or Unknown, or nothing when no profile has internet access.
-const windowsCostQuery = ChildProcess.make(
-  "powershell.exe",
-  [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    "$null = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]; " +
-      "$p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile(); " +
-      "if ($p) { $p.GetConnectionCost().NetworkCostType }",
-  ],
-  commandOptions,
-);
+// WinRT types load only in Windows PowerShell 5.1, not pwsh. Prints e.g. "Unrestricted False False"
+// (cost type, roaming, over data limit), or nothing when no profile has internet access.
+const windowsCostScript =
+  "$null = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]; " +
+  "$p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile(); " +
+  "if ($p) { $c = $p.GetConnectionCost(); '{0} {1} {2}' -f $c.NetworkCostType, $c.Roaming, $c.OverDataLimit }";
 
 // NMMetered: 1 is yes and 3 is guess-yes; 0, 2 and 4 are unknown, no and guess-no.
 const networkManagerMeteredQuery = ChildProcess.make(
@@ -43,33 +35,43 @@ const networkManagerMeteredQuery = ChildProcess.make(
   commandOptions,
 );
 
-const readIsMetered = Effect.gen(function* () {
-  const platform = yield* HostProcess.Platform;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  if (platform === "win32") {
-    const cost = (yield* spawner.string(windowsCostQuery)).trim();
-    return cost === "Fixed" || cost === "Variable";
-  }
-  if (platform === "linux") {
-    const metered = (yield* spawner.string(networkManagerMeteredQuery)).trim();
-    return metered === "u 1" || metered === "u 3";
-  }
-  return false;
-}).pipe(
-  Effect.timeout("5 seconds"),
-  Effect.orElseSucceed(() => false),
-);
-
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  const env = yield* HostProcess.Environment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return DesktopNetworkCost.of({
-    isMetered: readIsMetered.pipe(
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.withSpan("DesktopNetworkCost.isMetered"),
-    ),
-  });
+  const windowsRoot = env.SystemRoot ?? env.WINDIR;
+  const windowsCostQuery = ChildProcess.make(
+    windowsRoot
+      ? `${windowsRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+      : "powershell.exe",
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsCostScript],
+    commandOptions,
+  );
+
+  const isMetered = Effect.fn("DesktopNetworkCost.isMetered")(
+    function* () {
+      if (platform === "win32") {
+        const [costType, roaming, overDataLimit] = (yield* spawner.string(windowsCostQuery))
+          .trim()
+          .split(" ");
+        return (
+          costType === "Fixed" ||
+          costType === "Variable" ||
+          roaming === "True" ||
+          overDataLimit === "True"
+        );
+      }
+      if (platform === "linux") {
+        const metered = (yield* spawner.string(networkManagerMeteredQuery)).trim();
+        return metered === "u 1" || metered === "u 3";
+      }
+      return false;
+    },
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => false),
+  );
+
+  return DesktopNetworkCost.of({ isMetered });
 });
 
 export const layer = Layer.effect(DesktopNetworkCost, make);
