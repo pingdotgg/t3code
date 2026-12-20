@@ -1158,14 +1158,35 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     if (registered === "revoked" || registered === "superseded") {
       return { status: registered };
     }
-    yield* secrets.remove(CLOUD_LINK_REVOKED);
+    const configJson = bytesToString(runtimeConfig.value);
+    const cleared = yield* endpointRuntime.withLinkStateLock(
+      Effect.gen(function* () {
+        const [currentCredential, currentConfig] = yield* Effect.all([
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        ]);
+        if (
+          Option.isNone(currentCredential) ||
+          bytesToString(currentCredential.value) !== credential ||
+          Option.isNone(currentConfig) ||
+          bytesToString(currentConfig.value) !== configJson
+        ) {
+          return false;
+        }
+        yield* secrets.remove(CLOUD_LINK_REVOKED);
+        return true;
+      }),
+    );
+    if (!cleared) {
+      return { status: "superseded" as const };
+    }
     if (registered.status === "recovery_required") {
       return { status: registered.status, config };
     }
     const endpointRuntimeStatus = yield* activateManagedTunnelWithRetry(
       {
         config,
-        configJson: bytesToString(runtimeConfig.value),
+        configJson,
         origin,
       },
       options?.retryRuntimeFailures === true,
@@ -1250,8 +1271,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     );
     const stored = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const currentConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+        const [currentCredential, currentConfig] = yield* Effect.all([
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        ]);
         if (
+          Option.isNone(currentCredential) ||
+          bytesToString(currentCredential.value) !== credential ||
           Option.isNone(currentConfig) ||
           bytesToString(currentConfig.value) !== bytesToString(runtimeConfig.value)
         ) {

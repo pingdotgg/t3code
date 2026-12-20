@@ -491,6 +491,22 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "هل فشل الاختبار؟نعم كان",
     "المنفذ مشغولا",
   ]);
+  expect(splitReadAloudText("Run the check on example.com now", 25)).toEqual([
+    "Run the check on",
+    "example.com now",
+  ]);
+  expect(splitReadAloudText('He said "Done." Then we left.', 14)).toEqual([
+    "He said",
+    '"Done."',
+    "Then we left.",
+  ]);
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 16)).toEqual([
+    "هل فشل",
+    "الاختبار؟نعم",
+    "كان المنفذ",
+    "مشغولا",
+  ]);
+  expect(splitReadAloudText("よし。次「成功！」次", 8)).toEqual(["よし。", "次「成功！」次"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
