@@ -262,7 +262,7 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+const SNIPPET_MARKS = /`+|(?<=^ {0,3})~{3,}|\*\*|\n[^\S\n]*\n/gm;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -285,7 +285,7 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 function sliceWithoutMarks(text: string, start: number, end: number): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!excerpt.includes("*") && !excerpt.includes("`")) return excerpt;
+  if (!excerpt.includes("*") && !excerpt.includes("`") && !excerpt.includes("~")) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
@@ -301,7 +301,7 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     const mark = marks[index]!.mark;
     if (mark.startsWith("\n")) {
       laterRuns.clear();
-    } else if (mark.startsWith("`")) {
+    } else if (mark.startsWith("`") || mark.startsWith("~")) {
       const closer = laterRuns.get(mark);
       if (closer !== undefined) codeClosers.set(index, closer);
       laterRuns.set(mark, index);
@@ -313,7 +313,7 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     const { at, mark } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
-    } else if (mark.startsWith("`")) {
+    } else if (mark.startsWith("`") || mark.startsWith("~")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
         hidden.add(index).add(closer);
