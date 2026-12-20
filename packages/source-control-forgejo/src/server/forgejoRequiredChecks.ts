@@ -8,7 +8,7 @@ export const ForgejoBranchStatusChecks = Schema.Struct({
 });
 
 type GlobNode =
-  | { readonly kind: "char"; readonly test: (char: string) => boolean }
+  | { readonly kind: "char"; readonly test: (char: string) => boolean; readonly literal?: string }
   | { readonly kind: "star" }
   | { readonly kind: "alt"; readonly options: ReadonlyArray<ReadonlyArray<GlobNode>> };
 
@@ -22,6 +22,7 @@ const STAR: GlobNode = { kind: "star" };
 const ANY_CHAR: GlobNode = { kind: "char", test: () => true };
 const literal = (expected: string): GlobNode => ({
   kind: "char",
+  literal: expected,
   test: (char) => char === expected,
 });
 
@@ -105,11 +106,37 @@ const parseGlob = (glob: string): ReadonlyArray<GlobNode> | "invalid" | "unsuppo
   return nodes === null ? "invalid" : supported ? nodes : "unsupported";
 };
 
+// gobwas/glob v0.2.3 compiles literal `prefix*suffix` (with one or more consecutive `*`) to
+// PrefixSuffix, which checks HasPrefix && HasSuffix and allows the prefix and suffix to overlap.
+const prefixSuffix = (
+  nodes: ReadonlyArray<GlobNode>,
+): { readonly prefix: string; readonly suffix: string } | null => {
+  const firstStar = nodes.findIndex((node) => node.kind === "star");
+  if (firstStar <= 0) return null;
+  let afterStars = firstStar;
+  while (nodes[afterStars]?.kind === "star") afterStars++;
+  if (afterStars === nodes.length) return null;
+  let prefix = "";
+  let suffix = "";
+  for (let index = 0; index < nodes.length; index++) {
+    if (index >= firstStar && index < afterStars) continue;
+    const node = nodes[index];
+    if (node?.kind !== "char" || node.literal === undefined) return null;
+    if (index < firstStar) prefix += node.literal;
+    else suffix += node.literal;
+  }
+  return { prefix, suffix };
+};
+
 // A state-set simulation rather than a regex, so a pattern full of `*` cannot backtrack and stall
 // the event loop.
 const compileGlob = (glob: string): ((name: string) => boolean) | "invalid" | "unsupported" => {
   const nodes = parseGlob(glob);
   if (typeof nodes === "string") return nodes;
+  const affix = prefixSuffix(nodes);
+  if (affix !== null) {
+    return (name) => name.startsWith(affix.prefix) && name.endsWith(affix.suffix);
+  }
   const states: Array<GlobState> = [{ kind: "match" }];
   const add = (state: GlobState) => states.push(state) - 1;
   const compile = (sequence: ReadonlyArray<GlobNode>, next: number): number =>

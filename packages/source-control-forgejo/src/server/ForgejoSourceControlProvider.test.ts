@@ -226,6 +226,61 @@ it.effect.each([
   ),
 );
 
+it.effect("matches overlapping prefix*suffix required check patterns like gobwas/glob", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required]),
+      [
+        ["ci/build-extra", "failure", undefined],
+        ["ci/build", "success", true],
+        ["a", "success", true],
+        ["a*b", "success", true],
+        ["ci/bu", "success", undefined],
+        ["ci/*/*/build", "pending", true],
+        ["a*a*a", "pending", true],
+        ["a?*a", "pending", true],
+        ["ci/b[u]*u", "pending", true],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: [
+            "ci/*/build",
+            "ci/**/build",
+            "ci/***/build",
+            "a*a",
+            "a\\*b*b",
+            "ci/*/*/build",
+            "a*a*a",
+            "a?*a",
+            "ci/b[u]*u",
+          ],
+        }),
+        [
+          ["ci/build", "success"],
+          ["a", "success"],
+          ["a*b", "success"],
+          ["ci/build-extra", "failure"],
+          ["ci/bu", "success"],
+        ].map(([context, status]) => ({
+          context,
+          status,
+          description: null,
+          target_url: null,
+          updated_at: "2026-10-12T00:00:00Z",
+        })),
+      ),
+    ),
+  ),
+);
+
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
   const writes: Array<ForgejoCli.ForgejoApiInput> = [];
   const provider = ForgejoPullRequestProvider.make.pipe(
