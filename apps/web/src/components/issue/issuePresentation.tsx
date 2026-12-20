@@ -22,7 +22,13 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }
-  return STANDALONE_TRACKERS[tracker] ?? { providerName: tracker, Icon: TicketIcon };
+  // A URL-only link passes its host, which can name an Object prototype key such as `constructor`.
+  return (
+    (Object.hasOwn(STANDALONE_TRACKERS, tracker) ? STANDALONE_TRACKERS[tracker] : undefined) ?? {
+      providerName: tracker,
+      Icon: TicketIcon,
+    }
+  );
 }
 
 /**
