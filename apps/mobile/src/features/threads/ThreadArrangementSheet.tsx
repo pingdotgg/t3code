@@ -415,13 +415,18 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     ? rows.find((row) => row.key === keyOf(visiblePreview.thread))
     : undefined;
   const destination = visiblePreview?.destination;
-  const targetRow = destination
-    ? rows.find(
+  let gapIndex = destination
+    ? rows.findIndex(
         (row) =>
           row.section === destination.section &&
           row.key === (destination.targetId ?? destination.section),
       )
-    : undefined;
+    : -1;
+  // The move targets the pin, but the gap belongs after its last follower.
+  if (destination?.section === "pinned" && destination.placement === "after") {
+    while (rows[gapIndex + 1]?.thread?.pinnedAt === null) gapIndex += 1;
+  }
+  const targetRow = rows[gapIndex];
   const insertionOffset = targetRow
     ? targetRow.offset +
       (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
