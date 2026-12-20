@@ -910,13 +910,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           reply.flatMap((entry) => entry.files ?? []),
           ["README.md"],
         );
-        const { diff } = yield* thread.diffs.getTurnDiff({
-          threadId,
-          fromTurnCount: 1,
-          toTurnCount: 2,
-        });
-        assert.include(diff, "-# start");
-        assert.include(diff, "+second");
+        const patch = yield* thread.diffs
+          .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
+          .pipe(
+            Effect.match({ onFailure: (error) => error._tag, onSuccess: (result) => result.diff }),
+          );
+        assert.include(patch, "-# start");
+        assert.include(patch, "+second");
       }),
     ),
   );
