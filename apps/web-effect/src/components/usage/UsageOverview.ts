@@ -17,6 +17,8 @@ import {
 } from "@t3tools/shared/usageMerge";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
+import { formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
+import { DEFAULT_LOCALE } from "../../i18n/messages.ts";
 import { ExternalLink } from "lucide";
 
 import {
@@ -386,7 +388,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                     formatTokens(data.cachedInputTokens, locale),
                     formatTokens(data.uncachedInputTokens, locale),
                     formatTokens(data.outputTokens, locale),
-                    usd(data.costQuality.cacheSavingsUsd),
+                    formatCacheSavings(data.costQuality, m, locale ?? DEFAULT_LOCALE),
                   ][index] ?? "",
                   loading.partial,
                 ),
