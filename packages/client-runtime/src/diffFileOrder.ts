@@ -114,6 +114,12 @@ const IMPORT_SPECIFIER = new RegExp(
   String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
+// A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
+// export declaration. Any other `*` line may be code: `* as z from`, or a generator method named
+// `import`, whose name is followed by `(` or `<`.
+const COMMENT_LINE = new RegExp(
+  String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
+);
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
@@ -127,7 +133,7 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
-    if (line.trimStart().startsWith("//")) return;
+    if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
