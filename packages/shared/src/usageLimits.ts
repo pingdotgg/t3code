@@ -1268,7 +1268,7 @@ export function collectProviderUsageLimits(
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
 }
 
-export type ProviderQuotaReset = {
+type ProviderQuotaReset = {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
 };

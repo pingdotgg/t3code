@@ -53,6 +53,8 @@ function group(instanceId: string): ProviderGroup {
 }
 
 it("refills each spent provider on time when two reset within the same minute", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   vi.useFakeTimers({ now: MINUTE_MS + 10_000 });
   const config = { providers: [spentProvider("a", iso(30)), spentProvider("b", iso(40))] };
