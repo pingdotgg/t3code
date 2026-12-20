@@ -72,6 +72,8 @@ let odfSlide = 0;
 let odfPageName = "";
 // Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
 let odfHiddenLayers = new Set<string>();
+// Writer keeps a form check box's state and label in office:forms; the text holds only its draw:control.
+let odfCheckBoxes = new Map<string, string>();
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -261,6 +263,10 @@ async function odfHtml(
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
     return boundedMarkup(decorate(mark));
+  }
+  if (node.name === "draw:control" && !odfSlide) {
+    const box = odfCheckBoxes.get(node.attrs["draw:control"] ?? "");
+    return box && !hidden ? boundedMarkup(escape(box)) : "";
   }
   if (node.name === "draw:image") {
     const src = await imageData(
@@ -709,6 +715,12 @@ export async function openDocument(
   let named: XmlNode[] = [];
   let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
+  odfCheckBoxes = new Map(
+    find(root, "form:checkbox").map((box) => [
+      box.attrs["xml:id"] ?? box.attrs["form:id"] ?? "",
+      `${box.attrs["form:current-state"] === "checked" ? "\u2612" : "\u2610"} ${box.attrs["form:label"] ?? ""}`.trimEnd(),
+    ]),
+  );
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
     if (styles?.length) {
