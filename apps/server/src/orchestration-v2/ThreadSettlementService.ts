@@ -945,33 +945,32 @@ export const make = Effect.gen(function* () {
         primary.pendingWrites = 0;
         return yield* pendingSettleScripts.settle(threadId, settledAt);
       }
-      const covered = [{ id: threadId, settledAt }];
+      // A re-settlement can replace the map entry while the old shell still checks its action.
+      const covered = [{ id: threadId, settledAt, action: primary }];
       // The snapshot can include a committed settlement before its event reaches the queue.
       // Claim those exact settlements while holding the slot, even if the shell is still starting.
       for (const other of [...worktree.threads, ...worktree.archivedThreads]) {
         if (other.id === threadId || other.settledAt === null) continue;
         const at = DateTime.toEpochMillis(other.settledAt);
-        const previous = settleActions.get(other.id);
-        if (previous?.at !== at) {
-          settleActions.set(other.id, { at, pendingWrites: 1, waiting: false });
-        } else if (previous.pendingWrites > 0) {
-          previous.pendingWrites++;
+        let action = settleActions.get(other.id);
+        if (action?.at !== at) {
+          action = { at, pendingWrites: 1, waiting: false };
+          settleActions.set(other.id, action);
+        } else if (action.pendingWrites > 0) {
+          action.pendingWrites++;
         } else if (!pendingSettleScripts.isQueued(other.id, other.settledAt)) {
           // Only retry a completed action's dequeue if its row survived the earlier attempts.
           continue;
         }
-        covered.push({ id: other.id, settledAt: other.settledAt });
+        covered.push({ id: other.id, settledAt: other.settledAt, action });
       }
       yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
         Effect.flatMap((written): Effect.Effect<void> => {
           if (!written) {
             // Release all claims before retrying only the siblings that yielded their turn.
             // Retrying every claimed thread would bounce failed writes between siblings.
-            const waiting = covered.filter(({ id, settledAt }) => {
-              const action = settleActions.get(id);
-              if (action?.at !== DateTime.toEpochMillis(settledAt) || action.pendingWrites === 0) {
-                return false;
-              }
+            const waiting = covered.filter(({ id, action }) => {
+              if (settleActions.get(id) !== action || action.pendingWrites === 0) return false;
               action.pendingWrites--;
               if (action.pendingWrites > 0) return false;
               settleActions.delete(id);
@@ -985,11 +984,9 @@ export const make = Effect.gen(function* () {
             );
           }
           // A slower shell can fail during the first delete. Consume all claims before any I/O.
-          for (const { id, settledAt } of covered) {
-            const at = DateTime.toEpochMillis(settledAt);
-            const action = settleActions.get(id);
-            if (action?.at === at) action.pendingWrites = 0;
-            if (toMillis(heldSettleScripts.get(id)?.settledAt) === at) {
+          for (const { id, action } of covered) {
+            action.pendingWrites = 0;
+            if (toMillis(heldSettleScripts.get(id)?.settledAt) === action.at) {
               heldSettleScripts.delete(id);
             }
           }
