@@ -291,6 +291,12 @@ describe("markdownLinksJson", () => {
     expect(labels("See `src/view.ts:12` and [ ](src/view.ts:12).")).toEqual([
       ["src/view.ts:12", "view.ts · L12"],
     ]);
+    // A reference link resolves to the same URL without writing it in the link.
+    for (const definition of ["[file]: src/view.ts", "> [file]:\n>   <src/view.ts>"]) {
+      expect(labels(`See \`src/view.ts\` and [ ][file].\n\n${definition}`)).toEqual([
+        ["src/view.ts", "view.ts"],
+      ]);
+    }
   });
 
   it("turns file links into pills, leaving file path code spans and web links alone", () => {

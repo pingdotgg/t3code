@@ -1201,15 +1201,26 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+// A reference definition's destination. It also matches inside code, which only costs a pill.
+const REFERENCE_DEFINITION_DESTINATION =
+  /^[ \t>]*\[(?!\^)(?:\\.|[^\]\\\n])+\]:[\s>]*(?:<([^>\n]*)>|(\S+))/gm;
+
 /**
- * The inline code file paths that no Markdown link in `text` also points at. A renderer that
- * styles links by URL can show these as written without relabelling a link to the same file.
+ * The inline code file paths that no Markdown link in `text` also points at, directly or through
+ * a reference definition. A renderer that styles links by URL can show these as written without
+ * relabelling a link to the same file.
  */
 export function authoredInlineCodeFileLinks(text: string, fileLink: RegExp): ReadonlySet<string> {
   const authored = new Set(
     extractInlineCodeSpans(text).filter((span) => isInlineCodeFileLink(span, fileLink)),
   );
-  if (authored.size > 0) for (const href of extractMarkdownLinkHrefs(text)) authored.delete(href);
+  if (authored.size === 0) return authored;
+  for (const href of extractMarkdownLinkHrefs(text)) authored.delete(href);
+  if (text.includes("]:")) {
+    for (const match of text.matchAll(REFERENCE_DEFINITION_DESTINATION)) {
+      authored.delete(match[1] ?? match[2]!);
+    }
+  }
   return authored;
 }
 
