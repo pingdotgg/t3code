@@ -49,6 +49,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -705,8 +706,7 @@ const make = Effect.gen(function* () {
       // A retry still confirms the import it sent when the checkout is gone since.
       const orSentBundle = <E>(error: E) =>
         handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
-      let scratch = handoff.sentScratch;
-      if (projectId === undefined && scratch === undefined) {
+      const uploadScratch = Effect.gen(function* () {
         if (!project) {
           return yield* new ThreadHandoffError({
             reason: "refused",
@@ -721,7 +721,11 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        scratch = yield* upload(scope, handoff.environmentId, archive);
+        return yield* upload(scope, handoff.environmentId, archive);
+      });
+      let scratch = handoff.sentScratch;
+      if (projectId === undefined && scratch === undefined) {
+        scratch = yield* uploadScratch;
       }
       const packed =
         projectId === undefined || cwd === undefined
@@ -774,7 +778,7 @@ const make = Effect.gen(function* () {
           threadId,
           handoffId: handoff.handoffId,
         },
-        ...(scratch === undefined ? { projectId } : { scratch }),
+        ...(scratch === undefined ? { projectId } : {}),
         title: thread.title,
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
@@ -785,7 +789,14 @@ const make = Effect.gen(function* () {
         ...(bundle === undefined ? {} : { bundle }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
+        Effect.suspend(() =>
+          forwarding.call(
+            scope,
+            ProjectToolkit.tools.t3_thread_import,
+            handoff.environmentId,
+            scratch === undefined ? args : { ...args, scratch },
+          ),
+        );
       const group = thread.group;
       const importThere = group
         ? importWith({ ...importArgs, group }).pipe(
@@ -813,7 +824,27 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      const reply = yield* Effect.result(importThere);
+      let reply = yield* Effect.result(importThere);
+      // The receiver forgets pending upload owners on restart. A lost reply alone
+      // must still confirm the saved upload, even when the source folder is gone.
+      if (
+        scratch !== undefined &&
+        reply._tag === "Failure" &&
+        (reply.failure.code === "invalid_request" || reply.failure.code === "thread_not_found") &&
+        reply.failure.message === UPLOAD_OWNER_REFUSAL
+      ) {
+        const replacement = yield* uploadScratch.pipe(Effect.orElseSucceed(() => undefined));
+        if (replacement !== undefined) {
+          yield* setHandoff(
+            threadId,
+            "departing",
+            { ...handoff, confirmingImport: true, sentScratch: replacement },
+            `replace-scratch:${replacement}`,
+          );
+          scratch = replacement;
+          reply = yield* Effect.result(importThere);
+        }
+      }
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
         // A retried import returns the thread an earlier one created, so a refusal means none landed.
