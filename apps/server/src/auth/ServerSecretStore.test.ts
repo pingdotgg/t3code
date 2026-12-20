@@ -17,6 +17,7 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import { RestrictFileToCurrentUser, WindowsAclError } from "./windowsOwnerOnlyAcl.ts";
 
 const layerServerConfig = () =>
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-store-test-" });
@@ -169,5 +170,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         assert.notEqual(dacls.get("files\\delivered") ?? ownerOnly, ownerOnly);
         assert.equal(yield* fileSystem.readFileString(join(secretsDir, "earlier.bin")), "earlier");
       }).pipe(Effect.scoped, Effect.provide(layerServerConfig())),
+  );
+
+  it.effect("fails closed on Windows unless the volume has no ACLs", () =>
+    Effect.gen(function* () {
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { join } = yield* Path.Path;
+      yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+      yield* fileSystem.writeFileString(join(secretsDir, "earlier.bin"), "earlier");
+
+      const failWith = (win32Error: number) => () => {
+        throw new WindowsAclError({ call: "SetNamedSecurityInfoW", win32Error });
+      };
+
+      // ERROR_ACCESS_DENIED on an existing secret must stop the store before it reads that value.
+      const error = yield* Effect.flip(
+        ServerSecretStore.make.pipe(Effect.provideService(RestrictFileToCurrentUser, failWith(5))),
+      );
+      assert.equal(error._tag, "SecretStoreSecureError");
+
+      // ERROR_NOT_SUPPORTED: no ACL could restrict the file, so the store works as it did before.
+      const secretStore = yield* ServerSecretStore.make.pipe(
+        Effect.provideService(RestrictFileToCurrentUser, failWith(50)),
+      );
+      yield* secretStore.set("later", new TextEncoder().encode("later"));
+      assert.equal(yield* fileSystem.readFileString(join(secretsDir, "later.bin")), "later");
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(layerServerConfig()),
+    ),
   );
 });

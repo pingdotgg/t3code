@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 
+import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 
 // A single-executable server resolves packages on disk only through `require`.
@@ -115,8 +116,14 @@ const loadOwnerOnlyAcl = () => {
  * current user's SID alone, with inherited grants blocked. The file's creator owns it, so this
  * works even where the user cannot change the directory's own DACL.
  */
-export function restrictFileToCurrentUser(path: string): void {
+function restrictFileToCurrentUser(path: string): void {
   const status = loadOwnerOnlyAcl().apply(path);
   if (status !== 0)
     throw new WindowsAclError({ call: "SetNamedSecurityInfoW", win32Error: status });
 }
+
+/** The ACL call the secret store makes; tests swap it to reach failures an administrator never hits. */
+export const RestrictFileToCurrentUser = Context.Reference<(path: string) => void>(
+  "t3/auth/RestrictFileToCurrentUser",
+  { defaultValue: () => restrictFileToCurrentUser },
+);

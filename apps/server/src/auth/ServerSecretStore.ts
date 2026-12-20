@@ -13,9 +13,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
-import { restrictFileToCurrentUser, WindowsAclError } from "./windowsOwnerOnlyAcl.ts";
+import { RestrictFileToCurrentUser, WindowsAclError } from "./windowsOwnerOnlyAcl.ts";
 
 const isWindowsAclError = Schema.is(WindowsAclError);
+// ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED: the volume (FAT, exFAT, some shares) has no ACLs.
+const isAclUnavailable = ({ call, win32Error }: WindowsAclError) =>
+  call === "load koffi" || win32Error === 1 || win32Error === 50;
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -186,31 +189,41 @@ export const make = Effect.gen(function* () {
     ),
   );
   const isWindows = (yield* HostProcess.Platform) === "win32";
-  // Runs on each new secret before its bytes are written; rename and link keep the DACL.
+  const restrictFileToCurrentUser = yield* RestrictFileToCurrentUser;
+  // Runs on each secret before its bytes are written; rename and link keep the DACL. Only a volume
+  // without ACLs, or a missing native binding, lets a secret through unrestricted, as before.
   const restrictToOwner = (file: string) =>
     isWindows
       ? Effect.try({
           try: () => restrictFileToCurrentUser(file),
           catch: (cause) =>
             isWindowsAclError(cause) ? cause : new WindowsAclError({ call: "unknown", cause }),
-        })
+        }).pipe(
+          Effect.catchIf(isAclUnavailable, ({ call, win32Error }) =>
+            Effect.logWarning("Saving secrets without restricting them to the current user", {
+              call,
+              win32Error,
+            }),
+          ),
+        )
       : Effect.void;
   if (isWindows) {
-    // Secrets saved by earlier builds inherited the directory's grants. The directory itself keeps
-    // them: delivered files under `files/` must stay readable to the agent command they are for.
-    const names = yield* fileSystem
-      .readDirectory(serverConfig.secretsDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const name of names.filter((entry) => entry.endsWith(".bin"))) {
-      yield* restrictToOwner(path.join(serverConfig.secretsDir, name)).pipe(
-        Effect.catch(({ call, win32Error }) =>
-          Effect.logWarning("Could not restrict a saved secret to the current user", {
-            call,
-            win32Error,
+    yield* Effect.gen(function* () {
+      // Secrets saved by earlier builds inherited the directory's grants. The directory itself keeps
+      // them: delivered files under `files/` must stay readable to the agent command they are for.
+      const names = yield* fileSystem.readDirectory(serverConfig.secretsDir);
+      for (const name of names.filter((entry) => entry.endsWith(".bin"))) {
+        yield* restrictToOwner(path.join(serverConfig.secretsDir, name));
+      }
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreSecureError({
+            resource: `saved secrets in ${serverConfig.secretsDir}`,
+            cause,
           }),
-        ),
-      );
-    }
+      ),
+    );
   }
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
