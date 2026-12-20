@@ -417,6 +417,16 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   };
 });
 
+const completedTurnUsage = Effect.fn("completedTurnUsage")(function* (
+  session: Effect.Success<ReturnType<typeof openClaudeReplaySession>>,
+) {
+  const events = yield* session.until((event) => event.type === "turn.terminal");
+  const completed = events.findLast(
+    (event) => event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+  );
+  return completed?.type === "provider_turn.updated" ? completed.providerTurn.turnTokenUsage : null;
+});
+
 const claudeMarker = (title: string) =>
   claudeFrames.update(CLAUDE_ROOT_SESSION, {
     sessionUpdate: "session_info_update",
@@ -3516,11 +3526,20 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("counts per-turn usage for a local glm command", () =>
+  it.effect("records per-turn prompt usage for any local ACP agent", () =>
     Effect.gen(function* () {
+      const promptReturning = (result: Record<string, unknown>) => [
+        {
+          type: "expect_outbound",
+          frame: { kind: "request", method: "session/prompt", params: "<any>" },
+        },
+        {
+          type: "emit_inbound",
+          frame: { kind: "response", method: "session/prompt", result },
+        },
+      ];
       const session = yield* openClaudeReplaySession(
         [
-          // GLM reports per-turn usage on the v1 prompt response.
           ...claudeFrames.open.map((entry) =>
             entry.frame.method === "initialize" && entry.type === "emit_inbound"
               ? {
@@ -3532,47 +3551,97 @@ describe("AcpRegistryAdapterV2", () => {
                 }
               : entry,
           ),
-          {
-            type: "expect_outbound",
-            frame: { kind: "request", method: "session/prompt", params: "<any>" },
-          },
-          {
-            type: "emit_inbound",
-            frame: {
-              kind: "response",
-              method: "session/prompt",
-              result: {
-                stopReason: "end_turn",
-                usage: { totalTokens: 3_000, inputTokens: 2_500, outputTokens: 500 },
-              },
+          ...promptReturning({
+            stopReason: "end_turn",
+            usage: {
+              totalTokens: 1_280,
+              inputTokens: 1_200,
+              outputTokens: 80,
+              cachedReadTokens: 1_000,
+              cachedWriteTokens: 50,
+              thoughtTokens: 20,
             },
-          },
+          }),
+          ...promptReturning({ stopReason: "end_turn" }),
           claudeFrames.closeRequest,
           claudeFrames.closed,
         ],
         undefined,
         false,
-        { source: "local", commandPath: "/opt/glm/bin/glm" },
+        { source: "local", commandPath: "/opt/acp/custom-acp-agent" },
       );
       yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
-      const events = yield* session.until((event) => event.type === "turn.terminal");
-      const completed = events.findLast(
-        (event) =>
-          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
-      );
-      assert.deepEqual(
-        completed?.type === "provider_turn.updated" ? completed.providerTurn.turnTokenUsage : null,
-        {
-          usageScope: "main_agent",
-          usageStatus: "complete",
-          hasSubagents: false,
-          inputTokens: 2_500,
-          outputTokens: 500,
-        },
-      );
-      const terminal = events.at(-1)!;
-      if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
-      assert.equal(terminal.status, "completed");
+      assert.deepEqual(yield* completedTurnUsage(session), {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 1_200,
+        outputTokens: 80,
+        cachedInputTokens: 1_000,
+        cacheCreationTokens: 50,
+        reasoningTokens: 20,
+      });
+      yield* session.runtime.startTurn(session.turnInput(2)).pipe(Effect.forkScoped);
+      assert.deepEqual(yield* completedTurnUsage(session), {
+        usageScope: "main_agent",
+        usageStatus: "unavailable",
+        hasSubagents: false,
+      });
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("records the usage an ACP v2 agent reports when it goes idle once per turn", () =>
+    Effect.gen(function* () {
+      const idleWithUsage = (usage: Record<string, unknown>) =>
+        claudeFrames.update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "end_turn",
+          usage,
+        });
+      const session = yield* openClaudeReplaySession([
+        ...claudeFrames.open,
+        ...claudeFrames.prompt(1),
+        idleWithUsage({
+          totalTokens: 960,
+          inputTokens: 900,
+          outputTokens: 60,
+          cachedReadTokens: 700,
+          cachedWriteTokens: 40,
+          thoughtTokens: 15,
+        }),
+        ...claudeFrames.prompt(2),
+        idleWithUsage({ totalTokens: 530, inputTokens: 500, outputTokens: 30 }),
+        ...claudeFrames.prompt(3),
+        claudeFrames.idle("end_turn"),
+        claudeFrames.closeRequest,
+        claudeFrames.closed,
+      ]);
+      yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+      assert.deepEqual(yield* completedTurnUsage(session), {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 900,
+        outputTokens: 60,
+        cachedInputTokens: 700,
+        cacheCreationTokens: 40,
+        reasoningTokens: 15,
+      });
+      yield* session.runtime.startTurn(session.turnInput(2)).pipe(Effect.forkScoped);
+      assert.deepEqual(yield* completedTurnUsage(session), {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 500,
+        outputTokens: 30,
+      });
+      yield* session.runtime.startTurn(session.turnInput(3)).pipe(Effect.forkScoped);
+      assert.deepEqual(yield* completedTurnUsage(session), {
+        usageScope: "main_agent",
+        usageStatus: "unavailable",
+        hasSubagents: false,
+      });
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
