@@ -159,19 +159,27 @@ const SETTLE_EXPRESSION =
 // A label hidden at preview width may appear in full screen. Follow local <use>
 // references instead of testing visibility or counting every definition.
 const PREVIEW_EXPRESSION = `${SETTLE_EXPRESSION}.then(() => {
-  const nodes = new Set(document.querySelectorAll(
-    'svg[viewBox][preserveAspectRatio~="none"] :is(text, use):not(defs *, symbol *)'
+  const stretch = 'svg[viewBox][preserveAspectRatio~="none"]';
+  if (!document.querySelector(stretch)) return false;
+  const roots = new Set(document.querySelectorAll(
+    ':is(use, ' + stretch + '):not(defs *, symbol *, clipPath *)'
   ));
-  for (const node of nodes) {
-    if (node instanceof SVGTextElement) return true;
-    if (node instanceof SVGUseElement) {
-      const href = node.href.baseVal;
-      const target = href.startsWith("#") && document.getElementById(href.slice(1));
-      if (target) nodes.add(target);
-      continue;
-    }
-    for (const child of node.children) {
-      if (!child.matches("defs, symbol")) nodes.add(child);
+  // The same target can be used both inside and outside a stretching SVG.
+  const stretched = new Set();
+  for (const nodes of [roots, stretched]) {
+    for (const node of nodes) {
+      if (nodes === stretched && node instanceof SVGTextElement) return true;
+      if (node instanceof SVGUseElement) {
+        const href = node.href.baseVal;
+        const target = href.startsWith("#") && document.getElementById(href.slice(1));
+        if (target) nodes.add(target);
+        continue;
+      }
+      if (node.matches("defs, clipPath")) continue;
+      const children = node.matches(stretch) ? stretched : nodes;
+      for (const child of node.children) {
+        if (!child.matches("symbol")) children.add(child);
+      }
     }
   }
   return false;
