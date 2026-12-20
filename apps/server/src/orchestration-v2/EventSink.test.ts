@@ -1460,33 +1460,42 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           },
         ],
       ];
-      const reads = {
+      const readTypes = {
         withTurnItems: new Set(["run.updated", "turn-item.updated", "thread.metadata-updated"]),
         lifecycle: new Set(["run.updated", "thread.metadata-updated"]),
       };
-      const count = (reactor: EventSink.ReactorEventStream) =>
-        [...history.map((stored) => stored.event), ...liveBatches.flat()].filter((event) =>
-          reads[reactor].has(event.type),
-        ).length;
-      const read = (reactor: EventSink.ReactorEventStream) =>
-        sink.stream({ afterSequence, reactor }).pipe(
-          Stream.take(count(reactor)),
-          Stream.runCollect,
-          Effect.map((events) => Array.from(events, (stored) => stored.sequence)),
-          Effect.forkScoped,
-        );
-      const withTurnItems = yield* read("withTurnItems");
-      const lifecycle = yield* read("lifecycle");
-      yield* Effect.yieldNow;
-      const all = [...history];
-      for (const events of liveBatches) all.push(...(yield* sink.write({ events })));
-      const expected = (reactor: EventSink.ReactorEventStream) =>
-        all
-          .filter((stored) => reads[reactor].has(stored.event.type))
+      const reads = (reactor: EventSink.ReactorEventStream, events: typeof history) =>
+        events
+          .filter((stored) => readTypes[reactor].has(stored.event.type))
           .map((stored) => stored.sequence);
-
-      assert.deepEqual(yield* Fiber.join(withTurnItems), expected("withTurnItems"));
-      assert.deepEqual(yield* Fiber.join(lifecycle), expected("lifecycle"));
+      // Drain each replay before writing so every live event arrives through the subscription.
+      const readers = {
+        withTurnItems: yield* Stream.toPull(
+          sink.stream({ afterSequence, reactor: "withTurnItems" }),
+        ),
+        lifecycle: yield* Stream.toPull(sink.stream({ afterSequence, reactor: "lifecycle" })),
+      };
+      const take = Effect.fnUntraced(function* (
+        reactor: EventSink.ReactorEventStream,
+        count: number,
+      ) {
+        const sequences: Array<number> = [];
+        while (sequences.length < count) {
+          sequences.push(...(yield* readers[reactor]).map((stored) => stored.sequence));
+        }
+        return sequences;
+      });
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, history);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
+      const live = [];
+      for (const events of liveBatches) live.push(...(yield* sink.write({ events })));
+      // Live events skip the stream's own filter, so full fan-out would deliver streaming progress here.
+      for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+        const expected = reads(reactor, live);
+        assert.deepEqual(yield* take(reactor, expected.length), expected);
+      }
     }),
   );
 
