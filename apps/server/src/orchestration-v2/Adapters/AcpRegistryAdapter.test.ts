@@ -2744,7 +2744,7 @@ describe("AcpRegistryAdapter", () => {
           sessionId: "skill-session",
           initializeResult: defaultAcpInitializeResult({
             protocolVersion: 1,
-            agentCapabilities: {},
+            agentCapabilities: { loadSession: true },
           }),
           onPrompt: ({ prompt }) =>
             Effect.sync(() => {
@@ -2796,9 +2796,67 @@ describe("AcpRegistryAdapter", () => {
       });
       assert.equal((yield* third.awaitTerminal()).status, "completed");
 
+      // Fenced, inline, and indented code stay literal while prose mentions rewrite.
+      const fourth = yield* reg.thread.startTurn(
+        [
+          "`$live-skill`",
+          "```sh",
+          "echo $live-skill",
+          "```",
+          "",
+          "    echo $live-skill",
+          "\t$live-skill",
+          "",
+          "$live-skill outside code",
+        ].join("\n"),
+        {
+          runOrdinal: 4,
+          providerTurnOrdinal: 4,
+        },
+      );
+      assert.equal((yield* fourth.awaitTerminal()).status, "completed");
+
+      // After process restart, stale commands from the dead process are cleared until the
+      // replacement process advertises its own commands.
+      yield* reg.controller().terminate(acpTransportError("Injected fixture process exit"));
+      const fifth = yield* reg.thread.startTurn("$animate $live-skill after restart", {
+        runOrdinal: 5,
+        providerTurnOrdinal: 5,
+      });
+      assert.equal((yield* fifth.awaitTerminal()).status, "completed");
+
+      yield* reg
+        .controller()
+        .emitAvailableCommands(
+          [{ name: "$live-skill", description: "Dollar-prefixed after restart" }],
+          "skill-session",
+        );
+      const sixth = yield* reg.thread.startTurn("$animate $live-skill after fresh advertise", {
+        runOrdinal: 6,
+        providerTurnOrdinal: 6,
+      });
+      assert.equal((yield* sixth.awaitTerminal()).status, "completed");
+
       assert.equal(seenPrompts[0], "/animate bounce the button");
       assert.include(seenPrompts[1] ?? "", "$animate /live-skill $native-dollar");
       assert.include(seenPrompts[2] ?? "", "/live-skill still rewrites");
+      assert.include(
+        seenPrompts[3] ?? "",
+        [
+          "`$live-skill`",
+          "```sh",
+          "echo $live-skill",
+          "```",
+          "",
+          "    echo $live-skill",
+          "\t$live-skill",
+          "",
+          "/live-skill outside code",
+        ].join("\n"),
+      );
+      assert.equal(reg.spawnCount(), 2);
+      assert.include(seenPrompts[4] ?? "", "/animate $live-skill after restart");
+      assert.include(seenPrompts[5] ?? "", "$animate $live-skill after fresh advertise");
     }).pipe(Effect.provide(layerTest)),
   );
 });

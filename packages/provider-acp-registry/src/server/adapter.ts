@@ -191,7 +191,7 @@ function rewriteAcpSlashSkillMentions(text: string, skillNames: ReadonlySet<stri
       if (!skillNames.has(name)) return match;
       codeRanges ??= markdownCodeRanges(text);
       const mentionStart = offset + prefix.length;
-      if (codeRanges.some(({ start, end }) => start < mentionStart && mentionStart < end)) {
+      if (codeRanges.some(({ start, end }) => start <= mentionStart && mentionStart < end)) {
         return match;
       }
       return `${prefix}/${name}`;

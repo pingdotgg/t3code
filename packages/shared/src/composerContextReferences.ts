@@ -205,7 +205,12 @@ function codeRanges(
 ) {
   const ranges: Array<{ start: number; end: number }> = [];
   const inline = mode !== "fences";
-  if (mode !== "display" && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
+  if (
+    mode !== "display" &&
+    mode !== "code" &&
+    !markdown.includes(inline ? "`" : "```") &&
+    !markdown.includes("~~~")
+  )
     return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
@@ -223,7 +228,7 @@ function codeRanges(
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (node.type !== "code" || mode === "display") {
+      if (node.type !== "code" || mode === "display" || mode === "code") {
         ranges.push({ start, end });
         return;
       }
@@ -244,9 +249,9 @@ function codeRanges(
         valueLines + 2 <= sourceLines
       ) {
         ranges.push({ start, end });
-      } else if ((mode === "code" || mode === "completion") && opener !== undefined) {
-        // Completion includes the end offset because the caret sits there while typing in the fence.
-        ranges.push({ start, end: mode === "completion" ? end + 1 : end });
+      } else if (mode === "completion" && opener !== undefined) {
+        // Include the end offset: the caret sits there while typing in the fence.
+        ranges.push({ start, end: end + 1 });
       }
     } else if ("children" in node) {
       for (const child of node.children) visit(child);

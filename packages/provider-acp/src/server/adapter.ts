@@ -3282,6 +3282,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const advertisedCommandsBySession = yield* Ref.make(
           new Map<string, ReadonlyArray<EffectAcpSchema.AvailableCommand>>(),
         );
+        const clearAdvertisedCommands = Effect.all(
+          [
+            Ref.set(advertisedCommandsBySession, new Map()),
+            SubscriptionRef.set(advertisedCommandNames, new Map()),
+          ],
+          { discard: true },
+        );
         const compactsContext =
           flavor.supportsCompaction === true ||
           flavor.compactSession !== undefined ||
@@ -10597,6 +10604,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
           }
+          yield* clearAdvertisedCommands;
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
@@ -10748,6 +10756,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return yield* lifecycle.error;
                   }
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
+                  yield* clearAdvertisedCommands;
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
                   runtimeStartedAt = replacementStartedAt;
