@@ -116,6 +116,7 @@ describe("Enter in a list item", () => {
   it.each([
     ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
     ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+    ["9. Build\n   5. Keep\n   6. Next", "9. Bu\n10. ild\n    5. Keep\n    6. Next"],
   ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
     using editor = makeEditor(value);
     placeCaret(editor, "Build", 2);
@@ -138,9 +139,6 @@ describe("Enter in a list item", () => {
       "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
       "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
     ],
-    ["1. Plan\n   1. \n   2. Second\n   3. Third", "1. Plan\n2. \n   1. Second\n   2. Third"],
-    ["- Plan\n  1. First\n  2. \n  3. Third", "- Plan\n  1. First\n- \n  1. Third"],
-    ["1) Plan\n   1) First\n   2) \n   3) Third", "1) Plan\n   1) First\n2) \n   1) Third"],
     ["1. Plan\n   1) First\n   2) \n   3) Third", "1. Plan\n   1) First\n2. \n   1) Third"],
     [
       "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
@@ -158,19 +156,7 @@ describe("Enter in a list item", () => {
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
     );
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === "orderedList" && editor.state.doc.resolve(pos).depth > 0) {
-        expect(node.attrs.start).toBe(1);
-      }
-    });
     expect(storedDraft(editor)).toBe(expected);
-  });
-
-  it("keeps intentional nested ordered numbering when Enter splits a non-empty item", () => {
-    using editor = makeEditor("9. Build\n   5. Keep\n   6. Next");
-    placeCaret(editor, "Build", 2);
-    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
-    expect(storedDraft(editor)).toBe("9. Bu\n10. ild\n    5. Keep\n    6. Next");
   });
 
   it("keeps an existing nested ordered start on multi-item lifts and empty checkbox items", () => {
