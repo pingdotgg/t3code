@@ -988,6 +988,38 @@ it.effect(
     }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("every server's definitions list together, and a file opens on its own server", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(AppRoute.Workflows({ search: { definitions: "all" } }));
+    yield* play.expect(HtmlLocator.role("heading", { name: "Definitions" })).toExist();
+    yield* play
+      .expect(HtmlLocator.role("combobox", { name: "Environment" }))
+      .toHaveText(/All servers/);
+    yield* play.expect(HtmlLocator.role("heading", { name: "Local" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
+    assert.strictEqual(
+      router.location().url,
+      "/workflows?env=local&definitions=all&file=nightly-review.ts",
+    );
+    yield* play.expect(HtmlLocator.role("heading", { name: "nightly-review.ts" })).toExist();
+    // The breadcrumb goes back to every server's list.
+    yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
+    assert.strictEqual(router.location().url, "/workflows?definitions=all");
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/workflows" },
+        ServerConfigFixtures.makeMemory(
+          ServerConfigFixtures.serverConfig({ settings: { workflowsEnabled: true } }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("leaving a workflow file with unsaved changes asks first", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

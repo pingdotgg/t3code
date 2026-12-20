@@ -69,6 +69,8 @@ export const WorkflowDefinitionsProps = Schema.Struct({
   /** The environment whose files these are, to ask whether this session may save them. */
   environmentId: Schema.optional(EnvironmentId),
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
+  /** One server's list among every server's: the page scrolls, and the folder alone heads it. */
+  grouped: Schema.optional(Schema.Boolean),
 });
 
 /** apps/web's saveWorkflowDefinition permission: saving and deleting need terminal operate. */
@@ -629,103 +631,123 @@ export const WorkflowDefinitions = Html.component({
         );
       }
 
+      const grouped = h.props.grouped === true;
       return h.div.class("flex min-h-0 flex-1 flex-col").children(
         between,
-        h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto").children(
-          h.div.class("mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6").children(
-            h.div.class("flex items-start gap-3").children(
-              h.p.class("min-w-0 flex-1 text-xs text-muted-foreground").children(
-                interleave(
-                  m(
-                    msg`Every file in ${{ directory: part("directory") }} defines workflows. A change to one is picked up without a restart.`,
-                  ),
-                  {
-                    directory: h.code.class("font-mono text-foreground").children(files.directory),
-                  },
-                ),
-              ),
-              files.single
-                ? null
-                : model.naming === null
-                  ? Button(h, {
-                      variant: "outline",
-                      size: "sm",
-                      onPress: WorkflowDefinitionsMessage.PressedNewFile(),
-                    }).children(LucideIcon(h, Plus), m(msg("New file")))
-                  : h.form
-                      .class("flex shrink-0 items-center gap-1")
-                      .on("submit", WorkflowDefinitionsMessage.SubmittedNaming())
-                      .children(
-                        Input(h, {
-                          value: model.naming,
+        h.div
+          .class("scrollbar-gutter-both", grouped ? "contents" : "min-h-0 flex-1 overflow-auto")
+          .children(
+            h.div
+              .class(grouped ? "space-y-3" : "mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6")
+              .children(
+                h.div.class("flex items-start gap-3").children(
+                  grouped
+                    ? h.code
+                        .class("min-w-0 flex-1 self-center break-all text-xs text-muted-foreground")
+                        .children(files.directory)
+                    : h.p.class("min-w-0 flex-1 text-xs text-muted-foreground").children(
+                        interleave(
+                          m(
+                            msg`Every file in ${{ directory: part("directory") }} defines workflows. A change to one is picked up without a restart.`,
+                          ),
+                          {
+                            directory: h.code
+                              .class("font-mono text-foreground")
+                              .children(files.directory),
+                          },
+                        ),
+                      ),
+                  files.single
+                    ? null
+                    : model.naming === null
+                      ? Button(h, {
+                          variant: "outline",
                           size: "sm",
-                          width: "w-40",
-                          onUpdate: (value) => WorkflowDefinitionsMessage.UpdatedNaming({ value }),
-                        })
-                          .attr("aria-label", m(msg("File name")))
-                          .attr("placeholder", "release.ts"),
-                        Button(h, { variant: "outline", size: "compact", type: "submit" }).children(
-                          m(msg({ context: "verb, create the workflow file" })`Create`),
-                        ),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "icon-xs",
-                          onPress: WorkflowDefinitionsMessage.PressedCancelNaming(),
-                        })
-                          .attr("aria-label", m(msg("Cancel new file")))
-                          .children(LucideIcon(h, X)),
-                      ),
-            ),
-            files.files.length === 0
-              ? h.p
-                  .class(
-                    "rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground",
-                  )
-                  .children(
-                    m(
-                      msg(
-                        "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
-                      ),
-                    ),
-                  )
-              : h.ul.class("divide-y divide-border rounded-lg border border-border").children(
-                  files.files.map((file) =>
-                    h.li.key(file.name).children(
-                      PlainButton(h, {
-                        onPress: WorkflowDefinitionsMessage.PressedOpenFile({ name: file.name }),
-                      })
-                        .class(
-                          "flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-surface-raised/50",
-                        )
-                        .children(
-                          h.span
-                            .class("shrink-0 text-muted-foreground")
-                            .children(Icons.fileCode(h, 15)),
-                          h.span
-                            .class("min-w-0 flex-1")
-                            .children(
-                              h.span.class("block truncate font-mono text-sm").children(file.name),
-                              h.span
-                                .class("block truncate text-xs text-muted-foreground")
-                                .children(
-                                  file.workflows.length === 0
-                                    ? m(msg("Defines no workflows"))
-                                    : file.workflows
-                                        .map((tag) => tag.replace(/@\d+$/, ""))
-                                        .join(", "),
-                                ),
+                          onPress: WorkflowDefinitionsMessage.PressedNewFile(),
+                        }).children(LucideIcon(h, Plus), m(msg("New file")))
+                      : h.form
+                          .class("flex shrink-0 items-center gap-1")
+                          .on("submit", WorkflowDefinitionsMessage.SubmittedNaming())
+                          .children(
+                            Input(h, {
+                              value: model.naming,
+                              size: "sm",
+                              width: "w-40",
+                              onUpdate: (value) =>
+                                WorkflowDefinitionsMessage.UpdatedNaming({ value }),
+                            })
+                              .attr("aria-label", m(msg("File name")))
+                              .attr("placeholder", "release.ts"),
+                            Button(h, {
+                              variant: "outline",
+                              size: "compact",
+                              type: "submit",
+                            }).children(
+                              m(msg({ context: "verb, create the workflow file" })`Create`),
                             ),
-                          file.problems.length > 0
-                            ? h.span
-                                .class("shrink-0 text-xs font-medium text-destructive")
-                                .children(m(msg("Does not load")))
-                            : null,
-                        ),
-                    ),
-                  ),
+                            Button(h, {
+                              variant: "ghost-muted",
+                              size: "icon-xs",
+                              onPress: WorkflowDefinitionsMessage.PressedCancelNaming(),
+                            })
+                              .attr("aria-label", m(msg("Cancel new file")))
+                              .children(LucideIcon(h, X)),
+                          ),
                 ),
+                files.files.length === 0
+                  ? h.p
+                      .class(
+                        "rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground",
+                      )
+                      .children(
+                        m(
+                          msg(
+                            "No workflows yet. Make the first file here, or ask an agent to write one in that folder.",
+                          ),
+                        ),
+                      )
+                  : h.ul.class("divide-y divide-border rounded-lg border border-border").children(
+                      files.files.map((file) =>
+                        h.li.key(file.name).children(
+                          PlainButton(h, {
+                            onPress: WorkflowDefinitionsMessage.PressedOpenFile({
+                              name: file.name,
+                            }),
+                          })
+                            .class(
+                              "flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-surface-raised/50",
+                            )
+                            .children(
+                              h.span
+                                .class("shrink-0 text-muted-foreground")
+                                .children(Icons.fileCode(h, 15)),
+                              h.span
+                                .class("min-w-0 flex-1")
+                                .children(
+                                  h.span
+                                    .class("block truncate font-mono text-sm")
+                                    .children(file.name),
+                                  h.span
+                                    .class("block truncate text-xs text-muted-foreground")
+                                    .children(
+                                      file.workflows.length === 0
+                                        ? m(msg("Defines no workflows"))
+                                        : file.workflows
+                                            .map((tag) => tag.replace(/@\d+$/, ""))
+                                            .join(", "),
+                                    ),
+                                ),
+                              file.problems.length > 0
+                                ? h.span
+                                    .class("shrink-0 text-xs font-medium text-destructive")
+                                    .children(m(msg("Does not load")))
+                                : null,
+                            ),
+                        ),
+                      ),
+                    ),
+              ),
           ),
-        ),
       );
     },
   })

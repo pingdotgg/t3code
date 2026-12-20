@@ -161,7 +161,8 @@ export const WorkflowsSearch = Schema.Struct({
   run: Schema.optional(Schema.String),
   pane: Schema.optional(Schema.String),
   tab: Schema.optional(Schema.String),
-  definitions: Schema.optional(Schema.Literal("true")),
+  /** The list to return to from a file, which always opens on its own server. */
+  definitions: Schema.optional(Schema.Literals(["true", "all"])),
   file: Schema.optional(Schema.String),
   /** Only what needs you, worked through as a queue, instead of every run. */
   view: Schema.optional(Schema.Literal("queue")),
@@ -269,6 +270,8 @@ export const WorkflowsModel = Schema.Struct({
   selectedRunId: Schema.NullOr(Schema.String),
   /** Showing the definition files instead of the runs; `file` is the one open in the editor. */
   editing: Schema.Boolean,
+  /** The definitions list is every server's, grouped by server, not only this one's. */
+  allServers: Schema.Boolean,
   file: Schema.NullOr(Schema.String),
   /** The open file's title menu, while it shows. */
   fileMenu: Schema.NullOr(FileTitleMenu),
@@ -331,7 +334,12 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PressedNotHereBack: {},
   PressedOpenDefinitions: {},
   PressedBackToRuns: {},
-  RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
+  /** `environmentId` is the server whose list the file was picked from, when it is not this one. */
+  RequestedOpenFileDefinitions: {
+    name: Schema.NullOr(Schema.String),
+    environmentId: Schema.optional(EnvironmentId),
+  },
+  PickedAllServers: {},
   OpenedFileTitleMenu: { x: Schema.Number, y: Schema.Number },
   LoadedFileTitleMenu: { menu: Schema.NullOr(FileTitleMenu) },
   PickedFileTitleMenuItem: { value: Schema.String },
@@ -439,7 +447,7 @@ const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel =>
   const editing =
     search === undefined
       ? model.editing
-      : search.definitions === "true" || search.file !== undefined;
+      : search.definitions !== undefined || search.file !== undefined;
   const fromAddress =
     search === undefined
       ? model
@@ -447,6 +455,7 @@ const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel =>
           ...model,
           selectedRunId: search.run ?? null,
           editing,
+          allServers: search.definitions === "all",
           file: search.file ?? null,
           pane: search.pane ?? null,
           tab: search.tab ?? null,
@@ -472,12 +481,16 @@ const withPane = (state: WorkflowPaneState) => {
 };
 const NO_PANE = { pane: null, tab: null } as const;
 
+/** Every server's definitions list, which no one server's address holds. */
+const listsAllServers = (model: WorkflowsModel) =>
+  model.editing && model.allServers && model.file === null;
+
 const searchOf = (next: WorkflowsModel, env: EnvironmentId): WorkflowsSearch => ({
-  env,
-  ...(next.selectedRunId === null ? {} : { run: next.selectedRunId }),
+  ...(listsAllServers(next) ? {} : { env }),
+  ...(next.selectedRunId === null || listsAllServers(next) ? {} : { run: next.selectedRunId }),
   ...(next.pane === null ? {} : { pane: next.pane }),
   ...(next.tab === null ? {} : { tab: next.tab }),
-  ...(next.editing ? { definitions: "true" as const } : {}),
+  ...(next.editing ? { definitions: next.allServers ? ("all" as const) : ("true" as const) } : {}),
   ...(next.file === null ? {} : { file: next.file }),
   ...(next.queue && !next.editing ? { view: "queue" as const } : {}),
   ...(next.runOpen && !next.editing ? { detail: "run" as const } : {}),
@@ -1082,6 +1095,15 @@ const focusReady = (r: Resolved): boolean => {
   return !covered;
 };
 
+/** One server's definitions among every server's, read through that server's services. */
+const WorkflowDefinitionsOn = Component.provide(WorkflowDefinitions, {
+  key: (props) => props.environmentId,
+  layer: (environmentId) =>
+    environmentId === undefined
+      ? EnvironmentServices.parentLayer
+      : EnvironmentServices.environmentLayer(environmentId),
+});
+
 const WorkflowsViewBase = Html.component({
   name: "WorkflowsView",
   props: WorkflowsProps,
@@ -1164,6 +1186,7 @@ const WorkflowsViewBase = Html.component({
       listClaimed: false,
       selectedRunId: run,
       editing: false,
+      allServers: false,
       file: null,
       fileMenu: null,
       pane: null,
@@ -1417,17 +1440,31 @@ const WorkflowsViewBase = Html.component({
       $.evolve(stay(resolve($.model, $.props, $.queries), { named: null, reading: false }).patch),
     PressedOpenDefinitions: ($) => {
       const r = resolve($.model, $.props, $.queries);
-      const plan = address(r, { editing: true, file: null, ...NO_PANE }, "push");
+      const plan = address(r, { editing: true, allServers: false, file: null, ...NO_PANE }, "push");
+      return $.evolve(plan.patch).emit(...plan.events);
+    },
+    PickedAllServers: ($) => {
+      const r = resolve($.model, $.props, $.queries);
+      const plan = address(r, { editing: true, allServers: true, file: null, ...NO_PANE }, "push");
       return $.evolve(plan.patch).emit(...plan.events);
     },
     PressedBackToRuns: ($) => {
       const r = resolve($.model, $.props, $.queries);
-      const plan = address(r, { editing: false, file: null, ...NO_PANE }, "push");
+      const plan = address(
+        r,
+        { editing: false, allServers: false, file: null, ...NO_PANE },
+        "push",
+      );
       return $.evolve(plan.patch).emit(...plan.events);
     },
-    RequestedOpenFileDefinitions: ($, { name }) => {
+    // A file always opens on its own server, even from every server's list.
+    RequestedOpenFileDefinitions: ($, { name, environmentId }) => {
       const r = resolve($.model, $.props, $.queries);
-      const plan = address(r, { editing: true, file: name, ...NO_PANE }, "push");
+      const plan = address(
+        { ...r, env: environmentId ?? r.env },
+        { editing: true, file: name, ...NO_PANE },
+        "push",
+      );
       return $.evolve(plan.patch).emit(...plan.events);
     },
     OpenedFileTitleMenu: ($, { x, y }) =>
@@ -1600,8 +1637,16 @@ const WorkflowsViewBase = Html.component({
         ? $
         : $.evolve({ focusPending: null }).run(focusOf(target));
     },
+    // A server picked over the definitions shows its own definitions, as apps/web.
     SelectedEnvironment: ($, { environmentId }) =>
-      $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
+      opened($.model, $.props).editing
+        ? $.emit(
+            WorkflowsEvents.RequestedSearch({
+              search: { env: environmentId, definitions: "true" },
+              history: "push",
+            }),
+          )
+        : $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
     PressedPoppedOutThread: ($, event) => $.emit(WorkflowsEvents.RequestedPoppedOutThread(event)),
   },
   subscriptions: ({ model: stored, props, queries }) => {
@@ -1695,6 +1740,8 @@ const WorkflowsViewBase = Html.component({
       (environment) =>
         !workflowEnvironments.some((shown) => shown.environmentId === environment.environmentId),
     );
+    const allServers = listsAllServers(model);
+    const allServersLabel = m(msg({ context: "every T3 Code server" })`All servers`);
     const header = h.header
       .class(
         "workspace-titlebar flex h-[52px] shrink-0 items-center gap-3 border-b border-border px-5",
@@ -1755,7 +1802,8 @@ const WorkflowsViewBase = Html.component({
                   ),
           ],
         }).class("flex-1"),
-        (workflowEnvironments.length > 1 && away === null && model.enabled !== false) ||
+        (allServers && workflowEnvironments.length > 0) ||
+          (workflowEnvironments.length > 1 && away === null && model.enabled !== false) ||
           ((away !== null || model.enabled === false) && workflowEnvironments.length > 0)
           ? h.span
               .class("contents")
@@ -1765,12 +1813,18 @@ const WorkflowsViewBase = Html.component({
                   label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
                   size: "sm",
                   width: "w-auto max-w-72",
-                  value: away?.environmentId ?? h.props.environmentId,
-                  options: [...shownElsewhere, ...workflowEnvironments].map((environment) => ({
-                    value: environment.environmentId,
-                    label: environment.label,
-                  })),
+                  value: allServers ? "" : (away?.environmentId ?? h.props.environmentId),
+                  options: [
+                    ...(model.editing && (allServers || workflowEnvironments.length > 1)
+                      ? [{ value: "", label: allServersLabel }]
+                      : []),
+                    ...[...shownElsewhere, ...workflowEnvironments].map((environment) => ({
+                      value: environment.environmentId,
+                      label: environment.label,
+                    })),
+                  ],
                   onChange: (value) => {
+                    if (value === "") return WorkflowsMessage.PickedAllServers();
                     const picked = workflowEnvironments.find(
                       (environment) => environment.environmentId === value,
                     );
@@ -1818,6 +1872,30 @@ const WorkflowsViewBase = Html.component({
         // Focus that leaves the page, or goes nowhere, leaves the list's keys working.
         .on("focusout", ({ within }) => (within ? undefined : focusedIn("list")))
         .children(header, body);
+
+    if (allServers) {
+      return frame(
+        h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto").children(
+          workflowEnvironments.map(({ environmentId, label }) =>
+            h.section
+              .key(environmentId)
+              .class("mx-auto w-full max-w-3xl space-y-1 p-4 sm:p-6")
+              .children(
+                h.h2.class("truncate text-sm font-medium").children(label),
+                WorkflowDefinitionsOn(h, {
+                  key: `definitions:${environmentId}`,
+                  props: { file: null, environmentId, theme: h.props.theme, grouped: true },
+                  onEmit: (event) =>
+                    WorkflowsMessage.RequestedOpenFileDefinitions({
+                      name: event.name,
+                      environmentId,
+                    }),
+                }),
+              ),
+          ),
+        ),
+      );
+    }
 
     if (model.editing) {
       return frame(
