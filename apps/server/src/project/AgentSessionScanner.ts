@@ -1112,8 +1112,10 @@ export const make = Effect.gen(function* () {
     normalizeForWorktreeMatch(candidatePath, foldWorktreeCase).startsWith(
       normalizeForWorktreeMatch(t3Dirs.baseDir, foldWorktreeCase),
     ) || isT3ManagedWorktree(candidatePath, t3Dirs.worktreesDir, foldWorktreeCase);
+  const realHomeDir = yield* realPathOf(resolvedHomeDir);
   const homeCanBeExplicitProject =
     path.dirname(resolvedHomeDir) !== resolvedHomeDir &&
+    path.dirname(realHomeDir) !== realHomeDir &&
     !tempProjectRoots.includes(normalizedHomeDir);
   const isExcludedProjectPath = (
     candidatePath: string,

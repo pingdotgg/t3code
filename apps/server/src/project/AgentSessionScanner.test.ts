@@ -1532,6 +1532,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, symlinkHome));
         expect(symlinkScan.candidates.find((c) => c.path === homeDir)?.threadCount).toBe(2);
         expect(yield* recentIds(homeDir, symlinkHome)).toContain(wtSessionId);
+
+        const rootSymlinkHome = path.join(symlinkParent, "root");
+        yield* fileSystem.symlink(rootPath, rootSymlinkHome);
+        expect(yield* recentIds(rootSymlinkHome, rootSymlinkHome)).toEqual([]);
+        expect(yield* recentIds("~", rootSymlinkHome)).toEqual([]);
       }),
     );
 
