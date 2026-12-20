@@ -1842,6 +1842,7 @@ export const Composer = memo(function Composer(props: {
                     void addPastedImages({
                       key: draftKey,
                       environmentId,
+                      existingCount: keptAttachments.length,
                       fileURLs,
                       providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),

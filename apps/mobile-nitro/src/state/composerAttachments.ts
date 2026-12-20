@@ -621,6 +621,7 @@ async function importPastedImages(
   input: {
     readonly key: string;
     readonly environmentId: EnvironmentId;
+    readonly existingCount: number;
     readonly fileURLs: ReadonlyArray<string>;
     readonly providerFailed: boolean;
     readonly onFailure: () => void;
@@ -635,7 +636,8 @@ async function importPastedImages(
   };
   const unreadable = msg("Some images could not be read.");
   if (input.fileURLs.length === 0) return fail(mNow(unreadable));
-  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
+  const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  const remaining = draftLimit - readDraftAttachments(input.key).length;
   if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
   const files = input.fileURLs.slice(0, remaining);
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
@@ -673,7 +675,7 @@ async function importPastedImages(
     accepted.push({ ...picked, kind, id: randomUUID() });
   }
   const current = readDraftAttachments(input.key);
-  const available = Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length);
+  const available = Math.max(0, draftLimit - current.length);
   const kept = accepted.slice(0, available);
   if (accepted.length > available) {
     rejected.push(...accepted.slice(available));
@@ -708,7 +710,9 @@ async function importPastedText(
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   if (maxUploadBytes === undefined) return false;
   const existing = readDraftAttachments(input.key);
-  if (existing.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+  const draftLimit =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (input.existingAttachmentNames?.length ?? 0);
+  if (existing.length >= draftLimit) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
@@ -731,7 +735,7 @@ async function importPastedText(
     return true;
   }
   const current = readDraftAttachments(input.key);
-  if (!isCurrent() || current.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+  if (!isCurrent() || current.length >= draftLimit) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
