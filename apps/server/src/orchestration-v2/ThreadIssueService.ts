@@ -1,7 +1,7 @@
 /**
  * Issues linked to threads: the link and unlink commands the server's own surfaces (MCP) go
- * through. Tracker links retain the issue name; URL-only links retain the supplied reference
- * without requiring tracker access.
+ * through. A link records how the tracker named the issue when it was made; nothing refreshes
+ * it, and opening the issue reads its live state. A URL-only link names no tracker and needs none.
  *
  * @module orchestration-v2/ThreadIssueService
  */

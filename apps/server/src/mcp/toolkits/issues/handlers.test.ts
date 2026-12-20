@@ -458,10 +458,7 @@ describe("issue toolkit handlers", () => {
           capability: "issues",
         });
         // Naming the project or the issue outright must not skip the check.
-        const refused = {
-          _tag: "McpCapabilityUnavailableError",
-          capability: "issues",
-        };
+        const refused = { _tag: "McpCapabilityUnavailableError", capability: "issues" };
         expect(
           yield* harness
             .call("link_issue", { url: "https://board.example.test/tasks/1" }, ["pull-requests"])
@@ -522,7 +519,7 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("links an issue through a lending project without granting tracker write access", () =>
+  it.effect("links an issue another project only lends its tracker for by its URL alone", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
@@ -545,12 +542,14 @@ describe("issue toolkit handlers", () => {
         expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
         for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
           expect(yield* harness.call("link_issue", params)).toMatchObject({
-            projectId: ProjectId.make("other"),
-            key: "5",
+            projectId: PROJECT_ID,
+            tracker: "url",
             url,
           });
         }
-        expect(yield* Ref.get(harness.links)).toHaveLength(1);
+        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+          { projectId: PROJECT_ID, tracker: "url", url },
+        ]);
       }),
     ),
   );
