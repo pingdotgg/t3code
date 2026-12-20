@@ -27,7 +27,6 @@ import {
   type RuntimeMode,
   type ScheduledTaskId,
   type GitCommandError,
-  type GitManagerServiceError,
   TaskFolderError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -1083,33 +1082,13 @@ const make = Effect.gen(function* () {
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch, exactName }) =>
             Effect.gen(function* () {
-              const renamed = yield* Effect.suspend(
-                (): Effect.Effect<
-                  { readonly branch: string },
-                  GitManagerServiceError | TaskFolderError
-                > =>
-                  createdTaskFolder === null
-                    ? git.renameBranch({
-                        cwd: worktreeCwd,
-                        oldBranch,
-                        newBranch,
-                        ...(exactName ? { exactName: true } : {}),
-                      })
-                    : taskFolders.renameBranch({
-                        root: createdTaskFolder,
-                        oldBranch,
-                        newBranch,
-                        ...(exactName ? { exactName: true } : {}),
-                      }),
-              ).pipe(
-                // A cancel must see the renamed branch, or its cleanup deletes the old name.
-                Effect.tap((renamed) =>
-                  Effect.sync(() => {
-                    createdBranch = renamed.branch;
-                  }),
-                ),
-              );
-              // Keep parent metadata aligned if a failure interrupts this fiber after the git rename.
+              // Finish the rename and all shared thread updates before cleanup or retry.
+              const rename = { oldBranch, newBranch, ...(exactName ? { exactName: true } : {}) };
+              const renamed =
+                createdTaskFolder === null
+                  ? yield* git.renameBranch({ cwd: worktreeCwd, ...rename })
+                  : yield* taskFolders.renameBranch({ root: createdTaskFolder, ...rename });
+              createdBranch = renamed.branch;
               yield* threads
                 .dispatch({
                   type: "thread.metadata.update",
@@ -1128,11 +1107,6 @@ const make = Effect.gen(function* () {
                     }),
                   ),
                 );
-              return renamed;
-            }).pipe(Effect.uninterruptible),
-          ),
-          Effect.flatMap((renamed) =>
-            Effect.gen(function* () {
               // Update parents first so children inherit names; reread each pass for newly updated descendants.
               const visited = new Set([threadId]);
               while (true) {
