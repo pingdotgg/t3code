@@ -1320,10 +1320,11 @@ export const PullRequestCodeTab = Html.component({
             h.span
               .class("tabular-nums")
               .children(
-                m(
-                  msg`${plural({ count: fileCount }, { one: gtPart`${{ count: fileCount }} file`, other: gtPart`${{ count: fileCount }} files` })}`,
-                ),
-                fileCountSuffix,
+                fileCountSuffix === ""
+                  ? m(
+                      msg`${plural({ count: fileCount }, { one: gtPart`${{ count: fileCount }} file`, other: gtPart`${{ count: fileCount }} files` })}`,
+                    )
+                  : m(msg`${{ count: fileCount }}+ files`),
               ),
             hiddenTestFileCount > 0 && (files.length > 0 || model.nextCursor !== null)
               ? h.span.class("hidden items-center gap-1.5 @2xl:flex").children(

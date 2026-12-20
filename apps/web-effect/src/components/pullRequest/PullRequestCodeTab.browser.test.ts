@@ -149,6 +149,8 @@ it.live(
               (button) => button.textContent?.trim() === "Load more files",
             );
           yield* Effect.promise(() => poll(() => loadMore() !== undefined).toBe(true));
+          // More pages remain, so the count reads as a floor, as apps/web.
+          expect(container.textContent).toContain("3+ files");
           loadMore()?.click();
           const scroller = scrollerOf(container);
           expect(scroller).not.toBeNull();
