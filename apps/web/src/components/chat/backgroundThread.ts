@@ -7,5 +7,8 @@ import { createContext } from "react";
  */
 export const BackgroundThreadContext = createContext(false);
 
-/** True only for a thread kept mounted out of sight under Settings or Usage. */
+/**
+ * True only for a thread kept mounted out of sight: under Settings, Usage or the bot pane, or in
+ * the closed bot pane.
+ */
 export const HiddenThreadContext = createContext(false);

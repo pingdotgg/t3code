@@ -107,6 +107,12 @@ export type FloatingBotResizeEdge = typeof FloatingBotResizeEdge.Type;
 export const FloatingBotGesture = Schema.Union([Schema.Literal("move"), FloatingBotResizeEdge]);
 export type FloatingBotGesture = typeof FloatingBotGesture.Type;
 
+/** The screen edges a thrown panel landed against, where it shows as a button; `null` centers it on that axis. */
+export interface FloatingBotStash {
+  readonly x: "left" | "right" | null;
+  readonly y: "top" | "bottom" | null;
+}
+
 /** Where the bot shortcut landed: the main window's bot pane, or the floating panel. */
 export type BotShortcutTarget = "pane" | "floating";
 
@@ -1247,6 +1253,8 @@ export interface DesktopBridge {
    * holds there, and 0 at rest. The page draws the box below it.
    */
   onFloatingBotHeadroom?: (listener: (headroom: number) => void) => () => void;
+  /** A move released fast enough flew the panel against a screen edge, where it shows as a button. */
+  onFloatingBotStash?: (listener: (stash: FloatingBotStash) => void) => () => void;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
   /** The global bot shortcut fired. A focused app window gets its pane, anything else the panel. */
   onBotShortcut?: (listener: (target: BotShortcutTarget) => void) => () => void;

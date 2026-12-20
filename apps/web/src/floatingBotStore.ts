@@ -3,6 +3,7 @@ import {
   FLOATING_BOT_MIN_CONTENT_SIZE,
   type FloatingBotContentSize,
   type FloatingBotNativeGlassKind,
+  type FloatingBotStash,
 } from "@t3tools/contracts";
 import { create } from "zustand";
 
@@ -31,6 +32,8 @@ interface FloatingBotState {
   readonly size: FloatingBotContentSize;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
   readonly surface: FloatingBotSurface | null;
+  /** The screen edges a throw left the desktop panel against, showing as a button; null while whole. */
+  readonly stash: FloatingBotStash | null;
 }
 
 const SIZE_STORAGE_KEY = "t3code:floating-bot-size:v1";
@@ -64,6 +67,7 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
   size: readStoredSize(),
   nativeGlassKind: "none",
   surface: null,
+  stash: null,
 }));
 
 let openedSurfaces = 0;
@@ -213,6 +217,7 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
           open: false,
           mounted: false,
           nativeGlassKind: "none",
+          stash: null,
         });
       }
     });
@@ -239,7 +244,12 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
       prewarmed !== null && !prewarmed.window.closed ? prewarmed : await ensureFloatingBotSurface();
     if (surface === null || generation !== openGeneration) return false;
 
-    useFloatingBotStore.setState({ open: true, mounted: true, expanded: nextExpanded });
+    useFloatingBotStore.setState({
+      open: true,
+      mounted: true,
+      expanded: nextExpanded,
+      stash: null,
+    });
     await window.desktopBridge.resizeFloatingBot?.(
       floatingBotTargetContentSize(useFloatingBotStore.getState().size, nextExpanded),
     );
@@ -272,7 +282,16 @@ export function closeFloatingBot(): void {
 
 export function markFloatingBotClosed(): void {
   if (useFloatingBotStore.getState().open) return;
-  useFloatingBotStore.setState({ mounted: false });
+  useFloatingBotStore.setState({ mounted: false, stash: null });
+}
+
+/** Shows the desktop panel as a button at the screen edges a throw left it against. */
+export function stashFloatingBot(stash: FloatingBotStash): void {
+  if (useFloatingBotStore.getState().open) useFloatingBotStore.setState({ stash });
+}
+
+export function unstashFloatingBot(): void {
+  if (useFloatingBotStore.getState().stash !== null) useFloatingBotStore.setState({ stash: null });
 }
 
 export async function toggleFloatingBot(): Promise<boolean> {
@@ -284,7 +303,9 @@ export async function toggleFloatingBot(): Promise<boolean> {
 }
 
 export function setFloatingBotExpanded(expanded: boolean): void {
-  const { expanded: prev, size } = useFloatingBotStore.getState();
+  const { expanded: prev, size, stash } = useFloatingBotStore.getState();
+  // A stash button sits in the window's box at a screen edge; resizing the box would move it.
+  if (stash !== null) return;
   useFloatingBotStore.setState({ expanded });
   if (prev !== expanded && isElectron) {
     void window.desktopBridge?.resizeFloatingBot?.(floatingBotTargetContentSize(size, expanded));
@@ -320,6 +341,7 @@ export function destroyFloatingBotSurface(): void {
     mounted: false,
     surface: null,
     nativeGlassKind: "none",
+    stash: null,
   });
   if (surface !== null) {
     surface.stopMirroringStyles();

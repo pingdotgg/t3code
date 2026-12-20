@@ -24,6 +24,7 @@ export const SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL = "desktop:set-floating-bot-i
 export const SET_FLOATING_BOT_GESTURE_CHANNEL = "desktop:set-floating-bot-gesture";
 export const GET_FLOATING_BOT_CONTENT_SIZE_CHANNEL = "desktop:get-floating-bot-content-size";
 export const FLOATING_BOT_HEADROOM_CHANNEL = "desktop:floating-bot-headroom";
+export const FLOATING_BOT_STASH_CHANNEL = "desktop:floating-bot-stash";
 export const SET_FLOATING_BOT_SHORTCUT_CHANNEL = "desktop:set-floating-bot-shortcut";
 export const BOT_SHORTCUT_CHANNEL = "desktop:bot-shortcut";
 export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
