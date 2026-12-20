@@ -211,7 +211,7 @@ function commentPreviewText(node: Nodes): string {
     // An inline image separates the words around it.
     return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
-  // A task list item keeps its tick, as copied text does.
+  // A task list item keeps whether it is done, as the expanded comment shows.
   if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
     return node.properties.checked ? "[x]" : "[ ]";
   }
