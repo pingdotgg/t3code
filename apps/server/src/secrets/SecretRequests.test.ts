@@ -88,7 +88,8 @@ const withService = <A, E>(
     readonly closedFirst?: boolean;
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
-    readonly afterCreate?: Effect.Effect<void>;
+    readonly failedRemovals?: number;
+    readonly afterSet?: Effect.Effect<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -96,6 +97,7 @@ const withService = <A, E>(
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     let secretStatus = "pending";
     let failedRecords = options.failedRecords ?? 0;
+    let failedRemovals = options.failedRemovals ?? 0;
     const requestThreadId = options.threadId ?? threadId;
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
@@ -106,7 +108,10 @@ const withService = <A, E>(
         ServerSecretStore.ServerSecretStore.of({
           ...(options.directory === undefined ? {} : { directory: options.directory }),
           get: (name) => Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
-          set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+          set: (name, value) =>
+            Effect.sync(() => void stored.set(name, value)).pipe(
+              Effect.andThen(options.afterSet ?? Effect.void),
+            ),
           create: (name, value) =>
             stored.has(name)
               ? Effect.fail(
@@ -121,9 +126,7 @@ const withService = <A, E>(
                     ),
                   } as never),
                 )
-              : Effect.sync(() => void stored.set(name, value)).pipe(
-                  Effect.andThen(options.afterCreate ?? Effect.void),
-                ),
+              : Effect.sync(() => void stored.set(name, value)),
           getOrCreateRandom: (name, bytes) =>
             Effect.sync(() => {
               const existing = stored.get(name);
@@ -133,14 +136,17 @@ const withService = <A, E>(
               return value;
             }),
           remove: (name) =>
-            options.removeFails
-              ? Effect.fail(
+            Effect.suspend(() => {
+              if (options.removeFails || failedRemovals-- > 0) {
+                return Effect.fail(
                   new ServerSecretStore.SecretStorePersistError({
                     resource: name,
                     cause: new Error("read-only"),
                   }),
-                )
-              : Effect.sync(() => void stored.delete(name)),
+                );
+              }
+              return Effect.sync(() => void stored.delete(name));
+            }),
         }),
       ),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -343,6 +349,40 @@ it.effect("a save whose record failed can be saved again", () =>
         assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
       }),
     { failedRecords: 1 },
+  ),
+);
+
+it.effect("a retry replaces the value that a failed save could not clear", () =>
+  withService(
+    ({ service }) =>
+      Effect.gen(function* () {
+        yield* service
+          .answer({ threadId, turnItemId, answer: { type: "save", secret: "mistyped" } })
+          .pipe(Effect.flip);
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "save", secret: "ghp_secret" },
+        });
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
+      }),
+    { failedRecords: 1, failedRemovals: 1 },
+  ),
+);
+
+it.effect("declining clears the value that a failed save could not clear", () =>
+  withService(
+    ({ service, stored }) =>
+      Effect.gen(function* () {
+        yield* service
+          .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
+          .pipe(Effect.flip);
+        assert.lengthOf(valuesOf(stored), 1);
+        yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+        assert.deepEqual(valuesOf(stored), []);
+      }),
+    { failedRecords: 1, failedRemovals: 1 },
   ),
 );
 
@@ -627,7 +667,7 @@ it.effect("a fields answer interrupted between two values keeps neither", () =>
           assert.deepEqual(valuesOf(stored), []);
         }),
       {
-        afterCreate: Deferred.succeed(firstStored, undefined).pipe(Effect.andThen(Effect.never)),
+        afterSet: Deferred.succeed(firstStored, undefined).pipe(Effect.andThen(Effect.never)),
         fields: [
           { name: "email", label: "Email" },
           { name: "password", label: "Password" },
