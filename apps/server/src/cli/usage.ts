@@ -240,10 +240,12 @@ const runUsage = Effect.fn("cli.usage")(
                   });
                 return limitsReport(snapshot, DateTime.formatIso(yield* DateTime.now));
               }
+              // One request is the whole report, so wait for the settled answer, not an interim one.
               const summary = yield* client[WS_METHODS.serverGetUsageSummary]({
                 sinceDay,
                 untilDay,
                 timeZone: "UTC",
+                awaitRefresh: true,
               });
               return usageReport(name, summary);
             }).pipe(
