@@ -105,16 +105,20 @@ export function useSetThreadGroups() {
     );
     const failed = changes.flatMap(({ thread }, index) => {
       const result = results[index];
-      return result?._tag === "Failure"
-        ? [{ thread, error: squashAtomCommandFailure(result) }]
-        : [];
+      if (result?._tag !== "Failure") return [];
+      const error = squashAtomCommandFailure(result);
+      const conflict =
+        error instanceof Error && error.message.startsWith("The thread group changed.");
+      const message = thrownErrorMessage(error, m) ?? gt`Check the connection and try again.`;
+      return [{ thread, conflict, message }];
     });
-    if (failed[0]) {
+    if (failed.length > 0) {
+      const conflict = failed.find((failure) => failure.conflict);
+      const other = failed.find((failure) => !failure.conflict);
       toastManager.add({
         type: "error",
         title: gt`Some threads could not be updated`,
-        description:
-          thrownErrorMessage(failed[0].error, m) ?? gt`Check the connection and try again.`,
+        description: [conflict?.message, other?.message].filter(Boolean).join(" "),
       });
     }
     return failed;
@@ -134,6 +138,17 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
   Atom.make(
     (get) => get(visibleThreadsAtom).filter((thread) => thread.group?.id === groupId).length,
   ),
+);
+
+// A partially created group may be settled or still in flight. Respect a subsequent rename.
+const createdGroupAtom = Atom.family((group: ThreadGroup | null) =>
+  Atom.make((get) => {
+    if (!group) return null;
+    const member = get(environmentThreadShells.threadShellsAtom).find(
+      (thread) => thread.group?.id === group.id,
+    );
+    return member?.group ?? group;
+  }),
 );
 
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
@@ -164,14 +179,16 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const [pendingThreads, setPendingThreads] = useState(
     request.kind === "add" ? request.threads : [],
   );
+  const [created, setCreated] = useState<ThreadGroup | null>(null);
+  const retryGroup = useAtomValue(createdGroupAtom(created));
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
   const groupName = threadGroupName(name);
-  // Match only offered groups so typing a name cannot silently reopen a settled group.
+  // Only this dialog's own creation can be retried outside the list of offered groups.
   const namedGroup =
-    request.kind === "add"
-      ? groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase())
-      : undefined;
+    retryGroup && retryGroup.name === groupName && created?.name === groupName
+      ? retryGroup
+      : groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase());
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
@@ -186,11 +203,13 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       return;
     }
     if (request.kind === "add") {
+      if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
+        setCreated(target);
+      }
       setPendingThreads(
         await Promise.all(
-          failed.map(async ({ thread, error }) => {
-            if (!(error instanceof Error) || !error.message.startsWith("The thread group changed."))
-              return thread;
+          failed.map(async ({ thread, conflict }) => {
+            if (!conflict) return thread;
             // The conflict can beat the shell update. Capture that move before enabling retry
             // so another move while the user reviews the dialog still conflicts.
             const ref = scopeThreadRef(thread.environmentId, thread.id);
