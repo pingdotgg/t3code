@@ -52,14 +52,13 @@ it.each([
 });
 
 it("hides a terminal reset in a saved notebook stream, as it hides a screen clear", () => {
-  // Python scripts clear the console with print("\033c"); the rows before it stay, as for ESC[2J.
-  expect(notebookStreamText("Epoch 1: loss 0.52\n\u001b[H\u001b[2JEpoch 2: loss 0.31\n")).toBe(
-    "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
-  );
+  // Python scripts clear the console with print("\033c"); the rows before it stay.
   expect(notebookStreamText("Epoch 1: loss 0.52\n\u001bcEpoch 2: loss 0.31\n")).toBe(
     "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
   );
   expect(notebookStreamText("\u001bcStatus: 10%\r\u001b[KStatus: done\n")).toBe("Status: done\n");
+  // A reset's ESC also ends an open control string, so the text after it stays.
+  expect(notebookStreamText("A\n\u001bPp\u001bcText\u001b[K\n")).toBe("A\nText\n");
 });
 
 it("bounds cursor padding across many short notebook lines", () => {
