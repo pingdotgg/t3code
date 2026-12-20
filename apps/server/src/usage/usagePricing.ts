@@ -162,6 +162,15 @@ function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] 
     .toSorted((a, b) => b.thresholdTokens - a.thresholdTokens);
 }
 
+const TIER_PRICE_FIELDS = [
+  "input_cost_per_token",
+  "output_cost_per_token",
+  "cache_read_input_token_cost",
+  "cache_creation_input_token_cost",
+  "cache_creation_input_token_cost_above_1hr",
+];
+
+// LiteLLM's tiered_pricing lists contiguous prompt ranges; any malformed tier voids the whole block.
 function readTieredPricing(entry: LiteLlmEntry, match?: TokenRates): ModelRate | null {
   const raw = entry["tiered_pricing"];
   if (!Array.isArray(raw) || raw.length === 0) return null;
@@ -169,22 +178,24 @@ function readTieredPricing(entry: LiteLlmEntry, match?: TokenRates): ModelRate |
   const tiers: { start: number; end: number; rate: SpeedRates }[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
-    const t = item as LiteLlmEntry;
-    const r = t["range"];
-    const start = Array.isArray(r) && r.length === 2 ? finiteNumber(r[0], 0) : null;
-    const end = Array.isArray(r) && r.length === 2 ? finiteNumber(r[1], 0) : null;
-    const base = readTokenRates(t, "");
-    const ok = (k: string) => t[k] === undefined || t[k] === null || finiteNumber(t[k], 0) !== null;
-    if (start === null || end === null || start >= end || base === null) return null;
-    if (base.inputCostPerToken < 0 || base.outputCostPerToken < 0) return null;
-    if (!ok("cache_read_input_token_cost") || !ok("cache_creation_input_token_cost")) return null;
-    if (!ok("cache_creation_input_token_cost_above_1hr")) return null;
+    const tier = item as LiteLlmEntry;
+    const range = tier["range"];
+    if (!Array.isArray(range) || range.length !== 2) return null;
+    const start = finiteNumber(range[0], 0);
+    const end = finiteNumber(range[1], 0);
+    const rates = readTokenRates(tier, "");
+    const invalidPrice = TIER_PRICE_FIELDS.some(
+      (field) => tier[field] != null && finiteNumber(tier[field], 0) === null,
+    );
+    if (start === null || end === null || start >= end || rates === null || invalidPrice) {
+      return null;
+    }
     tiers.push({
       start,
       end,
       rate: {
-        ...base,
-        fast: multiple === null ? null : scaleTokenRates(base, multiple),
+        ...rates,
+        fast: multiple === null ? null : scaleTokenRates(rates, multiple),
         ultrafast: null,
       },
     });
@@ -245,6 +256,7 @@ export function parseRateTable(document: unknown): RateTable {
 
   // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
   addAliases(table, aliasTargets);
+  // Tiered-only entries fill only names no flat entry claims, so they cannot void or revive a flat bare name.
   const reserved = new Set(table.keys());
   for (const key of table.keys())
     reserved.add(key.includes("/") ? bareModelName(key) : bedrockBaseModelName(key));
