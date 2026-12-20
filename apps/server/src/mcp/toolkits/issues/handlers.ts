@@ -159,10 +159,14 @@ const make = Effect.gen(function* () {
       detail: "Use an HTTP or HTTPS ticket URL without embedded credentials.",
     });
 
-  /** A URL names a ticket even when no tracker can read it; a key-only reference still needs one. */
+  /**
+   * A URL names a ticket even when no tracker here can read it: none matches it (an error T3
+   * raises itself, with no tracker `cause`) or access is gone. A tracker that answered, say
+   * rate-limited or not found, fails as it would without the fallback.
+   */
   const orNullForUrl = (url: string | undefined) => ({
     IssueOperationError: (error: IssueOperationError) =>
-      url === undefined ? Effect.fail(error) : Effect.succeed(null),
+      url === undefined || error.cause !== undefined ? Effect.fail(error) : Effect.succeed(null),
     IssueUnavailableError: (error: IssueUnavailableError) =>
       url === undefined ? Effect.fail(error) : Effect.succeed(null),
   });

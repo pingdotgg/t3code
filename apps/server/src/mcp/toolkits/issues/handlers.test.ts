@@ -2,6 +2,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
   MessageId,
@@ -601,6 +602,33 @@ describe("issue toolkit handlers", () => {
         expect(yield* harness.call("link_issue", { key: "7" }).pipe(Effect.flip)).toMatchObject({
           _tag: "IssueUnavailableError",
         });
+      }),
+    ),
+  );
+
+  it.effect("fails, and saves nothing, when a configured tracker answers with an error", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const reason of ["rate-limited", "not-found"] as const) {
+          const harness = yield* makeHarness({
+            issueOverrides: {
+              ...defaultIssueOverrides,
+              linkMetadata: () =>
+                Effect.fail(
+                  new IssueOperationError({
+                    operation: "linkMetadata",
+                    detail: reason,
+                    reason,
+                    cause: new Error(reason),
+                  }),
+                ),
+            },
+          });
+          expect(
+            yield* harness.call("link_issue", { url: detail.url }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "IssueOperationError", reason });
+          expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        }
       }),
     ),
   );
