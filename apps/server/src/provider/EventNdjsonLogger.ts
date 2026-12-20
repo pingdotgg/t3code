@@ -434,6 +434,18 @@ async function isProviderLogFile(
   }
 }
 
+const RETENTION_CONCURRENCY = 32;
+async function mapWithConcurrency<T, R>(items: ReadonlyArray<T>, worker: (item: T) => Promise<R>) {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(RETENTION_CONCURRENCY, items.length) }, async () => {
+      for (let i = next++; i < items.length; i = next++) results[i] = await worker(items[i]!);
+    }),
+  );
+  return results;
+}
+
 async function enforceRetention(input: {
   readonly directory: string;
   readonly maxTotalBytes: number;
@@ -466,39 +478,49 @@ async function enforceRetention(input: {
     if (base?.startsWith(input.filePrefix) && base.endsWith(".log")) pending.add(base);
   }
 
+  const candidates: Array<{ filePath: string; name: string; group: string; check: boolean }> = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const filePath = NodePath.join(input.directory, entry.name);
     const sidecar = rotationSidecarBase(entry.name);
+    const isPendingSidecar = Boolean(sidecar && pending.has(sidecar));
+    if (!isPendingSidecar && !/\.log(?:\.\d+)?$/u.test(entry.name)) continue;
     const base = sidecar ?? entry.name.replace(/\.\d+$/u, "");
     const group = pending.has(base) ? base : entry.name;
+    const check = !isPendingSidecar && !entry.name.startsWith(input.filePrefix);
+    candidates.push({ filePath, name: entry.name, group, check });
+  }
+
+  const probed = await mapWithConcurrency(candidates, async ({ filePath, name, check }) => {
     try {
-      if (
-        !(sidecar && pending.has(sidecar)) &&
-        !(await isProviderLogFile(filePath, entry.name, input.filePrefix))
-      )
-        continue;
-      const stat = await NodeFS.promises.stat(filePath);
+      if (check && !(await isProviderLogFile(filePath, name, input.filePrefix))) return undefined;
+      return await NodeFS.promises.stat(filePath);
+    } catch (cause) {
+      return { cause };
+    }
+  });
+  for (let i = 0; i < candidates.length; i++) {
+    const stat = probed[i];
+    if (!stat) continue;
+    const { group, filePath } = candidates[i]!;
+    if ("cause" in stat) {
+      unreadable.add(group);
+      failures.push({ filePath, cause: stat.cause });
+    } else {
       const file = files.get(group) ?? { name: group, members: [], mtimeMs: stat.mtimeMs };
       file.members.push({ path: filePath, size: stat.size });
       file.mtimeMs = Math.max(file.mtimeMs, stat.mtimeMs);
       totalBytes += stat.size;
       files.set(group, file);
-    } catch (cause) {
-      unreadable.add(group);
-      failures.push({ filePath, cause });
     }
   }
 
+  const canRemove = (file: RetentionEntry) =>
+    !unreadable.has(file.name) &&
+    !input.activeFilePaths.has(NodePath.join(input.directory, file.name));
   const removalOrder = (path: string) =>
     path.endsWith(".rotating.json") ? 2 : path.endsWith(".rotating") ? 1 : 0;
-  const remove = async (file: RetentionEntry) => {
-    if (
-      unreadable.has(file.name) ||
-      input.activeFilePaths.has(NodePath.join(input.directory, file.name))
-    ) {
-      return false;
-    }
+  const remove = async (file: RetentionEntry): Promise<FileOperationFailure | undefined> => {
     // Keep the staged file and journal until the other payload files have been removed.
     file.members.sort((left, right) => removalOrder(left.path) - removalOrder(right.path));
     while (file.members.length > 0) {
@@ -506,25 +528,44 @@ async function enforceRetention(input: {
       try {
         await NodeFS.promises.rm(filePath, { force: true });
       } catch (cause) {
-        failures.push({ filePath, cause });
-        return false;
+        return { filePath, cause };
       }
       file.members.shift();
       totalBytes -= size;
     }
-    return true;
+    return undefined;
+  };
+  const removeWave = async (batch: ReadonlyArray<RetentionEntry>, retry?: RetentionEntry[]) => {
+    const errs = await mapWithConcurrency(batch, remove);
+    for (let i = 0; i < batch.length; i++) {
+      if (!errs[i]) continue;
+      failures.push(errs[i]!);
+      retry?.push(batch[i]!);
+    }
   };
 
+  const expired: RetentionEntry[] = [];
   const retained: RetentionEntry[] = [];
   for (const file of files.values()) {
-    if (input.now - file.mtimeMs <= input.maxAgeMs || !(await remove(file))) retained.push(file);
+    (input.now - file.mtimeMs > input.maxAgeMs && canRemove(file) ? expired : retained).push(file);
   }
+  await removeWave(expired, retained);
+  if (totalBytes <= input.maxTotalBytes) return { failures };
 
-  for (const file of retained.toSorted(
+  const sorted = retained.toSorted(
     (left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name),
-  )) {
-    if (totalBytes <= input.maxTotalBytes) break;
-    await remove(file);
+  );
+  for (let cursor = 0; totalBytes > input.maxTotalBytes && cursor < sorted.length;) {
+    let targetBytes = totalBytes - input.maxTotalBytes;
+    const wave: RetentionEntry[] = [];
+    for (; targetBytes > 0 && cursor < sorted.length; cursor++) {
+      const file = sorted[cursor]!;
+      if (!canRemove(file)) continue;
+      wave.push(file);
+      for (const member of file.members) targetBytes -= member.size;
+    }
+    if (wave.length === 0) break;
+    await removeWave(wave);
   }
 
   return { failures };

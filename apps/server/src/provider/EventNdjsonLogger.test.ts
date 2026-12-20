@@ -5,7 +5,8 @@ import * as NodePath from "node:path";
 
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -327,5 +328,149 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }
     }),
+  );
+
+  const eacces = () => Object.assign(new Error("denied"), { code: "EACCES" });
+  const writeLog = (dir: string, name: string, size: number, mtimeSec?: number) => {
+    const p = NodePath.join(dir, name);
+    NodeFS.writeFileSync(p, "");
+    if (size) NodeFS.truncateSync(p, size);
+    if (mtimeSec !== undefined) NodeFS.utimesSync(p, mtimeSec, mtimeSec);
+    return p;
+  };
+  const runRetention = <A, E, R>(body: (dir: string, warn: string[]) => Effect.Effect<A, E, R>) => {
+    const warnings: string[] = [];
+    const log = Logger.make(({ message }) =>
+      warnings.push((message as [string, { filePath: string }])[1].filePath),
+    );
+    return Effect.acquireUseRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-"))),
+      (dir) => body(dir, warnings),
+      (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+    ).pipe(Effect.provide(Logger.layer([log])));
+  };
+  const spyRm = (blocked: string, shouldFail: () => boolean) => {
+    const real = NodeFS.promises.rm.bind(NodeFS.promises);
+    return vi.spyOn(NodeFS.promises, "rm").mockImplementation(async (p, opts) => {
+      if (String(p) === blocked && shouldFail()) throw eacces();
+      await real(p, opts);
+    });
+  };
+  const closeStore = (dir: string) =>
+    Effect.flatMap(makeEventNdjsonLogStore(NodePath.join(dir, "events.log")), (s) => s.close());
+
+  it.effect("probes concurrently with deterministic failure order and prefix pre-filter", () =>
+    runRetention((dir, warnings) =>
+      Effect.gen(function* () {
+        for (const n of ["a", "b", "c", "d"]) writeLog(dir, `events.${n}.log`, 0);
+        NodeFS.writeFileSync(NodePath.join(dir, "legacy.log"), "[2026-01-01] NTIVE: {}\n");
+        NodeFS.writeFileSync(NodePath.join(dir, "notes.txt"), "ignore");
+        const [firstFail, secondFail] = NodeFS.readdirSync(dir)
+          .filter((name) => /^events\.[ab]\.log$/.test(name))
+          .map((name) => NodePath.join(dir, name));
+        const opened: string[] = [];
+        const realOpen = NodeFS.promises.open.bind(NodeFS.promises);
+        const realStat = NodeFS.promises.stat.bind(NodeFS.promises);
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const gate = Promise.withResolvers<void>();
+        const first = Promise.withResolvers<void>();
+        using _open = vi.spyOn(NodeFS.promises, "open").mockImplementation((path, ...args) => {
+          opened.push(NodePath.basename(String(path)));
+          return realOpen(path, ...args);
+        });
+        using _stat = vi.spyOn(NodeFS.promises, "stat").mockImplementation(async (path, opts) => {
+          if ((maxInFlight = Math.max(maxInFlight, ++inFlight)) >= 2) gate.resolve();
+          try {
+            await gate.promise;
+            if (String(path) === firstFail) await first.promise;
+            else if (String(path) === secondFail) first.resolve();
+            else return await realStat(path, opts);
+            throw eacces();
+          } finally {
+            inFlight -= 1;
+          }
+        });
+        yield* closeStore(dir);
+        assert.isAtLeast(maxInFlight, 2);
+        assert.deepEqual(opened, ["legacy.log"]);
+        assert.deepEqual(warnings, [firstFail, secondFail]);
+      }),
+    ),
+  );
+
+  it.effect("deletes expired sidecar groups concurrently in payload-before-journal order", () =>
+    runRetention((dir) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("16 days");
+        const oldSec = Math.floor((yield* Clock.currentTimeMillis) / 1_000) - 15 * 86_400;
+        const stems = ["events.one.log", "events.two.log"];
+        for (const s of stems)
+          for (const x of ["", ".1", ".rotating", ".rotating.json"])
+            writeLog(dir, `${s}${x}`, 1, oldSec);
+        const realRm = NodeFS.promises.rm.bind(NodeFS.promises);
+        const order: Record<string, string[]> = {};
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const gate = Promise.withResolvers<void>();
+        using _rm = vi.spyOn(NodeFS.promises, "rm").mockImplementation(async (path, opts) => {
+          const name = NodePath.basename(String(path));
+          (order[name.replace(/(?:\.1|\.rotating(?:\.json)?)$/, "")] ??= []).push(name);
+          if ((maxInFlight = Math.max(maxInFlight, ++inFlight)) >= 2) gate.resolve();
+          try {
+            if (maxInFlight < 2) await gate.promise;
+            await realRm(path, opts);
+          } finally {
+            inFlight -= 1;
+          }
+        });
+        yield* closeStore(dir);
+        assert.isAtLeast(maxInFlight, 2);
+        for (const s of stems)
+          assert.deepEqual(order[s]?.slice(-2), [`${s}.rotating`, `${s}.rotating.json`]);
+        assert.deepEqual(NodeFS.readdirSync(dir), []);
+      }),
+    ),
+  );
+
+  it.effect("evicts the next oldest over-budget file when an earlier removal fails", () =>
+    runRetention((dir, warnings) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("16 days");
+        const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+        for (let i = 0; i < 5; i++)
+          writeLog(dir, `events.f${i}.log`, 200 * 1024 * 1024, now - (5 - i) * 86_400);
+        const blocked = NodePath.join(dir, "events.f0.log");
+        using _rm = spyRm(blocked, () => true);
+        yield* closeStore(dir);
+        assert.deepEqual(NodeFS.readdirSync(dir).toSorted(), ["events.f0.log", "events.f4.log"]);
+        assert.deepEqual(warnings, [blocked]);
+      }),
+    ),
+  );
+
+  it.effect("retries failed expired sidecar group on over-budget pass", () =>
+    Effect.forEach([false, true], (transient) =>
+      runRetention((dir, warnings) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("16 days");
+          const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+          const mib = 1024 * 1024;
+          writeLog(dir, "events.old.log", 100 * mib, now - 15 * 86_400);
+          const blocked = writeLog(dir, "events.old.log.rotating", 200 * mib, now - 15 * 86_400);
+          writeLog(dir, "events.old.log.rotating.json", 1024, now - 15 * 86_400);
+          writeLog(dir, "events.f1.log", 200 * mib, now - 2 * 86_400);
+          writeLog(dir, "events.f2.log", 200 * mib, now - 86_400);
+          let tries = 0;
+          using _rm = spyRm(blocked, () => !transient || tries++ === 0);
+          yield* closeStore(dir);
+          const kept = transient
+            ? ["events.f1.log", "events.f2.log"]
+            : ["events.f2.log", "events.old.log.rotating", "events.old.log.rotating.json"];
+          assert.deepEqual(NodeFS.readdirSync(dir).toSorted(), kept);
+          assert.deepEqual(warnings, transient ? [blocked] : [blocked, blocked]);
+        }),
+      ),
+    ),
   );
 });
