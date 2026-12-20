@@ -600,7 +600,7 @@ export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const invocation = yield* azureCliInvocation();
   // Automated az polling otherwise writes ~/.azure/telemetry entries and spawns upload subprocesses per call.
-  const azEnv: NodeJS.ProcessEnv = {
+  const azEnv = {
     ...invocation.env,
     AZURE_CORE_COLLECT_TELEMETRY: "false",
   };

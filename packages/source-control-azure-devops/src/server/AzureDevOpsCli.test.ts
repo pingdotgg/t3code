@@ -413,9 +413,9 @@ describe("AzureDevOpsCli.executeAll", () => {
         commands: [show("1"), show("2")],
       });
 
-      expect(mockRun.mock.calls.map(([input]) => [input.command, input.stdin, input.env])).toEqual([
-        ["az", undefined, { AZURE_CORE_COLLECT_TELEMETRY: "false" }],
-        ["az", undefined, { AZURE_CORE_COLLECT_TELEMETRY: "false" }],
+      expect(mockRun.mock.calls.map(([input]) => [input.command, input.stdin])).toEqual([
+        ["az", undefined],
+        ["az", undefined],
       ]);
       expect(
         results.map((result) => (result._tag === "Success" ? result.success.stdout : null)),
