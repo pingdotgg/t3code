@@ -92,6 +92,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./speech-model-search": {
+      "types": "./src/speechModelSearch.ts",
+      "default": "./src/speechModelSearch.ts"
+    },
     "./upload-progress": {
       "types": "./src/uploadProgress.ts",
       "default": "./src/uploadProgress.ts"
