@@ -103,15 +103,26 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpBaseUrl: "http://192.168.1.70:3773",
         dpopEnabled: true,
       });
+      const bearer = Story.Host.define("env-bearer-tickets", {
+        label: "Bearer Box",
+        httpBaseUrl: "https://bearer.example.test",
+      });
       const tickets = (count: number) => ({
         httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count },
       });
 
       return Story.make({
         name: "direct-dpop-header-upgrade-and-ticket-fallback",
-        connection: { directWebSocketHeaders: true },
-        hosts: [paired],
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [paired, bearer],
       })(
+        // DPoP-only headers leave a Bearer pairing on tickets, which a proxy that drops
+        // upgrade headers lets through.
+        Connection.setEndpoint(bearer, { rejectSocketHeaders: true }),
+        Story.Client.registerBearer(bearer),
+        Story.Client.awaitConnected(bearer, { minGeneration: 1 }),
+        Connection.expectTransport(bearer, { socketCount: 1, ...tickets(1) }),
+
         Story.Client.pair(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 1 }),
         Connection.expectTransport(paired, { socketCount: 1, ...tickets(0) }),
