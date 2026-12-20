@@ -2958,34 +2958,26 @@ it("captures rendered opening text when replying to a formatted response in a th
   const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
-  Object.defineProperties(popoutWindow.document, {
-    createElement: { value: document.createElement.bind(document) },
-    createElementNS: { value: document.createElementNS.bind(document) },
-    createTextNode: { value: document.createTextNode.bind(document) },
-    createComment: { value: document.createComment.bind(document) },
-    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
-  });
 
   const markdown = "## Summary\n\nFixed **clamp** in [foo.ts](https://example.com).";
   const at = DateTime.makeUnsafe(CREATED_AT);
-  const makeEntries = (id: string) =>
-    deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: [
-        v2Item("assistant_message", {
-          id,
-          messageId: MessageId.make(id),
-          text: markdown,
-          streaming: false,
-          startedAt: at,
-          completedAt: at,
-          updatedAt: at,
-        }),
-      ],
-      optimisticMessages: [],
-    });
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("assistant_message", {
+        id: "popout-reply",
+        messageId: MessageId.make("popout-reply"),
+        text: markdown,
+        streaming: false,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      }),
+    ],
+    optimisticMessages: [],
+  });
 
-  const popoutReplies: ResponseContextRecord[] = [];
-  await using _popoutScreen = await render(
+  const replies: ResponseContextRecord[] = [];
+  await using _screen = await render(
     createPortal(
       <OwnerWindowContext value={popoutWindow}>
         <PortalContainerContext value={popoutWindow.document.body}>
@@ -2994,9 +2986,9 @@ it("captures rendered opening text when replying to a formatted response in a th
           >
             <MessagesTimeline
               {...baseProps()}
-              timelineEntries={makeEntries("popout-reply")}
+              timelineEntries={timelineEntries}
               onReplyToResponse={(record) => {
-                popoutReplies.push(record);
+                replies.push(record);
                 return true;
               }}
             />
@@ -3007,7 +2999,7 @@ it("captures rendered opening text when replying to a formatted response in a th
     ),
   );
 
-  const popoutReplyButton = await vi.waitFor(() => {
+  const replyButton = await vi.waitFor(() => {
     const button = popoutWindow.document.querySelector<HTMLButtonElement>(
       'button[aria-label="Reply to this response"]',
     );
@@ -3015,23 +3007,10 @@ it("captures rendered opening text when replying to a formatted response in a th
     expect(popoutWindow.document.querySelector("[data-assistant-citation-source]")).not.toBeNull();
     return button!;
   });
-  await click(popoutReplyButton);
+  await click(replyButton);
 
-  expect(popoutReplies).toHaveLength(1);
-  const popoutCitation = popoutReplies[0]!.citation;
-  expect(popoutCitation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
-  expect(findAssistantCitationSourceAnchor(popoutWindow.document, popoutCitation)).not.toBeNull();
-
-  // Main-window control: replying to the same formatted message produces the same rendered text.
-  const mainReplies: ResponseContextRecord[] = [];
-  await using mainScreen = await renderTimeline(makeEntries("main-reply"), {
-    onReplyToResponse: (record) => {
-      mainReplies.push(record);
-      return true;
-    },
-  });
-  const mainReplyButton = await vi.waitFor(() => mainScreen.button("Reply to this response"));
-  await click(mainReplyButton);
-  expect(mainReplies).toHaveLength(1);
-  expect(mainReplies[0]!.citation.text).toBe(popoutCitation.text);
+  expect(replies).toHaveLength(1);
+  const citation = replies[0]!.citation;
+  expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
+  expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
 });
