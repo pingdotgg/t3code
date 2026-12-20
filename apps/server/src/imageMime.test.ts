@@ -19,5 +19,25 @@ describe("imageMime", () => {
       mimeType: "image/png",
       base64: "SGVsbG8h",
     });
+    expect(parseBase64DataUrl("data:image/png;base64,AB==")).toEqual({
+      mimeType: "image/png",
+      base64: "AB==",
+    });
+    const chunked = `${"A".repeat(65_538)}==`;
+    expect(parseBase64DataUrl(`data:image/png;base64,${chunked}`)).toEqual({
+      mimeType: "image/png",
+      base64: chunked,
+    });
+    const spaced = `${"A".repeat(65_536)}\nAAAA`;
+    expect(parseBase64DataUrl(`data:image/png;base64,${spaced}`)).toEqual({
+      mimeType: "image/png",
+      base64: "A".repeat(65_540),
+    });
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}=AAAAAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_535)}!AAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}    AAAA`)).toEqual({
+      mimeType: "image/png",
+      base64: "A".repeat(65_536),
+    });
   });
 });
