@@ -16,7 +16,7 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 
 To keep preferences such as snooze presets and default models in sync, turn on **Settings → Maintenance → Sync settings across environments** on each participating environment. Sync starts off. A client connected to both environments needs permission to change settings on both. An offline environment catches up when it reconnects. A model selection waits until the model is available.
 
-Edit a single environment to keep its value different, even when that value is the built-in default. A bulk edit leaves that override in place. If you turn sync off, change a shared preference, and turn sync back on, the changed value stays local. Choose **Use synced value** to follow the shared preference again. Device preferences, project overrides, provider configurations, and credentials stay local.
+Select environments by name to keep their values local, even when you select every machine or choose a built-in default. Choose **All environments** to change the shared preference. Local overrides stay in place. If you turn sync off, change a shared preference, and turn sync back on, the changed value stays local. Choose **Use synced value** to follow the shared preference again. On mobile, find this action under the environment’s name in **Settings → Maintenance**. Device preferences, project overrides, provider configurations, and credentials stay local.
 
 ## Pin and archive projects
 

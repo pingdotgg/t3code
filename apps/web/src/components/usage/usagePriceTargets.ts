@@ -1,3 +1,7 @@
+import {
+  scopeSettingsPatch,
+  type SettingsWriteScope,
+} from "@t3tools/client-runtime/state/shared-settings";
 import type {
   EnvironmentId,
   ServerSettingsPatch,
@@ -6,7 +10,6 @@ import type {
 import { getMessages, msg } from "gt-react";
 
 export type UsagePriceKey = "usagePriceOverrides" | "usageModelAliases";
-export type UsagePriceScope = "all" | "selected";
 
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
@@ -29,7 +32,7 @@ export type UsagePriceWriteResult =
 
 /** Destinations settle independently; retries pass only failures. */
 export async function writeUsagePrices(input: {
-  readonly scope: UsagePriceScope;
+  readonly scope: SettingsWriteScope;
   readonly targets: readonly UsagePriceTarget[];
   readonly changes: ReadonlyMap<EnvironmentId, readonly UsagePriceChange[]>;
   readonly write: (input: {
@@ -49,8 +52,6 @@ export async function writeUsagePrices(input: {
       const aliases = changes.flatMap((change) =>
         "alias" in change ? [[change.model, change.alias] as const] : [],
       );
-      // The server can enable or disable sync while this save is in flight.
-      const local = input.scope === "selected" && target.supportsSync;
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
       } else if (aliases.length > 0 && target.aliases === null) {
@@ -63,22 +64,18 @@ export async function writeUsagePrices(input: {
               : await input.write({
                   environmentId: target.environmentId,
                   input: {
-                    patch: {
-                      ...(local
-                        ? {
-                            settingsSyncLocalOverrides: {
-                              ...(prices.length ? { usagePriceOverrides: true } : {}),
-                              ...(aliases.length ? { usageModelAliases: true } : {}),
-                            },
-                          }
-                        : {}),
-                      ...(prices.length > 0
-                        ? { usagePriceOverrides: Object.fromEntries(prices) }
-                        : {}),
-                      ...(aliases.length > 0
-                        ? { usageModelAliases: Object.fromEntries(aliases) }
-                        : {}),
-                    },
+                    patch: scopeSettingsPatch(
+                      {
+                        ...(prices.length > 0
+                          ? { usagePriceOverrides: Object.fromEntries(prices) }
+                          : {}),
+                        ...(aliases.length > 0
+                          ? { usageModelAliases: Object.fromEntries(aliases) }
+                          : {}),
+                      },
+                      input.scope,
+                      target.supportsSync === true,
+                    ),
                   },
                 });
           result =

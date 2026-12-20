@@ -42,8 +42,6 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
-  planMobileScopedSettingsClear,
-  planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
@@ -52,10 +50,14 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
   T3_TOOLS_TITLE,
+  planMobileScopedSettingsPatch,
+  planMobileScopedSettingsClear,
+  settingsWriteScope,
+  settingsSyncControls,
+  SETTINGS_SYNC_TITLE,
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
-  supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
@@ -153,32 +155,6 @@ const STREAMING_CHOICES: ReadonlyArray<{
   },
 ];
 
-// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-]);
-
-function planServerSettingsWrites(
-  targets: readonly ScopedMobileSettingsTarget[],
-  projectSelected: boolean,
-  patch: ServerSettingsPatch,
-) {
-  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
-}
-
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
@@ -201,7 +177,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { selectedTargets, selectedIds, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const projectSelected = selectedProjectKey !== null;
@@ -213,9 +190,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
   const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
-  const targetsKey = targets
-    .map((target) => `${target.environment.environmentId}:${target.projectId}`)
-    .join(",");
+  const scope = projectSelected ? "project" : settingsWriteScope(selectedIds);
+  const targetsKey =
+    scope +
+    ":" +
+    targets.map((target) => `${target.environment.environmentId}:${target.projectId}`).join(",");
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget[] | null
   >(null);
@@ -251,7 +230,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    const writes = planMobileScopedSettingsPatch(targets, scope, patch);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -265,6 +244,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       // These targets may not show this write yet, so send it again with the
       // queued patch; project overrides are replaced whole.
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+    });
+  };
+  const writeSyncSetting = (environmentId: EnvironmentId, patch: ServerSettingsPatch) => {
+    if (writeInFlight.current || !readEnvironmentScope(environmentId, AuthSettingsWriteScope))
+      return;
+    writeInFlight.current = true;
+    setPendingWrites((count) => count + 1);
+    void writeSettings(targets, [{ environmentId, patch }]).finally(() => {
+      writeInFlight.current = false;
+      setPendingWrites((count) => count - 1);
     });
   };
   const clearProjectOverrides = () => {
@@ -649,6 +638,37 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ))}
                   </SettingsSection>
                 ) : null}
+                {!projectSelected &&
+                  selectedTargets.map(({ environmentId, label, serverConfig }) => {
+                    const sync = settingsSyncControls(environmentId, serverConfig);
+                    if (!sync) return null;
+                    const busy = pendingWrites > 0 || !writableEnvironments.has(environmentId);
+                    return (
+                      <SettingsSection key={environmentId} title={label}>
+                        <SettingsSwitchRow
+                          icon="arrow.clockwise"
+                          label={m(SETTINGS_SYNC_TITLE)}
+                          subtitle={m(sync.description)}
+                          value={sync.enabled}
+                          disabled={busy || sync.managed}
+                          onValueChange={(syncSettingsEnabled) =>
+                            writeSyncSetting(environmentId, { syncSettingsEnabled })
+                          }
+                        />
+                        {sync.entries.map(({ key, title, detail, patch }) => (
+                          <SettingsRow
+                            key={key}
+                            icon="arrow.uturn.forward"
+                            label={m(title)}
+                            value={m(detail)}
+                            valuePosition="below"
+                            disabled={busy || !patch}
+                            onPress={() => patch && writeSyncSetting(environmentId, patch)}
+                          />
+                        ))}
+                      </SettingsSection>
+                    );
+                  })}
                 <SettingsSection title={gt`Updates`}>
                   <SettingsSwitchRow
                     icon="arrow.clockwise"

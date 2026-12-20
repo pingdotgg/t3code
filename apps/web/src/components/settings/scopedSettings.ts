@@ -28,7 +28,7 @@ import {
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
+import { scopeSettingsPatch } from "@t3tools/client-runtime/state/shared-settings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -337,7 +337,6 @@ export function planScopedSettingsPatch(
   options?: {
     readonly deviceOnly?: boolean;
     readonly singleEnvironment?: boolean;
-    readonly hasMultipleEnvironments?: boolean;
   },
   m: M = mSource,
 ) {
@@ -361,39 +360,6 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
-  const touchedSynced = touchedSyncedKeysForPatch(serverPatch);
-  const pinAllTouched =
-    scope.kind === "environment" &&
-    options?.singleEnvironment !== true &&
-    (options?.hasMultipleEnvironments ?? environments.length > 1);
-  const maybeAddLocalOverrides = (
-    environment: ScopedSettingsEnvironment,
-    previous: ServerSettings,
-  ): ServerSettingsPatch => {
-    if (
-      (scope.kind !== "environment" &&
-        !(options?.singleEnvironment === true && connectedEnvironments.length === 1)) ||
-      touchedSynced.length === 0 ||
-      serverPatch.settingsSyncLocalOverrides !== undefined ||
-      environment.serverConfig?.environment?.capabilities?.settingsSync !== true ||
-      !previous.syncSettingsEnabled
-    ) {
-      return serverPatch;
-    }
-    const keysToPin = pinAllTouched
-      ? touchedSynced
-      : touchedSynced.filter((key) => {
-          const entry =
-            previous.syncedSettings[hostOverrideEntryKey(environment.environmentId, key)];
-          return entry !== undefined && entry.cleared !== true;
-        });
-    return keysToPin.length > 0
-      ? {
-          ...serverPatch,
-          settingsSyncLocalOverrides: Object.fromEntries(keysToPin.map((key) => [key, true])),
-        }
-      : serverPatch;
-  };
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
@@ -462,7 +428,13 @@ export function planScopedSettingsPatch(
                   ))
               )
                 return [];
-              const envPatch = maybeAddLocalOverrides(environment, previous);
+              const envPatch = scopeSettingsPatch(
+                serverPatch,
+                scope.kind === "environment" || options?.singleEnvironment === true
+                  ? "selected"
+                  : "all",
+                supported,
+              );
               return [
                 {
                   environmentId: environment.environmentId,

@@ -1,3 +1,7 @@
+import {
+  settingsWriteScope,
+  type SettingsWriteScope,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
@@ -46,7 +50,6 @@ import {
 import {
   writeUsagePrices,
   type UsagePriceKey,
-  type UsagePriceScope,
   type UsagePriceTarget,
   type UsagePriceWriteResult,
 } from "./usagePriceTargets";
@@ -113,7 +116,7 @@ const isModelOnlyDraft = (draft: UsagePriceDraft) =>
   Object.values(draft.values).every((value) => value.trim() === "");
 
 type SaveAttempt = {
-  readonly scope: UsagePriceScope;
+  readonly scope: SettingsWriteScope;
   readonly drafts: readonly UsagePriceDraft[];
   readonly destinations: readonly {
     readonly environmentId: EnvironmentId;
@@ -294,7 +297,7 @@ export function UsagePriceOverrides({
 
   const save = async (retry = false) => {
     if (pending) return;
-    const scope = retry && attempt ? attempt.scope : selectedIds === null ? "all" : "selected";
+    const scope = retry && attempt ? attempt.scope : settingsWriteScope(selectedIds);
     const destinations = retry ? failedDestinations : selected;
     const edits = retry && attempt ? attempt.drafts : stagedDrafts;
     if (destinations.length === 0 || edits.length === 0) return;

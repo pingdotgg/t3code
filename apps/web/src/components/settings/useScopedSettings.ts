@@ -151,8 +151,7 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const m = useMessages();
-  const { scope, environments, allEnvironments, deviceOnly, singleEnvironment } =
-    useSettingsScope();
+  const { scope, environments, deviceOnly, singleEnvironment } = useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
   return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
@@ -166,7 +165,6 @@ export function useUpdateScopedSettings() {
           {
             deviceOnly,
             singleEnvironment,
-            hasMultipleEnvironments: (allEnvironments ?? environments).length > 1,
           },
           m,
         ),
