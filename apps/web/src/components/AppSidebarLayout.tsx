@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
@@ -13,7 +12,6 @@ import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/re
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { environmentCatalog } from "../connection/catalog";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -35,7 +33,6 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
@@ -423,24 +420,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
-// Match the environment prefix of scopedThreadKey so newly mounted rows need no subscription.
-function StaleThreadStyles() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const live = useAtomValue(liveShellEnvironmentIdsAtom);
-  const staleRows = [...enabledEnvironmentIds(catalog)]
-    .filter((id) => !live.has(id))
-    .map((id) => `[data-thread-item^="${CSS.escape(id)}:"]`)
-    .join(", ");
-  if (!staleRows) return null;
-  return (
-    <style>{`
-      [data-app-sidebar] :is(${staleRows}):not(:hover, :focus-within) [data-thread-title] {
-        color: var(--secondary-label);
-      }
-    `}</style>
-  );
-}
-
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -526,7 +505,6 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <StaleThreadStyles />
               <ThreadSidebar routeReveal={sidebarRouteReveal} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>

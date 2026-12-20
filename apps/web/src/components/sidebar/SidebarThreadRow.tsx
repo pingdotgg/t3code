@@ -86,6 +86,7 @@ import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -955,6 +956,16 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
 };
 
+function VisibleThreadTitle(props: { environmentId: EnvironmentId; title: string }) {
+  const status = useEnvironmentShellStatus(props.environmentId);
+  if (status !== "cached" && status !== "synchronizing") return props.title;
+  return (
+    <span className="text-secondary-label group-hover/sidebar-row:text-inherit group-focus-within/sidebar-row:text-inherit">
+      {props.title}
+    </span>
+  );
+}
+
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
   title: string;
@@ -1397,7 +1408,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : (
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-      data-thread-title=""
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
@@ -1430,7 +1440,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
-      {thread.title}
+      {leaseLiveStatus ? (
+        <VisibleThreadTitle environmentId={thread.environmentId} title={thread.title} />
+      ) : (
+        thread.title
+      )}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
       ) : null}
