@@ -50,8 +50,16 @@ function FullscreenExitHint() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for native window fullscreen transitions.
   useEffect(() => {
     let timer: number | undefined;
-    const onFullscreenChange = (fullscreen: boolean) => {
+    const onGuestExit = () => onFullscreenChange(true);
+    const reset = () => {
       window.clearTimeout(timer);
+      document.removeEventListener("fullscreenchange", onGuestExit);
+    };
+    const onFullscreenChange = (fullscreen: boolean) => {
+      reset();
+      if (fullscreen && document.fullscreenElement?.tagName === "WEBVIEW") {
+        document.addEventListener("fullscreenchange", onGuestExit);
+      }
       const show = fullscreen && !document.fullscreenElement;
       setVisible(show);
       if (show) timer = window.setTimeout(() => setVisible(false), 3000);
@@ -60,7 +68,7 @@ function FullscreenExitHint() {
     const unsubscribe = bridge?.onWindowFullscreenStateChange?.(onFullscreenChange);
     if (bridge?.getWindowFullscreenState?.()) onFullscreenChange(true);
     return () => {
-      window.clearTimeout(timer);
+      reset();
       unsubscribe?.();
     };
   }, []);
