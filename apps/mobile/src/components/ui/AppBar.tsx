@@ -138,23 +138,31 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
+  const groupActions =
+    groupTrailing ||
+    (props.titleMenu !== undefined &&
+      props.titleMenu.paneWidth < 600 &&
+      trailingMenus.some((menu) => menu.inlineWhenGrouped));
+  const actions = groupActions ? [] : (props.actions ?? []);
+  const groupedActions = groupActions
+    ? (props.actions ?? []).map((action) => ({
+        id: action.accessibilityLabel,
+        title: action.accessibilityLabel,
+        icon: iosIcon(action.icon),
+        subtitle: action.subtitle,
+        disabled: action.disabled || action.loading,
+        selected: action.selected,
+        destructive: action.destructive,
+        onPress: action.onPress,
+      }))
+    : [];
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
           title: gt`More actions`,
           icon: "ellipsis",
           items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: action.onPress,
-            })),
+            ...groupedActions,
             ...trailingMenus.flatMap<AppBarMenuItem>((menu) =>
               menu.inlineWhenGrouped
                 ? menu.items
@@ -168,7 +176,13 @@ export function AppBar(props: AppBarProps) {
           ],
         },
       ]
-    : trailingMenus;
+    : groupedActions.length > 0
+      ? trailingMenus.map((menu) =>
+          menu.inlineWhenGrouped
+            ? { ...menu, separateBackground: false, items: [...menu.items, ...groupedActions] }
+            : menu,
+        )
+      : trailingMenus;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =

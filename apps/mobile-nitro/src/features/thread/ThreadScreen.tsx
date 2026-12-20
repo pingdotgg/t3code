@@ -1184,13 +1184,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
+  const groupActions =
+    Platform.OS === "ios" &&
+    !posture.startsWith("duo") &&
+    inspectorPreview === undefined &&
+    contentSides.contentWidth < 600 &&
+    threadMenuItems.length > 0;
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length +
+          (groupActions ? 0 : headerActions.length) +
             Number(gitMenuItems.length > 0) +
             Number(terminalMenuItems.length > 0) +
             Number(threadMenuItems.length > 0),
@@ -1348,6 +1354,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             : {
                 actions: {
                   items: headerActions,
+                  inMenu: groupActions,
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();

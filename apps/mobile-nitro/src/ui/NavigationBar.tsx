@@ -221,6 +221,7 @@ export function NavigationBar(props: {
   /** Header buttons, left to right. */
   readonly actions?: {
     readonly items: ReadonlyArray<NavigationAction>;
+    readonly inMenu?: boolean;
     readonly onSelect: (id: string) => void;
   };
   /** An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. */
@@ -276,7 +277,7 @@ export function NavigationBar(props: {
     actions?.items.some((item) => item.id === "inspector-close") !== true;
   const effectiveActions: NavigationAction[] = [
     ...(props.menusFirst === true ? inlineMenuActions : []),
-    ...(actions === undefined ? [] : actions.items),
+    ...(actions === undefined || actions.inMenu ? [] : actions.items),
     ...(props.menusFirst === true ? [] : inlineMenuActions),
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
@@ -297,6 +298,14 @@ export function NavigationBar(props: {
   });
   const effectiveMenuItems: NavigationMenuItem[] = [
     ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),
+    ...(actions?.inMenu
+      ? actions.items.map((action) => ({
+          ...action,
+          destructive: false,
+          disabled: false,
+          on: false,
+        }))
+      : []),
     ...(encodeInlineMenus
       ? visibleMenus.flatMap((entry) =>
           entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
