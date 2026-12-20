@@ -2119,7 +2119,7 @@ const make = Effect.gen(function* () {
                 force: false,
                 forget: deleted,
                 projectOwner:
-                  !deleted &&
+                  group.length > 0 &&
                   thread.branch !== null &&
                   worktreePath === taskFolder.projectPath &&
                   !folderPaths.some(
