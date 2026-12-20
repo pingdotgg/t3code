@@ -33,7 +33,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { AtomRegistry } from "effect/reactivity";
-import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { memoryEnvironmentId } from "../src/services/T3Server.test-fixtures.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
@@ -46,56 +46,59 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { currentPlatform } from "./lib/keybindings.ts";
+import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
-import { AppNoDeps } from "./components/App.ts";
+import { AppNoDeps } from "../src/components/App.ts";
 import {
   Composer,
   ComposerMessage,
   ComposerProps,
   takeInVoiceText,
-} from "./components/Composer.ts";
-import { AppRoute } from "./routes.ts";
-import type { PendingQuestion } from "./model.ts";
-import { ComposerAsk } from "./components/composer/composerState.ts";
-import { VoiceOwnerIndicator } from "./components/composer/VoiceOwnerIndicator.ts";
-import { type VoiceOwner, VoiceOwners } from "./components/composer/voiceOwners.ts";
-import { PendingQuestionDrafts, withQuestionDraft } from "./components/composer/questionDrafts.ts";
+} from "../src/components/Composer.ts";
+import { AppRoute } from "../src/routes.ts";
+import type { PendingQuestion } from "../src/model.ts";
+import { ComposerAsk } from "../src/components/composer/composerState.ts";
+import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
+import { type VoiceOwner, VoiceOwners } from "../src/components/composer/voiceOwners.ts";
+import {
+  PendingQuestionDrafts,
+  withQuestionDraft,
+} from "../src/components/composer/questionDrafts.ts";
 import {
   MountPromptEditor,
   type PromptEditorEvent,
-} from "./components/composer/promptEditor/PromptEditor.ts";
-import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
-import { ReturnStashFocus } from "./components/composer/stashFocus.ts";
-import { MeasurePermissionsFit } from "./components/composer/permissionsFit.ts";
-import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
-import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
+} from "../src/components/composer/promptEditor/PromptEditor.ts";
+import { TrackHighlightedDescription } from "../src/components/composer/ComposerControls.ts";
+import { ReturnStashFocus } from "../src/components/composer/stashFocus.ts";
+import { MeasurePermissionsFit } from "../src/components/composer/permissionsFit.ts";
+import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
+import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
 import type {
   ComposerEnvironmentNotices,
   LaunchThreadInput,
   SendPromptInput,
-} from "./domain/composer/composerSchemas.ts";
-import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
-import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
-import * as ComposerApi from "./services/ComposerApi.ts";
-import { Toast } from "./ui/index.ts";
-import { Toaster, ToasterRelay } from "./ui/Toaster.ts";
-import { Confirmations } from "./ui/Confirmations.ts";
-import { ImageLightbox } from "./ui/ImageLightbox.ts";
-import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import { I18n } from "./i18n/I18n.ts";
-import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
-import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fixtures.ts";
+} from "../src/domain/composer/composerSchemas.ts";
+import { NewThreadView, NewThreadProps } from "../src/components/NewThreadView.ts";
+import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "../src/components/sidebar/SidebarRows.ts";
+import * as ComposerApi from "../src/services/ComposerApi.ts";
+import { Toast } from "../src/ui/index.ts";
+import { Toaster, ToasterRelay } from "../src/ui/Toaster.ts";
+import { Confirmations } from "../src/ui/Confirmations.ts";
+import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
+import { I18n } from "../src/i18n/I18n.ts";
+import * as ComposerApiFixtures from "../src/services/ComposerApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "../src/services/SettingsCoreApi.test-fixtures.ts";
+import * as AttachmentUploadsFixtures from "../src/services/AttachmentUploads.test-fixtures.ts";
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
-import type * as ThreadApi from "./services/ThreadApi.ts";
-import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
-import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import { makePlayApp, PlayServers } from "./testing/playApp.ts";
-import { codex, type ComposerServer, replay, serveComposer } from "./testing/playServer.ts";
+import * as LayersFixtures from "../src/services/layers.test-fixtures.ts";
+import * as ThreadApiFixtures from "../src/services/ThreadApi.test-fixtures.ts";
+import type * as ThreadApi from "../src/services/ThreadApi.ts";
+import * as LinkedEnvironmentsFixtures from "../src/services/LinkedEnvironments.test-fixtures.ts";
+import * as ServerConfigFixtures from "../src/services/ServerConfig.test-fixtures.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import type { FakeServerOptions } from "../testkit/FakeServer.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -140,22 +143,21 @@ const submitRequested = (seq: number, value: string): PromptEditorEvent => ({
 });
 
 /** The draft the composer saved for thread-1, as the prompt editor shows it, once it settles. */
-const expectDraft = <E>(
+const expectDraft = Effect.fn("expectDraft")(function* <E>(
   play: {
     readonly expect: (locator: Locator.Locator) => {
       readonly toExist: () => Effect.Effect<void, E>;
     };
   },
   text: string,
-) =>
-  Effect.gen(function* () {
-    yield* play.expect(HtmlLocator.label("Message")).toExist();
-    const api = yield* ComposerApi.ComposerApi;
-    const draft = yield* api.loadDraft(
-      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
-    );
-    assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
-  });
+) {
+  yield* play.expect(HtmlLocator.label("Message")).toExist();
+  const api = yield* ComposerApi.ComposerApi;
+  const draft = yield* api.loadDraft(
+    threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
+  );
+  assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
+});
 
 const HostedNewThreadView = Html.component({
   name: "HostedNewThreadView",
@@ -259,22 +261,11 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
 });
 
 /** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
-const playComposer = (server: ComposerServer = {}) =>
-  makePlayApp({
-    url: "/threads/thread-1",
-    primary: {
-      serverConfig: { providers: [replay, codex] },
-      setup: (host) => void serveComposer(host, server),
-    },
-  });
-
-/** The fake server's record of what the composer sent it. */
-const composerServer = Effect.map(PlayServers, (servers) => serveComposer(servers.primary));
+const playComposer = (server: FakeServerOptions = {}) =>
+  makePlayApp({ url: "/threads/thread-1", primary: server });
 
 /** The messages the composer dispatched to its server, in order. */
-const sentMessages = Effect.map(composerServer, (server) =>
-  server.commands.flatMap((command) => (command.type === "message.dispatch" ? [command] : [])),
-);
+const sentMessages = Effect.map(PlayServers, (servers) => servers.primary.messages());
 
 const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
   LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, ComposerApiFixtures.makeMemory(voice));
@@ -2039,8 +2030,8 @@ const answerQuote: AssistantCitation = {
 };
 
 /** Opens a comment on a quote of the thread's answer and checks whether it offers the mic. */
-const expectCommentMic = (destinationChosen: boolean) =>
-  Effect.gen(function* () {
+const expectCommentMic = Effect.fn("expectCommentMic")(
+  function* (destinationChosen: boolean) {
     if (destinationChosen) yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const inbox = yield* PreviewComposerInbox;
@@ -2049,7 +2040,9 @@ const expectCommentMic = (destinationChosen: boolean) =>
     yield* play.expect(HtmlLocator.label("Comment on selected text")).toExist();
     const mic = play.expect(commentMic);
     yield* destinationChosen ? mic.toExist() : mic.toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({})));
+  },
+  Effect.provide(composerLayers({})),
+);
 
 it.effect("a citation comment hides its mic until a voice destination is chosen, as apps/web", () =>
   Effect.gen(function* () {

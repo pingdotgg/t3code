@@ -27,10 +27,17 @@ import { Router } from "effect/ui";
 import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 
-import { AppRoute } from "../routes.ts";
-import { analyticsDevice } from "../services/connection/platform.ts";
-import * as Environments from "../services/Environments.ts";
-import * as Layers from "../services/layers.ts";
+import { AppRoute } from "../src/routes.ts";
+import { analyticsDevice } from "../src/services/connection/platform.ts";
+import * as Environments from "../src/services/Environments.ts";
+import * as Layers from "../src/services/layers.ts";
+import {
+  codex,
+  type FakeServer,
+  type FakeServerOptions,
+  makeFakeServer,
+  replay,
+} from "./FakeServer.ts";
 
 export const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
 
@@ -38,18 +45,34 @@ export const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
 export class PlayServers extends Context.Service<
   PlayServers,
   {
-    readonly primary: FakeHost;
-    readonly byId: ReadonlyMap<EnvironmentId, FakeHost>;
+    readonly primary: FakeServer;
+    readonly byId: ReadonlyMap<EnvironmentId, FakeServer>;
   }
->()("@t3tools/web-effect/testing/playApp/PlayServers") {}
+>()("@t3tools/web-effect/testkit/PlayApp/PlayServers") {}
 
-export interface PlayHost {
+export interface PlayHost extends FakeServerOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
   readonly serverConfig?: FakeHostOptions["serverConfig"];
-  /** Answers this server's RPCs and HTTP routes before the Play mounts. */
-  readonly setup?: (host: FakeHost) => void;
+  /** Answers more of this server's RPCs and HTTP routes before the Play mounts. */
+  readonly setup?: (server: FakeServer) => void;
 }
+
+/**
+ * Requests no fake server answered fail the Play: a missing answer leaves the app waiting, which
+ * reads as an element missing. A failing Play lists them beside its own error.
+ */
+const reportUnanswered = (hosts: ReadonlyArray<FakeHost>) =>
+  Effect.addFinalizer((exit) =>
+    Effect.suspend(() => {
+      const unanswered = hosts.flatMap((host) =>
+        host.unansweredRequests.map((request) => `${host.environmentId}: ${request.tag}`),
+      );
+      if (unanswered.length === 0) return Effect.void;
+      const message = `Requests the fake servers never answered:\n  ${unanswered.join("\n  ")}`;
+      return exit._tag === "Success" ? Effect.die(new Error(message)) : Effect.logError(message);
+    }),
+  );
 
 export interface PlayAppOptions {
   /** Where `Router.memory` starts; `/` when omitted. */
@@ -71,10 +94,16 @@ const servers = (options: PlayAppOptions) =>
       label: options.primary?.label ?? "Local",
       httpBaseUrl: "http://local.test",
       // A real server resolves the default keybindings into every config it sends.
-      serverConfig: { keybindings: DEFAULT_RESOLVED_KEYBINDINGS, ...options.primary?.serverConfig },
+      serverConfig: {
+        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+        providers: [replay, codex],
+        ...options.primary?.serverConfig,
+      },
     });
-    options.primary?.setup?.(primary);
+    const primaryServer = makeFakeServer(primary, options.primary);
+    options.primary?.setup?.(primaryServer);
     const hosts = [primary];
+    yield* reportUnanswered(hosts);
     const byOrigin = new Map<string, FakeHost>();
     for (const host of hosts) for (const origin of host.origins) byOrigin.set(origin, host);
     const relay = yield* makeFakeRelay(TEST_RELAY_URL);
@@ -123,8 +152,8 @@ const servers = (options: PlayAppOptions) =>
     return Layers.layerWith(environments).pipe(
       Layer.merge(
         Layer.succeed(PlayServers, {
-          primary,
-          byId: new Map(hosts.map((host) => [host.environmentId, host])),
+          primary: primaryServer,
+          byId: new Map([[primary.environmentId, primaryServer]]),
         }),
       ),
     );

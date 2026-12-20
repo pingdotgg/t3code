@@ -321,6 +321,8 @@ export interface FakeHost {
   readonly sockets: Array<FakeWebSocket>;
   readonly activityReports: Array<ClientActivityReportInput>;
   readonly revokedPairingLinks: Array<string>;
+  /** Requests no handler answered, in arrival order; a test reads them to find a missing answer. */
+  readonly unansweredRequests: Array<FakeRpcRequestFrame>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -547,6 +549,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const socketChanges = yield* Queue.unbounded<void>();
   const activityReports: Array<ClientActivityReportInput> = [];
   const revokedPairingLinks: Array<string> = [];
+  const unansweredRequests: Array<FakeRpcRequestFrame> = [];
   const customHttpHandlers = new Map<string, HostHttpHandler>();
   const customHttpPatternHandlers = new Map<
     string,
@@ -966,6 +969,8 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       socket.sendExitSuccess(frame.id, null);
       return;
     }
+
+    unansweredRequests.push(frame);
   };
 
   const openSocket = (url: string, headers?: Readonly<Record<string, string>>): FakeWebSocket => {
@@ -1022,6 +1027,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets,
     activityReports,
     revokedPairingLinks,
+    unansweredRequests,
     get descriptor() {
       return descriptor;
     },

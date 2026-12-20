@@ -14,6 +14,8 @@
   },
   "include": [
     "src",
+    "stories",
+    "testkit",
     "vite.config.ts",
     "scripts/i18n-seed-from-web.ts",
     "../../scripts/lib/cli-test-files.ts",

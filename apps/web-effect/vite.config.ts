@@ -165,7 +165,7 @@ const unitTestProject = {
   extends: true,
   test: {
     name: "unit",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "stories/**/*.story.ts"],
     exclude: ["src/**/*.browser.test.ts"],
     setupFiles: ["../../packages/shared/src/testing/i18n.ts", "src/test-setup.ts"],
   },
