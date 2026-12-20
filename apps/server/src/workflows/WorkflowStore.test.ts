@@ -20,6 +20,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
@@ -50,6 +51,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunReferenceLookupMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
@@ -823,6 +825,89 @@ it.effect("a page of one workflow's runs comes in index order, with no sort of a
           `${JSON.stringify(filter)}: ${JSON.stringify(plan)}`,
         );
       }
+    }),
+  ),
+);
+
+it.effect("completed runs of one subject are found from the subject, not the whole history", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const pr = { kind: "pullRequest", key: "me/app#1", address: { n: 1 }, title: "Fix" };
+      const url = "https://x/pr/1";
+      // As subject, touched only, both, under another status, and unrelated, all in one instant.
+      const runs = [
+        ["r0", "completed", "subject"],
+        ["r1", "completed", "touched"],
+        ["r2", "completed", "none"],
+        ["r3", "completed", "both"],
+        ["r4", "cancelled", "subject"],
+        ["r5", "completed", "subject"],
+        ["r6", "completed", "none"],
+        ["r7", "completed", "touched"],
+      ] as const;
+      for (const [runId, status, match] of runs) {
+        yield* store.runStarted({
+          runId,
+          workflow: runId === "r5" ? "review" : "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: runId,
+          input: {},
+        });
+        if (match === "touched" || match === "both") {
+          yield* store.referenceNoted(runId, null, { ...pr, url });
+        }
+        if (match === "subject" || match === "both") yield* store.runSubject(runId, { ...pr, url });
+        yield* store.runEnded(runId, status, null, runId);
+      }
+      for (const subject of [url, { kind: pr.kind, key: pr.key }]) {
+        const expected = (yield* store.runsWhere({ subject }))
+          .filter((run) => run.status === "completed")
+          .map((run) => run.run_id);
+        assert.deepStrictEqual(expected, ["r7", "r5", "r3", "r1", "r0"]);
+        for (const omitResult of [false, true]) {
+          const paged: Array<string> = [];
+          let before: string | undefined;
+          while (true) {
+            const filter = { status: "completed" as const, subject, before, limit: 2, omitResult };
+            const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+            const page = yield* store.runsWhere(filter).pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                statements.push(statement.compile());
+                return Effect.succeed(statement);
+              }),
+            );
+            const plan = (yield* Effect.forEach(statements, ([query, params]) =>
+              sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+            )).flatMap((rows) => rows.map((row) => row.detail));
+            assert.isFalse(
+              plan.some((detail) => detail.includes("workflow_runs_status_started")),
+              JSON.stringify(plan),
+            );
+            assert.isTrue(
+              plan.some((detail) => /workflow_run_references_(key|url)/.test(detail)),
+              JSON.stringify(plan),
+            );
+            assert.isTrue(
+              page.every((run) => run.result_json === (omitResult ? null : `"${run.run_id}"`)),
+            );
+            paged.push(...page.map((run) => run.run_id));
+            if (page.length < 2) break;
+            before = page.at(-1)!.run_id;
+          }
+          assert.deepStrictEqual(paged, expected);
+        }
+      }
+      assert.deepStrictEqual(
+        (yield* store.runsWhere({ status: "cancelled", subject: url })).map((run) => run.run_id),
+        ["r4"],
+      );
+      assert.deepStrictEqual(
+        yield* store.runsWhere({ status: "completed", subject: url, before: "gone" }),
+        [],
+      );
     }),
   ),
 );

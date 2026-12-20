@@ -1825,10 +1825,20 @@ export const make = Effect.gen(function* () {
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
+      // Completed history is most runs, so its index walks unrelated runs between a subject's few.
+      // Unary plus keeps the equality but hides it from the planner, which then starts from the subject.
+      const subjectFirst =
+        filter.status === "completed" &&
+        filter.subject !== undefined &&
+        filter.workflow === undefined;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
-        ...(filter.status === undefined ? [] : [sql`status = ${filter.status}`]),
+        ...(filter.status === undefined
+          ? []
+          : subjectFirst
+            ? [sql`+r.status = ${filter.status}`]
+            : [sql`status = ${filter.status}`]),
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
         ...(prefix === null ? [] : [sql`idempotency_key >= ${prefix}`]),
         ...(prefixEnd === null ? [] : [sql`idempotency_key < ${prefixEnd}`]),
