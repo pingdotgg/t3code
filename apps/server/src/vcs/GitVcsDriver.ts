@@ -1925,12 +1925,33 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
           // outside ignored workspaces so case-only renames do not collide and sparse indexes
           // stay collapsed.
-          let ignoredPaths: ReadonlySet<string> | undefined;
+          // core.quotePath keeps both listings ASCII, so a chunk boundary cannot split a character.
+          const streamLines = (args: ReadonlyArray<string>, onLine: (line: string) => void) => {
+            let pending = "";
+            return vcsProcess
+              .run({
+                operation,
+                command: "git",
+                cwd: input.cwd,
+                args,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: 1,
+                outputMode: "truncate",
+                onStdoutChunk: (chunk) => {
+                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+                  pending = lines.pop() ?? "";
+                  lines.forEach(onLine);
+                },
+              })
+              .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
+          };
+          let ignoredPaths: Set<string> | undefined;
           if (!workspaceIgnored) {
-            const ignored = yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [
+            // Lists committed ignored paths too, so it streams rather than buffering.
+            const paths = new Set<string>();
+            ignoredPaths = paths;
+            yield* streamLines(
+              [
                 "-c",
                 "core.quotePath=true",
                 "ls-files",
@@ -1942,11 +1963,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ".",
                 ...excludedPathspecs(input.excludePaths),
               ],
-              env: { GIT_OPTIONAL_LOCKS: "0" },
-              maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-              outputMode: "error",
-            });
-            ignoredPaths = new Set(ignored.stdout.split("\n").filter((line) => line.length > 0));
+              (line) => {
+                if (line.length > 0) paths.add(line);
+              },
+            );
           }
           if (ignoredPaths === undefined || ignoredPaths.size > 0) {
             // Git's core.ignorecase folds ASCII letters only.
@@ -2029,23 +2049,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               diff.stdout.split("\n").forEach(collect);
             } else {
               // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
-              let pending = "";
-              yield* vcsProcess.run({
-                operation,
-                command: "git",
-                cwd: input.cwd,
-                args: diffArgs,
-                env: { GIT_OPTIONAL_LOCKS: "0" },
-                maxOutputBytes: 1,
-                outputMode: "truncate",
-                onStdoutChunk: (chunk) => {
-                  // core.quotePath keeps the output ASCII, so a chunk boundary cannot split a character.
-                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
-                  pending = lines.pop() ?? "";
-                  lines.forEach(collect);
-                },
-              });
-              collect(pending);
+              yield* streamLines(diffArgs, collect);
             }
             if (additions.length > 0) {
               const updates: Array<string> = [];
