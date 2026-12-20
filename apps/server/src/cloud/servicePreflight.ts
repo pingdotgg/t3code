@@ -4,7 +4,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -102,20 +101,25 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
     const program = result.stdout.trim().match(/^(.*) __service-launcher(?: |$)/)?.[1];
     if (!program?.endsWith("/runtime/launcher/t3")) return versionOf(program);
 
-    // launchd keeps the old inode running when the launcher and its marker are replaced.
-    // Read the marker first, then verify that the process still maps that copy.
+    // The executable and marker are renamed separately. Ask the executable itself,
+    // and check that launchd still maps the same inode after the version probe.
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const marker = path.join(path.dirname(program), ".install-complete");
     return yield* Effect.gen(function* () {
-      const version = (yield* fs.readFileString(marker)).trim();
-      const { ino } = yield* fs.stat(program);
-      if (Option.isNone(ino) || !isExactServiceVersion(version)) return null;
       const images = yield* runner.run({
         command: "/usr/sbin/lsof",
         args: ["-a", "-p", pid, "-d", "txt", "-Fi", "--", program],
         timeout: Duration.seconds(5),
       });
+      if (images.code !== 0) return null;
+      const probe = yield* runner.run({
+        command: program,
+        args: ["--version"],
+        timeout: Duration.seconds(5),
+      });
+      const version = probe.stdout.trim().replace(/^t3 v/, "");
+      if (probe.code !== 0 || !isExactServiceVersion(version)) return null;
+      const { ino } = yield* fs.stat(program);
+      if (Option.isNone(ino)) return null;
       return images.stdout.split("\n").includes(`i${ino.value}`) ? version : null;
     }).pipe(Effect.orElseSucceed(() => null));
   },
@@ -160,7 +164,12 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      reason: `${problem} In a terminal outside T3 Code on the server machine, stop the service and back up the database, then run \`t3 update ${version} --yes\` to replace the launcher.`,
+      reason: [
+        problem,
+        "In a terminal outside T3 Code on the server machine, stop the service and back up the database.",
+        `Run \`t3 update ${version} --yes\` to replace the launcher.`,
+        "For a custom T3 home, append `--base-dir` with the same directory used for `t3 service install --base-dir` or `T3CODE_HOME`.",
+      ].join(" "),
     };
   }
 
