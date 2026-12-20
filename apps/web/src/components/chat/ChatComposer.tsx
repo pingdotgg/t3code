@@ -3656,8 +3656,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       canInsertComposerText:
         acceptsComposerText &&
         (activePendingQuestionTakesNote ||
-          ((activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
-            !requiresSelections)),
+          ((activePendingProgress?.selectedOptionValues.length ?? 0) === 0 && !requiresSelections)),
       target,
     });
 
