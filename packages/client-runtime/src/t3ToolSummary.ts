@@ -1758,6 +1758,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "storage-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked storage ${{ count }} time`,
+                other: part`Checked storage ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check storage ${{ count }} time`,
+                other: part`Tried to check storage ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "storage-cleanup": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Freed disk space ${{ count }} time`,
+                other: part`Freed disk space ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to free disk space ${{ count }} time`,
+                other: part`Tried to free disk space ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "environment-links": {
       const count = selected.length;
       label = done

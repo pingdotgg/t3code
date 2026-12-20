@@ -1,6 +1,7 @@
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
+  DatabaseStorageStatus,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
@@ -10,18 +11,21 @@ import {
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
+  StorageCleanupReport,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as DatabaseStorage from "../../../persistence/DatabaseStorage.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as StorageCleanup from "../../../storageCleanup.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
@@ -152,9 +156,38 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const storageShared = {
+  ...shared,
+  dependencies: [
+    ...shared.dependencies,
+    StorageCleanup.StorageCleanup,
+    DatabaseStorage.DatabaseStorage,
+  ],
+};
+const StorageReadTool = Tool.make("t3_storage_read", {
+  ...storageShared,
+  description:
+    "Read this environment's disk use: the last storage cleanup (what it removed or kept, and why) and the database size.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({
+    lastCleanup: Schema.NullOr(StorageCleanupReport),
+    database: Schema.NullOr(DatabaseStorageStatus),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const StorageCleanupTool = Tool.make("t3_storage_cleanup", {
+  ...storageShared,
+  description:
+    "Free disk space now, as Delete now in Settings does: removes worktrees, browser artifacts and logs only where the user's cleanup rules allow. Report what it kept and why; do not delete that yourself. Live full-access or default caller only.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: StorageCleanupReport,
+}).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  StorageReadTool,
+  StorageCleanupTool,
 );

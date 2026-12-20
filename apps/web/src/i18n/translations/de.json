@@ -1793,6 +1793,46 @@
       }
     ]
   ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicher ", ["count"], "-mal geprüft"],
+        "other": ["Speicher ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicher ", ["count"], "-mal zu prüfen versucht"],
+        "other": ["Speicher ", ["count"], "-mal zu prüfen versucht"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicherplatz ", ["count"], "-mal freigegeben"],
+        "other": ["Speicherplatz ", ["count"], "-mal freigegeben"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicherplatz ", ["count"], "-mal freizugeben versucht"],
+        "other": ["Speicherplatz ", ["count"], "-mal freizugeben versucht"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

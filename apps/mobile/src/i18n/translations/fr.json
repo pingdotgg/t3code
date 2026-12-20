@@ -6339,6 +6339,46 @@
       }
     ]
   ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stockage vérifié ", ["count"], " fois"],
+        "other": ["Stockage vérifié ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification du stockage ", ["count"], " fois"],
+        "other": ["Tentative de vérification du stockage ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Espace disque libéré ", ["count"], " fois"],
+        "other": ["Espace disque libéré ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de libération d’espace disque ", ["count"], " fois"],
+        "other": ["Tentative de libération d’espace disque ", ["count"], " fois"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

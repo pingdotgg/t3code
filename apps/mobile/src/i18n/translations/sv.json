@@ -6261,6 +6261,46 @@
       }
     ]
   ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade lagring ", ["count"], " gång"],
+        "other": ["Kontrollerade lagring ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera lagring ", ["count"], " gång"],
+        "other": ["Försökte kontrollera lagring ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Frigjorde diskutrymme ", ["count"], " gång"],
+        "other": ["Frigjorde diskutrymme ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte frigöra diskutrymme ", ["count"], " gång"],
+        "other": ["Försökte frigöra diskutrymme ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

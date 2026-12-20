@@ -1758,6 +1758,46 @@
       }
     ]
   ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked storage ", ["count"], " time"],
+        "other": ["Checked storage ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check storage ", ["count"], " time"],
+        "other": ["Tried to check storage ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Freed disk space ", ["count"], " time"],
+        "other": ["Freed disk space ", ["count"], " times"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to free disk space ", ["count"], " time"],
+        "other": ["Tried to free disk space ", ["count"], " times"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

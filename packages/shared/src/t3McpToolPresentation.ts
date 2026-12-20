@@ -63,6 +63,8 @@ export type T3McpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "storage-read"
+  | "storage-cleanup"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -463,6 +465,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
+  t3_storage_read: tool(["Check", "Checking", "Checked", "storage"], "storage-read"),
+  t3_storage_cleanup: tool(["Free", "Freeing", "Freed", "disk space"], "storage-cleanup"),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
