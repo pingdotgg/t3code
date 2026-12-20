@@ -154,7 +154,7 @@ export const pruneWslRuntimeCache = Effect.fn("cloud.server_self_update.prune_ws
     });
     if (result.code !== 0) {
       yield* Effect.logWarning("Could not prune old WSL runtime caches.", {
-        detail: result.stderr.trim().slice(-500) || `exit ${result.code}`,
+        exitCode: result.code,
       });
     }
   },

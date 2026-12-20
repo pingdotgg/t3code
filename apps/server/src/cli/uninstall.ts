@@ -25,7 +25,6 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { WSL_RUNTIME_CACHE_DIRECTORY } from "@t3tools/shared/wslRuntimeCache";
 import { findWindowsShim } from "./update.ts";
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
@@ -45,8 +44,6 @@ export interface UninstallPlan {
   readonly versionsDir: string;
   readonly launchers: ReadonlyArray<string>;
   readonly runtimeDir: string | undefined;
-  /** The runtimes the desktop app staged for its WSL backend. */
-  readonly wslRuntimeDir: string | undefined;
   readonly userdataDir: string;
 }
 
@@ -200,7 +197,6 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const servesThisHome = installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const runtimeDir = path.dirname(versionsDir);
-  const wslRuntimeDir = path.join(input.baseDir, WSL_RUNTIME_CACHE_DIRECTORY);
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
   const plan: UninstallPlan = {
@@ -220,9 +216,6 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
     ],
     runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
       ? runtimeDir
-      : undefined,
-    wslRuntimeDir: (yield* fs.exists(wslRuntimeDir).pipe(Effect.orElseSucceed(() => false)))
-      ? wslRuntimeDir
       : undefined,
     userdataDir: path.join(input.baseDir, "userdata"),
   };
@@ -274,12 +267,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const service = yield* BootService.BootService;
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
-  if (
-    !plan.service &&
-    plan.launchers.length === 0 &&
-    plan.runtimeDir === undefined &&
-    plan.wslRuntimeDir === undefined
-  ) {
+  if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
     yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
@@ -295,9 +283,6 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   for (const launcher of plan.launchers) yield* Console.log(`  the launcher at ${launcher}`);
   if (plan.runtimeDir !== undefined) {
     yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
-  }
-  if (plan.wslRuntimeDir !== undefined) {
-    yield* Console.log(`  every WSL runtime under ${plan.wslRuntimeDir}`);
   }
   yield* Console.log(
     `Your projects, threads, and settings under ${plan.userdataDir} are kept. Delete that directory yourself if you want them gone too.`,
@@ -365,17 +350,6 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
         );
       yield* Console.log(`Removed ${plan.runtimeDir}.`);
     }
-  }
-  if (plan.wslRuntimeDir !== undefined) {
-    yield* fs
-      .remove(plan.wslRuntimeDir, { recursive: true, force: true })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new CliUninstallError({ reason: `Could not remove ${plan.wslRuntimeDir}.`, cause }),
-        ),
-      );
-    yield* Console.log(`Removed ${plan.wslRuntimeDir}.`);
   }
   yield* Console.log("");
   yield* Console.log("t3 is uninstalled. Thanks for trying T3 Code.");
