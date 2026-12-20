@@ -2388,7 +2388,7 @@ export interface CodexAdapterOptions {
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
-  readonly sessionSettings?: () => CodexSettings;
+  readonly sessionSettings?: Effect.Effect<CodexSettings>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   readonly compatibility?: (
     version: string,
@@ -2479,8 +2479,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           runtimePolicy: input.runtimePolicy,
           settings:
             resolvedRuntime?.config ??
-            adapterOptions.sessionSettings?.() ??
-            adapterOptions.settings,
+            (adapterOptions.sessionSettings
+              ? yield* adapterOptions.sessionSettings
+              : adapterOptions.settings),
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const attachedThreads = new Map<string, () => void>();

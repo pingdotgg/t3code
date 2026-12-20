@@ -1,3 +1,4 @@
+import { parse as parseToml } from "smol-toml";
 import type { CodexSettings } from "@t3tools/contracts";
 import {
   fetchConfiguredModels,
@@ -24,18 +25,22 @@ const catalogSchema = Schema.fromJsonString(
 
 const parseCatalog = Schema.decodeUnknownEffect(catalogSchema);
 const encodeCatalog = Schema.encodeEffect(catalogSchema);
+const isCatalogError = Schema.is(ModelCatalogError);
 const quotePath = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const compatible = (row: CatalogModel) =>
   row.id.trim().length > 0 && row.supportsChat !== false && row.supportsTools !== false;
 
-function explicitCatalog(args: string) {
+export function explicitCatalog(args: string) {
   const value = tokenizeCliArgs(args)
     .map((arg) => arg.replace(/^(?:--config=|-c=?)/u, ""))
     .findLast((arg) => /^model_catalog_json\s*=/u.test(arg))
     ?.split(/=(.*)/su)[1]
     ?.trim();
   if (!value) return undefined;
-  return value.replace(/^["']|["']$/gu, "").replaceAll("\\\\", "\\");
+  if (!value.startsWith("'") && !value.startsWith('"')) return value;
+  const decoded = parseToml("path=" + value).path;
+  if (typeof decoded !== "string") throw new ModelCatalogError({ reason: "Invalid catalog path." });
+  return decoded;
 }
 
 export function discoveredCodexModels(
@@ -80,22 +85,20 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
   readonly request?: typeof globalThis.fetch;
 }) {
   const { config, environment } = input;
-  const disabled = { settings: () => config, refresh: Effect.undefined };
+  const fallback = (warning?: string) => ({ settings: config, warning, candidate: undefined });
+  const disabled = (warning?: string) => ({ refresh: Effect.succeed(fallback(warning)) });
   if (!config.enabled || !config.autoDiscoverModels || config.setupMode === "managed")
-    return disabled;
+    return disabled();
   if (!config.modelCatalogUrl || environment.T3CODE_CODEX_LAUNCH_ARGS?.trim())
-    return {
-      ...disabled,
-      refresh: Effect.succeed(
-        !config.modelCatalogUrl
-          ? "Set a model catalog URL to enable discovery."
-          : "Codex launch arguments are overridden by the environment. Model discovery is disabled.",
-      ),
-    };
+    return disabled(
+      !config.modelCatalogUrl
+        ? "Set a model catalog URL to enable discovery."
+        : "Codex launch arguments are overridden by the environment. Model discovery is disabled.",
+    );
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
-  const pinnedPath = explicitCatalog(config.launchArgs);
+
   const identity = [
     input.instanceId,
     config.modelCatalogUrl,
@@ -106,20 +109,36 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
   const key = Hex.encode(
     yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity)).pipe(Effect.orDie),
   );
-  const filePath = path.join(input.cacheDir, "codex-models", key + ".json");
-  const override = "model_catalog_json=" + (yield* quotePath(filePath).pipe(Effect.orDie));
-  const discovered = {
-    ...config,
-    launchArgs: config.launchArgs + ' -c "' + override.replace(/["\\$`]/gu, "\\$&") + '"',
-  };
+  const cachePath = path.join(input.cacheDir, "codex-models", "accepted-" + key + ".json");
+  const directory = yield* fs
+    .makeTempDirectoryScoped({ prefix: "t3-codex-models-" })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (!directory) return disabled("Cannot create the Codex catalog directory.");
+  const stage = Effect.fn("CodexDiscovery.stage")(function* (contents: string) {
+    const revision = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(contents)),
+    );
+    const filePath = path.join(directory, revision + ".json");
+    const override = "model_catalog_json=" + (yield* quotePath(filePath));
+    const settings = {
+      ...config,
+      launchArgs: config.launchArgs + ' -c "' + override.replace(/["\\$`]/gu, "\\$&") + '"',
+    };
+    if (!(yield* fs.exists(filePath))) yield* writeFileStringAtomically({ filePath, contents });
+    return settings;
+  });
   const read = (file: string) => fs.readFileString(file).pipe(Effect.flatMap(parseCatalog));
   const validCatalog = (models: readonly Readonly<Record<string, unknown>>[]) =>
     models.length > 0 &&
     models.every((model) => typeof model.slug === "string" && model.slug.trim().length > 0);
-  let active = yield* read(filePath).pipe(
-    Effect.map((c) => validCatalog(c.models)),
-    Effect.orElseSucceed(() => false),
-  );
+  // Protected catalogs live only for the lifetime of the resolved provider credentials.
+  let active = config.modelCatalogApiKeyEnv
+    ? undefined
+    : yield* Effect.gen(function* () {
+        const contents = yield* fs.readFileString(cachePath);
+        const catalog = yield* parseCatalog(contents);
+        return validCatalog(catalog.models) ? yield* stage(contents) : undefined;
+      }).pipe(Effect.orElseSucceed(() => undefined));
   const bundled = Effect.gen(function* () {
     const binary = config.binaryPath || "codex";
     const result = yield* spawnAndCollect(
@@ -142,6 +161,10 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     const rows = yield* fetchConfiguredModels(config, input.credentials, input.request);
     if (!rows.some(compatible))
       return yield* new ModelCatalogError({ reason: "No compatible models." });
+    const pinnedPath = yield* Effect.try({
+      try: () => explicitCatalog(config.launchArgs),
+      catch: () => new ModelCatalogError({ reason: "Invalid catalog path." }),
+    });
     const pinned = pinnedPath ? (yield* read(pinnedPath)).models : [];
     if (pinnedPath && !validCatalog(pinned))
       return yield* new ModelCatalogError({ reason: "Invalid pinned catalog." });
@@ -151,21 +174,79 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     if (!pinned.length) bundledInstructions = instructions;
     const models = discoveredCodexModels(rows, pinned, instructions);
     const contents = yield* encodeCatalog({ models });
-    const unchanged =
-      active &&
-      (yield* fs.readFileString(filePath).pipe(
-        Effect.map((current) => current === contents),
-        Effect.orElseSucceed(() => false),
-      ));
-    if (!unchanged) yield* writeFileStringAtomically({ filePath, contents });
-    active = true;
-    return undefined;
+    const settings = yield* stage(contents);
+    const accept = Effect.gen(function* () {
+      if (!config.modelCatalogApiKeyEnv && settings.launchArgs !== active?.launchArgs)
+        yield* writeFileStringAtomically({ filePath: cachePath, contents });
+      active = settings;
+    });
+    return {
+      settings,
+      warning: undefined,
+      candidate: { accept, slugs: models.map((model) => model.slug), previous: active ?? config },
+    };
   }).pipe(
-    Effect.orElseSucceed(() =>
-      active
-        ? "Model discovery failed. Using the last saved catalog."
-        : "Model discovery failed. Check the catalog URL, API key variable and Codex configuration.",
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        if (isCatalogError(error) && error.authorizationFailed) {
+          active = undefined;
+          if (!config.modelCatalogApiKeyEnv)
+            yield* fs.remove(cachePath, { force: true }).pipe(Effect.ignore);
+          return fallback(
+            "Model catalog authorization failed. Check HTTPS and the configured API key variable.",
+          );
+        }
+        return {
+          ...fallback(
+            active
+              ? "Model discovery failed. Using the last saved catalog."
+              : "Model discovery failed. Check the catalog URL, API key variable and Codex configuration.",
+          ),
+          settings: active ?? config,
+        };
+      }),
     ),
   );
-  return { settings: () => (active ? discovered : config), refresh };
+  return { refresh };
+});
+
+type Discovery = Effect.Success<ReturnType<typeof makeCodexDiscovery>>;
+
+export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function* <
+  Draft extends { status: string; models: readonly { slug: string }[] },
+  E,
+  R,
+>(discovery: Discovery, probe: (settings: CodexSettings) => Effect.Effect<Draft, E, R>) {
+  const { settings, candidate, warning } = yield* discovery.refresh;
+  const draft = yield* probe(settings);
+  if (candidate) {
+    const reported = new Set(draft.models.map((model) => model.slug));
+    if (
+      draft.status === "ready" &&
+      candidate.slugs.every((slug) => typeof slug === "string" && reported.has(slug))
+    ) {
+      const saved = yield* candidate.accept.pipe(Effect.isSuccess);
+      if (saved) return { draft, settings };
+    }
+    const previous = yield* probe(candidate.previous);
+    return {
+      settings: candidate.previous,
+      draft:
+        previous.status === "ready"
+          ? {
+              ...previous,
+              status: "warning" as const,
+              message:
+                "Codex could not load the updated catalog. Keeping the previous configuration.",
+            }
+          : previous,
+    };
+  }
+  return {
+    settings,
+    draft:
+      warning && draft.status === "ready"
+        ? { ...draft, status: "warning" as const, message: warning }
+        : draft,
+  };
 });

@@ -7,7 +7,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { makeCodexDiscovery, discoveredCodexModels } from "./codexDiscovery.ts";
+import {
+  makeCodexDiscovery,
+  discoveredCodexModels,
+  probeDiscoveredCatalog,
+  explicitCatalog,
+} from "./codexDiscovery.ts";
 
 const encodePath = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const decodePath = Schema.decodeEffect(Schema.fromJsonString(Schema.String));
@@ -57,11 +62,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
             return Response.json({ data: [] });
           },
         });
-        yield* discovery.refresh;
-        assert.strictEqual(discovery.settings(), settings);
+        assert.strictEqual((yield* discovery.refresh).settings, settings);
       }
       assert.strictEqual(requests, 0);
-    }),
+    }).pipe(Effect.scoped),
   );
   it.effect(
     "refreshes atomically, preserves the source and recovers across instance restarts",
@@ -84,27 +88,62 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
           request: async () => Response.json({ data }),
         };
         const discovery = yield* makeCodexDiscovery(input);
-        assert.isUndefined(yield* discovery.refresh);
-        const args = discovery.settings().launchArgs;
+        const ready = (slug: string) =>
+          Effect.succeed({ status: "ready", models: [{ slug: "pinned" }, { slug }] });
+        const first = yield* probeDiscoveredCatalog(discovery, () => ready("first"));
         const file = yield* decodePath(
-          tokenizeCliArgs(args).at(-1)!.slice("model_catalog_json=".length),
+          tokenizeCliArgs(first.settings.launchArgs).at(-1)!.slice("model_catalog_json=".length),
         );
         assert.notStrictEqual(file, pinned);
-        assert.include(yield* fs.readFileString(file), '"first"');
         data = [{ id: "second" }];
-        assert.isUndefined(yield* discovery.refresh);
-        const last = yield* fs.readFileString(file);
-        assert.notInclude(last, '"first"');
-        assert.include(last, '"second"');
-        assert.include(last, '"pinned"');
+        for (const status of ["error", "warning", "ready"]) {
+          const rejected = yield* probeDiscoveredCatalog(discovery, (next) =>
+            next === first.settings ? ready("first") : Effect.succeed({ status, models: [] }),
+          );
+          assert.strictEqual(rejected.settings, first.settings);
+          assert.include(yield* fs.readFileString(file), '"first"');
+        }
+        const second = yield* probeDiscoveredCatalog(discovery, () => ready("second"));
+        assert.notStrictEqual(second.settings.launchArgs, first.settings.launchArgs);
+        assert.include(yield* fs.readFileString(file), '"first"');
         assert.strictEqual(yield* fs.readFileString(pinned), seed);
         data = [];
         const restart = yield* makeCodexDiscovery(input);
-        assert.include(yield* restart.refresh, "last saved");
-        assert.strictEqual(restart.settings().launchArgs, args);
-        assert.strictEqual(yield* fs.readFileString(file), last);
+        const recovered = yield* restart.refresh;
+        assert.include(recovered.warning, "last saved");
+        const saved = yield* fs.readFileString(explicitCatalog(recovered.settings.launchArgs)!);
+        assert.include(saved, '"second"');
+        assert.include(saved, '"pinned"');
+        assert.notInclude(saved, '"first"');
         const other = yield* makeCodexDiscovery({ ...input, instanceId: "other" });
-        assert.strictEqual(other.settings(), settings);
+        assert.strictEqual((yield* other.refresh).settings, settings);
+
+        const protectedConfig = { ...settings, modelCatalogApiKeyEnv: "LAB" };
+        let status = 200;
+        const secured = {
+          ...input,
+          config: protectedConfig,
+          credentials: { LAB: "fixture" },
+          request: async () => Response.json({ data: [{ id: "private" }] }, { status }),
+        };
+        const session = yield* makeCodexDiscovery(secured);
+        const accepted = yield* probeDiscoveredCatalog(session, () => ready("private"));
+        assert.notStrictEqual(accepted.settings, protectedConfig);
+        status = 503;
+        assert.strictEqual((yield* session.refresh).settings, accepted.settings);
+        const rotated = yield* makeCodexDiscovery({ ...secured, credentials: { LAB: "rotated" } });
+        assert.strictEqual((yield* rotated.refresh).settings, protectedConfig);
+        status = 403;
+        assert.strictEqual((yield* session.refresh).settings, protectedConfig);
+        status = 503;
+        assert.strictEqual((yield* session.refresh).settings, protectedConfig);
       }).pipe(Effect.scoped),
   );
+});
+
+it("respects TOML literal and basic paths after CLI tokenization", () => {
+  const unc = String.raw`\\server\share\models.json`;
+  const literal = "model_catalog_json='" + unc + "'";
+  assert.strictEqual(explicitCatalog("-c " + JSON.stringify(literal)), unc);
+  assert.strictEqual(explicitCatalog("-c 'model_catalog_json=" + JSON.stringify(unc) + "'"), unc);
 });

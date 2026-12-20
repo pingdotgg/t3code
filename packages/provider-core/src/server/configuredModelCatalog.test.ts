@@ -50,6 +50,10 @@ const settings: ModelCatalogSettings = {
   modelCatalogApiKeyEnv: "",
   modelCatalogAliases: { "harness/stable": "stable" },
 };
+const authenticated = {
+  modelCatalogUrl: "https://gateway.example/v1/models",
+  modelCatalogApiKeyEnv: "CATALOG_TOKEN",
+};
 const models: ReadonlyArray<ServerProviderModel> = [
   {
     slug: "harness/stable",
@@ -182,7 +186,7 @@ describe("configured model catalog", () => {
     Effect.gen(function* () {
       let header: HeadersInit | undefined;
       const resolve = makeModelCatalogResolver(
-        { ...settings, modelCatalogApiKeyEnv: "CATALOG_TOKEN" },
+        authenticated,
         { CATALOG_TOKEN: "synthetic", UNRELATED_TOKEN: "must-not-send" },
         async (_url, init) => {
           header = init?.headers;
@@ -191,6 +195,47 @@ describe("configured model catalog", () => {
       );
       yield* resolve(models);
       expect(header).toEqual({ Accept: "application/json", Authorization: "Bearer synthetic" });
+    }),
+  );
+
+  it.effect("rejects insecure or unavailable catalog authentication before fetching", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const request: typeof fetch = async () => {
+        requests++;
+        return response([]);
+      };
+      for (const [url, token] of [
+        ["http://gateway.example/v1/models", "synthetic"],
+        ["http://localhost/v1/models", "synthetic"],
+        [authenticated.modelCatalogUrl, undefined],
+        [authenticated.modelCatalogUrl, "invalid\nheader"],
+      ] as const) {
+        const error = yield* Effect.flip(
+          fetchConfiguredModels(
+            { ...authenticated, modelCatalogUrl: url },
+            { CATALOG_TOKEN: token },
+            request,
+          ),
+        );
+        expect(error.authorizationFailed).toBe(true);
+      }
+      expect(requests).toBe(0);
+    }),
+  );
+
+  it.effect("distinguishes denied catalog access from temporary failures", () =>
+    Effect.gen(function* () {
+      for (const status of [401, 403, 429, 503]) {
+        const error = yield* Effect.flip(
+          fetchConfiguredModels(
+            authenticated,
+            { CATALOG_TOKEN: "synthetic" },
+            async () => new Response(null, { status }),
+          ),
+        );
+        expect(error.authorizationFailed === true).toBe(status === 401 || status === 403);
+      }
     }),
   );
 
@@ -203,7 +248,7 @@ describe("configured model catalog", () => {
       };
       const disabled = makeModelCatalogResolver({ ...settings, modelCatalogUrl: "" }, {}, request);
       const missing = makeModelCatalogResolver(
-        { ...settings, modelCatalogApiKeyEnv: "MISSING" },
+        { ...authenticated, modelCatalogApiKeyEnv: "MISSING" },
         {},
         request,
       );

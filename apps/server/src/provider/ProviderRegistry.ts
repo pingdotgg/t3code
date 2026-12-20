@@ -428,13 +428,16 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  ownsModelCache = false,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const models = ownsModelCache
+    ? nextProvider.models
+    : mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
@@ -606,6 +609,7 @@ export const layer = Layer.effect(
           const placeholder = awaitingBootInstances.has(bootInstances[index]!)
             ? fallbackProvider
             : undefined;
+          if (bootInstances[index]?.ownsModelCache) return placeholder;
           return yield* readProviderStatusCache(filePath).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.flatMap((cachedProvider) => {
@@ -721,6 +725,11 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
+      const driverCaches = new Set<ProviderInstanceId>();
+      for (const provider of nextProvidersWithUpdateState) {
+        if ((yield* instanceRegistry.getInstance(provider.instanceId))?.ownsModelCache)
+          driverCaches.add(provider.instanceId);
+      }
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -736,7 +745,7 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(mergedProviders.get(key), provider, driverCaches.has(key)),
             );
           }
 
@@ -754,10 +763,17 @@ export const layer = Layer.effect(
 
       if (haveProvidersChanged(previousProviders, providers)) {
         if (options?.persist !== false) {
-          yield* Effect.forEach(providersToPersist, persistProvider, {
-            concurrency: "unbounded",
-            discard: true,
-          });
+          yield* Effect.forEach(
+            providersToPersist,
+            (provider) =>
+              persistProvider(
+                driverCaches.has(provider.instanceId) ? { ...provider, models: [] } : provider,
+              ),
+            {
+              concurrency: "unbounded",
+              discard: true,
+            },
+          );
         }
         if (options?.publish !== false) {
           // A newer upsert may have committed and published during the cache write; never republish an older array.
@@ -1199,7 +1215,10 @@ export const layer = Layer.effect(
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
                 const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return machineSnapshot;
+                return previousSubs.get(provider.instanceId)?.ownsModelCache ||
+                  nextByInstance.get(provider.instanceId)?.ownsModelCache
+                  ? { ...machineSnapshot, models: [] }
+                  : machineSnapshot;
               });
               return [[previousProviders, providers] as const, providers];
             },

@@ -1780,6 +1780,37 @@ it.layer(
               Effect.scoped,
             );
           }
+
+          const scopedInstance = { ...instance, ownsModelCache: true };
+          yield* Ref.set(currentProvider, pendingProvider);
+          yield* Ref.set(nextProvider, refreshedProvider);
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            assert.deepStrictEqual((yield* registry.getProviders)[0]?.models, [customModel]);
+            yield* registry.refreshInstance(instance.instanceId);
+            assert.deepStrictEqual((yield* readProviderStatusCache(filePath))?.models, []);
+            yield* Ref.set(nextProvider, failedProvider);
+            assert.deepStrictEqual(
+              (yield* registry.refreshInstance(instance.instanceId))[0]?.models,
+              [customModel],
+            );
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                    getInstance: () => Effect.succeed(scopedInstance),
+                    listInstances: Effect.succeed([scopedInstance]),
+                    listUnavailable: Effect.succeed([]),
+                    streamChanges: Stream.empty,
+                    subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+                  }),
+                ),
+                Layer.provide(layerUnusedMutator),
+              ),
+            ),
+            Effect.scoped,
+          );
         }).pipe(
           Effect.provide(
             ServerConfig.layerTest(process.cwd(), {

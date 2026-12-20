@@ -42,6 +42,8 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
   };
 
 export interface ProviderInstance {
+  /** The driver owns catalog fallback, including when access is revoked. */
+  readonly ownsModelCache?: boolean;
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly continuationIdentity: ProviderContinuationIdentity;

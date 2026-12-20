@@ -14,9 +14,11 @@ export class ModelCatalogError extends Schema.TaggedError<ModelCatalogError>()(
   "ModelCatalogError",
   {
     reason: Schema.String,
+    authorizationFailed: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 
+const isCatalogError = Schema.is(ModelCatalogError);
 const REFRESH_MS = 30_000;
 const MAX_BYTES = 262_144;
 export interface CatalogModel {
@@ -40,7 +42,9 @@ async function readCatalog(response: Response): Promise<ReadonlyArray<CatalogMod
     response.body === null ||
     Number(response.headers.get("content-length")) > MAX_BYTES
   ) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
+    if (response.status === 401 || response.status === 403)
+      throw new ModelCatalogError({ reason: "Catalog access denied.", authorizationFailed: true });
     throw new ModelCatalogError({ reason: "Model catalog unavailable." });
   }
   const reader = response.body.getReader();
@@ -107,11 +111,18 @@ export function fetchConfiguredModels(
         url.hash
       )
         throw new ModelCatalogError({ reason: "Invalid catalog URL." });
-      const token = settings.modelCatalogApiKeyEnv
-        ? environment[settings.modelCatalogApiKeyEnv]
-        : undefined;
-      if (settings.modelCatalogApiKeyEnv && (!token || /[\r\n]/.test(token)))
-        throw new ModelCatalogError({ reason: "Catalog authentication unavailable." });
+      const key = settings.modelCatalogApiKeyEnv;
+      if (key && url.protocol !== "https:")
+        throw new ModelCatalogError({
+          reason: "Catalog authentication requires HTTPS.",
+          authorizationFailed: true,
+        });
+      const token = key && Object.hasOwn(environment, key) ? environment[key] : undefined;
+      if (key && (!token || !/^[!-~]+$/u.test(token)))
+        throw new ModelCatalogError({
+          reason: "Catalog authentication unavailable.",
+          authorizationFailed: true,
+        });
       return readCatalog(
         await request(url.href, {
           method: "GET",
@@ -126,7 +137,10 @@ export function fetchConfiguredModels(
         }),
       );
     },
-    catch: () => new ModelCatalogError({ reason: "Model catalog unavailable." }),
+    catch: (error) =>
+      isCatalogError(error)
+        ? error
+        : new ModelCatalogError({ reason: "Model catalog unavailable." }),
   });
 }
 
