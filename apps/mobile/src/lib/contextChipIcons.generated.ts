@@ -27,6 +27,10 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     }
   >
 > = {
+  bob: {
+    source: require("../../assets/context-chip-icons/provider-bob.png"),
+    tintsIcon: true,
+  },
   claudeAgent: {
     source: require("../../assets/context-chip-icons/provider-claudeAgent.png"),
     tintsIcon: false,

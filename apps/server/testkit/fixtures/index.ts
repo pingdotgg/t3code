@@ -41,6 +41,8 @@ import { assertClaudeMcpToolPresentationOutput } from "./claude_mcp_tool_present
 import { claudeResultIsErrorInput } from "./claude_result_is_error/input.ts";
 import { assertClaudeResultIsErrorOutput } from "./claude_result_is_error/output.ts";
 import { assertClaudeUsageLimitOutput } from "./usage_limit/claude_output.ts";
+import { bobFullAccessWriteInput } from "./bob_full_access_write/input.ts";
+import { assertBobFullAccessWriteOutput } from "./bob_full_access_write/output.ts";
 import { kiroCompactionInput } from "./kiro_compaction/input.ts";
 import { kiroForkFromTurnInput } from "./kiro_fork_from_turn/input.ts";
 import { assertKiroForkFromTurnOutput } from "./kiro_fork_from_turn/output.ts";
@@ -154,6 +156,7 @@ import { assertSubagentOutput } from "./subagent/codex_output.ts";
 import { assertClaudeSubagentOutput } from "./subagent/claude_output.ts";
 import { subagentInput } from "./subagent/input.ts";
 import { assertCursorSubagentOutput } from "./subagent/cursor_output.ts";
+import { assertBobSubagentOutput } from "./subagent/bob_output.ts";
 import { assertKiroSubagentOutput } from "./subagent/kiro_output.ts";
 import { assertSubagentContinueOutput } from "./subagent_continue/codex_output.ts";
 import { subagentContinueInput } from "./subagent_continue/input.ts";
@@ -239,6 +242,7 @@ import { assertWebSearchOutput } from "./web_search/codex_output.ts";
 import { webSearchInput } from "./web_search/input.ts";
 import {
   ACP_REGISTRY_MODEL_SELECTION,
+  BOB_MODEL_SELECTION,
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
   CURSOR_MODEL_SELECTION,
@@ -671,6 +675,18 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
     ],
   },
   {
+    name: "bob_full_access_write",
+    buildInput: bobFullAccessWriteInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL("./bob_full_access_write/bob_transcript.ndjson", import.meta.url),
+        modelSelection: BOB_MODEL_SELECTION,
+        assertOutput: assertBobFullAccessWriteOutput,
+      },
+    ],
+  },
+  {
     name: "kiro_subagent_interrupt",
     buildInput: kiroSubagentInterruptInput,
     providers: [
@@ -761,6 +777,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("kiro"),
         transcriptFile: new URL("./simple/kiro_transcript.ndjson", import.meta.url),
         modelSelection: KIRO_MODEL_SELECTION,
+        assertOutput: assertSimpleOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL("./simple/bob_transcript.ndjson", import.meta.url),
+        modelSelection: BOB_MODEL_SELECTION,
         assertOutput: assertSimpleOutput,
       },
       {
@@ -892,6 +914,16 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         assertOutput: assertToolCallReadOnlyOnRequestFxOutput,
       },
       {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL(
+          "./tool_call_read_only_on_request/bob_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: BOB_MODEL_SELECTION,
+        runtimePolicyOverride: READ_ONLY_ON_REQUEST_POLICY,
+        assertOutput: assertToolCallReadOnlyOnRequestOutput,
+      },
+      {
         driver: ProviderDriverKind.make("acpRegistry"),
         transcriptFile: new URL(
           "./tool_call_read_only_on_request/registry_transcript.ndjson",
@@ -986,6 +1018,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./subagent/kiro_transcript.ndjson", import.meta.url),
         modelSelection: KIRO_MODEL_SELECTION,
         assertOutput: assertKiroSubagentOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL("./subagent/bob_transcript.ndjson", import.meta.url),
+        modelSelection: BOB_MODEL_SELECTION,
+        assertOutput: assertBobSubagentOutput,
       },
     ],
   },
@@ -1398,6 +1436,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         assertOutput: assertMultiTurnOutput,
       },
       {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL("./multi_turn/bob_transcript.ndjson", import.meta.url),
+        modelSelection: BOB_MODEL_SELECTION,
+        assertOutput: assertMultiTurnOutput,
+      },
+      {
         driver: ProviderDriverKind.make("acpRegistry"),
         transcriptFile: new URL("./multi_turn/registry_transcript.ndjson", import.meta.url),
         modelSelection: ACP_REGISTRY_MODEL_SELECTION,
@@ -1728,6 +1772,13 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("kiro"),
         transcriptFile: new URL("./turn_interrupt/kiro_transcript.ndjson", import.meta.url),
         modelSelection: KIRO_MODEL_SELECTION,
+        runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
+        assertOutput: assertTurnInterruptOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("bob"),
+        transcriptFile: new URL("./turn_interrupt/bob_transcript.ndjson", import.meta.url),
+        modelSelection: BOB_MODEL_SELECTION,
         runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
         assertOutput: assertTurnInterruptOutput,
       },

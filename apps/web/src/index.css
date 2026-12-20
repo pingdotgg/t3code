@@ -875,7 +875,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   /* Each maintainer palette gives the same line art its own material: rose
-     vellum, forest drafting paper, marine cyanotype, copper, and violet ink.
+     vellum, forest drafting paper, marine cyanotype, copper, violet ink, and
+     Carbon blue running to purple.
      These colors stay deliberately deep at the top edge so the white stage
      wordmark and controls retain contrast in both appearance modes. */
   html[data-theme-id="t3-chat"] {
@@ -1006,7 +1007,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
-  :is(html[data-theme-id="t3-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  html[data-theme-id="ibm-bob"] {
+    --stage-art-top: oklch(0.749344 0.153149 300.593);
+    --stage-art-mid: oklch(0.556534 0.242992 261.953);
+    --stage-art-bottom: oklch(0.362955 0.183947 263.056);
+    --stage-art-highlight: oklch(0.967042 0.015902 253.901);
+    --stage-art-secondary: oklch(0.827601 0.086086 259.897);
+    --stage-art-tertiary: oklch(0.662972 0.207539 298.001);
+    --stage-art-line: oklch(0.967042 0.015902 253.901);
+
+    @variant dark {
+      --stage-art-top: oklch(0.573656 0.257924 294.891);
+      --stage-art-mid: oklch(0.45402 0.22102 262.632);
+      --stage-art-bottom: oklch(0.27961 0.14027 262.955);
+      --stage-art-highlight: oklch(0.908479 0.044267 259.952);
+      --stage-art-secondary: oklch(0.736452 0.136045 261.082);
+      --stage-art-tertiary: oklch(0.662972 0.207539 298.001);
+      --stage-art-line: oklch(0.967042 0.015902 253.901);
+    }
+  }
+
+  :is(
+    html[data-theme-id="t3-chat"],
+    html[data-theme-id="ocean"],
+    html[data-theme-id="iris"],
+    html[data-theme-id="ibm-bob"]
+  ) {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -1033,7 +1059,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
-    html[data-theme-id="iris"]
+    html[data-theme-id="iris"],
+    html[data-theme-id="ibm-bob"]
   ) {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);

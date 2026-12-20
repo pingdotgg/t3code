@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T10:46:45Z",
+  "updatedAt": "2026-12-20T06:25:19Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -92,6 +92,12 @@
       "t3CodeRange": ">=0.0.46",
       "recommendedRange": ">=2.27.0",
       "ranges": [{ "range": ">=2.27.0", "status": "supported" }]
+    },
+    {
+      "driver": "bob",
+      "t3CodeRange": ">=0.1.17",
+      "recommendedRange": ">=2.1.0",
+      "ranges": [{ "range": ">=2.1.0", "status": "supported" }]
     },
     {
       "driver": "pi",

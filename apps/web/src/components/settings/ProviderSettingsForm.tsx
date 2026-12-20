@@ -205,6 +205,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Path to the fx binary. All fx instances on this machine share its fx login."),
   ],
   ["Path to the Kiro CLI binary.", msg("Path to the Kiro CLI binary.")],
+  ["Path to the Bob Shell binary.", msg("Path to the Bob Shell binary.")],
   [
     "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
     msg("Path to the Muse Code binary on this environment. Sign in with muse login on that host."),

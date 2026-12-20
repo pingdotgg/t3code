@@ -9,6 +9,7 @@ import type {
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
   ProviderRuntimeModeLimit,
+  ProviderTaskAnalyticsReport,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
@@ -23,6 +24,12 @@ import type { ProviderDriverError } from "./errors.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import type { ProviderUsageReader } from "./usage.ts";
+
+/** A provider's task records, before the server adds the instance's identity and T3 threads. */
+export type ProviderTaskAnalyticsSnapshot = Pick<
+  ProviderTaskAnalyticsReport,
+  "costUnit" | "omittedTasks" | "tasks" | "spend" | "tools"
+>;
 
 export interface ProviderDriverMetadata {
   readonly displayName: string;
@@ -82,6 +89,11 @@ export interface ProviderInstance {
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
+  /**
+   * The provider's own record of its tasks, read without opening a session or sending a
+   * prompt. Absent for providers that keep no such record T3 can read.
+   */
+  readonly taskAnalytics?: Effect.Effect<ProviderTaskAnalyticsSnapshot, ProviderDriverError>;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

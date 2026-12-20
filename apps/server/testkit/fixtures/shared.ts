@@ -347,6 +347,12 @@ export const KIRO_MODEL_SELECTION = {
   model: "claude-haiku-4.5",
 } satisfies ModelSelection;
 
+/** Bob picks its own model per mode, so its one model is T3's "default". */
+export const BOB_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("bob"),
+  model: "default",
+} satisfies ModelSelection;
+
 export const OPENCODE_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("opencode"),
   model: "openai/gpt-5.4-mini",

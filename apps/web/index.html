@@ -122,6 +122,20 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          "ibm-bob": {
+            light: {
+              background: "#ffffff",
+              foreground: "#161616",
+              accent: "#8a3ffc",
+              chrome: "#ffffff",
+            },
+            dark: {
+              background: "#161616",
+              foreground: "#f4f4f4",
+              accent: "#be95ff",
+              chrome: "#161616",
+            },
+          },
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +152,7 @@
           "ocean",
           "ember",
           "iris",
+          "ibm-bob",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",

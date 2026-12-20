@@ -156,7 +156,7 @@ function areaPath(line: string) {
   return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
 }
 
-function niceScale(
+export function niceScale(
   peak: number,
   count: number,
   minStep: number,
@@ -232,14 +232,12 @@ function buildChart(
 }
 
 function UsageChartTooltip({
-  tooltipRef,
   label,
   column,
   providers,
   loadingProviders,
   format,
 }: {
-  readonly tooltipRef: React.Ref<HTMLDivElement>;
   readonly label: string;
   readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
@@ -248,14 +246,7 @@ function UsageChartTooltip({
 }) {
   const partial = providers.some((provider) => loadingProviders.has(provider));
   return (
-    <div
-      ref={tooltipRef}
-      className="surface-glass pointer-events-none absolute z-10 min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
-      style={{
-        left: "var(--usage-tooltip-left, 0px)",
-        top: "var(--usage-tooltip-top, 0px)",
-      }}
-    >
+    <>
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
         const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
@@ -288,28 +279,22 @@ function UsageChartTooltip({
           {format(column?.total ?? 0)}
         </span>
       </div>
-    </div>
+    </>
   );
 }
 
-function UsageChartPlot({
-  periods,
-  columns,
-  stepX,
-  providers,
-  loadingProviders,
-  format,
-  formatTooltipPeriod,
+/** The hover surface of a chart: finds the bucket under the pointer and places its tooltip. */
+export function UsageChartPlot({
+  periodCount,
+  hoverIndexAt,
+  renderTooltip,
   children,
 }: {
-  readonly periods: readonly string[];
-  readonly columns: readonly DayColumn[];
-  readonly stepX: number;
-  readonly providers: readonly UsageProviderKind[];
-  readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
-  readonly formatTooltipPeriod: (period: string) => string;
-  readonly children: React.ReactNode;
+  readonly periodCount: number;
+  /** The bucket at a fraction of the plot's width; points sit on its edges, bars fill bands. */
+  readonly hoverIndexAt: (fraction: number) => number;
+  readonly renderTooltip: (hoverIndex: number) => React.ReactNode;
+  readonly children: (hoverIndex: number | null) => React.ReactNode;
 }) {
   // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
   const [hoverFraction, setHoverFraction] = useState<number | null>(null);
@@ -317,9 +302,9 @@ function UsageChartPlot({
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
   const hoverIndex =
-    hoverFraction === null || periods.length === 0
+    hoverFraction === null || periodCount === 0
       ? null
-      : Math.min(periods.length - 1, Math.round(hoverFraction * (periods.length - 1)));
+      : Math.min(periodCount - 1, Math.max(0, hoverIndexAt(hoverFraction)));
 
   const positionTooltip = () => {
     const plot = plotRef.current;
@@ -360,7 +345,7 @@ function UsageChartPlot({
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
-    if (plot === null || periods.length === 0) return;
+    if (plot === null || periodCount === 0) return;
     const bounds = plot.getBoundingClientRect();
     if (bounds.width === 0) return;
     const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
@@ -369,8 +354,6 @@ function UsageChartPlot({
     positionTooltip();
     setHoverFraction(localX / bounds.width);
   };
-
-  const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
 
   return (
     <div
@@ -382,36 +365,19 @@ function UsageChartPlot({
         setHoverFraction(null);
       }}
     >
-      <svg
-        className="h-full w-full"
-        viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        preserveAspectRatio="none"
-        aria-hidden
-      >
-        {children}
-        {hoverIndex === null ? null : (
-          <line
-            x1={hoverIndex * stepX}
-            x2={hoverIndex * stepX}
-            y1={PLOT_TOP}
-            y2={VIEW_HEIGHT}
-            stroke="currentColor"
-            strokeWidth={1}
-            className="text-muted-foreground"
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-      </svg>
+      {children(hoverIndex)}
 
-      {hoverIndex === null || hoveredPeriod === undefined ? null : (
-        <UsageChartTooltip
-          tooltipRef={tooltipRef}
-          label={formatTooltipPeriod(hoveredPeriod)}
-          column={columns[hoverIndex]}
-          providers={providers}
-          loadingProviders={loadingProviders}
-          format={format}
-        />
+      {hoverIndex === null ? null : (
+        <div
+          ref={tooltipRef}
+          className="surface-glass pointer-events-none absolute z-10 min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
+          style={{
+            left: "var(--usage-tooltip-left, 0px)",
+            top: "var(--usage-tooltip-top, 0px)",
+          }}
+        >
+          {renderTooltip(hoverIndex)}
+        </div>
       )}
     </div>
   );
@@ -478,51 +444,76 @@ export function UsageProviderChart({
         </div>
 
         <UsageChartPlot
-          periods={periods}
-          columns={columns}
-          stepX={stepX}
-          providers={providers}
-          loadingProviders={loadingProviders}
-          format={format}
-          formatTooltipPeriod={formatTooltipPeriod}
+          periodCount={periods.length}
+          hoverIndexAt={(fraction) => Math.round(fraction * (periods.length - 1))}
+          renderTooltip={(hoverIndex) => (
+            <UsageChartTooltip
+              label={formatTooltipPeriod(periods[hoverIndex] ?? "")}
+              column={columns[hoverIndex]}
+              providers={providers}
+              loadingProviders={loadingProviders}
+              format={format}
+            />
+          )}
         >
-          {scale.ticks.map((tick) => {
-            const y = toY(tick);
-            return (
-              <line
-                key={tick}
-                x1={0}
-                x2={VIEW_WIDTH}
-                y1={y}
-                y2={y}
-                stroke="currentColor"
-                strokeWidth={1}
-                className="text-border"
-                vectorEffect="non-scaling-stroke"
-              />
-            );
-          })}
+          {(hoverIndex) => (
+            <svg
+              className="h-full w-full"
+              viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
+              preserveAspectRatio="none"
+              aria-hidden
+            >
+              {scale.ticks.map((tick) => {
+                const y = toY(tick);
+                return (
+                  <line
+                    key={tick}
+                    x1={0}
+                    x2={VIEW_WIDTH}
+                    y1={y}
+                    y2={y}
+                    stroke="currentColor"
+                    strokeWidth={1}
+                    className="text-border"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })}
 
-          {paths.map(({ provider, loading, area }) => (
-            <path
-              key={provider}
-              d={area}
-              className={seriesClassName(loading)}
-              fill={PROVIDER_PRESENTATION[provider].color}
-              fillOpacity={0.12}
-            />
-          ))}
-          {paths.map(({ provider, loading, line }) => (
-            <path
-              key={provider}
-              d={line}
-              className={seriesClassName(loading)}
-              fill="none"
-              stroke={PROVIDER_PRESENTATION[provider].color}
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
+              {paths.map(({ provider, loading, area }) => (
+                <path
+                  key={provider}
+                  d={area}
+                  className={seriesClassName(loading)}
+                  fill={PROVIDER_PRESENTATION[provider].color}
+                  fillOpacity={0.12}
+                />
+              ))}
+              {paths.map(({ provider, loading, line }) => (
+                <path
+                  key={provider}
+                  d={line}
+                  className={seriesClassName(loading)}
+                  fill="none"
+                  stroke={PROVIDER_PRESENTATION[provider].color}
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              {hoverIndex === null ? null : (
+                <line
+                  x1={hoverIndex * stepX}
+                  x2={hoverIndex * stepX}
+                  y1={PLOT_TOP}
+                  y2={VIEW_HEIGHT}
+                  stroke="currentColor"
+                  strokeWidth={1}
+                  className="text-muted-foreground"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </svg>
+          )}
         </UsageChartPlot>
       </div>
 

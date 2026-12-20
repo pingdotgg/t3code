@@ -1552,6 +1552,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
     }),
+    /** Each provider instance's own record of its tasks. */
+    providerTaskAnalytics: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:provider-task-analytics",
+      tag: WS_METHODS.providerTaskAnalytics,
+    }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
       tag: WS_METHODS.mcpGatewaySignInStart,

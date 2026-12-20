@@ -12,6 +12,7 @@ import {
   AgentToolsListError,
   AgentToolsListInput,
 } from "./agentTools.ts";
+import { ProviderTaskAnalytics } from "./providerTaskAnalytics.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -649,6 +650,7 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
+  providerTaskAnalytics: "provider.taskAnalytics",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -1033,6 +1035,13 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
 const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
   success: AgentMcpServers,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Each provider instance's own record of its tasks: spend, context, and tools. */
+const WsProviderTaskAnalyticsRpc = Rpc.make(WS_METHODS.providerTaskAnalytics, {
+  payload: Schema.Struct({}),
+  success: ProviderTaskAnalytics,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2798,6 +2807,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsProviderTaskAnalyticsRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

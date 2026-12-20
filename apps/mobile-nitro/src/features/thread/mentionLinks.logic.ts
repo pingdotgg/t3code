@@ -31,6 +31,7 @@ export const SKILL_CHIP_ACCENT = "#b261be";
 const SKILL_CHIP_ICON = "context-chip-icons/skill.png";
 const MODEL_CHIP_ICON = "context-chip-icons/bot.png";
 const PROVIDER_CHIPS: Readonly<Record<string, { readonly accent?: string }>> = {
+  bob: {},
   claudeAgent: { accent: "#D97757" },
   codex: {},
   cursor: {},

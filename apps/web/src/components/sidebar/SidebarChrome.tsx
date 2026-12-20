@@ -14,10 +14,12 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { useHasBobProvider } from "../../state/bobalytics";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { BobHardHatIcon } from "../bobalytics/BobHardHatIcon";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -246,6 +248,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const hasBobProvider = useHasBobProvider();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -273,6 +276,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handleBobalyticsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/bobalytics" });
   };
 
   const handleBackClick = () => {
@@ -328,6 +336,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
               onClick={handleUsageClick}
+            />
+          ) : null}
+          {hasBobProvider && !hiddenEntries.includes("bobalytics") ? (
+            <SidebarUtilityItem
+              icon={<BobHardHatIcon />}
+              label="Bobalytics"
+              onClick={handleBobalyticsClick}
             />
           ) : null}
         </>

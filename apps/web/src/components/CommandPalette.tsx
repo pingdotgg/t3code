@@ -129,6 +129,7 @@ import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
+import { useHasBobProvider } from "../state/bobalytics";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -141,6 +142,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { BobHardHatIcon } from "./bobalytics/BobHardHatIcon";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -610,6 +612,7 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const hasBobProvider = useHasBobProvider();
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -2128,6 +2131,19 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (hasBobProvider) {
+    actionItems.push({
+      kind: "action",
+      value: "action:bobalytics",
+      searchTerms: ["bobalytics", "bob", "ibm", "bobcoins", "analytics", "spend", "cost", "stats"],
+      title: gt`Open Bobalytics`,
+      icon: <BobHardHatIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bobalytics" });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =
