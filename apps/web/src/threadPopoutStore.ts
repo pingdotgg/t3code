@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -206,6 +207,7 @@ function trackWindowButtons(child: Document, name: string): () => void {
   if (typeof onChange !== "function") return () => {};
   return onChange((fullscreen) => {
     child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
+    child.body.toggleAttribute("data-window-fullscreen", fullscreen);
   }, name);
 }
 
@@ -227,6 +229,7 @@ function makeNodesWithThisDocument(child: Document): void {
 
 export function preparePopoutDocument(child: Document): () => void {
   makeNodesWithThisDocument(child);
+  trackPenPresses(child);
   return mirrorDocumentStyles(child);
 }
 

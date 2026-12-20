@@ -269,6 +269,13 @@ export const make = Effect.gen(function* () {
       }
     });
 
+  // Cross-site frames run their own FocusController and need the emulation too. A frame can detach
+  // without answering, so its reply must not gate the relay; its session keeps the order anyway.
+  const emulateFrameFocus = (tab: AttachedTab, sessionId: string, enabled: boolean) =>
+    void tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+      .catch(() => undefined);
+
   /**
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
    * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
@@ -277,6 +284,8 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    for (const sessionId of tab.frames.sessions.values())
+      emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
       .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
@@ -853,7 +862,10 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        tab.frames.track(method, params);
+        const attachedFrameSession = tab.frames.track(method, params);
+        if (attachedFrameSession !== undefined && tab.focusEmulated) {
+          emulateFrameFocus(tab, attachedFrameSession, true);
+        }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
           if (typeof detached === "string") dropTargetHolds(tab, detached);

@@ -792,6 +792,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("distinguishes reclaimable file cache from agents close to their memory limit", () =>
+    Effect.gen(function* () {
+      expect((yield* readPressure).memory).toBe("none");
+      expect((yield* readPressure).memory).toBe("elevated");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=6.20\n"],
+          "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.max": [`${110 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.current": [`${99 * GiB}\n`],
+          "/sys/fs/cgroup/agents/memory.stat": [
+            `inactive_file ${75 * GiB}\n`,
+            `inactive_file ${GiB}\n`,
+          ],
+        }),
+      ),
+    ),
+  );
+
   // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
   it.effect("grades the agents' I/O pressure, not the host's", () =>
     Effect.gen(function* () {
@@ -827,6 +848,27 @@ describe("HostResources pressure on Linux", () => {
           ],
           "/sys/fs/cgroup/memory.max": [`${192 * GiB}\n`],
           "/sys/fs/cgroup/memory.current": [`${18 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  // WSL2 without systemd: no agents slice, the server in the root cgroup, and host PSI rising
+  // for a job outside T3 while most memory is available.
+  it.effect("does not report low memory from host PSI while most memory is available", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": ["some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 28311552 kB\nMemAvailable: 22020096 kB\n"],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
         }),
       ),
     ),
