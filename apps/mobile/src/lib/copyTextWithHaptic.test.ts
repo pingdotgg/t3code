@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  getStringAsync: vi.fn(),
   impactAsync: vi.fn(),
   platform: { OS: "ios" as "ios" | "android" },
   selectionAsync: vi.fn(),
@@ -12,6 +13,7 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("expo-clipboard", () => ({
+  getStringAsync: mocks.getStringAsync,
   setStringAsync: mocks.setStringAsync,
 }));
 
@@ -117,5 +119,20 @@ describe("copyTextWithHaptic", () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it("fails a verified Android copy when the clipboard kept only part of the text", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const text = "first line\n".repeat(6000);
+    mocks.platform.OS = "android";
+    mocks.setStringAsync.mockResolvedValue(undefined);
+    mocks.getStringAsync.mockResolvedValue(text.slice(0, 20000));
+
+    await expect(tryCopyTextWithHaptic(text, { verify: true })).resolves.toBe(false);
+    expect(mocks.impactAsync).not.toHaveBeenCalled();
+
+    mocks.getStringAsync.mockResolvedValue(text);
+    await expect(tryCopyTextWithHaptic(text, { verify: true })).resolves.toBe(true);
+    expect(mocks.impactAsync).toHaveBeenCalledTimes(1);
   });
 });

@@ -254,7 +254,8 @@ function useCopyFileContents(input: {
 
   return async () => {
     const { fileContents, shareTextAction, targetKey } = input;
-    if (fileContents === null || (await tryCopyTextWithHaptic(fileContents))) return;
+    if (fileContents === null || (await tryCopyTextWithHaptic(fileContents, { verify: true })))
+      return;
     if (activeTargetRef.current !== targetKey) return;
     if (shareTextAction === undefined || shareTextAction.disabled) {
       Dialog.alert(gt`Could not copy`, gt`Try again.`);
@@ -297,6 +298,7 @@ function FileContent(props: {
     readonly gesture: "tap" | "longPress";
   }) => void;
   readonly onRefresh?: () => Promise<void> | void;
+  readonly copyDocumentAction?: { readonly title: string; readonly onPress: () => void };
 }) {
   const gt = useGT();
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
@@ -399,6 +401,7 @@ function FileContent(props: {
           relativePath={props.relativePath}
           threadId={props.threadId}
           onRefresh={props.onRefresh}
+          copyDocumentAction={props.copyDocumentAction}
         />
       ) : (
         <SourceFileSurface
@@ -1324,6 +1327,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             setFileRefreshCount((count) => count + 1);
             return fileQuery.refresh();
           }}
+          copyDocumentAction={
+            fileContents === null
+              ? undefined
+              : {
+                  title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
+                  onPress: () => void handleCopyContents(),
+                }
+          }
         />
         {canQuoteLines ? (
           <ReviewSelectionActionBar

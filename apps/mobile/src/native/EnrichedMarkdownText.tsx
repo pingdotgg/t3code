@@ -467,8 +467,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCopyThought || props.onCiteText || props.onReadFromSelection
+            props.onCopyThought ||
+            props.copyDocumentAction ||
+            props.onCiteText ||
+            props.onReadFromSelection
               ? [
+                  ...(props.copyDocumentAction
+                    ? [
+                        {
+                          text: props.copyDocumentAction.title,
+                          icon: "doc.on.doc",
+                          onPress: props.copyDocumentAction.onPress,
+                        },
+                      ]
+                    : []),
                   ...(props.onCopyThought
                     ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
                     : []),

@@ -38,6 +38,8 @@ export class CopyTextHapticFeedbackError extends Schema.TaggedError<CopyTextHapt
 interface CopyTextWithHapticOptions {
   readonly target?: string;
   readonly feedback?: "light-impact" | "selection";
+  /** On Android, read the clip back and fail when the system kept less than was written. */
+  readonly verify?: boolean;
 }
 
 export async function tryCopyTextWithHaptic(
@@ -51,6 +53,14 @@ export async function tryCopyTextWithHaptic(
 
   try {
     await Clipboard.setStringAsync(value);
+    if (
+      options.verify &&
+      Platform.OS === "android" &&
+      (await Clipboard.getStringAsync()) !== value
+    ) {
+      console.error(`Clipboard kept less of the ${target} than was written.`);
+      return false;
+    }
   } catch (cause) {
     const error = new CopyTextClipboardWriteError({ target, cause });
     console.error(error.message, { _tag: error._tag, target, stack: error.stack });
