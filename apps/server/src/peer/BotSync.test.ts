@@ -4,6 +4,8 @@ import * as NodeSqlite from "node:sqlite";
 import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 import {
   BOT_SQLITE_PATH,
+  BOT_SYNC_CANDIDATES_ROUTE,
+  BOT_SYNC_STATUS_ROUTE,
   DEFAULT_MODEL,
   MessageId,
   ProjectId,
@@ -20,6 +22,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,17 +32,21 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Documents from "./botDocuments.ts";
+import * as Failover from "./botFailover.ts";
 import * as GitSync from "./botGitSync.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
@@ -326,9 +333,11 @@ it.live(
                       botFolder: Effect.succeedSome(folder),
                       negotiate: review,
                       ensureThread: Effect.void,
+                      autoStartMonitor: false,
                     }).pipe(
                       Effect.map((service) =>
                         BotSync.BotSync.of({
+                          ...service,
                           accept: (caller, request) =>
                             service.accept(caller, request).pipe(
                               Effect.filterOrFail(
@@ -345,6 +354,8 @@ it.live(
                         Layer.succeedContext(right.context),
                         schedulesB.layer,
                         makeScratchFoldersLayer(scratchB, right.root),
+                        layerLinkingEnvironment(b),
+                        FetchHttpClient.layer,
                       ),
                     ),
                   ),
@@ -799,4 +810,441 @@ it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
     expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
     expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it("resolves leadership by monotonic epoch and prevents false promotion after standby sleep", () => {
+  const higherEpoch = Failover.decideLeadership(
+    { id: a.environmentId, epoch: 1, role: "primary", preferredPrimaryId: a.environmentId },
+    { id: b.environmentId, epoch: 2, role: "primary", preferredPrimaryId: a.environmentId },
+  );
+  expect(higherEpoch).toEqual({
+    winner: "remote",
+    epoch: 2,
+    primaryEnvironmentId: b.environmentId,
+    diverged: true,
+  });
+
+  const equalTieBreak = Failover.decideLeadership(
+    { id: a.environmentId, epoch: 3, role: "primary", preferredPrimaryId: a.environmentId },
+    { id: b.environmentId, epoch: 3, role: "primary", preferredPrimaryId: a.environmentId },
+  );
+  expect(equalTieBreak).toEqual({
+    winner: "local",
+    epoch: 3,
+    primaryEnvironmentId: a.environmentId,
+    diverged: true,
+  });
+
+  // Standby waking from a 2-hour sleep must not immediately promote on stale lastPeerContactAt.
+  expect(Failover.detectWakeJump(1_000, 7_201_000, 15_000)).toBe(true);
+  expect(
+    Failover.shouldAutoPromote({
+      autoFailover: true,
+      role: "standby",
+      nowMs: 7_201_000,
+      lastPeerContactMs: 1_000,
+      silenceFloorMs: 1_000,
+      failoverTimeoutMs: 120_000,
+      hasOutboundLink: true,
+      consecutiveProbeFailures: 5,
+      wakeJump: true,
+    }),
+  ).toBe(false);
+
+  // Requires at least 2 consecutive probe failures when outbound link exists.
+  expect(
+    Failover.shouldAutoPromote({
+      autoFailover: true,
+      role: "standby",
+      nowMs: 200_000,
+      lastPeerContactMs: 10_000,
+      silenceFloorMs: 10_000,
+      failoverTimeoutMs: 120_000,
+      hasOutboundLink: true,
+      consecutiveProbeFailures: 1,
+      wakeJump: false,
+    }),
+  ).toBe(false);
+
+  expect(
+    Failover.shouldAutoPromote({
+      autoFailover: true,
+      role: "standby",
+      nowMs: 200_000,
+      lastPeerContactMs: 10_000,
+      silenceFloorMs: 10_000,
+      failoverTimeoutMs: 120_000,
+      hasOutboundLink: true,
+      consecutiveProbeFailures: 2,
+      wakeJump: false,
+    }),
+  ).toBe(true);
+});
+
+it.live(
+  "pairs bidirectionally, fails over on primary outage, prevents split-brain on return, and hands back cleanly",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-ha-a");
+      const scratchB = ProjectId.make("scratch-ha-b");
+      const botTaskId = ScheduledTaskId.make("scheduled-task:ha-routine");
+
+      const schedulesA = makeInMemoryScheduledTasks([
+        {
+          id: botTaskId,
+          title: "Bot heartbeat check",
+          prompt: "Check bot tasks",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 300_000 },
+          projectId: scratchA,
+          threadId: botThreadId(a.environmentId),
+          threadMode: "continue",
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-20T01:00:00.000Z",
+          updatedAt: "2026-12-20T01:00:00.000Z",
+          nextRunAt: "2026-12-21T01:00:00.000Z",
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        },
+      ]);
+      const schedulesB = makeInMemoryScheduledTasks();
+      const dispatchedOnB: Array<{ readonly commandId: string; readonly text: string }> = [];
+      const mockThreadsB = Layer.succeed(ThreadManagement.ThreadManagementService, {
+        sendToThread: (input: { readonly commandId: string; readonly text: string }) =>
+          Effect.sync(() => {
+            dispatchedOnB.push({ commandId: input.commandId, text: input.text });
+            return { runId: RunId.make("dispatched-1"), delivery: "queued" as const };
+          }),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]);
+
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+
+      // Simulate A going down by toggling reachability on A's peer route.
+      let hostADown = false;
+
+      const linksLayerA = layerLinkingEnvironment(a);
+      const linksLayerB = layerLinkingEnvironment(b);
+      const linksCtxA = yield* Layer.build(linksLayerA);
+      const linksCtxB = yield* Layer.build(linksLayerB);
+      const linksA = Context.get(linksCtxA, PeerLinks.PeerLinks);
+      const linksB = Context.get(linksCtxB, PeerLinks.PeerLinks);
+
+      let serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const realClock = yield* Clock.Clock;
+      let clockOffsetBMs = 0;
+      const offsetClockB: Clock.Clock = {
+        currentTimeMillisUnsafe: () => realClock.currentTimeMillisUnsafe() + clockOffsetBMs,
+        currentTimeMillis: Effect.sync(() => realClock.currentTimeMillisUnsafe() + clockOffsetBMs),
+        currentTimeNanosUnsafe: () =>
+          realClock.currentTimeNanosUnsafe() + BigInt(clockOffsetBMs) * 1_000_000n,
+        currentTimeNanos: Effect.sync(
+          () => realClock.currentTimeNanosUnsafe() + BigInt(clockOffsetBMs) * 1_000_000n,
+        ),
+        monotonicTimeNanosUnsafe: () =>
+          realClock.monotonicTimeNanosUnsafe() + BigInt(clockOffsetBMs) * 1_000_000n,
+        monotonicTimeNanos: Effect.sync(
+          () => realClock.monotonicTimeNanosUnsafe() + BigInt(clockOffsetBMs) * 1_000_000n,
+        ),
+        sleep: (duration) => realClock.sleep(duration),
+      };
+
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostB.context),
+            Layer.succeedContext(linksCtxB),
+            schedulesB.layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            mockThreadsB,
+            FetchHttpClient.layer,
+          ),
+        ),
+        Effect.provideService(Clock.Clock, offsetClockB),
+      );
+
+      const dynamicBotSyncA = Layer.succeed(
+        BotSync.BotSync,
+        BotSync.BotSync.of({
+          accept: (caller, request) =>
+            hostADown
+              ? Effect.fail(new BotSync.Refused({ cause: 503 }))
+              : serviceA.accept(caller, request),
+          getStatus: () => serviceA.getStatus(),
+          listCandidates: () => serviceA.listCandidates(),
+          pair: (input) => serviceA.pair(input),
+          unpair: () => serviceA.unpair(),
+          failover: (input) => serviceA.failover(input),
+          syncNow: () => serviceA.syncNow(),
+          runMonitorTick: () => serviceA.runMonitorTick(),
+        }),
+      );
+
+      const serverCtxA = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerA = yield* servePeer(
+        a,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(dynamicBotSyncA)),
+      ).pipe(Effect.provide(serverCtxA));
+
+      const serverCtxB = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerB = yield* servePeer(
+        b,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceB))),
+      ).pipe(Effect.provide(serverCtxB));
+
+      // Link both machines mutually with full-access.
+      yield* linkTo(linksA, peerB, "full-access");
+      yield* linkTo(linksB, peerA, "full-access");
+
+      // Verify client HTTP control routes enforce auth and report eligible pairing candidates.
+      const httpClient = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+      const unauthRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.get(`${peerA.url}${BOT_SYNC_STATUS_ROUTE}`),
+      );
+      expect(unauthRes.status).toBe(401);
+      const clientSessionA = yield* peerA.auth.issueSession();
+      const candRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.get(`${peerA.url}${BOT_SYNC_CANDIDATES_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${clientSessionA.token}` }),
+        ),
+      );
+      expect(candRes.status).toBe(200);
+      const candJson = (yield* candRes.json) as {
+        candidates: Array<{ environmentId: string; eligible: boolean }>;
+      };
+      expect(candJson.candidates).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ environmentId: b.environmentId, eligible: true }),
+        ]),
+      );
+
+      // Seed A with WAL SQLite, task file, message, and an unstarted queued run.
+      yield* hostA.say(0, "primary work before outage");
+      yield* fs.writeFileString(
+        hostA.file("TODO.json"),
+        JSON.stringify([{ id: "todo-1", status: "open" }]),
+      );
+      yield* fs.makeDirectory(hostA.file("workspace"), { recursive: true });
+      const dbA = new NodeSqlite.DatabaseSync(hostA.file(BOT_SQLITE_PATH));
+      dbA.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE todos(id TEXT PRIMARY KEY, text TEXT); INSERT INTO todos VALUES ('todo-1', 'from primary');",
+      );
+      dbA.close();
+
+      const sinkA = Context.get(hostA.context, EventSink.EventSinkV2);
+      const qTime = DateTime.makeUnsafe(5_000);
+      const qRun = makeRun(botThreadId(a.environmentId), RunId.make("local:pending-1"), qTime, {
+        ordinal: 2,
+        status: "queued",
+        userMessageId: MessageId.make("msg-pending-1"),
+      });
+      yield* sinkA.write({
+        events: [
+          runEvent("ev-pq1", "run.created", qRun),
+          {
+            id: EventId.make("ev-pm1"),
+            type: "message.updated",
+            threadId: botThreadId(a.environmentId),
+            runId: qRun.id,
+            occurredAt: qTime,
+            payload: {
+              id: MessageId.make("msg-pending-1"),
+              threadId: botThreadId(a.environmentId),
+              runId: qRun.id,
+              nodeId: null,
+              role: "user",
+              text: "Finish queued report after failover",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: qTime,
+              updatedAt: qTime,
+            },
+          },
+        ],
+      });
+
+      // 1. One-click pairing from A sets up bidirectional HA on both hosts without manual JSONC.
+      const statusA1 = yield* serviceA.pair({
+        peerEnvironmentId: b.environmentId,
+        preferredPrimaryId: a.environmentId,
+        failoverTimeoutSeconds: 5,
+        heartbeatIntervalSeconds: 2,
+      });
+      expect(statusA1.enabled).toBe(true);
+      expect(statusA1.role).toBe("primary");
+      expect(statusA1.epoch).toBe(1);
+      expect(statusA1.primaryEnvironmentId).toBe(a.environmentId);
+
+      // Run one heartbeat/sync cycle on both sides so B mirrors the queued run and primes its clock.
+      yield* serviceA.runMonitorTick();
+      yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
+      const statusB1 = yield* serviceB.getStatus();
+      expect(statusB1.enabled).toBe(true);
+      expect(statusB1.role).toBe("standby");
+      expect(statusB1.epoch).toBe(1);
+      expect(statusB1.pendingRunCount).toBe(1);
+      expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(false);
+
+      // Verify authenticated status endpoint reflects paired primary state.
+      const statusHttpRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.get(`${peerA.url}${BOT_SYNC_STATUS_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${clientSessionA.token}` }),
+        ),
+      );
+      expect(statusHttpRes.status).toBe(200);
+      const statusHttpJson = (yield* statusHttpRes.json) as {
+        enabled: boolean;
+        role: string;
+        epoch: number;
+      };
+      expect(statusHttpJson).toMatchObject({ enabled: true, role: "primary", epoch: 1 });
+
+      // 2. Primary A dies -> 1st failed probe stays standby; 2nd failed probe past 5s timeout auto-promotes B!
+      hostADown = true;
+      // Non-forced manual promotion refuses while peer is unreachable (forces explicit confirm).
+      expect(yield* Effect.flip(serviceB.failover({ action: "promote-local" }))).toBeInstanceOf(
+        BotSync.Refused,
+      );
+
+      clockOffsetBMs += 3_000;
+      yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
+      expect((yield* serviceB.getStatus()).role).toBe("standby");
+
+      clockOffsetBMs += 3_000;
+      yield* serviceB.runMonitorTick().pipe(Effect.provideService(Clock.Clock, offsetClockB));
+      const statusB2 = yield* serviceB.getStatus();
+      expect(statusB2.role).toBe("primary");
+      expect(statusB2.epoch).toBe(2);
+      expect(statusB2.primaryEnvironmentId).toBe(b.environmentId);
+      expect(statusB2.takeoverAt).not.toBeNull();
+      // Standby's scheduled task is now enabled and the mirrored queued run was dispatched once!
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(true);
+      expect(dispatchedOnB).toHaveLength(1);
+      expect(dispatchedOnB[0]!.text).toBe("Finish queued report after failover");
+
+      // Both B (new primary) and isolated A write to WAL SQLite while partitioned (split-brain divergence).
+      yield* hostB.say(1, "standby took over work");
+      const dbB = new NodeSqlite.DatabaseSync(hostB.file(BOT_SQLITE_PATH));
+      dbB.exec("INSERT INTO todos VALUES ('todo-2', 'added on failover primary');");
+      dbB.close();
+
+      const dbADiverged = new NodeSqlite.DatabaseSync(hostA.file(BOT_SQLITE_PATH));
+      dbADiverged.exec("INSERT INTO todos VALUES ('todo-stale', 'offline write on old primary');");
+      dbADiverged.close();
+
+      // 3. Old primary A reboots from its stale epoch=1 primary state with scheduled task STILL enabled!
+      hostADown = false;
+      expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
+      serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      // First tick on returning A executes startup fencing -> sees B at epoch 2 -> A yields immediately!
+      yield* serviceA.runMonitorTick();
+      const statusA2 = yield* serviceA.getStatus();
+      expect(statusA2.role).toBe("standby");
+      expect(statusA2.epoch).toBe(2);
+      expect(statusA2.primaryEnvironmentId).toBe(b.environmentId);
+      // Split-brain prevented: A's scheduled task was paused automatically!
+      expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(false);
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(true);
+
+      // Sync from B (primary, epoch 2) reconciles B's winner SQLite into A and backs up A's diverged DB!
+      yield* serviceB.syncNow();
+      expect(yield* hostA.texts).toContain("standby took over work");
+      const dbAAfter = new NodeSqlite.DatabaseSync(hostA.file(BOT_SQLITE_PATH), { readOnly: true });
+      try {
+        expect(dbAAfter.prepare("SELECT id FROM todos ORDER BY id").all()).toEqual([
+          { id: "todo-1" },
+          { id: "todo-2" },
+        ]);
+      } finally {
+        dbAAfter.close();
+      }
+      const backupsA = yield* fs.readDirectory(path.join(hostA.stateDir, "bot-backups"));
+      expect(
+        backupsA.some((name) => name.startsWith("diverged-") && name.endsWith(".sqlite")),
+      ).toBe(true);
+
+      // 4. Graceful failback handover from B back to A (epoch 3, zero schedule overlap).
+      const statusB3 = yield* serviceB.failover({ action: "handover-to-peer" });
+      expect(statusB3.role).toBe("standby");
+      expect(statusB3.epoch).toBe(3);
+      expect(statusB3.primaryEnvironmentId).toBe(a.environmentId);
+      expect(schedulesB.tasks.get(botTaskId)?.enabled).toBe(false);
+
+      const statusA3 = yield* serviceA.getStatus();
+      expect(statusA3.role).toBe("primary");
+      expect(statusA3.epoch).toBe(3);
+      expect(statusA3.primaryEnvironmentId).toBe(a.environmentId);
+      expect(schedulesA.tasks.get(botTaskId)?.enabled).toBe(true);
+
+      // Idempotency: queued run was never dispatched a second time.
+      expect(dispatchedOnB).toHaveLength(1);
+
+      // 5. Unpair removes policies on both hosts without touching bot data.
+      const unpairedA = yield* serviceA.unpair();
+      expect(unpairedA.enabled).toBe(false);
+      const unpairedB = yield* serviceB.getStatus();
+      expect(unpairedB.enabled).toBe(false);
+      expect(yield* fs.exists(hostA.file(BOT_SQLITE_PATH))).toBe(true);
+      expect(yield* fs.exists(hostB.file(BOT_SQLITE_PATH))).toBe(true);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

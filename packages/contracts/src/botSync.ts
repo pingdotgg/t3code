@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { AuthMcpClientAccess } from "./auth.ts";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -13,6 +14,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
+import { PeerLinkStatus } from "./peerLink.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import {
   ScheduledTaskSchedule,
@@ -21,9 +23,31 @@ import {
 } from "./scheduledTask.ts";
 
 export const BOT_SYNC_ROUTE = "/api/links/bot-sync/v1";
+export const BOT_SYNC_STATUS_ROUTE = "/api/bot-sync/v1/status";
+export const BOT_SYNC_CANDIDATES_ROUTE = "/api/bot-sync/v1/candidates";
+export const BOT_SYNC_PAIR_ROUTE = "/api/bot-sync/v1/pair";
+export const BOT_SYNC_UNPAIR_ROUTE = "/api/bot-sync/v1/unpair";
+export const BOT_SYNC_FAILOVER_ROUTE = "/api/bot-sync/v1/failover";
+export const BOT_SYNC_SYNC_NOW_ROUTE = "/api/bot-sync/v1/sync";
 
 export const BotDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 export type BotDigest = typeof BotDigest.Type;
+
+export const BotFailoverRole = Schema.Literals(["primary", "standby"]);
+export type BotFailoverRole = typeof BotFailoverRole.Type;
+
+export const BotSyncPeerConnectionState = Schema.Literals(["connected", "unreachable", "unknown"]);
+export type BotSyncPeerConnectionState = typeof BotSyncPeerConnectionState.Type;
+
+export const BotHaSummary = Schema.Struct({
+  epoch: NonNegativeInt,
+  role: BotFailoverRole,
+  primaryEnvironmentId: EnvironmentId,
+  preferredPrimaryId: EnvironmentId,
+  botBusy: Schema.Boolean,
+  accepted: Schema.optionalKey(Schema.Boolean),
+});
+export type BotHaSummary = typeof BotHaSummary.Type;
 
 export const BotDocument = Schema.Struct({
   path: Schema.String,
@@ -124,6 +148,43 @@ const botAddresses = { from: EnvironmentId, to: EnvironmentId };
 export const BotSyncRequest = Schema.Union([
   Schema.Struct({
     ...botAddresses,
+    type: Schema.Literal("heartbeat"),
+    folderId: BotDigest,
+    ha: BotHaSummary,
+    sentAt: IsoDateTime,
+    pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
+    activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("handover"),
+    folderId: BotDigest,
+    nextEpoch: NonNegativeInt,
+    nextPrimaryEnvironmentId: EnvironmentId,
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("pair-setup"),
+    preferredPrimaryId: EnvironmentId,
+    autoFailover: Schema.Boolean,
+    autoFailback: Schema.Boolean,
+    failoverTimeoutSeconds: Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 3600 })),
+    heartbeatIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
+    gitAutoPush: Schema.Boolean,
+    gitPushIntervalSeconds: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 86_400 })),
+    pairNonce: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("pair-back"),
+    pairNonce: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
+  Schema.Struct({
+    ...botAddresses,
+    type: Schema.Literal("pair-remove"),
+  }),
+  Schema.Struct({
+    ...botAddresses,
     type: Schema.Literal("review"),
     folderId: BotDigest,
     key: BotDigest,
@@ -139,6 +200,7 @@ export const BotSyncRequest = Schema.Union([
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+    ha: Schema.optionalKey(BotHaSummary),
   }),
   Schema.Struct({
     ...botAddresses,
@@ -151,6 +213,7 @@ export const BotSyncRequest = Schema.Union([
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+    ha: Schema.optionalKey(BotHaSummary),
   }),
 ]);
 export type BotSyncRequest = typeof BotSyncRequest.Type;
@@ -168,5 +231,74 @@ export const BotSyncResult = Schema.Struct({
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
   activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+  ha: Schema.optionalKey(BotHaSummary),
+  bidirectional: Schema.optionalKey(Schema.Boolean),
 });
 export type BotSyncResult = typeof BotSyncResult.Type;
+
+export const BotSyncStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  environmentId: EnvironmentId,
+  peerEnvironmentId: Schema.NullOr(EnvironmentId),
+  peerLabel: Schema.NullOr(Schema.String),
+  role: Schema.NullOr(BotFailoverRole),
+  primaryEnvironmentId: Schema.NullOr(EnvironmentId),
+  preferredPrimaryId: Schema.NullOr(EnvironmentId),
+  epoch: NonNegativeInt,
+  autoFailover: Schema.Boolean,
+  autoFailback: Schema.Boolean,
+  failoverTimeoutSeconds: NonNegativeInt,
+  heartbeatIntervalSeconds: NonNegativeInt,
+  gitAutoPush: Schema.Boolean,
+  peerConnection: BotSyncPeerConnectionState,
+  lastHeartbeatAt: Schema.NullOr(IsoDateTime),
+  lastSyncAt: Schema.NullOr(IsoDateTime),
+  lastSyncError: Schema.NullOr(Schema.String),
+  lastGitPushAt: Schema.NullOr(IsoDateTime),
+  lastGitPushError: Schema.NullOr(Schema.String),
+  gitAheadCount: Schema.NullOr(NonNegativeInt),
+  takeoverAt: Schema.NullOr(IsoDateTime),
+  fencing: Schema.Boolean,
+  diverged: Schema.Boolean,
+  pendingRunCount: NonNegativeInt,
+  scheduledTaskCount: NonNegativeInt,
+  stale: Schema.Boolean,
+  serverTime: IsoDateTime,
+});
+export type BotSyncStatus = typeof BotSyncStatus.Type;
+
+export const BotSyncCandidate = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  access: AuthMcpClientAccess,
+  status: PeerLinkStatus,
+  eligible: Schema.Boolean,
+  ineligibleReason: Schema.NullOr(Schema.String),
+});
+export type BotSyncCandidate = typeof BotSyncCandidate.Type;
+
+export const BotSyncCandidatesResult = Schema.Struct({
+  candidates: Schema.Array(BotSyncCandidate),
+});
+export type BotSyncCandidatesResult = typeof BotSyncCandidatesResult.Type;
+
+export const BotSyncPairInput = Schema.Struct({
+  peerEnvironmentId: EnvironmentId,
+  preferredPrimaryId: Schema.optionalKey(EnvironmentId),
+  autoFailover: Schema.optionalKey(Schema.Boolean),
+  autoFailback: Schema.optionalKey(Schema.Boolean),
+  failoverTimeoutSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 3600 })),
+  ),
+  heartbeatIntervalSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
+  ),
+  gitAutoPush: Schema.optionalKey(Schema.Boolean),
+});
+export type BotSyncPairInput = typeof BotSyncPairInput.Type;
+
+export const BotSyncFailoverInput = Schema.Struct({
+  action: Schema.Literals(["promote-local", "handover-to-peer"]),
+  force: Schema.optionalKey(Schema.Boolean),
+});
+export type BotSyncFailoverInput = typeof BotSyncFailoverInput.Type;
