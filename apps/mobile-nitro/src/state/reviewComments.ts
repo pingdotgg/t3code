@@ -1,9 +1,12 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextId,
+  EnvironmentId,
   type OrchestrationMessageContext,
   ReviewCommentContextRecord,
   type ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
@@ -38,6 +41,9 @@ const ReviewCommentsDocument = Schema.Struct({
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewCommentsDocument));
 const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(ReviewCommentsDocument));
 
+const ThreadKey = Schema.Tuple([EnvironmentId, ThreadId]);
+const decodeThreadKey = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadKey));
+
 const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, ref.threadId]);
 const belongsToEnvironment = (key: string, environmentId: string) =>
   key.startsWith(`[${JSON.stringify(environmentId)},`);
@@ -45,6 +51,21 @@ const belongsToEnvironment = (key: string, environmentId: string) =>
 const stateAtom = Atom.make<Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:review-comments"),
+);
+const readyAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:review-comments-ready"),
+);
+
+export const reviewCommentsReadyAtom = Atom.map(readyAtom, (ready) => ready);
+export const reviewCommentThreadKeysAtom = Atom.map(stateAtom, (byThread) =>
+  Object.entries(byThread).flatMap(([key, comments]) => {
+    if (comments.length === 0) return [];
+    const parsed = decodeThreadKey(key);
+    if (parsed._tag === "None") return [];
+    const [environmentId, threadId] = parsed.value;
+    return [scopedThreadKey({ environmentId, threadId })];
+  }),
 );
 
 const pendingFamily = Atom.family((key: string) =>
@@ -101,7 +122,10 @@ function load(): Promise<void> {
       }
       loaded = true;
       clearedBeforeLoad.clear();
-      if (changed) appAtomRegistry.set(stateAtom, next);
+      Atom.batch(() => {
+        if (changed) appAtomRegistry.set(stateAtom, next);
+        appAtomRegistry.set(readyAtom, true);
+      });
     });
   return loading;
 }
@@ -143,6 +167,25 @@ function setPending(key: string, next: ReadonlyArray<PendingReviewComment>): voi
 /** Resolves once saved review comments have been read into memory. */
 export function waitForReviewCommentsLoaded(): Promise<void> {
   return load();
+}
+
+export function readPendingReviewComments(
+  ref: ScopedThreadRef,
+): ReadonlyArray<PendingReviewComment> {
+  return readPending(threadKey(ref));
+}
+
+/** Moves `from`'s pending review comments onto an empty `to`, e.g. when a thread moves to another machine. */
+export function moveReviewComments(from: ScopedThreadRef, to: ScopedThreadRef): void {
+  const fromKey = threadKey(from);
+  const toKey = threadKey(to);
+  if (fromKey === toKey) return;
+  const comments = readPending(fromKey);
+  if (comments.length === 0) return;
+  const current = appAtomRegistry.get(stateAtom);
+  const { [fromKey]: _removed, ...rest } = current;
+  appAtomRegistry.set(stateAtom, { ...rest, [toKey]: comments });
+  void save();
 }
 
 /** The review comments the thread's next message carries, as apps/mobile adds them to its draft. */
