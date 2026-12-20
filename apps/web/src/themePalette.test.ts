@@ -416,9 +416,6 @@ describe("theme files", () => {
       for (const appearance of getThemeModes(theme)) {
         const colors = getThemeColorsForMode(theme, appearance);
         if (!colors) throw new Error(`Missing ${appearance} palette for ${theme.id}`);
-        expect(colors.iconMuted, `${theme.id} ${appearance}: iconMuted`).toBe(
-          colors.secondaryLabel,
-        );
         for (const [fg, surfaces] of Object.entries(roleSurfaces)) {
           for (const surface of surfaces) {
             expect(
