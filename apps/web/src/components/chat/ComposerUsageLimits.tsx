@@ -175,9 +175,7 @@ function UsageLimitsBannerBody({
                   <T>Manage usage</T>
                 </Button>
               ) : null}
-              {resetCreditInput &&
-              account.limits.resetCredits &&
-              account.limits.resetCredits.availableCount > 0 ? (
+              {resetCreditInput && account.limits.resetCredits ? (
                 <ResetCredits
                   environmentId={environmentId}
                   input={resetCreditInput}

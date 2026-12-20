@@ -43,7 +43,6 @@ export function useUsageLimitsPanel(input: {
     sources,
   } = input;
   const messages = useMessages();
-  const nowMinute = useNowMinute();
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -56,6 +55,8 @@ export function useUsageLimitsPanel(input: {
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
       ? panel
       : null;
+  // Ticks only while open: this hook lives in ChatView.
+  const nowMinute = useNowMinute(activePanel !== null);
   const panelNow =
     activePanel === null ? 0 : Math.max(activePanel.now, Date.parse(`${nowMinute}:00Z`));
   // `providers` ignores checkedAt; read the raw timestamps only while the panel is open.

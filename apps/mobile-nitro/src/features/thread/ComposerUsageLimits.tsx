@@ -187,9 +187,7 @@ function AccountLimits(props: {
       {account.limits.externalUsage ? (
         <OpenLink url={account.limits.externalUsage.url} label={m(msg("Manage usage"))} />
       ) : null}
-      {resetCreditInput &&
-      account.limits.resetCredits &&
-      account.limits.resetCredits.availableCount > 0 ? (
+      {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
           environmentId={props.environmentId}
           input={resetCreditInput}

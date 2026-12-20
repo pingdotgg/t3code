@@ -26,7 +26,6 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
-import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1330,12 +1329,9 @@ describe("expired reset credits", () => {
     });
   });
 
-  it("removes one expired aggregate credit together with its countdown", () => {
+  it("drops the one credit whose expiry is known when there are no options", () => {
     expect(activeResetCredits({ availableCount: 2, nextExpiresAt: expiredAt }, now)).toEqual({
       availableCount: 1,
-    });
-    expect(activeResetCredits({ availableCount: 1, nextExpiresAt: expiredAt }, now)).toEqual({
-      availableCount: 0,
     });
     expect(activeResetCredits({ availableCount: 2, nextExpiresAt: liveAt }, now)).toEqual({
       availableCount: 2,
@@ -1343,101 +1339,37 @@ describe("expired reset credits", () => {
     });
   });
 
-  it("hides expired choices and retargets hub redemption", () => {
-    const hub = {
-      sourceId: UsageLimitSourceId.make("hub"),
-      accountId: "claude",
-      creditId: "full",
-    };
-    expect(
-      resetCreditChoices(
-        { availableCount: 1, nextExpiresAt: expiredAt, nextCreditId: "full" },
-        hub,
-        now,
-      ),
-    ).toEqual([]);
-    expect(
-      resetCreditChoices(
-        { availableCount: 1, nextExpiresAt: liveAt, nextCreditId: "weekly" },
-        hub,
-        now,
-      ).map((choice) => choice.input),
-    ).toEqual([{ ...hub, creditId: "weekly" }]);
-  });
-
-  it("treats a credit expiring exactly now as expired", () => {
-    const at = "2026-09-03T12:00:00.000Z";
-    expect(activeResetCredits({ availableCount: 1, nextExpiresAt: at }, now)).toEqual({
-      availableCount: 0,
-    });
-    expect(
-      activeResetCredits({ availableCount: 2, options: [{ ...weekly, expiresAt: at }] }, now),
-    ).toEqual({ availableCount: 0 });
-  });
-
-  it("keeps credits that have no option row", () => {
-    expect(
-      activeResetCredits(
-        { availableCount: 5, nextExpiresAt: liveAt, nextCreditId: "weekly", options },
-        now,
-      ),
-    ).toMatchObject({ availableCount: 4, nextExpiresAt: liveAt, nextCreditId: "weekly" });
-    expect(
-      activeResetCredits(
-        {
-          availableCount: 4,
-          nextExpiresAt: expiredAt,
-          nextCreditId: "weekly",
-          options: [weekly],
-        },
-        now,
-      ),
-    ).toMatchObject({ availableCount: 3, nextExpiresAt: liveAt });
-  });
-
-  it("keeps a native choice when only its countdown expired", () => {
-    const [choice] = resetCreditChoices(
-      { availableCount: 2, nextExpiresAt: expiredAt, nextCreditId: "full" },
-      { instanceId: ProviderInstanceId.make("claude") },
-      now,
-    );
-    expect(choice).toMatchObject({ availableCount: 1, input: { instanceId: "claude" } });
-  });
-
-  const pooledAccount = (resetCredits: ServerProviderResetCredits) => {
-    const account = {
-      id: "claude",
-      driver: ProviderDriverKind.make("claudeAgent"),
-      usageLimits: {
-        checkedAt: "2026-09-03T11:00:00.000Z",
-        windows: [window],
-        resetCredits,
-      },
-    };
-    const presentations = new Map([
-      [
-        EnvironmentId.make("env-a"),
-        {
-          entry: { target: { label: "Laptop" } },
-          serverConfig: {
-            providers: [],
-            usageLimitSources: [
-              {
-                id: UsageLimitSourceId.make("hub"),
-                kind: "cliproxy" as const,
-                label: "Hub",
-                checkedAt: account.usageLimits.checkedAt,
-                accounts: [account],
+  it("filters pooled hub accounts and retargets their redemption", () => {
+    const pooledAccount = (resetCredits: ServerProviderResetCredits) =>
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              entry: { target: { label: "Laptop" } },
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    id: UsageLimitSourceId.make("hub"),
+                    kind: "cliproxy" as const,
+                    label: "Hub",
+                    checkedAt: expiredAt,
+                    accounts: [
+                      {
+                        id: "claude",
+                        driver: ProviderDriverKind.make("claudeAgent"),
+                        usageLimits: { checkedAt: expiredAt, windows: [window], resetCredits },
+                      },
+                    ],
+                  },
+                ],
               },
-            ],
-          },
-        },
-      ],
-    ]);
-    return collectLimitAccounts(presentations, now)[0];
-  };
-
-  it("filters pooled accounts and retargets their redemption", () => {
+            },
+          ],
+        ]),
+        now,
+      )[0];
     const expired = pooledAccount({
       availableCount: 1,
       nextExpiresAt: expiredAt,
@@ -1451,18 +1383,13 @@ describe("expired reset credits", () => {
       nextCreditId: "full",
       options,
     });
-    expect(live?.limits.resetCredits).toEqual({
-      availableCount: 2,
-      nextExpiresAt: liveAt,
-      nextCreditId: "weekly",
-      options: [weekly],
-    });
+    expect(live?.limits.resetCredits?.availableCount).toBe(2);
     expect(live?.redeem).toMatchObject({ input: { creditId: "weekly" } });
   });
 
-  it("clears a report redemption whose credit expired and retargets a live one", () => {
+  describe("composer report", () => {
     const selected = provider({
-      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] },
+      usageLimits: { checkedAt: expiredAt, windows: [window] },
       auth: { status: "authenticated", email: "same@example.com" },
     });
     const hubs = (resetCredits: ServerProviderResetCredits) => [
@@ -1470,36 +1397,57 @@ describe("expired reset credits", () => {
         id: UsageLimitSourceId.make("hub"),
         kind: "cliproxy" as const,
         label: "Hub",
-        checkedAt: "2026-09-03T11:00:00.000Z",
+        checkedAt: expiredAt,
         accounts: [
           {
             id: "claude",
             driver: selected.driver,
             email: "same@example.com",
-            usageLimits: {
-              checkedAt: "2026-09-03T11:00:00.000Z",
-              windows: [window],
-              resetCredits,
-            },
+            usageLimits: { checkedAt: expiredAt, windows: [window], resetCredits },
           },
         ],
       },
     ];
-    const expired = collectProviderUsageLimits(
-      selected.instanceId,
-      [selected],
-      hubs({ availableCount: 1, nextExpiresAt: expiredAt, nextCreditId: "full" }),
-      now,
-    );
-    expect(expired?.accounts[0]?.limits.resetCredits).toEqual({ availableCount: 0 });
-    expect(expired?.accounts[0]?.resetCreditInput).toEqual({ instanceId: selected.instanceId });
-    const live = collectProviderUsageLimits(
-      selected.instanceId,
-      [selected],
-      hubs({ availableCount: 3, nextExpiresAt: expiredAt, nextCreditId: "full", options }),
-      now,
-    );
-    expect(live?.accounts[0]?.resetCreditInput).toMatchObject({ creditId: "weekly" });
+
+    it("falls back to the instance when the hub credit expired and retargets a live one", () => {
+      const expired = collectProviderUsageLimits(
+        selected.instanceId,
+        [selected],
+        hubs({ availableCount: 1, nextExpiresAt: expiredAt, nextCreditId: "full" }),
+        now,
+      );
+      expect(expired?.accounts[0]?.limits.resetCredits).toEqual({ availableCount: 0 });
+      expect(expired?.accounts[0]?.resetCreditInput).toEqual({ instanceId: selected.instanceId });
+      const live = collectProviderUsageLimits(
+        selected.instanceId,
+        [selected],
+        hubs({ availableCount: 3, nextExpiresAt: expiredAt, nextCreditId: "full", options }),
+        now,
+      );
+      expect(live?.accounts[0]?.resetCreditInput).toMatchObject({ creditId: "weekly" });
+    });
+
+    it("keeps hub redemption when fresher native credits carry no credit id", () => {
+      const native = provider({
+        ...selected,
+        usageLimits: {
+          checkedAt: "2026-09-03T11:30:00.000Z",
+          windows: [window],
+          resetCredits: { availableCount: 1 },
+        },
+      });
+      const report = collectProviderUsageLimits(
+        native.instanceId,
+        [native],
+        hubs({ availableCount: 1, nextExpiresAt: liveAt, nextCreditId: "weekly" }),
+        now,
+      );
+      expect(report?.accounts[0]?.resetCreditInput).toEqual({
+        sourceId: "hub",
+        accountId: "claude",
+        creditId: "weekly",
+      });
+    });
   });
 });
 

@@ -427,33 +427,8 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-const creditExpiry = (at: string | undefined): number | undefined => {
-  if (at === undefined) return undefined;
-  const ms = Date.parse(at);
-  return Number.isFinite(ms) ? ms : undefined;
-};
-
-const validCreditExpiry = (at: string | undefined): string | undefined =>
-  creditExpiry(at) === undefined ? undefined : at;
-
-const creditExpired = (at: string | undefined, now: number): boolean => {
-  const ms = creditExpiry(at);
-  return ms !== undefined && ms <= now;
-};
-
-const earliestExpiry = <T>(
-  items: readonly T[],
-  at: (item: T) => string | undefined,
-): T | undefined =>
-  items.reduce<T | undefined>(
-    (first, item) =>
-      first === undefined ||
-      (creditExpiry(at(item)) ?? Number.POSITIVE_INFINITY) <
-        (creditExpiry(at(first)) ?? Number.POSITIVE_INFINITY)
-        ? item
-        : first,
-    undefined,
-  );
+const creditExpired = (at: string | undefined, now: number) =>
+  at !== undefined && Date.parse(at) <= now;
 
 /** Drops expired reset credits, keeping the live count, next expiry and next redeemable credit. */
 export function activeResetCredits(
@@ -465,56 +440,21 @@ export function activeResetCredits(
     const options = credits.options.filter(
       (option) => option.availableCount > 0 && !creditExpired(option.expiresAt, now),
     );
-    const optionTotal = credits.options.reduce((total, option) => total + option.availableCount, 0);
-    const extraCount = Math.max(0, credits.availableCount - optionTotal);
-    const extraExpired =
-      extraCount > 0 &&
-      creditExpired(credits.nextExpiresAt, now) &&
-      !credits.options.some(
-        (option) =>
-          creditExpired(option.expiresAt, now) &&
-          creditExpiry(option.expiresAt) === creditExpiry(credits.nextExpiresAt),
-      );
-    const extra = extraExpired ? extraCount - 1 : extraCount;
-    const availableCount = options.reduce((total, option) => total + option.availableCount, extra);
-    if (availableCount === 0) return { availableCount: 0 };
+    if (options.length === credits.options.length) return credits;
+    const expiry = (at: string | undefined) => (at === undefined ? Infinity : Date.parse(at));
     const next =
       options.find((option) => option.creditId === credits.nextCreditId) ??
-      earliestExpiry(options, (option) => option.expiresAt);
-    const optionNext = validCreditExpiry(next?.expiresAt);
-    const extraNext =
-      extra > 0 && !creditExpired(credits.nextExpiresAt, now)
-        ? validCreditExpiry(credits.nextExpiresAt)
-        : undefined;
-    const nextExpiresAt =
-      optionNext === undefined
-        ? extraNext
-        : extraNext === undefined
-          ? optionNext
-          : (creditExpiry(extraNext) ?? Number.POSITIVE_INFINITY) <
-              (creditExpiry(optionNext) ?? Number.POSITIVE_INFINITY)
-            ? extraNext
-            : optionNext;
-    const extraCreditId =
-      next === undefined &&
-      extraNext !== undefined &&
-      credits.nextCreditId !== undefined &&
-      !credits.options.some((option) => option.creditId === credits.nextCreditId)
-        ? credits.nextCreditId
-        : undefined;
+      [...options].sort((a, b) => expiry(a.expiresAt) - expiry(b.expiresAt))[0];
+    if (next === undefined) return { availableCount: 0 };
     return {
-      availableCount,
-      ...(nextExpiresAt === undefined ? {} : { nextExpiresAt }),
-      ...(next?.creditId === undefined && extraCreditId === undefined
-        ? {}
-        : { nextCreditId: next?.creditId ?? extraCreditId }),
-      ...(options.length === 0 ? {} : { options }),
+      availableCount: options.reduce((total, option) => total + option.availableCount, 0),
+      ...(next.expiresAt === undefined ? {} : { nextExpiresAt: next.expiresAt }),
+      nextCreditId: next.creditId,
+      options,
     };
   }
-  const nextExpiresAt = validCreditExpiry(credits.nextExpiresAt);
-  if (credits.availableCount === 0 || !creditExpired(nextExpiresAt, now)) {
-    return nextExpiresAt === credits.nextExpiresAt ? credits : { ...credits, nextExpiresAt };
-  }
+  if (credits.availableCount === 0 || !creditExpired(credits.nextExpiresAt, now)) return credits;
+  // Without options only the earliest expiry is known; drop that one credit until the next read.
   return { availableCount: credits.availableCount - 1 };
 }
 
@@ -618,7 +558,7 @@ export function collectLimitAccounts(
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits: withActiveResetCredits(provider.usageLimits, now),
       });
     }
   }
@@ -634,6 +574,8 @@ export function collectLimitAccounts(
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const limits = withActiveResetCredits(account.usageLimits, now);
+        const creditId = limits.resetCredits?.nextCreditId;
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,
@@ -643,34 +585,15 @@ export function collectLimitAccounts(
           accentColor: undefined,
           environments: [],
           sourceLabel,
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
+          redeem: creditId
+            ? { environmentId, input: { sourceId: source.id, accountId: account.id, creditId } }
             : null,
-          limits: account.usageLimits,
+          limits,
         });
       }
     }
   }
-  return [...accounts.values()].map((account) => {
-    const limits = withActiveResetCredits(account.limits, now);
-    const creditId = limits.resetCredits?.nextCreditId;
-    const redeem =
-      account.redeem && "creditId" in account.redeem.input
-        ? creditId === undefined
-          ? null
-          : { ...account.redeem, input: { ...account.redeem.input, creditId } }
-        : account.redeem;
-    return limits === account.limits && redeem === account.redeem
-      ? account
-      : { ...account, limits, redeem };
-  });
+  return [...accounts.values()];
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
@@ -1322,15 +1245,19 @@ export function collectProviderUsageLimits(
         (a, b) =>
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
-    const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
+    const hubCreditId = activeResetCredits(
+      hubCredits?.account.usageLimits.resetCredits,
+      now,
+    )?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!credits ||
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
           Date.parse(credits.limits.checkedAt));
-    const shownCredits = showHubCredits
-      ? hubCredits.account.usageLimits.resetCredits
-      : credits?.limits.resetCredits;
+    const shownCredits = activeResetCredits(
+      showHubCredits ? hubCredits.account.usageLimits.resetCredits : credits?.limits.resetCredits,
+      now,
+    );
     const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,
@@ -1357,48 +1284,24 @@ export function collectProviderUsageLimits(
     for (const account of matching) {
       const key = resolveKey(account);
       if (key && nativeAccountKeys.has(key)) continue;
+      const limits = withActiveResetCredits(account.usageLimits, now);
+      const creditId = limits.resetCredits?.nextCreditId;
       accounts.push({
         id: `${source.id}:${account.id}`,
         driver: account.driver,
         label: `${source.label} · ${hubAccountName(account)}`,
         sourceLabel: "CLI Proxy",
-        ...(account.usageLimits.resetCredits?.nextCreditId
-          ? {
-              resetCreditInput: {
-                sourceId: source.id,
-                accountId: account.id,
-                creditId: account.usageLimits.resetCredits.nextCreditId,
-              },
-            }
+        ...(creditId
+          ? { resetCreditInput: { sourceId: source.id, accountId: account.id, creditId } }
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: withOrderedWindows(account.driver, account.usageLimits),
+        limits: withOrderedWindows(account.driver, limits),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
       notices.push(`${source.label}: ${source.error}`);
     }
   }
-  return {
-    createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-    accounts: accounts.map((account) => {
-      const limits = withActiveResetCredits(account.limits, now);
-      const input = account.resetCreditInput;
-      const creditId = limits.resetCredits?.nextCreditId;
-      if (!input || !("creditId" in input)) return { ...account, limits };
-      if (creditId !== undefined) {
-        return { ...account, limits, resetCreditInput: { ...input, creditId } };
-      }
-      const { resetCreditInput: _stale, ...rest } = account;
-      return {
-        ...rest,
-        limits,
-        ...(account.instanceId === undefined
-          ? {}
-          : { resetCreditInput: { instanceId: account.instanceId } }),
-      };
-    }),
-    notices,
-  };
+  return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
 }

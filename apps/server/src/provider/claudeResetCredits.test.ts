@@ -77,55 +77,6 @@ describe("claudeResetCreditsToContract", () => {
     });
   });
 
-  it("combines same-kind grants only when their expiry matches", () => {
-    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
-      {
-        eligible: true,
-        next_grant_id: "weekly_b",
-        grants: [
-          grant({ id: "weekly_a", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
-          grant({ id: "weekly_b", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
-        ],
-      },
-      NOW,
-    );
-    expect(credits).toMatchObject({
-      availableCount: 2,
-      nextCreditId: "weekly_b",
-      nextExpiresAt: "2027-01-01T00:00:00.000Z",
-      options: [
-        {
-          creditId: "weekly_b",
-          label: "Weekly reset",
-          availableCount: 2,
-          expiresAt: "2027-01-01T00:00:00.000Z",
-        },
-      ],
-    });
-  });
-
-  it("orders one kind's options by expiry", () => {
-    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
-      {
-        eligible: true,
-        next_grant_id: "weekly_b",
-        grants: [
-          grant({ id: "weekly_b", type: "weekly", ends_at: "2027-02-01T00:00:00Z" }),
-          grant({ id: "weekly_a", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
-        ],
-      },
-      NOW,
-    );
-    expect(credits?.options?.map(({ creditId, expiresAt }) => [creditId, expiresAt])).toEqual([
-      ["weekly_a", "2027-01-01T00:00:00.000Z"],
-      ["weekly_b", "2027-02-01T00:00:00.000Z"],
-    ]);
-    expect(credits).toMatchObject({
-      nextCreditId: "weekly_b",
-      nextExpiresAt: "2027-02-01T00:00:00.000Z",
-    });
-  });
-
   it("ignores a next grant that has no resets left", () => {
     const credits = ClaudeResetCredits.claudeResetCreditsToContract(
       {

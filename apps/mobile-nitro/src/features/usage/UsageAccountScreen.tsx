@@ -289,9 +289,7 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem &&
-          account.limits.resetCredits &&
-          account.limits.resetCredits.availableCount > 0 ? (
+          {account.redeem && account.limits.resetCredits ? (
             <Card>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Reset credits"))}

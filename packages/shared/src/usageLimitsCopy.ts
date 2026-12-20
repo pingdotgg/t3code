@@ -149,8 +149,7 @@ export function resetCreditChoices(
   compact = false,
   resolve: M = mSource,
 ): ReadonlyArray<ResetCreditChoice> {
-  const active = activeResetCredits(credits, now);
-  if (active === undefined || active.availableCount === 0) return [];
+  const active = activeResetCredits(credits, now) ?? credits;
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
   if (active.options && "instanceId" in input) {
@@ -175,12 +174,9 @@ export function resetCreditChoices(
     });
   }
   const choiceInput =
-    "creditId" in input
-      ? active.nextCreditId === undefined
-        ? null
-        : { ...input, creditId: active.nextCreditId }
+    "creditId" in input && active.nextCreditId !== undefined
+      ? { ...input, creditId: active.nextCreditId }
       : input;
-  if (choiceInput === null) return [];
   const count = active.availableCount;
   const expires = expiresIn(active.nextExpiresAt);
   return [

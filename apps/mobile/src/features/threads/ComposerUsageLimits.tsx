@@ -61,9 +61,7 @@ export function ComposerUsageLimits({
               now={now}
               trailing={index === 0 ? close : undefined}
               footer={
-                resetCreditInput &&
-                account.limits.resetCredits &&
-                account.limits.resetCredits.availableCount > 0 ? (
+                resetCreditInput && account.limits.resetCredits ? (
                   <ResetCredits
                     dense
                     environmentId={environmentId}

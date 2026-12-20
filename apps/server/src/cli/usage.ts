@@ -77,7 +77,7 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
   return {
     readAt,
     cached: true,
-    accounts: collectLimitAccounts(presentations).map((account) => ({
+    accounts: collectLimitAccounts(presentations, Date.parse(readAt)).map((account) => ({
       id: account.key,
       driver: account.driver,
       displayName: account.displayName,
