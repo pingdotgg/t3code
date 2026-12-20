@@ -892,7 +892,6 @@ export interface AcpAdapterFlavor {
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
-  readonly closeSessionOnStopForTool?: (tool: AcpToolCallState) => boolean;
   readonly restartRuntimeOnEveryInterrupt?: boolean;
   readonly terminateRuntimeProcessGroupOnInterrupt?: boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
@@ -1015,6 +1014,7 @@ export interface AcpAdapterSubagentUpdate {
     | "cancelled";
   readonly childSessionId: string | null;
   readonly result: string | null;
+  readonly closeSessionOnStop?: boolean;
   readonly suppressNormalTool?: boolean;
   /** With `idle`: the child is alive and waits to be woken. */
   readonly parked?: boolean;
@@ -3102,6 +3102,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           steerInjections.set(steerId, created);
           return created;
         };
+        // A steering interrupt can replace the prompt without ending the session's children.
+        let closeSessionOnStop = false;
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
@@ -3195,6 +3197,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
+          closeSessionOnStop = false;
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
@@ -7127,6 +7130,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : extractSubagentUpdate(toolCall);
           if (subagentUpdate !== undefined) {
+            if (subagentUpdate.closeSessionOnStop) closeSessionOnStop = true;
             const existingSubagent =
               context.subagents.get(subagentUpdate.nativeTaskId) ??
               (subagentUpdate.childSessionId !== null
@@ -11592,6 +11596,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           if (flavor.subagentsIdleOnTurnCompletion === true) {
+            if (settledStatus === "completed") closeSessionOnStop = false;
             for (const subagent of context.subagents.values()) {
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) continue;
               yield* emitSubagent(context, {
@@ -12842,9 +12847,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return;
                   }
                   if (status === "cancelled") {
-                    // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     context.promptSettled = true;
                     context.promptSettledStatus = status;
+                    // A cancelled prompt says nothing about the children. Let session/close settle Stop.
+                    if (pendingStopCloseTurn === context) return;
+                    // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     const generation = context.backgroundFinalizeGeneration;
                     yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
                       Effect.andThen(
@@ -14248,10 +14255,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       if (
                         turnInput.requestRuntimeRestart === true &&
                         (followsAgentWorkState ||
-                          (flavor.closeSessionOnStopForTool !== undefined &&
-                            interruptContext?.tools
-                              .values()
-                              .some(flavor.closeSessionOnStopForTool))) &&
+                          (closeSessionOnStop && interruptContext !== null)) &&
                         (interruptContext === null ||
                           interruptContext.providerTurnId === turnInput.providerTurnId)
                       ) {
@@ -14469,11 +14473,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         settledSoftInterrupt,
                       };
                     }).pipe(
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          pendingStopCloseTurn = null;
-                        }),
-                      ),
+                      Effect.onExit((exit) => {
+                        const closing = pendingStopCloseTurn;
+                        pendingStopCloseTurn = null;
+                        if (Exit.isSuccess(exit) || closing === null || followsAgentWorkState) {
+                          return Effect.void;
+                        }
+                        // A late close can invalidate the session even after the caller times out.
+                        return runtimeCallbackPermit.withPermit(
+                          Effect.gen(function* () {
+                            yield* requireRuntimeRestart;
+                            if (closing.finalized || closing.promptSettledStatus !== "cancelled")
+                              return;
+                            yield* terminalizeOpenForegroundTools(closing, "failed");
+                            yield* finalizeTurn(
+                              closing,
+                              "failed",
+                              makeProviderFailure({
+                                class: "provider_error",
+                                message:
+                                  "The agent did not confirm that it stopped. Background work may still be running.",
+                                cause: Cause.squash(exit.cause),
+                              }),
+                            );
+                          }),
+                        );
+                      }),
                     );
                     if (transition === undefined) return;
                     const {
