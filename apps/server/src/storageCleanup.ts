@@ -21,6 +21,7 @@ import type {
   TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
+import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -218,24 +219,32 @@ function heldForLimitRecovery(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled"
   )
     return false;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
   const recovery = thread.limitRecovery;
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
+  // A refused continuation's armed retry stands in for a missing or expired reset.
+  const resetAt = usageLimitNoticeResetAt({
+    runId: thread.latestRunId,
+    resetAt: thread.usageLimitResetAt,
+    stoppedAtMs,
+    recovery,
+    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+    nowMs: now,
+  });
+  if (!resetAt) return false;
+  const resetMs = Date.parse(resetAt);
+  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
   // The recovery worker arms this failure on a later tick; hold it until then.
   // Like the worker, skip a reset that had already passed when the run ended
   // or that is too overdue to arm.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) ||
-    now - resetMs > MAX_OVERDUE_ARM_MS
-  )
+  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
   return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
 }
@@ -414,7 +423,12 @@ const make = Effect.gen(function* () {
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
-      const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
+      // Cleanup re-walks a worktree it kept on every sweep, so traces need to say which check kept it.
+      const incomplete = (cause: string) =>
+        Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": cause }), {
+          bytes: null,
+          reason: "worktree could not be fully inspected",
+        });
       // A plain folder is not a checkout, so a repository at its root counts like one below it.
       const repositories = new Set(inspectRepositories === "plain-folder" ? [] : [pathKey(root)]);
       const ownCheckouts = new Set(
@@ -435,7 +449,8 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 64 * 1024,
           appendTruncationMarker: true,
         });
-        if (submodules.stdoutTruncated || submodules.stderrTruncated) return incomplete;
+        if (submodules.stdoutTruncated || submodules.stderrTruncated)
+          return yield* incomplete("submodule_list_truncated");
         for (const submodule of submodules.stdout.split("\0").filter(Boolean)) {
           repositories.add(pathKey(path.resolve(submodule)));
           repositories.add(pathKey(path.resolve(submodule, ".git")));
@@ -470,6 +485,45 @@ const make = Effect.gen(function* () {
           // Statting a network path makes Windows sign in to its host with the user's credentials.
           if (isNetworkPath(gitDir)) return false;
           return !(yield* fs.exists(path.isAbsolute(gitDir) ? gitDir : `${directory}/${gitDir}`));
+        },
+        Effect.orElseSucceed(() => false),
+      );
+      // A bare-repository layout committed by the checkout (a test fixture) is its tracked content.
+      // Asked from the parent: Git run inside the folder would open it as the repository.
+      const isTrackedBareFixture = Effect.fn("storageCleanup.isTrackedBareFixture")(
+        function* (directory: string, names: ReadonlyArray<string>) {
+          if (inspectRepositories !== true) return false;
+          if (names.some((name) => name.toLowerCase() === ".git")) return false;
+          const markers = names.filter((name) =>
+            ["head", "objects", "refs"].includes(name.toLowerCase()),
+          );
+          const folder = path.basename(directory);
+          const result = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: [
+              "--literal-pathspecs",
+              "ls-files",
+              "-z",
+              "--",
+              ...markers.map((marker) => `${folder}/${marker}`),
+            ],
+            maxOutputBytes: 64 * 1024,
+          });
+          const tracked = result.stdout.split("\0").filter(Boolean);
+          // Without exclude rules this lists ignored files too: a local ref or object Git status hides.
+          const untracked = yield* git.execute({
+            operation: "StorageCleanup.trackedBareFixture",
+            cwd: path.dirname(directory),
+            args: ["--literal-pathspecs", "ls-files", "-z", "--others", "--", folder],
+            maxOutputBytes: 1024,
+          });
+          if (untracked.stdout.length > 0) return false;
+          return markers.every((marker) =>
+            tracked.some(
+              (file) => file === `${folder}/${marker}` || file.startsWith(`${folder}/${marker}/`),
+            ),
+          );
         },
         Effect.orElseSucceed(() => false),
       );
@@ -517,15 +571,23 @@ const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
         for (const result of inspected) {
-          if (result === null) return incomplete;
+          if (result === null) return yield* incomplete("symlinked_directory");
           if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
+            if (
+              isNestedRepository(result.target, names) &&
+              !(yield* isTrackedBareFixture(result.target, names))
+            ) {
+              yield* Effect.annotateCurrentSpan({
+                "storage_cleanup.keep_cause": "nested_repository",
+                "storage_cleanup.nested_repository": path.relative(root, result.target),
+              });
               return { bytes: null, reason: "contains a nested Git repository" };
+            }
           }
           let children = result.children;
           if (!bytesExceeded) {
@@ -541,11 +603,12 @@ const make = Effect.gen(function* () {
               children = (yield* readDirectoriesOnly(result.target)).children;
             }
             directories += children.length;
-            if (directories > WORKTREE_BYTES_ENTRY_LIMIT) return incomplete;
+            if (directories > WORKTREE_BYTES_ENTRY_LIMIT)
+              return yield* incomplete("directory_limit");
           }
           for (const name of children) {
             const child = path.join(result.target, name);
-            if (!inside(root, child)) return incomplete;
+            if (!inside(root, child)) return yield* incomplete("outside_worktree");
             if (ownCheckouts.size === 0 || !ownCheckouts.has(pathKey(child))) pending.push(child);
           }
         }
@@ -554,7 +617,12 @@ const make = Effect.gen(function* () {
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
-    Effect.orElseSucceed(() => ({ bytes: null, reason: "worktree could not be fully inspected" })),
+    Effect.catch(() =>
+      Effect.as(Effect.annotateCurrentSpan({ "storage_cleanup.keep_cause": "error" }), {
+        bytes: null,
+        reason: "worktree could not be fully inspected",
+      }),
+    ),
   );
   // For walks under a workspace lease, which provider startup waits on, or repeated under one.
   const measureWorktreeBounded = (...args: Parameters<typeof measureWorktree>) =>
@@ -1655,7 +1723,11 @@ const make = Effect.gen(function* () {
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
       const sessionRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE status != 'stopped'
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        )
       `.pipe(NodeSqliteClient.readOnly);
       return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
@@ -2499,8 +2571,14 @@ const make = Effect.gen(function* () {
       cwd: string | null;
       repositoryScope: number | null;
     }>`
-      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS MATERIALIZED (
+        -- Only deleted threads are cleaned, so seed from what live run forks show.
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
         UNION
         SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
         FROM orchestration_v2_projection_threads t
@@ -2516,7 +2594,9 @@ const make = Effect.gen(function* () {
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
       WHERE t.deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+        AND t.thread_id NOT IN (
+          SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL
+        )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox e
           WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
@@ -2663,18 +2743,21 @@ const make = Effect.gen(function* () {
     for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
       const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
       // A re-import can restore the thread while Git runs; its rows then stay.
-      const stillDeleted = sql`thread_id IN (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      const stillDeleted = (table: string) => sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id = ${sql(table)}.thread_id AND t.deleted_at IS NOT NULL
       )`;
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* sql`
             DELETE FROM orchestration_v2_projection_checkpoints
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+            WHERE ${sql.in("scope_id", batch)}
+              AND ${stillDeleted("orchestration_v2_projection_checkpoints")}
           `;
           yield* sql`
             DELETE FROM orchestration_v2_projection_checkpoint_scopes
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+            WHERE ${sql.in("scope_id", batch)}
+              AND ${stillDeleted("orchestration_v2_projection_checkpoint_scopes")}
           `;
         }),
       );

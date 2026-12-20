@@ -1726,6 +1726,49 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
+  it("counts follow-ups queued to one linked-environment thread as one active agent", () => {
+    const followUp = (
+      id: string,
+      ordinal: number,
+      status: "running" | "pending",
+    ): OrchestrationV2TurnItem => ({
+      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+      status,
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("antigravity"),
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("linked"),
+        threadId: ThreadId.make("remote-thread"),
+        label: "Linked",
+      },
+      prompt: id,
+      result: null,
+    });
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(followUp("follow-up-1", 2, "running"), 1),
+        projected(followUp("follow-up-2", 3, "pending"), 2),
+      ]),
+      { runId, status: "running" as const, startedAt, completedAt: null },
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
+      agents: { active: 1 },
+    });
+  });
+
   // regression: #40551 a finished status after the children is the parent parking, not new work
   it("keeps waiting on running subagents after the parent's finished status", () => {
     const child = (
@@ -1811,7 +1854,7 @@ describe("buildThreadFeed", () => {
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
-      return row?.type === "thinking" ? row.label : undefined;
+      return row?.type === "thinking" && row.waitingOnSubagents ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
     expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");

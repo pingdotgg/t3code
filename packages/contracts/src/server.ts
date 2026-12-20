@@ -17,6 +17,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -926,6 +927,8 @@ export const ServerProcessDiagnosticsEntry = Schema.Struct({
   rssBytes: NonNegativeInt,
   elapsed: TrimmedNonEmptyString,
   command: TrimmedNonEmptyString,
+  /** Display name. Servers that omit it may send arguments in `command`. */
+  name: Schema.optionalKey(TrimmedNonEmptyString),
   depth: NonNegativeInt,
   childPids: Schema.Array(PositiveInt),
 });
@@ -969,6 +972,8 @@ export const ServerProcessResourceHistorySummary = Schema.Struct({
   pid: PositiveInt,
   ppid: NonNegativeInt,
   command: TrimmedNonEmptyString,
+  /** Display name. Servers that omit it may send arguments in `command`. */
+  name: Schema.optionalKey(TrimmedNonEmptyString),
   depth: NonNegativeInt,
   isServerRoot: Schema.Boolean,
   firstSeenAt: Schema.DateTimeUtc,
@@ -1159,6 +1164,8 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
+  pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -1314,6 +1321,119 @@ export const ServerConfigStreamCompactSnapshotEvent = Schema.Struct({
 export type ServerConfigStreamCompactSnapshotEvent =
   typeof ServerConfigStreamCompactSnapshotEvent.Type;
 
+export const ServerConfigStreamSnapshotUnchangedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("snapshotUnchanged"),
+  serverTime: Schema.optionalKey(IsoDateTime),
+  lastEventLoopStall: Schema.optionalKey(ServerEventLoopStall),
+  providerCheckStamps: Schema.optionalKey(ForwardCompatibleArray(ServerProviderCheckStamp)),
+});
+export type ServerConfigStreamSnapshotUnchangedEvent =
+  typeof ServerConfigStreamSnapshotUnchangedEvent.Type;
+
+function normalizeProviderForSnapshotDigest(provider: ServerProvider) {
+  const {
+    checkedAt: _checkedAt,
+    loadedCatalogDigest: _loadedCatalogDigest,
+    slashCommands,
+    skills,
+    usageLimits,
+    versionAdvisory,
+    ...rest
+  } = provider;
+  return {
+    ...rest,
+    ...(provider.catalogDigest !== undefined ? {} : { slashCommands, skills }),
+    ...(usageLimits === undefined ? {} : { usageLimits: { ...usageLimits, checkedAt: undefined } }),
+    ...(versionAdvisory === undefined
+      ? {}
+      : { versionAdvisory: { ...versionAdvisory, checkedAt: undefined } }),
+  };
+}
+
+const encodeServerSettingsJson = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
+
+/**
+ * Deterministic digest of a `ServerConfig` snapshot, excluding per-connect transient fields,
+ * stream-only fields, provider `checkedAt` stamps, and client-loaded machine catalogs when
+ * `catalogDigest` stands for them.
+ */
+export function serverConfigSnapshotDigest(config: ServerConfig): string {
+  const {
+    serverTime: _serverTime,
+    lastEventLoopStall: _lastEventLoopStall,
+    environmentThemes: _environmentThemes,
+    usageLimitSources: _usageLimitSources,
+    hostPressure: _hostPressure,
+    providers,
+    settings,
+    ...rest
+  } = config;
+  return canonicalJsonDigest({
+    ...rest,
+    settings: encodeServerSettingsJson(settings),
+    providers: providers.map(normalizeProviderForSnapshotDigest),
+  });
+}
+
+function serverConfigProviderCheckStamps(
+  providers: ReadonlyArray<ServerProvider>,
+): ServerProviderCheckStamp[] {
+  return providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    checkedAt: provider.checkedAt,
+    ...(provider.usageLimits === undefined
+      ? {}
+      : { usageLimitsCheckedAt: provider.usageLimits.checkedAt }),
+    ...(provider.versionAdvisory === undefined
+      ? {}
+      : { versionAdvisoryCheckedAt: provider.versionAdvisory.checkedAt }),
+  }));
+}
+
+/** The reply to a subscriber whose `knownConfigDigest` matches `config`. */
+export function serverConfigSnapshotUnchangedEvent(
+  config: ServerConfig,
+): ServerConfigStreamSnapshotUnchangedEvent {
+  const providerCheckStamps = serverConfigProviderCheckStamps(config.providers);
+  return {
+    version: 1,
+    type: "snapshotUnchanged",
+    ...(config.serverTime === undefined ? {} : { serverTime: config.serverTime }),
+    ...(config.lastEventLoopStall === undefined
+      ? {}
+      : { lastEventLoopStall: config.lastEventLoopStall }),
+    ...(providerCheckStamps.length > 0 ? { providerCheckStamps } : {}),
+  };
+}
+
+/** Rebuilds an initial `ServerConfig` from a cached copy plus a `snapshotUnchanged` reply. */
+export function expandSnapshotUnchangedConfig(
+  cachedConfig: ServerConfig,
+  event: ServerConfigStreamSnapshotUnchangedEvent,
+): ServerConfig {
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    hostPressure: _pressure,
+    lastEventLoopStall: _stall,
+    serverTime: _serverTime,
+    ...base
+  } = cachedConfig;
+  const providers =
+    event.providerCheckStamps !== undefined && event.providerCheckStamps.length > 0
+      ? applyServerProviderCheckStamps(base.providers, event.providerCheckStamps)
+      : base.providers;
+  return {
+    ...base,
+    providers,
+    ...(event.lastEventLoopStall === undefined
+      ? {}
+      : { lastEventLoopStall: event.lastEventLoopStall }),
+    ...(event.serverTime === undefined ? {} : { serverTime: event.serverTime }),
+  };
+}
+
 export const ServerConfigStreamKeybindingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("keybindingsUpdated"),
@@ -1425,6 +1545,7 @@ export type ServerConfigStreamCheckStampsUpdatedEvent =
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamCompactSnapshotEvent,
+  ServerConfigStreamSnapshotUnchangedEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
   ServerConfigStreamProviderStatusDeltasEvent,
