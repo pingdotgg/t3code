@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
@@ -264,6 +264,11 @@ export function WorkflowsPage() {
     );
   };
 
+  // Pin a legacy file link before mounting the editor. A disconnect must not swap out its draft.
+  if (search.file !== undefined && search.env === undefined && owner !== null) {
+    return <Navigate to="/workflows" search={{ ...search, env: owner }} replace />;
+  }
+
   const showPicker =
     connected.length > 1 ||
     (asked !== null && connected.length > 0 && (asked === remembered || !available));
@@ -277,10 +282,17 @@ export function WorkflowsPage() {
           options={connected}
           onChange={(value) => {
             const next = value === ALL_ENVIRONMENTS_VALUE ? null : EnvironmentId.make(value);
-            remember(next);
-            select({
-              ...environmentSearch(next),
-              ...(editing ? { definitions: true } : scopeView),
+            const target = {
+              to: "/workflows",
+              search: {
+                ...environmentSearch(next),
+                ...(editing ? { definitions: true } : scopeView),
+              },
+              replace: true,
+            } as const;
+            // A canceled navigation can resolve too. Only remember the scope we reached.
+            void navigate(target).then(() => {
+              if (router.state.location.href === router.buildLocation(target).href) remember(next);
             });
           }}
         />
