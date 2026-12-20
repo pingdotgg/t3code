@@ -170,6 +170,7 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
+  readonly getLaunchThreadShell?: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
 }
 
@@ -283,9 +284,9 @@ function makeHarness(options: HarnessOptions = {}) {
         folderForThread: () => Effect.succeedNone,
       }),
   );
-  const interceptDispatch = options.dispatch;
+  const { dispatch: interceptDispatch, getLaunchThreadShell } = options;
   const layerLaunchThreads =
-    interceptDispatch === undefined
+    interceptDispatch === undefined && getLaunchThreadShell === undefined
       ? layerThreadManagement
       : Layer.effect(
           ThreadManagement.ThreadManagementService,
@@ -293,7 +294,10 @@ function makeHarness(options: HarnessOptions = {}) {
             const threads = yield* ThreadManagement.ThreadManagementService;
             return ThreadManagement.ThreadManagementService.of({
               ...threads,
-              dispatch: (command) => interceptDispatch(command, threads.dispatch),
+              ...(getLaunchThreadShell ? { getThreadShell: getLaunchThreadShell } : {}),
+              ...(interceptDispatch
+                ? { dispatch: (command) => interceptDispatch(command, threads.dispatch) }
+                : {}),
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
@@ -3112,6 +3116,53 @@ it.effect("does not report a native ACP session as imported when its history rea
       );
     assert.strictEqual(reported, "session_import_failed");
   }).pipe(Effect.provide(importLayer));
+});
+
+it.effect("keeps a committed message's attachment when reading its new thread back fails", () => {
+  const harness = makeHarness({
+    getLaunchThreadShell: (threadId) =>
+      Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId })),
+  });
+  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-message-intake-" }).pipe(
+    Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  );
+  return Effect.gen(function* () {
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const pendingId = createPendingAttachmentId();
+    assert.isNotNull(pendingId);
+    const attachment: ChatAttachment = {
+      type: "image",
+      id: ChatAttachmentId.make(pendingId),
+      name: "image.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+    yield* fs.writeFile(
+      resolveAttachmentPath({ attachmentsDir, attachment })!,
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    const input = {
+      ...launchInput({ command: "unverified-launch", thread: "unverified-thread" }),
+      initialMessage: {
+        messageId: MessageId.make("unverified-first"),
+        text: "First",
+        attachments: [attachment],
+      },
+    };
+
+    const failed = yield* ThreadMessageIntake.launchThread(input).pipe(Effect.flip);
+
+    assert.propertyVal(failed, "operation", "verify-thread");
+    const [stored] = (yield* threads.getThreadProjection(input.threadId)).messages;
+    const storedPath = resolveAttachmentPath({
+      attachmentsDir,
+      attachment: stored!.attachments[0]!,
+    });
+    assert.deepEqual(yield* fs.readFile(storedPath!), new Uint8Array([1, 2, 3, 4]));
+  }).pipe(Effect.provide(harness.layer.pipe(Layer.provideMerge(layerFiles))));
 });
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
