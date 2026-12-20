@@ -230,6 +230,7 @@ export const make = Effect.gen(function* () {
           Effect.map((batch) => ({
             items: batch.items.map(toChangeRequest),
             truncated: batch.truncated,
+            ...(batch.resumeAfter === undefined ? {} : { resumeAfter: batch.resumeAfter }),
             continues: true,
           })),
         );

@@ -141,6 +141,7 @@ const encodeRevisionKey = Schema.encodeSync(
 export interface BitbucketPullRequestBatch {
   readonly items: ReadonlyArray<BitbucketPullRequest>;
   readonly truncated: boolean;
+  readonly resumeAfter?: string;
 }
 
 export class BitbucketPullRequestApi extends Context.Service<
@@ -355,6 +356,87 @@ function updatedBeforeFilter(updatedBefore: string): string {
   });
 }
 
+const MAX_RESUME_AFTER_LENGTH = 128;
+const RESUME_AFTER_BOUNDARY = /^[\w.:+-]+$/;
+
+interface ResumeBoundary {
+  readonly updatedBefore: string;
+  readonly seenAt: ReadonlyArray<number>;
+}
+
+function parseResumeCursor(raw: string): ResumeBoundary | null {
+  const tilde = raw.indexOf("~");
+  const updatedBefore = tilde === -1 ? raw : raw.slice(0, tilde);
+  if (updatedBefore.length === 0 || Option.isNone(DateTime.make(updatedBefore))) return null;
+  if (tilde === -1) return { updatedBefore, seenAt: [] };
+  const parts = raw.slice(tilde + 1).split("_");
+  const seenAt: number[] = [];
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    seenAt.push(Number(part));
+  }
+  return { updatedBefore, seenAt };
+}
+
+function encodeResumeCursor(boundary: ResumeBoundary): string | undefined {
+  if (
+    boundary.updatedBefore.length === 0 ||
+    boundary.updatedBefore.length > MAX_RESUME_AFTER_LENGTH ||
+    !RESUME_AFTER_BOUNDARY.test(boundary.updatedBefore)
+  ) {
+    return undefined;
+  }
+  let encoded = boundary.updatedBefore;
+  let sep = "~";
+  for (const id of boundary.seenAt) {
+    const chunk = `${sep}${id}`;
+    if (encoded.length + chunk.length > MAX_RESUME_AFTER_LENGTH) break;
+    encoded += chunk;
+    sep = "_";
+  }
+  return encoded;
+}
+
+function advanceBoundary(
+  previous: ResumeBoundary | undefined,
+  rawItems: ReadonlyArray<BitbucketPullRequest>,
+): ResumeBoundary | undefined {
+  if (rawItems.length === 0) return previous;
+  const oldest = rawItems.reduce((left, right) =>
+    right.updatedAt < left.updatedAt ? right : left,
+  ).updatedAt;
+  if (previous !== undefined && previous.updatedBefore < oldest) {
+    return previous;
+  }
+  const seenAt = new Set<number>(
+    previous !== undefined && previous.updatedBefore === oldest ? previous.seenAt : [],
+  );
+  for (const item of rawItems) {
+    if (item.updatedAt === oldest) seenAt.add(item.number);
+  }
+  return { updatedBefore: oldest, seenAt: [...seenAt] };
+}
+
+function nextResumeCursor(
+  priorCursor: ResumeBoundary | undefined,
+  priorResumeAfter: string | undefined,
+  scanned: ResumeBoundary,
+): string | undefined {
+  let merged = scanned;
+  if (priorCursor !== undefined) {
+    if (scanned.updatedBefore > priorCursor.updatedBefore) {
+      return undefined;
+    }
+    if (scanned.updatedBefore === priorCursor.updatedBefore) {
+      const seenAt = [...new Set([...priorCursor.seenAt, ...scanned.seenAt])];
+      if (seenAt.length <= priorCursor.seenAt.length) return undefined;
+      merged = { updatedBefore: scanned.updatedBefore, seenAt };
+    }
+  }
+  const encoded = encodeResumeCursor(merged);
+  return encoded === undefined || encoded === priorResumeAfter ? undefined : encoded;
+}
+
 function mergeStrategy(method: PullRequestMergeMethod | undefined): string {
   switch (method) {
     case "squash":
@@ -403,6 +485,9 @@ export const make = Effect.gen(function* () {
     readonly page: number;
     readonly collected: ReadonlyArray<BitbucketPullRequest>;
     readonly keep?: ((item: BitbucketPullRequest) => boolean) | undefined;
+    readonly priorCursor?: ResumeBoundary | undefined;
+    readonly priorResumeAfter?: string | undefined;
+    readonly scannedBoundary?: ResumeBoundary | undefined;
   }): Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError> =>
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
@@ -417,14 +502,26 @@ export const make = Effect.gen(function* () {
         }
         const items = input.keep ? decoded.success.items.filter(input.keep) : decoded.success.items;
         const collected = [...input.collected, ...items];
+        const scannedBoundary =
+          input.keep === undefined
+            ? undefined
+            : advanceBoundary(input.scannedBoundary, decoded.success.items);
         const next = decoded.success.next;
         if (next === null || collected.length >= input.limit || input.page >= MAX_LIST_PAGES) {
+          const resumeAfter =
+            input.keep !== undefined &&
+            next !== null &&
+            collected.length <= input.limit &&
+            scannedBoundary !== undefined
+              ? nextResumeCursor(input.priorCursor, input.priorResumeAfter, scannedBoundary)
+              : undefined;
           return Effect.succeed({
             items: collected.slice(0, input.limit),
             truncated: next !== null || collected.length > input.limit,
+            ...(resumeAfter === undefined ? {} : { resumeAfter }),
           });
         }
-        return listPage({ ...input, url: next, page: input.page + 1, collected });
+        return listPage({ ...input, url: next, page: input.page + 1, collected, scannedBoundary });
       }),
     );
 
@@ -645,6 +742,15 @@ export const make = Effect.gen(function* () {
                         item.reviewRequestLogins.some(
                           (login) => login.toLowerCase() === reviewerLower,
                         ))));
+          const effectiveCursor: ResumeBoundary | undefined =
+            input.cursor === undefined
+              ? undefined
+              : ((input.cursor.resumeAfter === undefined
+                  ? null
+                  : parseResumeCursor(input.cursor.resumeAfter)) ?? {
+                  updatedBefore: input.cursor.updatedBefore,
+                  seenAt: input.cursor.seenAt ?? [],
+                });
           const search = input.query?.trim() ?? "";
           // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
           const predicates = [
@@ -652,10 +758,10 @@ export const make = Effect.gen(function* () {
             ...authorPredicates,
             ...reviewerPredicates,
             ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
-            ...(input.cursor === undefined
+            ...(effectiveCursor === undefined
               ? []
-              : [updatedBeforeFilter(input.cursor.updatedBefore)]),
-            ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
+              : [updatedBeforeFilter(effectiveCursor.updatedBefore)]),
+            ...(effectiveCursor?.seenAt ?? []).map((number) => `id != ${number}`),
           ];
           return yield* listPage({
             // Listings omit the reviewers behind `viewerReviewRequested` and the votes behind
@@ -669,6 +775,8 @@ export const make = Effect.gen(function* () {
             page: 1,
             collected: [],
             keep,
+            priorCursor: effectiveCursor,
+            priorResumeAfter: input.cursor?.resumeAfter,
           });
         }),
       );
