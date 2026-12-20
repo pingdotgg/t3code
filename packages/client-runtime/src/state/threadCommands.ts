@@ -457,16 +457,22 @@ export function settleTurnOnRunEnd<A, E>(
       const dispatch = startTurn.run(registry, target);
       const { environmentId, input } = target;
       if (input.bootstrap) return dispatch;
+      const { messageId } = input.message;
       const runEnded = AtomRegistry.toStream(
         registry,
         threadStateAtom({ environmentId, threadId: input.threadId }),
       ).pipe(
         Stream.filter((state) =>
-          Option.exists(state.data, (thread) =>
-            thread.runs.some(
-              (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
-            ),
-          ),
+          Option.exists(state.data, (thread) => {
+            // A steer joins an existing run without replacing its initiating user message.
+            const runId = thread.messages.findLast(
+              (message) => message.id === messageId && message.role === "user",
+            )?.runId;
+            return thread.runs.some(
+              (run) =>
+                run.completedAt !== null && (run.userMessageId === messageId || run.id === runId),
+            );
+          }),
         ),
         Stream.runHead,
         Effect.flatMap(
