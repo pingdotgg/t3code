@@ -537,15 +537,14 @@ export function mergeProcesses(input: MergeProcessesInput): MergeProcessesResult
         explicitElectronRootPids.add(pid);
         continue;
       }
-      for (const previous of input.previous.values()) {
-        if (
-          previous.process.category === "electron-main" &&
-          previous.process.identity.pid === pid &&
-          previous.process.identity.startTimeMs === process.startTimeMs
-        ) {
-          explicitElectronRootPids.add(pid);
-          break;
-        }
+      const previous = input.previous.get(processIdentityKey(pid, process.startTimeMs));
+      if (
+        previous !== undefined &&
+        previous.process.category === "electron-main" &&
+        previous.process.identity.pid === pid &&
+        previous.process.identity.startTimeMs === process.startTimeMs
+      ) {
+        explicitElectronRootPids.add(pid);
       }
     }
   }
