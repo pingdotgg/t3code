@@ -17,6 +17,7 @@ import {
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
@@ -44,6 +45,7 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { useEnvironmentScope } from "../../state/session";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { assetImageSource } from "../../lib/assetImageSource";
@@ -107,6 +109,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const m = useMessages();
   const theme = useUniwindTheme();
   const workflow = useThreadQueueWorkflow(target);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const supportsNextToolQueue =
@@ -179,7 +182,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (hadQueuedRuns.current) navigation.goBack();
   }, [navigation, queuedRuns.length]);
   const move = async (runId: RunId, beforeRunId: RunId | null) => {
-    if (busyRef.current || !workflow?.canReorder) return;
+    if (busyRef.current || !canOperate || !workflow?.canReorder) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -411,7 +414,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       setBusyRunId(null);
     });
   };
-  const canReorder = workflow?.canReorder === true && queuedRuns.length > 1;
+  const canReorder = canOperate && workflow?.canReorder === true && queuedRuns.length > 1;
   const sourceLayout = dragRows?.find((row) => row.id === draggedRunId);
   const lastLayout = dragRows?.at(-1);
   const insertionOffset =
@@ -506,7 +509,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          canReorder: workflow?.canReorder ?? false,
+          canReorder: canOperate && (workflow?.canReorder ?? false),
           index,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
