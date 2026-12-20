@@ -273,14 +273,21 @@ export function applyProviderInstanceMutation(
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
     return { ...settings, providerInstances };
   }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
+  // A new instance given the same id must not inherit the removed one's per-project switch or rotation entry.
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
     if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
     const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
     projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const accountRotation = {
+    ...settings.accountRotation,
+    instanceIds: settings.accountRotation.instanceIds.filter((id) => id !== mutation.instanceId),
+    fallbackChain: settings.accountRotation.fallbackChain.filter(
+      (entry) => entry.instanceId !== mutation.instanceId,
+    ),
+  };
+  return { ...settings, providerInstances, projectSettingsOverrides, accountRotation };
 }
 
 const secretProviderConfigGuards = new Map(
@@ -833,6 +840,7 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "reviewGuideModelSelection",
   "textGenerationModelSelection",
   "fallbackModelSelection",
+  "accountRotation",
   "pullRequestMergeMethod",
   "agentSafety",
   "mcpPolicy",

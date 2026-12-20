@@ -10212,7 +10212,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            projectId: sqlShell.projectId,
             providerInstanceId: sqlShell.providerInstanceId,
+            modelSelection: original.modelSelection,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: sqlShell.id,
+            },
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
@@ -10506,6 +10513,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           autoResume: true,
         })).find((row) => row.id === threadId),
       );
+      const failoverCandidate = (yield* store.getLimitRecoveryCandidates({
+        now: reset,
+        autoResume: false,
+        snooze: false,
+        failoverFailedSince: DateTime.subtract(now, { hours: 1 }),
+      })).find((row) => row.id === threadId);
+      assert.isDefined(failoverCandidate);
+      assert.deepEqual(failoverCandidate!.modelSelection, modelSelection);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', NULL)
+        WHERE turn_item_id = ${limitItem.id}`;
+      const nullResetFailoverCandidate = (yield* store.getLimitRecoveryCandidates({
+        now,
+        autoResume: false,
+        snooze: false,
+        failoverFailedSince: DateTime.subtract(now, { hours: 1 }),
+      })).find((row) => row.id === threadId);
+      assert.isDefined(nullResetFailoverCandidate);
+      assert.isNull(nullResetFailoverCandidate!.usageLimitResetAt);
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       const session = {
         id: ProviderSessionId.make("session:limit-shell:shared"),

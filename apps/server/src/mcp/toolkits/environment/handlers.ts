@@ -33,6 +33,7 @@ import * as StorageCleanup from "../../../storageCleanup.ts";
 import * as UsageService from "../../../usage/UsageService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { resolveInteractionMode, resolveRuntimeMode } from "../../delegatedTaskModes.ts";
 import { readCaller, requireOptionalService, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -568,7 +569,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     ),
     McpToolAccess.writes((input) =>
       Effect.gen(function* () {
-        yield* access;
+        const context = yield* access;
         if (input.enabled === undefined) {
           return yield* invalidEnv("set_enabled requires enabled.");
         }
@@ -577,8 +578,40 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           "ScheduledTaskService",
         );
         const updated = yield* tasks
-          .setEnabled({ id: input.id, enabled: input.enabled })
-          .pipe(Effect.mapError((error) => invalidEnv(error.message)));
+          .setEnabled(
+            { id: input.id, enabled: input.enabled },
+            {
+              ...(input.enabled ? { guardActor: "agent" as const } : {}),
+              authorize: Effect.fn("authorize")(function* (existing) {
+                const modes = [
+                  {
+                    runtimeMode: existing.runtimeMode,
+                    interactionMode: existing.interactionMode,
+                  },
+                ];
+                if (existing.threadId !== null) {
+                  const bound = yield* context.threads
+                    .getThreadShell(existing.threadId)
+                    .pipe(Effect.mapError(unavailable));
+                  if (bound !== null && bound.deletedAt === null) {
+                    modes.push(bound);
+                  }
+                }
+                for (const mode of modes) {
+                  yield* resolveRuntimeMode(context.limits.runtimeMode, mode.runtimeMode);
+                  yield* resolveInteractionMode(
+                    context.limits.interactionMode,
+                    mode.interactionMode,
+                  );
+                }
+              }),
+            },
+          )
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "OrchestratorMcpFailure" ? error : invalidEnv(error.message),
+            ),
+          );
         const { webhook: _webhook, ...safeTask } = updated.task;
         return { result: { task: safeTask } };
       }),

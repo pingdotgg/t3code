@@ -4,7 +4,6 @@ import type { EnvironmentId, ScopedProjectRef, ServerSettings } from "@t3tools/c
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { getClientSettings } from "../hooks/useSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { readProject, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
@@ -42,7 +41,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
               projectRef.projectId,
             ))),
     fallbackModelSelection: settings?.fallbackModelSelection ?? null,
-    rotation: getClientSettings(),
+    rotation: settings?.accountRotation,
     // Without environment settings the default is the project's own.
     projectDefaultSource: resolvedProjectSettings?.sources.defaultModelSelection ?? "project",
     environmentId: projectRef.environmentId,

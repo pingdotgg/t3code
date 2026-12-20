@@ -309,9 +309,13 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskUpsertInput,
       options?: { readonly guardActor?: "user" | "agent" | "system" },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
-    readonly setEnabled: (
+    readonly setEnabled: <E = never>(
       input: ScheduledTaskSetEnabledInput,
-    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+      options?: {
+        readonly guardActor?: "user" | "agent" | "system";
+        readonly authorize?: (task: ScheduledTask) => Effect.Effect<void, E>;
+      },
+    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError | E>;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
@@ -1176,14 +1180,22 @@ export const layer = Layer.effect(
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
     const bindThread = Effect.fn("ScheduledTaskService.bindThread")(
       function* (task: ScheduledTask, threadId: ThreadId) {
-        yield* sql`
-          UPDATE scheduled_tasks SET thread_id = ${threadId}
-          WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
-            AND project_id = ${task.projectId}
-            AND thread_id IS NULL AND thread_mode != 'new_thread'
-        `;
-        const shell = yield* threadManagement.getThreadShell(threadId);
-        if (shell === null || shell.deletedAt != null) yield* deleteForThread(threadId);
+        const deletedBeforeBind = yield* withTaskLifecycleLock(
+          task.id,
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE scheduled_tasks SET thread_id = ${threadId}
+              WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+                AND project_id = ${task.projectId}
+                AND thread_id IS NULL AND thread_mode != 'new_thread'
+                AND runtime_mode = ${task.runtimeMode}
+                AND interaction_mode = ${task.interactionMode}
+            `;
+            const shell = yield* threadManagement.getThreadShell(threadId);
+            return shell === null || shell.deletedAt != null;
+          }),
+        );
+        if (deletedBeforeBind) yield* deleteForThread(threadId);
       },
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not bind a scheduled task to its first thread.", cause),
@@ -2489,7 +2501,13 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
-    )(function* (input) {
+    )(function* <E = never>(
+      input: ScheduledTaskSetEnabledInput,
+      options?: {
+        readonly guardActor?: "user" | "agent" | "system";
+        readonly authorize?: (task: ScheduledTask) => Effect.Effect<void, E>;
+      },
+    ) {
       const result = yield* withEnabledCapacityLock(
         input.enabled,
         withTaskLifecycleLock(
@@ -2497,6 +2515,9 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const existing = yield* loadTask(input.id);
             const expectedGeneration = ensureTaskGeneration(input.id);
+            if (options?.authorize !== undefined) {
+              yield* options.authorize(existing);
+            }
             if (existing.enabled === input.enabled) return { task: existing, changed: false };
             if (
               input.enabled &&
@@ -2515,8 +2536,12 @@ export const layer = Layer.effect(
             if (input.enabled) {
               const safety = yield* readAgentSafety;
               const enabledCount = yield* countEnabledTasksExcluding(input.id);
+              const guardActor =
+                options?.guardActor === "agent" || existing.createdBy === "agent"
+                  ? "agent"
+                  : existing.createdBy;
               const guardViolation = validateRoutineCreationGuard({
-                createdBy: existing.createdBy,
+                createdBy: guardActor,
                 schedule: existing.schedule,
                 enabled: true,
                 currentEnabledCount: enabledCount,
@@ -2546,8 +2571,8 @@ export const layer = Layer.effect(
             if (liveTaskGenerations.get(input.id) !== expectedGeneration) {
               return yield* taskError("Schedule task not found.", { taskId: input.id });
             }
-            // Match created_at + liveTaskGenerations + hold per-task lifecycle lock so a concurrent
-            // delete/recreate cannot be clobbered with stale enabled/next_run_at values.
+            // Match created_at + thread/mode + liveTaskGenerations + hold per-task lifecycle lock
+            // so a concurrent delete/recreate, bindThread, or mode edit cannot bypass authorize().
             const updated = yield* sql<{ task_id: string }>`
               UPDATE scheduled_tasks
               SET enabled = ${input.enabled ? 1 : 0},
@@ -2555,6 +2580,9 @@ export const layer = Layer.effect(
                   updated_at = ${iso(now)}
               WHERE task_id = ${input.id}
                 AND created_at = ${existing.createdAt}
+                AND thread_id IS ${existing.threadId}
+                AND runtime_mode = ${existing.runtimeMode}
+                AND interaction_mode = ${existing.interactionMode}
               RETURNING task_id
             `.pipe(
               Effect.mapError((cause) =>

@@ -578,8 +578,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       fallbackDefaultSelection: null,
       fallbackModelSelection: { instanceId: codexA, model: codexModel },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [work, personal, codexA, codexB] },
+        enabled: true,
+        instanceIds: [work, personal, codexA, codexB],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       projectDefaultSource: "environment" as const,
       environmentId,
@@ -706,8 +709,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       ...baseInput,
       fallbackModelSelection: { instanceId: work, model: "sonnet" },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [work] },
+        enabled: true,
+        instanceIds: [work],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       providers: [
         account(
@@ -729,8 +735,11 @@ describe("rotating a new thread across accounts of one provider", () => {
         ...baseInput,
         fallbackModelSelection: { instanceId: work, model: "sonnet" },
         rotation: {
-          accountRotationEnabled: true,
-          accountRotationInstances: { [environmentId]: [work] },
+          enabled: true,
+          instanceIds: [work],
+          fallbackChain: [],
+          autoSwitchOnUsageLimit: true,
+          maxAutoSwitchesPerChain: 5,
         },
         providers: [
           account(
@@ -752,8 +761,11 @@ describe("rotating a new thread across accounts of one provider", () => {
       configuredDefaultSelection: { instanceId: cursorA, model: "auto" },
       fallbackModelSelection: { instanceId: codexA, model: codexModel },
       rotation: {
-        accountRotationEnabled: true,
-        accountRotationInstances: { [environmentId]: [cursorA] },
+        enabled: true,
+        instanceIds: [cursorA],
+        fallbackChain: [],
+        autoSwitchOnUsageLimit: true,
+        maxAutoSwitchesPerChain: 5,
       },
       providers: [
         account(cursorA, [{ ...window(100), id: "totalPercentUsed", kind: "monthly" }], {
@@ -769,11 +781,11 @@ describe("rotating a new thread across accounts of one provider", () => {
     expect(cursorFallback.selection).toEqual({ instanceId: codexA, model: codexModel });
     expect(cursorFallback.fallback).not.toBeNull();
 
-    // Handles partial/missing client settings without throwing.
+    // Handles missing rotation config without throwing.
     expect(
       resolveRotatedNewThreadSelection({
         ...baseInput,
-        rotation: {},
+        rotation: undefined,
         fallbackModelSelection: null,
       }),
     ).toEqual({ selection: { instanceId: work, model }, fallback: null });
@@ -782,7 +794,7 @@ describe("rotating a new thread across accounts of one provider", () => {
     expect(
       resolveRotatedNewThreadSelection({
         ...baseInput,
-        rotation: { ...baseInput.rotation, accountRotationEnabled: false },
+        rotation: { ...baseInput.rotation, enabled: false },
       }).selection,
     ).toEqual({ instanceId: codexA, model: codexModel });
     expect(
@@ -825,7 +837,6 @@ describe("rotating a new thread across accounts of one provider", () => {
           ...spawned,
           lineage: {
             ...spawned.lineage,
-            parentThreadId: ThreadId.make("parent"),
             relationshipToParent: "subagent" as const,
           },
         },
@@ -968,14 +979,107 @@ describe("the rotation choice is stable for any small pool", () => {
         for (const pool of [[a, b], ...thirdSpecs.map((c) => [a, b, c])]) {
           for (let selectedIndex = 0; selectedIndex < pool.length; selectedIndex++) {
             const { first, pick } = run(pool, selectedIndex);
-            const context = JSON.stringify({ pool, selectedIndex, first });
-            expect(expected(selectedIndex, pool).has(first), `not a best account ${context}`).toBe(
-              true,
-            );
-            expect(pick(first), `unstable ${context}`).toBe(first);
+            if (!expected(selectedIndex, pool).has(first)) {
+              expect.fail(`not a best account ${JSON.stringify({ pool, selectedIndex, first })}`);
+            }
+            const second = pick(first);
+            if (second !== first) {
+              expect.fail(`unstable ${JSON.stringify({ pool, selectedIndex, first, second })}`);
+            }
             cases++;
           }
         }
     expect(cases).toBe(specs.length ** 2 * (2 + thirdSpecs.length * 3));
+  });
+});
+
+describe("resolveRotatedNewThreadSelection opt-out and fallback health", () => {
+  const codexDriver = ProviderDriverKind.make("codex");
+  const piDriver = ProviderDriverKind.make("pi");
+  const codexA = ProviderInstanceId.make("codex_a");
+  const codexB = ProviderInstanceId.make("codex_b");
+  const pi = ProviderInstanceId.make("pi");
+  const codexModel = "gpt-5.4";
+  const piModel = "opencode-go/deepseek-v4.1-flash";
+
+  const makeEntry = (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+    slug: string,
+    usedPercent: number,
+    overrides: Partial<ServerProvider> = {},
+  ) =>
+    account(instanceId, [window(usedPercent, "2099-01-01T00:00:00.000Z")], {
+      driver,
+      models: [{ slug, name: slug, isCustom: false, capabilities: null }],
+      ...overrides,
+    });
+
+  it("never falls back away from an unmarked account in a group that rotates siblings", () => {
+    const providers = [
+      makeEntry(work, ProviderDriverKind.make("claudeAgent"), model, 100),
+      makeEntry(personal, ProviderDriverKind.make("claudeAgent"), model, 100),
+      makeEntry(pi, piDriver, piModel, 0),
+    ];
+    const result = resolveRotatedNewThreadSelection({
+      configuredDefaultSelection: { instanceId: work, model },
+      fallbackDefaultSelection: null,
+      fallbackModelSelection: null,
+      rotation: {
+        ...DEFAULT_SERVER_SETTINGS.accountRotation,
+        enabled: true,
+        instanceIds: [personal],
+        fallbackChain: [{ instanceId: pi, model: piModel }],
+      },
+      projectDefaultSource: "environment",
+      environmentId,
+      providers,
+      threads: [],
+      settings: DEFAULT_SERVER_SETTINGS,
+      projectId: null,
+      now: Date.parse("2026-09-03T12:00:00.000Z"),
+    });
+    expect(result.selection).toEqual({ instanceId: work, model });
+    expect(result.fallback).toBeNull();
+  });
+
+  it("skips opted-out, missing-model, and error fallbacks to reach a healthy entry", () => {
+    const providers = [
+      makeEntry(work, ProviderDriverKind.make("claudeAgent"), model, 100),
+      makeEntry(codexA, codexDriver, codexModel, 0),
+      makeEntry(codexB, codexDriver, codexModel, 100),
+      makeEntry(pi, piDriver, piModel, 0),
+      makeEntry(spare, piDriver, piModel, 0, { status: "error" }),
+    ];
+    const result = resolveRotatedNewThreadSelection({
+      configuredDefaultSelection: { instanceId: work, model },
+      fallbackDefaultSelection: null,
+      fallbackModelSelection: null,
+      rotation: {
+        ...DEFAULT_SERVER_SETTINGS.accountRotation,
+        enabled: true,
+        instanceIds: [work, codexB],
+        fallbackChain: [
+          { instanceId: codexA, model: codexModel },
+          { instanceId: spare, model: piModel },
+          { instanceId: pi, model: "missing-model" },
+          { instanceId: pi, model: piModel },
+        ],
+      },
+      projectDefaultSource: "environment",
+      environmentId,
+      providers,
+      threads: [],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [pi]: { driver: piDriver, enabled: true, config: {} },
+          [spare]: { driver: piDriver, enabled: true, config: {} },
+        },
+      },
+      projectId: null,
+      now: Date.parse("2026-09-03T12:00:00.000Z"),
+    });
+    expect(result.selection).toEqual({ instanceId: pi, model: piModel });
   });
 });

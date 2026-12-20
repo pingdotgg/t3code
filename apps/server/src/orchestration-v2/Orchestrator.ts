@@ -265,7 +265,12 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { isAccountRotationEligibleForInstance } from "@t3tools/shared/accountRotation";
+import {
+  LIMIT_FAILOVER_WINDOW_MS,
+  limitRecoveryCommand,
+  usageLimitFailoverChainState,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -535,6 +540,10 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+  }) => Effect.Effect<void, OrchestratorV2Error>;
+  readonly settleUsageLimitFailover: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -1962,6 +1971,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
   // another steer under the thread lock can give this attempt something to deliver.
+  const settledUsageLimitFailoverRuns = new Set<RunId>();
+  const markUsageLimitFailoverSettled = (runId: RunId) => {
+    settledUsageLimitFailoverRuns.add(runId);
+    if (settledUsageLimitFailoverRuns.size > 1000) {
+      const oldest = settledUsageLimitFailoverRuns.values().next().value;
+      if (oldest !== undefined) settledUsageLimitFailoverRuns.delete(oldest);
+    }
+  };
   const checkedSteers = new Map<
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
@@ -8445,7 +8462,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      if (
+      const isProviderFailover =
+        command.modelSelection !== undefined &&
+        run !== null &&
+        command.modelSelection.instanceId !== run.providerInstanceId;
+      if (isProviderFailover) {
+        const snoozeOwnedByRecovery =
+          recovery?.runId === run.id &&
+          recovery.snooze === true &&
+          projection.thread.snoozedUntil != null &&
+          DateTime.formatIso(projection.thread.snoozedUntil) === recovery.resetAt;
+        const blockedBySnooze =
+          projection.thread.snoozedUntil != null &&
+          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now) &&
+          !snoozeOwnedByRecovery;
+        const stopped = yield* stopReachedRun(command, command.threadId, run.id);
+        const alreadyContinued =
+          projection.runs.some((candidate) => candidate.usageLimitContinuationOfRunId === run.id) ||
+          hasLiveRun(projection);
+        const permanentBlocker =
+          run.id !== command.usageLimitContinuationOfRunId ||
+          failure?.class !== "usage_limit" ||
+          threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
+          projection.thread.archivedAt !== null ||
+          projection.thread.deletedAt !== null ||
+          projection.thread.settledOverride === "settled" ||
+          projection.thread.providerInstanceId !== run.providerInstanceId ||
+          stopped ||
+          alreadyContinued ||
+          settledUsageLimitFailoverRuns.has(run.id);
+        if (permanentBlocker) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: projection.thread,
+          });
+          return;
+        }
+        const transientBlocker =
+          blockedBySnooze ||
+          projection.runtimeRequests.some((request) => request.status === "pending");
+        if (transientBlocker) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Thread is temporarily blocked from usage-limit failover.",
+          });
+        }
+        if (recovery?.runId === run.id || snoozeOwnedByRecovery) {
+          const clearedThread: OrchestrationV2AppThread = {
+            ...projection.thread,
+            ...(recovery?.runId === run.id ? { limitRecovery: null } : {}),
+            ...(snoozeOwnedByRecovery ? { snoozedUntil: null, snoozedAt: null } : {}),
+            updatedAt: now,
+          };
+          const event = yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            providerInstanceId: clearedThread.providerInstanceId,
+            occurredAt: now,
+            payload: clearedThread,
+          });
+          projection = applyToProjection(projection, event);
+        }
+      } else if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -17140,11 +17227,97 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const awaitsUsageLimitFailover = (input: {
+    readonly threadId: ThreadId;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly run: OrchestrationV2Run;
+    readonly cancelled?: boolean;
+  }): Effect.Effect<boolean> => {
+    if (
+      input.cancelled === true ||
+      input.run.status !== "failed" ||
+      settledUsageLimitFailoverRuns.has(input.run.id)
+    ) {
+      return Effect.succeed(false);
+    }
+    return Effect.gen(function* () {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      if (!settings.accountRotation.enabled || !settings.accountRotation.autoSwitchOnUsageLimit) {
+        return false;
+      }
+      const thread = yield* projectionStore.getThread(input.threadId);
+      if (
+        thread.providerInstanceId !== input.run.providerInstanceId ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        thread.settledOverride === "settled"
+      ) {
+        return false;
+      }
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (
+        DateTime.toEpochMillis(input.run.completedAt ?? thread.updatedAt) <
+        nowMs - LIMIT_FAILOVER_WINDOW_MS
+      ) {
+        return false;
+      }
+      if (yield* projectionStore.hasRunInterruptRequest(input.threadId, input.run.id)) {
+        return false;
+      }
+      if (
+        usageLimitFailoverChainState(input.runs, input.run.id).switchCount >=
+        settings.accountRotation.maxAutoSwitchesPerChain
+      ) {
+        return false;
+      }
+      const { turnItems } = yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"], {
+        turnItemTypes: ["error"],
+        turnItemRunIds: [input.run.id],
+      });
+      if (latestRootProviderFailure(input.run, turnItems)?.class !== "usage_limit") {
+        return false;
+      }
+      const adapterIds = yield* providerAdapters.list();
+      const providerDrivers = yield* Effect.forEach(adapterIds, (instanceId) => {
+        const driverEffect = providerAdapters.getMetadata
+          ? providerAdapters.getMetadata(instanceId).pipe(Effect.map((meta) => meta.driver))
+          : providerAdapters.get(instanceId).pipe(Effect.map((adapter) => adapter.driver));
+        return driverEffect.pipe(
+          Effect.map((driver) => ({ instanceId, driver })),
+          Effect.orElseSucceed(() => null),
+        );
+      });
+      const knownProviders = providerDrivers.filter(
+        (entry): entry is NonNullable<typeof entry> => entry !== null,
+      );
+      const currentDriver = knownProviders.find(
+        (entry) => entry.instanceId === input.run.providerInstanceId,
+      )?.driver;
+      return isAccountRotationEligibleForInstance({
+        instanceId: input.run.providerInstanceId,
+        driver: currentDriver,
+        config: settings.accountRotation,
+        providers: knownProviders,
+        fallbackModelSelection: settings.fallbackModelSelection,
+      });
+    }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("orchestration-v2.limit-failover.eligibility-check-failed", {
+          threadId: input.threadId,
+          runId: input.run.id,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  };
+
   const childAwaitsFollowUp = (
     child: Pick<DelegatedChildControls, "turnItems">,
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
     settledContinuationOf?: RunId,
+    options?: { readonly cancelled?: boolean },
   ) => {
     // A background task can settle before the terminal reaction has queued an unread steer.
     // The same snapshot must show either the pending steer or its follow-up run.
@@ -17158,7 +17331,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (run.id === resultRun.id || runRanAfter(run, resultRun)),
       ),
       awaitsRestartContinuation,
-    ).pipe(Effect.map((pending) => pending.includes(true)));
+    ).pipe(
+      Effect.flatMap((pending) =>
+        pending.includes(true)
+          ? Effect.succeed(true)
+          : awaitsUsageLimitFailover({
+              threadId: resultRun.threadId,
+              runs,
+              run: resultRun,
+              ...(options?.cancelled === undefined ? {} : { cancelled: options.cancelled }),
+            }),
+      ),
+    );
   };
 
   const planDelegatedCompletionDelivery = Effect.fn(
@@ -17556,6 +17740,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           taskRuns.length === 0 ? childControls.runs : taskRuns,
           childRun,
           options?.settledContinuationOf,
+          { cancelled: options.task.cancelledRunId !== undefined },
         )
       ) {
         return;
@@ -17873,6 +18058,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childControls.runs,
         resultRun,
         options?.settledContinuationOf,
+        { cancelled: taskCancelled },
       )
     )
       return;
@@ -18422,6 +18608,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
             const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
             const now = yield* DateTime.now;
+            const nowMs = DateTime.toEpochMillis(now);
+            if (
+              yield* awaitsUsageLimitFailover({
+                threadId: thread.id,
+                runs,
+                run: latest,
+              })
+            ) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "The delegated thread is waiting for usage-limit account failover.",
+              });
+            }
             const recoveries = yield* projectionStore
               .getLimitRecoveryCandidates({
                 threadId: thread.id,
@@ -18437,7 +18637,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               limitRecoveryCommand(
                 recovery,
                 settings.autoResumeLimitedThreads,
-                DateTime.toEpochMillis(now),
+                nowMs,
                 settings.snoozeLimitedThreads,
               );
             const armed =
@@ -20297,6 +20497,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }),
+    settleUsageLimitFailover: Effect.fn("OrchestratorV2.settleUsageLimitFailover")(
+      function (input) {
+        markUsageLimitFailoverSettled(input.runId);
+        return updateDelegatedParentTask(input.threadId, input.runId);
+      },
+    ),
     searchThreadStream: (input) =>
       projectionStore
         .searchThreadStream(input)

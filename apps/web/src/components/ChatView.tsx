@@ -90,6 +90,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { canMoveThreadsAtom, openThreadHandoffDialog } from "../state/threadHandoff";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -1056,7 +1057,7 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const draftModelNowMs = useNowAfterDeadlines(draftFallbackResetDeadlines);
   const draftRotationThreads = useThreadShells(
-    draftThread !== null && settings.accountRotationEnabled,
+    draftThread !== null && settings.accountRotation.enabled,
   );
   const stickyModelSelection = useComposerDraftStore((store) =>
     store.stickyActiveProvider !== null
@@ -1076,7 +1077,7 @@ export default function ChatView(props: ChatViewProps) {
                 draftThread.projectId,
               )),
           fallbackModelSelection: settings.fallbackModelSelection,
-          rotation: settings,
+          rotation: settings.accountRotation,
           projectDefaultSource: draftProjectSettings.sources.defaultModelSelection,
           environmentId: draftThread.environmentId,
           providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
@@ -1470,6 +1471,15 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const canMoveThread =
+    useAtomValue(canMoveThreadsAtom(environmentId)) &&
+    activeThreadShell !== null &&
+    activeThreadShell.archivedAt === null &&
+    threadCanStartHandoff(activeThreadShell.handoff);
+  const onMoveThread =
+    canMoveThread && activeThreadRef !== null
+      ? () => openThreadHandoffDialog(activeThreadRef)
+      : undefined;
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
@@ -1522,7 +1532,7 @@ export default function ChatView(props: ChatViewProps) {
   const rotateDraftAccount =
     isLocalDraftThread &&
     !draftThread?.promotedTo &&
-    settings.accountRotationEnabled &&
+    settings.accountRotation.enabled &&
     (activeProjectSettings.sources.defaultModelSelection !== "project" || draftFallback !== null);
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(activeProjectRef, handleNewThread);
@@ -4810,6 +4820,7 @@ export default function ChatView(props: ChatViewProps) {
                                       ? onAutoEnvironmentStable
                                       : undefined
                                   }
+                                  onMoveThread={onMoveThread}
                                   availableEnvironments={logicalProjectEnvironments}
                                   {...(isServerThread
                                     ? {}
@@ -4907,6 +4918,7 @@ export default function ChatView(props: ChatViewProps) {
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={workspaceLocked}
                   machineLocked={machineLocked}
+                  onMoveThread={onMoveThread}
                   availableEnvironments={logicalProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={

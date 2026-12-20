@@ -175,23 +175,42 @@ describe("resolveIdleCompaction", () => {
 });
 
 describe("account rotation settings", () => {
-  it("live in client settings, and old server files that still carry them decode", () => {
-    expect(decodeClientSettings({})).toMatchObject({
-      accountRotationEnabled: false,
-      accountRotationInstances: {},
+  it("live in server settings with defaults, and old client/server fields are ignored on decode", () => {
+    expect(decodeServerSettings({}).accountRotation).toEqual({
+      enabled: false,
+      instanceIds: [],
+      fallbackChain: [],
+      autoSwitchOnUsageLimit: true,
+      maxAutoSwitchesPerChain: 5,
     });
-    const marks = { mac: ["claudeAgent", "claudeAgent_personal"] };
-    expect(
-      decodeClientSettings({ accountRotationEnabled: true, accountRotationInstances: marks }),
-    ).toMatchObject({ accountRotationEnabled: true, accountRotationInstances: marks });
-    const stored = decodeServerSettings({
+    const decoded = decodeServerSettings({
+      accountRotation: {
+        enabled: true,
+        instanceIds: ["codex", "codex_berlin"],
+        fallbackChain: [{ instanceId: "pi", model: "opencode-go/deepseek-v4.1-flash" }],
+      },
       rotateProviderAccounts: true,
       providerInstances: { claudeAgent_personal: { driver: "claudeAgent", rotate: true } },
     });
-    expect(stored).not.toHaveProperty("rotateProviderAccounts");
-    expect(stored.providerInstances[ProviderInstanceId.make("claudeAgent_personal")]).toEqual({
+    expect(decoded.accountRotation).toEqual({
+      enabled: true,
+      instanceIds: [ProviderInstanceId.make("codex"), ProviderInstanceId.make("codex_berlin")],
+      fallbackChain: [
+        { instanceId: ProviderInstanceId.make("pi"), model: "opencode-go/deepseek-v4.1-flash" },
+      ],
+      autoSwitchOnUsageLimit: true,
+      maxAutoSwitchesPerChain: 5,
+    });
+    expect(decoded).not.toHaveProperty("rotateProviderAccounts");
+    expect(decoded.providerInstances[ProviderInstanceId.make("claudeAgent_personal")]).toEqual({
       driver: "claudeAgent",
     });
+    const legacyClient = decodeClientSettings({
+      accountRotationEnabled: true,
+      accountRotationInstances: { mac: ["claudeAgent", "claudeAgent_personal"] },
+    });
+    expect(legacyClient).not.toHaveProperty("accountRotationEnabled");
+    expect(legacyClient).not.toHaveProperty("accountRotationInstances");
   });
 });
 

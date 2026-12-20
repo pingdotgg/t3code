@@ -1515,7 +1515,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     rotateDraftAccount && !composerSendState.hasSendableContent,
   );
   const draftModelSelectionExplicit = composerDraft.modelSelectionExplicit === true;
-  const rotationMarkedInstanceIds = settings.accountRotationInstances[environmentId];
+  const rotationMarkedInstanceIds = settings.accountRotation.instanceIds;
   // Keyed on provider data rather than array identity so workspace-catalog rebuilds don't rerun rotation.
   const rotationProvidersSignature =
     rotateDraftAccount && !draftModelSelectionExplicit && !composerSendState.hasSendableContent

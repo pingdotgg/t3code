@@ -99,7 +99,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
 - **Updates**: Click **Update now** on outdated provider cards (supports Homebrew, mise `latest`, npm/pnpm/Yarn/Bun/Volta/Vite+, or the CLI's own updater; update Nix, Chocolatey, or pinned mise installs manually).
-- **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive). To spread new threads across several accounts, see [Rotate accounts for new threads](./composer.md#rotate-accounts-for-new-threads).
+- **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive). To spread new threads and auto-switch on usage limits across several accounts, see [Rotate accounts and auto-switch on usage limits](./composer.md#rotate-accounts-and-auto-switch-on-usage-limits).
 
 ### Provider check timeouts
 

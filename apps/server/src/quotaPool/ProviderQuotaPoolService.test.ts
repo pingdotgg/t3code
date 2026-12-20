@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_ACCOUNT_ROTATION_CONFIG,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderQuotaPools,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,12 +21,15 @@ const BASE_NOW_MS = Date.parse(NOW);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
-const makeTestLayer = (providerQuotaPools: ProviderQuotaPools = {}) =>
+const makeTestLayer = (
+  providerQuotaPools: ProviderQuotaPools = {},
+  extraSettings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   ProviderQuotaPoolService.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
-        ServerSettings.layerTest({ providerQuotaPools }),
+        ServerSettings.layerTest({ providerQuotaPools, ...extraSettings }),
       ),
     ),
   );
@@ -328,4 +334,225 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "rotates delegation away from a cooled-down preferred instance when accountRotation is enabled",
+  () => {
+    const codexA = ProviderInstanceId.make("codex-a");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const makeCodexProvider = (instanceId: ProviderInstanceId, usedPercent: number) =>
+      ({
+        instanceId,
+        driver: CODEX_DRIVER,
+        displayName: instanceId,
+        enabled: true,
+        installed: true,
+        availability: "available",
+        status: "ready",
+        checkedAt: NOW,
+        auth: { status: "authenticated", email: `${instanceId}@example.com` },
+        models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+        usageLimits: {
+          checkedAt: NOW,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent,
+              resetsAt: "2026-11-28T16:00:00.000Z",
+            },
+          ],
+        },
+      }) as unknown as ServerProvider;
+
+    return Effect.gen(function* () {
+      const pool = yield* ProviderQuotaPoolService.ProviderQuotaPoolService;
+      yield* pool.recordUsageLimit({ instanceId: codexA, nowMs: BASE_NOW_MS });
+
+      const selected = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        providers: [makeCodexProvider(codexA, 10), makeCodexProvider(codexB, 25)],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.equal(selected, codexB);
+      assert.isTrue((yield* pool.getCooldownInstanceIds(BASE_NOW_MS + 1_000)).has(codexA));
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(
+          {},
+          {
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [codexA, codexB],
+            },
+          },
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "excludes project-enabled cooling accounts and aliases during delegation, respects expired resets, anchors null resets to failedAtMs, and checks failed side effects",
+  () => {
+    const codexA = ProviderInstanceId.make("codex-a");
+    const codexAlias = ProviderInstanceId.make("codex-alias");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const projectId = ProjectId.make("proj-cooling");
+    const makeCodexProvider = (
+      instanceId: ProviderInstanceId,
+      usedPercent: number,
+      email: string,
+    ) =>
+      ({
+        instanceId,
+        driver: CODEX_DRIVER,
+        displayName: instanceId,
+        enabled: true,
+        installed: true,
+        availability: "available",
+        status: "ready",
+        checkedAt: NOW,
+        auth: { status: "authenticated", email },
+        models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+        usageLimits: {
+          checkedAt: NOW,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent,
+              resetsAt: "2026-11-28T16:00:00.000Z",
+            },
+          ],
+        },
+      }) as unknown as ServerProvider;
+
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pool = yield* ProviderQuotaPoolService.ProviderQuotaPoolService;
+
+      // Expired resetAt does not set cooldown.
+      yield* pool.recordUsageLimit({
+        instanceId: codexB,
+        resetAtIso: DateTime.formatIso(DateTime.makeUnsafe(BASE_NOW_MS - 5_000)),
+        nowMs: BASE_NOW_MS,
+      });
+      assert.isFalse((yield* pool.getCooldownInstanceIds(BASE_NOW_MS)).has(codexB));
+
+      // Null reset anchored to failedAtMs expires relative to the failure, not the sweep.
+      yield* pool.recordUsageLimit({
+        instanceId: codexA,
+        failedAtMs: BASE_NOW_MS - 60_000,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(
+        yield* pool.getNextCooldownExpiryMs(BASE_NOW_MS),
+        BASE_NOW_MS - 60_000 + 15 * 60_000,
+      );
+
+      // Even with project-level enabled: true, cooling codexA and its alias remain excluded.
+      const selected = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        projectId,
+        providers: [
+          makeCodexProvider(codexA, 5, "same@example.com"),
+          makeCodexProvider(codexAlias, 5, "same@example.com"),
+          makeCodexProvider(codexB, 50, "other@example.com"),
+        ],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.equal(selected, codexB);
+
+      // When every marked candidate is cooling or aliases a cooling account, return null.
+      yield* pool.recordUsageLimit({
+        instanceId: codexB,
+        failedAtMs: BASE_NOW_MS,
+        nowMs: BASE_NOW_MS,
+      });
+      const noneHealthy = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        projectId,
+        providers: [
+          makeCodexProvider(codexA, 5, "same@example.com"),
+          makeCodexProvider(codexAlias, 5, "same@example.com"),
+          makeCodexProvider(codexB, 50, "other@example.com"),
+        ],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.isNull(noneHealthy);
+
+      // Failed command_execution counts as attempted side effects when includeFailed is true.
+      yield* insertTurnItem(sql, {
+        turnItemId: "item-failed-only",
+        threadId: "thread-failed-only",
+        runId: "run-failed-only",
+        ordinal: 1,
+        type: "command_execution",
+        status: "failed",
+      });
+      assert.equal(yield* pool.hasExecutedSideEffects("run-failed-only"), false);
+      assert.equal(
+        yield* pool.hasExecutedSideEffects("run-failed-only", { includeFailed: true }),
+        true,
+      );
+
+      // Far-future resetAtIso values are clamped to at most 7 days from now.
+      const sevenDaysMs = 7 * 24 * 60 * 60_000;
+      const farFuture = DateTime.formatIso(
+        DateTime.makeUnsafe(BASE_NOW_MS + 365 * 24 * 60 * 60_000),
+      );
+      const codexC = ProviderInstanceId.make("codex-far-future");
+      yield* pool.recordUsageLimit({
+        instanceId: codexC,
+        resetAtIso: farFuture,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(yield* pool.isInCooldown(codexC, BASE_NOW_MS + sevenDaysMs - 1_000), true);
+      assert.equal(yield* pool.isInCooldown(codexC, BASE_NOW_MS + sevenDaysMs), false);
+
+      const codexD = ProviderInstanceId.make("codex-far-future-failover");
+      yield* pool.selectFailoverInstance({
+        provider: CODEX_DRIVER,
+        failedInstanceId: codexD,
+        failedRunId: "run-far-future",
+        resetAtIso: farFuture,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(yield* pool.isInCooldown(codexD, BASE_NOW_MS + sevenDaysMs - 1_000), true);
+      assert.equal(yield* pool.isInCooldown(codexD, BASE_NOW_MS + sevenDaysMs), false);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(
+          {},
+          {
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [codexA, codexAlias, codexB],
+            },
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: {
+                  [codexA]: { enabled: true },
+                  [codexAlias]: { enabled: true },
+                  [codexB]: { enabled: true },
+                },
+              },
+            },
+          },
+        ),
+      ),
+    );
+  },
 );

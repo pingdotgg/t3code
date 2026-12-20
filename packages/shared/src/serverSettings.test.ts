@@ -1004,3 +1004,72 @@ describe("resolveReviewGuideModelSelection", () => {
     ).toBe(openCode);
   });
 });
+
+describe("accountRotation auto-seeding and providerInstances pruning", () => {
+  it("auto-seeds multi-account groups on first enable and preserves existing marks", () => {
+    const codexDriver = ProviderDriverKind.make("codex");
+    const piDriver = ProviderDriverKind.make("pi");
+    const codexDefault = ProviderInstanceId.make("codex");
+    const codexBerlin = ProviderInstanceId.make("codex_berlin");
+    const piOne = ProviderInstanceId.make("pi");
+    const base = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [codexBerlin]: { driver: codexDriver, enabled: true, config: {} },
+        [piOne]: { driver: piDriver, enabled: true, config: {} },
+      },
+    };
+    const enabled = applyServerSettingsPatch(base, {
+      accountRotation: { enabled: true },
+    });
+    expect(enabled.accountRotation.enabled).toBe(true);
+    expect(new Set(enabled.accountRotation.instanceIds)).toEqual(
+      new Set([codexDefault, codexBerlin]),
+    );
+
+    const existing = {
+      ...base,
+      accountRotation: {
+        ...DEFAULT_SERVER_SETTINGS.accountRotation,
+        enabled: false,
+        instanceIds: [codexBerlin],
+      },
+    };
+    const reenabled = applyServerSettingsPatch(existing, {
+      accountRotation: { enabled: true },
+    });
+    expect(reenabled.accountRotation.instanceIds).toEqual([codexBerlin]);
+  });
+
+  it("prunes removed custom provider instances when providerInstances is replaced wholesale", () => {
+    const codexDriver = ProviderDriverKind.make("codex");
+    const piDriver = ProviderDriverKind.make("pi");
+    const customA = ProviderInstanceId.make("codex_temp");
+    const customB = ProviderInstanceId.make("pi_keep");
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [customA]: { driver: codexDriver, enabled: true, config: {} },
+        [customB]: { driver: piDriver, enabled: true, config: {} },
+      },
+      accountRotation: {
+        ...DEFAULT_SERVER_SETTINGS.accountRotation,
+        enabled: true,
+        instanceIds: [customA, customB],
+        fallbackChain: [
+          { instanceId: customA, model: "gpt-5.4" },
+          { instanceId: customB, model: "opencode-go/deepseek-v4.1-flash" },
+        ],
+      },
+    };
+    const updated = applyServerSettingsPatch(current, {
+      providerInstances: {
+        [customB]: { driver: piDriver, enabled: true, config: {} },
+      },
+    });
+    expect(updated.accountRotation.instanceIds).toEqual([customB]);
+    expect(updated.accountRotation.fallbackChain).toEqual([
+      { instanceId: customB, model: "opencode-go/deepseek-v4.1-flash" },
+    ]);
+  });
+});

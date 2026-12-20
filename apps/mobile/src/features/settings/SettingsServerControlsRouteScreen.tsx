@@ -154,6 +154,7 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
+  "accountRotation",
   "autoAssignScratchThreads",
   "threadContinuity",
 ]);

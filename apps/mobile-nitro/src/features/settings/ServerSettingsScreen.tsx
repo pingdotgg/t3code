@@ -763,6 +763,21 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+                <ToggleRow
+                  title={m(msg("Rotate accounts on usage limits"))}
+                  description={m(
+                    msg(
+                      "Switch to another account in the same group (or your fallback chain) when quota runs out.",
+                    ),
+                  )}
+                  value={autoSettleRef.settings.accountRotation.enabled}
+                  disabled={disabledFor("accountRotation")}
+                  onChange={(value) =>
+                    write({
+                      accountRotation: { enabled: value },
+                    })
+                  }
+                />
               </GroupedSection>
             ) : null}
             {!projectSelected && autoSettleRef !== null ? (

@@ -510,6 +510,38 @@ it.effect(
           expect(deliveryPayload.headers["x-api-key"]).toBe("[redacted]");
           expect(deliveryPayload.headers["x-safe"]).toBe("visible");
 
+          const narrowToggleRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: false },
+            clientScope("approval-required"),
+          );
+          expect(narrowToggleRes.isError).toBe(true);
+          expect(parseError(narrowToggleRes)?.code).toBe("runtime_mode_escalation_denied");
+
+          const narrowPlanToggleRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: false },
+            clientScope("full-access", {
+              client: {
+                sessionId: "client-1",
+                label: "plan-client",
+                access: "full-access",
+                linked: false,
+                narrowedTo: { runtimeMode: "full-access", interactionMode: "plan" },
+              },
+            }),
+          );
+          expect(narrowPlanToggleRes.isError).toBe(true);
+          expect(parseError(narrowPlanToggleRes)?.code).toBe("interaction_mode_escalation_denied");
+
+          const readOnlyToggleRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: false },
+            clientScope("read-only"),
+          );
+          expect(readOnlyToggleRes.isError).toBe(true);
+          expect(parseError(readOnlyToggleRes)?.code).toBe("capability_denied");
+
           const toggleRes = yield* callTool(
             "mn_scheduled_task_webhooks",
             { action: "set_enabled", id: taskId, enabled: false },
@@ -521,6 +553,132 @@ it.effect(
               (toggleRes.structuredContent as { readonly result: { readonly task: object } }).result
                 .task,
           ).toBe(false);
+
+          // Already-disabled full-access task must still deny narrow callers (no-op leak check).
+          const narrowNoopRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: false },
+            clientScope("approval-required"),
+          );
+          expect(narrowNoopRes.isError).toBe(true);
+          expect(parseError(narrowNoopRes)?.code).toBe("runtime_mode_escalation_denied");
+
+          const narrowEnableRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: true },
+            clientScope("auto"),
+          );
+          expect(narrowEnableRes.isError).toBe(true);
+          expect(parseError(narrowEnableRes)?.code).toBe("runtime_mode_escalation_denied");
+
+          // Fenced linked caller must be rejected.
+          const fencedToggleRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: taskId, enabled: true },
+            clientScope("full-access", {
+              client: {
+                sessionId: "peer-1",
+                label: "peer",
+                access: "auto",
+                linked: true,
+              },
+            }),
+          );
+          expect(fencedToggleRes.isError).toBe(true);
+          expect(parseError(fencedToggleRes)?.code).toBe("capability_denied");
+          expect(parseError(fencedToggleRes)?.message).toContain("linked environment");
+
+          // Optimistic guard: if thread_id changes between authorize() and UPDATE, setEnabled refuses.
+          const toctouTaskId = ScheduledTaskId.make("task-webhook-toctou-1");
+          const toctouThreadId = ThreadId.make("exp-thread-toctou-full");
+          yield* seedRunningThread(toctouThreadId, projAId, {
+            runtimeMode: "full-access",
+            activeRun: false,
+          });
+          yield* tasks.upsert({
+            id: toctouTaskId,
+            title: "TOCTOU Webhook",
+            prompt: "Run checks",
+            enabled: false,
+            schedule: { type: "webhook" },
+            projectId: projAId,
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const toctouResult = yield* Effect.exit(
+            tasks.setEnabled(
+              { id: toctouTaskId, enabled: true },
+              {
+                authorize: () =>
+                  sql`UPDATE scheduled_tasks SET thread_id = ${toctouThreadId} WHERE task_id = ${toctouTaskId}`.pipe(
+                    Effect.asVoid,
+                  ),
+              },
+            ),
+          );
+          expect(toctouResult._tag).toBe("Failure");
+          const afterToctou = yield* tasks.find(toctouTaskId);
+          expect(afterToctou?.enabled).toBe(false);
+
+          // Bound-thread mode escalation must be checked against the thread's live mode.
+          const boundFullAccessThreadId = ThreadId.make("exp-thread-bound-full");
+          yield* seedRunningThread(boundFullAccessThreadId, projAId, {
+            runtimeMode: "full-access",
+            activeRun: false,
+          });
+          const boundTaskId = ScheduledTaskId.make("task-webhook-bound-1");
+          yield* tasks.upsert({
+            id: boundTaskId,
+            title: "Bound Webhook",
+            prompt: "Run checks",
+            enabled: false,
+            schedule: { type: "webhook" },
+            projectId: projAId,
+            threadId: boundFullAccessThreadId,
+            threadMode: "continue",
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          // boundFullAccessThreadId runs in full-access, so an approval-required caller cannot toggle it.
+          const boundNarrowRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: boundTaskId, enabled: true },
+            clientScope("approval-required"),
+          );
+          expect(boundNarrowRes.isError).toBe(true);
+          expect(parseError(boundNarrowRes)?.code).toBe("runtime_mode_escalation_denied");
+
+          // Agent guard attribution: enabling a user-created routine below the agent interval floor fails.
+          const shortUserTaskId = ScheduledTaskId.make("task-short-user-1");
+          yield* tasks.upsert({
+            id: shortUserTaskId,
+            title: "Short User Routine",
+            prompt: "Tick",
+            enabled: false,
+            schedule: { type: "interval", everyMs: 60_000 },
+            projectId: projAId,
+            workspaceStrategy: { type: "root" },
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const shortEnableRes = yield* callTool(
+            "mn_scheduled_task_webhooks",
+            { action: "set_enabled", id: shortUserTaskId, enabled: true },
+            clientScope("full-access"),
+          );
+          expect(shortEnableRes.isError).toBe(true);
+          expect(parseError(shortEnableRes)?.message).toContain("interval");
 
           const wrongEnvRes = yield* callTool(
             "mn_scheduled_task_webhooks",

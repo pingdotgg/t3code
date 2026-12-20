@@ -159,3 +159,31 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await trigger.click();
   await expect.poll(optionLabels).toEqual(["Studio", "This machine", "VPS"]);
 });
+
+it("opens the move dialog from a started thread's machine, and stays a label without one", async () => {
+  const onMoveThread = vi.fn();
+  const selector = (move?: () => void) => (
+    <BranchToolbarEnvironmentSelector
+      envLocked
+      environmentId={STUDIO}
+      availableEnvironments={[
+        {
+          environmentId: STUDIO,
+          projectId: ProjectId.make("project-studio"),
+          label: "Studio",
+          machine: "desktop",
+          isPrimary: false,
+        },
+      ]}
+      onMoveThread={move}
+    />
+  );
+  await using screen = await render(selector(onMoveThread), { router: false });
+
+  await screen.getByRole("button", { name: "Studio" }).click();
+  expect(onMoveThread).toHaveBeenCalledOnce();
+
+  await screen.rerender(selector());
+  await expect.element(screen.getByText("Studio")).toBeVisible();
+  expect(screen.getByRole("button").elements()).toHaveLength(0);
+});

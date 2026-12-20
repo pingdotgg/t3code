@@ -3681,6 +3681,9 @@ const make = Effect.gen(function* () {
           const pooledInstanceId = yield* quotaPool.value.selectInstanceForDelegation({
             provider: matchedProvider.driver,
             preferredInstanceId: target.modelSelection.instanceId,
+            model: target.modelSelection.model,
+            projectId: parent.thread.projectId,
+            providers,
           });
           if (pooledInstanceId !== null) {
             selectedModelSelection = {

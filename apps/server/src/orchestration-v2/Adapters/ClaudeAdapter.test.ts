@@ -10913,4 +10913,59 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
+
+  it.effect(
+    "suppresses Claude's passive Advisor deprecation notice without hiding other warnings or blocking notices",
+    () =>
+      Effect.gen(function* () {
+        const advisorBanner =
+          "Advisor is deprecated and turns off on January 5. Claude Code has been optimized to run without Advisor, so we recommend choosing a single strong model instead.";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Check status.");
+            yield* h.claude.emitAll([
+              F.informational(advisorBanner, { level: "warning" }),
+              F.informational("Advisor is deprecated and blocked.", {
+                level: "warning",
+                preventContinuation: true,
+              }),
+              F.informational("Compaction finished; turn continues.", { level: "warning" }),
+              F.assistantText("Done."),
+              F.result({ result: "Done." }),
+            ]);
+            assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+            const notices = h.harness
+              .eventsOf("turn_item.updated")
+              .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+            assert.deepEqual(notices, [
+              "Advisor is deprecated and blocked.",
+              "Compaction finished; turn continues.",
+            ]);
+          }),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Check status.");
+            yield* h.claude.emitAll([
+              F.informational(advisorBanner, { level: "warning" }),
+              F.result({ result: advisorBanner }),
+            ]);
+            assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+            const notices = h.harness
+              .eventsOf("turn_item.updated")
+              .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+            assert.deepEqual(notices, []);
+            const assistantMessages = h.harness
+              .eventsOf("message.updated")
+              .flatMap((e) => (e.message.role === "assistant" ? [e.message.text] : []));
+            assert.isFalse(
+              assistantMessages.some((text) => text.includes("Advisor is deprecated")),
+            );
+          }),
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });

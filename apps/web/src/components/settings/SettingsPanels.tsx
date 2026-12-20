@@ -556,6 +556,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(!Equal.equals(settings.accountRotation, DEFAULT_UNIFIED_SETTINGS.accountRotation)
+      ? [gt`Account rotation`]
+      : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
@@ -758,6 +761,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      accountRotation: DEFAULT_UNIFIED_SETTINGS.accountRotation,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -2247,6 +2251,49 @@ export function ThreadsSettingsPanel() {
               }
               aria-label={gt`Snooze until limits reset`}
             />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("auto-switch-limited-threads")}
+          title={gt`Rotate accounts & auto-switch on usage limits`}
+          description={
+            settings.accountRotation.enabled
+              ? gt`${plural(
+                  { accounts: settings.accountRotation.instanceIds.length },
+                  {
+                    one: part`${{ accounts: settings.accountRotation.instanceIds.length }} account in rotation`,
+                    other: part`${{ accounts: settings.accountRotation.instanceIds.length }} accounts in rotation`,
+                  },
+                )} · ${plural(
+                  { fallbacks: settings.accountRotation.fallbackChain.length },
+                  {
+                    one: part`${{ fallbacks: settings.accountRotation.fallbackChain.length }} fallback model`,
+                    other: part`${{ fallbacks: settings.accountRotation.fallbackChain.length }} fallback models`,
+                  },
+                )}`
+              : gt`Switch to another account in the same group (or your fallback chain) when quota runs out.`
+          }
+          settingKeys={["accountRotation"]}
+          control={
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                render={<Link to="/settings/providers" hash="account-rotation" />}
+              >
+                <T>Configure</T>
+              </Button>
+              <ScopedSwitch
+                settingKeys={["accountRotation"]}
+                checked={settings.accountRotation.enabled}
+                onCheckedChange={(checked) => {
+                  updateSettings({ accountRotation: { enabled: Boolean(checked) } });
+                }}
+                aria-label={gt`Rotate accounts & auto-switch on usage limits`}
+              />
+            </div>
           }
         />
       </SettingsSection>

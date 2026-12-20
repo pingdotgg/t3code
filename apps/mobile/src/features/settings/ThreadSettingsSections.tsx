@@ -224,6 +224,7 @@ export function AutoSettleSettingsRows(props: {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
       autoAssignScratchThreads?: boolean;
+      accountRotation?: ServerSettingsPatch["accountRotation"];
       threadContinuity?: ServerSettingsPatch["threadContinuity"];
     },
   ) => props.write(patch);
@@ -278,6 +279,14 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
+            icon="arrow.triangle.2.circlepath"
+            label={gt`Rotate accounts on usage limits`}
+            subtitle={gt`Switch to another account in the same group (or your fallback chain) when quota runs out.`}
+            value={referenceSettings.accountRotation.enabled}
+            disabled={disabledFor("accountRotation")}
+            onValueChange={(value) => writeToAll({ accountRotation: { enabled: value } })}
           />
         </SettingsSection>
       ) : null}
