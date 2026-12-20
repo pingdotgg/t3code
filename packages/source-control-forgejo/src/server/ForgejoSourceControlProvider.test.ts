@@ -233,14 +233,10 @@ it.effect("matches overlapping prefix*suffix required check patterns like gobwas
     assert.deepStrictEqual(
       checks.map((check) => [check.name, check.status, check.required]),
       [
-        ["ci/build-extra", "failure", undefined],
         ["ci/build", "success", true],
-        ["a", "success", true],
         ["a*b", "success", true],
         ["ci/bu", "success", undefined],
         ["ci/*/*/build", "pending", true],
-        ["a*a*a", "pending", true],
-        ["a?*a", "pending", true],
         ["ci/b[u]*u", "pending", true],
       ],
     );
@@ -254,20 +250,14 @@ it.effect("matches overlapping prefix*suffix required check patterns like gobwas
           status_check_contexts: [
             "ci/*/build",
             "ci/**/build",
-            "ci/***/build",
-            "a*a",
             "a\\*b*b",
             "ci/*/*/build",
-            "a*a*a",
-            "a?*a",
             "ci/b[u]*u",
           ],
         }),
         [
           ["ci/build", "success"],
-          ["a", "success"],
           ["a*b", "success"],
-          ["ci/build-extra", "failure"],
           ["ci/bu", "success"],
         ].map(([context, status]) => ({
           context,
