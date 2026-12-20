@@ -98,7 +98,8 @@ export function PreviewAnnotationSpeech({
     tabId,
     sessionId: config.sessionId,
     available,
-    phase: state.phase,
+    // The guest blocks submitting while preparing, but a press that is only starting must not.
+    phase: speech.starting ? "idle" : state.phase,
     errorAction: state.errorAction,
     status: resolveSpeechPresentation(state, null, messages).status,
     preview: preview ? preview.committed + preview.tentative : null,
