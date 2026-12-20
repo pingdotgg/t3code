@@ -2108,21 +2108,11 @@ export function deriveMessagesTimelineRows(
     ? lastResponseBoundaryIndex(timelineEntries) + 1
     : timelineEntries.length;
 
-  const agentDisclosures = new Map<string, AgentDisclosure>();
-  // Agents render beside their launch, so each launch counts and reveals only its own.
-  const agentLaunchIds = new Map<string, string>();
-  let launch: { id: string; item: OrchestrationV2ProjectedTurnItem["item"] } | null = null;
-  for (const entry of timelineEntries) {
-    if (entry.kind === "event" && entry.projectedItem.item.type === "subagent") {
-      const { item } = entry.projectedItem;
-      if (launch?.item.runId !== item.runId || launch.item.providerTurnId !== item.providerTurnId) {
-        launch = { id: entry.id, item };
-      }
-      agentLaunchIds.set(entry.id, launch.id);
-    } else if (!collapsedEntryIds.has(entry.id) && !collapsedSupersededEntryIds.has(entry.id)) {
-      launch = null;
-    }
-  }
+  // Agents past the run's inline limit, by their rank in it; rows split them per launch below.
+  const overflowAgents = new Map<
+    OrchestrationV2ProjectedTurnItem,
+    { readonly runId: RunId; readonly rank: number }
+  >();
   const agentsByRun = new Map<RunId, TurnAgents>();
   let workingAgents: Extract<MessagesTimelineRow, { kind: "working" }>["agents"];
   for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
@@ -2161,26 +2151,11 @@ export function deriveMessagesTimelineRows(
     if (collapsed) {
       for (const id of [...running, ...settled]) collapsedEntryIds.add(id);
     } else {
-      const overflowByLaunch = new Map<string, string[]>();
-      for (const id of [...running, ...settled].slice(INLINE_AGENT_LIMIT)) {
-        const launchId = agentLaunchIds.get(id) ?? id;
-        overflowByLaunch.set(launchId, [...(overflowByLaunch.get(launchId) ?? []), id]);
-      }
-      for (const [launchId, overflow] of overflowByLaunch) {
-        const launchAgentIds = agentIds.filter((id) => agentLaunchIds.get(id) === launchId);
-        const isShown = (id: string) =>
-          !collapsedEntryIds.has(id) && !collapsedSupersededEntryIds.has(id);
-        // A launch with every agent past the limit keeps one, so its disclosure has a row.
-        const hidden = launchAgentIds.some((id) => !overflow.includes(id) && isShown(id))
-          ? overflow
-          : overflow.slice(1);
-        if (hidden.length === 0) continue;
-        const listId = `agents:${runId}:${launchId}`;
-        const expanded = input.expandedWorkGroupIds?.has(listId) ?? false;
-        if (!expanded) for (const id of hidden) collapsedEntryIds.add(id);
-        const last = launchAgentIds.findLast(isShown);
-        if (last) {
-          agentDisclosures.set(last, { groupId: listId, count: hidden.length, expanded });
+      const overflow = [...running, ...settled].slice(INLINE_AGENT_LIMIT);
+      for (const entry of group.entries) {
+        const rank = overflow.indexOf(entry.id);
+        if (rank >= 0 && entry.kind === "event") {
+          overflowAgents.set(entry.projectedItem, { runId, rank });
         }
       }
     }
@@ -2795,7 +2770,6 @@ export function deriveMessagesTimelineRows(
       ) {
         nextRows[nextRows.length - 1] = {
           ...previous,
-          agentDisclosure: agentDisclosures.get(timelineEntry.id),
           subagents: [
             ...(previous.subagents ?? [previous.projectedItem]),
             timelineEntry.projectedItem,
@@ -2808,7 +2782,6 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
-        agentDisclosure: agentDisclosures.get(timelineEntry.id),
       });
       continue;
     }
@@ -2866,6 +2839,28 @@ export function deriveMessagesTimelineRows(
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
     });
+  }
+
+  // Disclose per rendered agent row, so "Show N more" only counts what expanding reveals there.
+  for (const [index, row] of nextRows.entries()) {
+    if (row.kind !== "event" || row.projectedItem.item.type !== "subagent") continue;
+    const { subagents, ...rest } = row;
+    const agents = subagents ?? [row.projectedItem];
+    const overflow = agents
+      .filter((agent) => overflowAgents.has(agent))
+      .toSorted((a, b) => overflowAgents.get(a)!.rank - overflowAgents.get(b)!.rank);
+    // A row with every agent past the limit keeps one, so its disclosure has a place.
+    const hidden = overflow.length === agents.length ? overflow.slice(1) : overflow;
+    if (hidden.length === 0) continue;
+    const groupId = `agents:${overflowAgents.get(hidden[0]!)!.runId}:${row.id}`;
+    const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+    const shown = expanded ? agents : agents.filter((agent) => !hidden.includes(agent));
+    nextRows[index] = {
+      ...rest,
+      projectedItem: shown[0]!,
+      ...(shown.length > 1 && { subagents: shown }),
+      agentDisclosure: { groupId, count: hidden.length, expanded },
+    };
   }
 
   const setupHandedOff =

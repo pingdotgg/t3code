@@ -2904,6 +2904,65 @@ describe("linked timeline resources", () => {
     expect(agentIds(after, "a")).toEqual(agentIds(before, "a"));
   });
 
+  it("keeps one agent disclosure when the entry between launches renders nothing", () => {
+    const child = (id: string, status: string): TimelineEntry => ({
+      id,
+      kind: "event",
+      createdAt: "2026-09-08T10:00:02Z",
+      projectedItem: {
+        item: { id, type: "subagent", runId, status, subagentId: id, childThreadId: null },
+      } as OrchestrationV2ProjectedTurnItem,
+    });
+    const blankReasoning: TimelineEntry = {
+      id: "blank-reasoning",
+      kind: "work",
+      createdAt: "2026-09-08T10:00:03Z",
+      entry: {
+        id: "blank-reasoning",
+        runId,
+        createdAt: "2026-09-08T10:00:03Z",
+        label: "Reasoning",
+        detail: "  ",
+        tone: "thinking",
+        itemType: "reasoning",
+        toolLifecycleStatus: "completed",
+      },
+    };
+    const agentRows = (expandedWorkGroupIds: ReadonlySet<string>) =>
+      deriveMessagesTimelineRows({
+        ...common,
+        isWorking: true,
+        runningRunId: runId,
+        expandedRunIds: new Set([runId]),
+        expandedWorkGroupIds,
+        timelineEntries: [
+          child("a", "completed"),
+          child("b", "completed"),
+          child("c", "completed"),
+          blankReasoning,
+          child("d", "completed"),
+          child("e", "running"),
+          child("f", "completed"),
+          child("g", "completed"),
+        ],
+      }).flatMap((row) =>
+        row.kind === "event"
+          ? [
+              {
+                ids: (row.subagents ?? [row.projectedItem]).map((agent) => agent.item.id),
+                disclosure: row.agentDisclosure,
+              },
+            ]
+          : [],
+      );
+
+    const before = agentRows(new Set());
+    expect(before).toMatchObject([{ ids: ["a", "b", "e"], disclosure: { count: 4 } }]);
+    expect(agentRows(new Set([before[0]!.disclosure!.groupId]))).toMatchObject([
+      { ids: ["a", "b", "c", "d", "e", "f", "g"], disclosure: { count: 4, expanded: true } },
+    ]);
+  });
+
   it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
     const remoteChild = { environmentId: "linked", threadId: "remote-thread", label: "Linked" };
     const child = (id: string, status: string, remote: boolean): TimelineEntry => ({
