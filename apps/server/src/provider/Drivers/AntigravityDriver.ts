@@ -888,6 +888,7 @@ export const AntigravityDriver: ProviderDriver<
             extendEnv: false,
             shell: resolved.shell,
             stdin: "ignore",
+            forceKillAfter: "1 second",
           }),
         );
         const [stdout, , exitCode] = yield* Effect.all(

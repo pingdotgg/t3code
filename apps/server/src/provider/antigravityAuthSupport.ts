@@ -412,21 +412,55 @@ export const installAntigravityLoginTokens = Effect.fn("installAntigravityLoginT
     const targetMarker = path.join(targetDirectory, ANTIGRAVITY_UNIFIED_OAUTH_MARKER);
     const targetLegacy = path.join(targetDirectory, ANTIGRAVITY_LEGACY_OAUTH_TOKEN);
 
-    if (unifiedToken !== undefined && unifiedToken.trim().length > 0) {
-      // Write the token before the marker so readers never observe a marker without its token.
-      yield* writePrivateFile(targetUnified, unifiedToken);
-      yield* writePrivateFile(targetMarker, unifiedMarker ?? "");
-      yield* removeIfPresent(targetLegacy);
-      return "unified" as const;
+    const validUnified =
+      unifiedToken !== undefined && unifiedToken.trim().length > 0 ? unifiedToken : undefined;
+    const validLegacy =
+      validUnified === undefined && legacyToken !== undefined && legacyToken.trim().length > 0
+        ? legacyToken
+        : undefined;
+    if (validUnified === undefined && validLegacy === undefined) {
+      return undefined;
     }
-    if (legacyToken !== undefined && legacyToken.trim().length > 0) {
-      yield* writePrivateFile(targetLegacy, legacyToken);
-      // Remove the marker before the unified token so a partial cleanup never strands the marker.
-      yield* removeIfPresent(targetMarker);
-      yield* removeIfPresent(targetUnified);
-      return "legacy" as const;
-    }
-    return undefined;
+
+    const previousUnified = yield* readOptional(targetUnified);
+    const previousMarker = yield* readOptional(targetMarker);
+    const previousLegacy = yield* readOptional(targetLegacy);
+
+    const restoreOptional = (filePath: string, contents: string | undefined) =>
+      (contents !== undefined
+        ? writePrivateFile(filePath, contents)
+        : removeIfPresent(filePath)
+      ).pipe(Effect.ignore);
+    const restorePrevious = Effect.gen(function* () {
+      if (previousMarker !== undefined) {
+        // Restore the token before the marker so readers never observe a marker without its token.
+        yield* restoreOptional(targetUnified, previousUnified);
+        yield* restoreOptional(targetMarker, previousMarker);
+      } else {
+        // Remove the marker before restoring or removing the unified token.
+        yield* removeIfPresent(targetMarker).pipe(Effect.ignore);
+        yield* restoreOptional(targetUnified, previousUnified);
+      }
+      yield* restoreOptional(targetLegacy, previousLegacy);
+    });
+
+    return yield* Effect.gen(function* () {
+      if (validUnified !== undefined) {
+        // Write the token before the marker so readers never observe a marker without its token.
+        yield* writePrivateFile(targetUnified, validUnified);
+        yield* writePrivateFile(targetMarker, unifiedMarker ?? "");
+        yield* removeIfPresent(targetLegacy);
+        return "unified" as const;
+      }
+      if (validLegacy !== undefined) {
+        yield* writePrivateFile(targetLegacy, validLegacy);
+        // Remove the marker before the unified token so a partial cleanup never strands the marker.
+        yield* removeIfPresent(targetMarker);
+        yield* removeIfPresent(targetUnified);
+        return "legacy" as const;
+      }
+      return undefined;
+    }).pipe(Effect.onError(() => restorePrevious));
   },
 );
 

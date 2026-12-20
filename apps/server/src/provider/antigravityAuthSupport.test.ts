@@ -294,6 +294,77 @@ describe("installAntigravityLoginTokens", () => {
         );
       }),
     );
+
+    it.effect("restores previous credentials when token installation fails partway", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const loginHome = path.join(root, "login-home");
+        const profileDirectory = path.join(root, "profile");
+        const sourceDir = path.join(loginHome, ".gemini", "antigravity-cli");
+        const targetDir = path.join(profileDirectory, "antigravity-acp");
+        const sourceUnified = path.join(sourceDir, "antigravity-oauth-token-unified");
+        const sourceMarker = path.join(sourceDir, "antigravity-oauth-token-unified-session");
+        const sourceLegacy = path.join(sourceDir, "antigravity-oauth-token");
+        const targetUnified = path.join(targetDir, "antigravity-oauth-token-unified");
+        const targetMarker = path.join(targetDir, "antigravity-oauth-token-unified-session");
+        const targetLegacy = path.join(targetDir, "antigravity-oauth-token");
+        yield* fs.makeDirectory(sourceDir, { recursive: true });
+        yield* fs.makeDirectory(targetDir, { recursive: true });
+
+        const denyRemove = (target: string): FileSystem.FileSystem => {
+          let failOnce = true;
+          return {
+            ...fs,
+            remove: (filePath, options) => {
+              if (filePath === target && failOnce) {
+                failOnce = false;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                  }),
+                );
+              }
+              return fs.remove(filePath, options);
+            },
+          };
+        };
+
+        // Unified install failing while removing the old legacy token restores legacy only.
+        yield* fs.writeFileString(targetLegacy, "previous-legacy");
+        yield* fs.writeFileString(sourceUnified, '{"token":{"access_token":"new-unified"}}');
+        yield* fs.writeFileString(sourceMarker, "");
+        const unifiedResult = yield* Effect.result(
+          installAntigravityLoginTokens({ loginHome, profileDirectory }).pipe(
+            Effect.provideService(FileSystem.FileSystem, denyRemove(targetLegacy)),
+          ),
+        );
+        expect(Result.isFailure(unifiedResult)).toBe(true);
+        expect(yield* fs.readFileString(targetLegacy)).toBe("previous-legacy");
+        expect(yield* fs.exists(targetUnified)).toBe(false);
+        expect(yield* fs.exists(targetMarker)).toBe(false);
+
+        // Legacy install failing while removing the old unified token restores unified token + marker.
+        yield* fs.remove(targetLegacy);
+        yield* fs.remove(sourceUnified);
+        yield* fs.remove(sourceMarker);
+        yield* fs.writeFileString(targetUnified, "previous-unified");
+        yield* fs.writeFileString(targetMarker, "");
+        yield* fs.writeFileString(sourceLegacy, '{"token":{"access_token":"new-legacy"}}');
+        const legacyResult = yield* Effect.result(
+          installAntigravityLoginTokens({ loginHome, profileDirectory }).pipe(
+            Effect.provideService(FileSystem.FileSystem, denyRemove(targetUnified)),
+          ),
+        );
+        expect(Result.isFailure(legacyResult)).toBe(true);
+        expect(yield* fs.readFileString(targetUnified)).toBe("previous-unified");
+        expect(yield* fs.readFileString(targetMarker)).toBe("");
+        expect(yield* fs.exists(targetLegacy)).toBe(false);
+      }),
+    );
   });
 });
 
