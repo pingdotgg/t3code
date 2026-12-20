@@ -1063,46 +1063,54 @@ export const serverConfigOptions = {
   modelCapabilityProfiles: true,
 } satisfies ServerConfigSubscriptionOptions;
 
-export const layer = Layer.merge(
-  Layer.effect(Environments, make),
+/**
+ * `layer` over a given connection platform and `fetch`. The app passes the browser's; Play tests
+ * pass client-runtime's fake platform and a fetch routed to fake hosts.
+ */
+export const layerWith = <A, E, R>(
+  platform: Layer.Layer<A, E, R>,
+  fetch: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
+) =>
   Layer.merge(
-    ThreadVisits.layer.pipe(Layer.provide(DocumentViewing.layer)),
-    IdleThreadPages.layer,
-  ).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        ClientState.layer(serverConfigOptions),
-        // One ledger for the client: the visit tracker records opens that composer search ranks by.
-        ThreadOpens.layer,
-      ),
-    ),
-    Layer.provide(
-      Layer.mergeAll(
-        ShellSnapshotLoader.layer,
-        BoundedThreadSnapshotLoader.layer,
-        ThreadHistoryController.layer,
-        PullRequestDiffLoader.layer,
-      ),
-    ),
-  ),
-).pipe(
-  // client-runtime's registry, supervisors and authorization over this browser's platform; T3
-  // Connect reads the registry, relay discovery and relay client too.
-  Layer.provideMerge(
-    BackgroundActivityReporter.layer.pipe(
+    Layer.effect(Environments, make),
+    Layer.merge(
+      ThreadVisits.layer.pipe(Layer.provide(DocumentViewing.layer)),
+      IdleThreadPages.layer,
+    ).pipe(
       Layer.provideMerge(
-        Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(ConnectionPlatform.layer, BackgroundActivityReporter.layerObserver),
+        Layer.mergeAll(
+          ClientState.layer(serverConfigOptions),
+          // One ledger for the client: the visit tracker records opens that composer search ranks by.
+          ThreadOpens.layer,
+        ),
+      ),
+      Layer.provide(
+        Layer.mergeAll(
+          ShellSnapshotLoader.layer,
+          BoundedThreadSnapshotLoader.layer,
+          ThreadHistoryController.layer,
+          PullRequestDiffLoader.layer,
+        ),
+      ),
+    ),
+  ).pipe(
+    // client-runtime's registry, supervisors and authorization over this platform; T3 Connect
+    // reads the registry, relay discovery and relay client too.
+    Layer.provideMerge(
+      BackgroundActivityReporter.layer.pipe(
+        Layer.provideMerge(
+          Connection.layerWithOptions({ ...serverConfigOptions, pingInterval: "10 seconds" }).pipe(
+            Layer.provideMerge(Layer.merge(platform, BackgroundActivityReporter.layerObserver)),
           ),
         ),
       ),
     ),
-  ),
-  Layer.provide(SecureRandom.layerWebCrypto),
-  Layer.provide(FetchHttpClient.layer),
-  // The page's own server takes its session cookie; saved environments answer CORS with `*`,
-  // which a credentialed request fails, and authenticate by bearer token instead.
-  Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: "same-origin" })),
-  Layer.orDie,
-);
+    Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provide(fetch),
+    // The page's own server takes its session cookie; saved environments answer CORS with `*`,
+    // which a credentialed request fails, and authenticate by bearer token instead.
+    Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: "same-origin" })),
+    Layer.orDie,
+  );
+
+export const layer = layerWith(ConnectionPlatform.layer);

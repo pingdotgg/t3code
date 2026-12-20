@@ -42,10 +42,11 @@ export class StorageReadError extends Schema.TaggedError<StorageReadError>()("St
   key: Schema.String,
 }) {}
 
+// Off the window when there is one; a test host with no window can put storage on `globalThis`.
 const browserStorage = (area: Area): Storage | null => {
   try {
-    if (typeof window === "undefined") return null;
-    return area === "session" ? window.sessionStorage : window.localStorage;
+    const scope = typeof window === "undefined" ? globalThis : window;
+    return (area === "session" ? scope.sessionStorage : scope.localStorage) ?? null;
   } catch {
     return null;
   }

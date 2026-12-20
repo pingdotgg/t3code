@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./testkit/*": "./testkit/*.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",

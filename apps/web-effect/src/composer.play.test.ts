@@ -67,6 +67,7 @@ import {
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
 import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
+import { ReturnStashFocus } from "./components/composer/stashFocus.ts";
 import { MeasurePermissionsFit } from "./components/composer/permissionsFit.ts";
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
@@ -93,6 +94,8 @@ import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import type * as ThreadApi from "./services/ThreadApi.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import { makePlayApp, PlayServers } from "./testing/playApp.ts";
+import { codex, type ComposerServer, replay, serveComposer } from "./testing/playServer.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -255,6 +258,24 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   );
 });
 
+/** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
+const playComposer = (server: ComposerServer = {}) =>
+  makePlayApp({
+    url: "/threads/thread-1",
+    primary: {
+      serverConfig: { providers: [replay, codex] },
+      setup: (host) => void serveComposer(host, server),
+    },
+  });
+
+/** The fake server's record of what the composer sent it. */
+const composerServer = Effect.map(PlayServers, (servers) => serveComposer(servers.primary));
+
+/** The messages the composer dispatched to its server, in order. */
+const sentMessages = Effect.map(composerServer, (server) =>
+  server.commands.flatMap((command) => (command.type === "message.dispatch" ? [command] : [])),
+);
+
 const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
   LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, ComposerApiFixtures.makeMemory(voice));
 
@@ -305,7 +326,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("#release-2026"));
       yield* TestClock.adjust("200 millis");
       yield* play.expect(Locator.text("Fix parser")).toExist();
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () => {
@@ -333,23 +354,34 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
 
+const composerSurface = Locator.attr("data-chat-composer-surface", "true");
+const composerPrompt = Locator.attr("data-composer-prompt", "true");
+const restingPicker = Locator.inside(
+  Locator.attr("data-chat-composer-resting-controls", "true"),
+  Locator.attr("data-chat-provider-model-picker", "true"),
+);
+
 it.effect("on a phone the resting composer is one row that opens on a press", () =>
   Effect.gen(function* () {
     yield* TestMediaQueries.set("(width < 40rem)", true);
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.expect(Locator.text("Ask anything...")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toBeAbsent();
+    // apps/web keeps the model picker in the resting card, and opening it leaves the card resting.
+    yield* play.click(restingPicker);
+    yield* play.expect(restingPicker).toHaveAttribute("aria-expanded", "true");
+    yield* play
+      .expect(composerSurface)
+      .toHaveAttribute("data-chat-composer-mobile-collapsed", "true");
     yield* play.click(HtmlLocator.role("button", { name: "Expand composer" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Expand composer" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        Layer.merge(ComposerApiFixtures.makeMemory({}), TestMediaQueries.layer),
-      ),
-    ),
-  ),
+    // A focusout handler on the prompt kept the surface from seeing focus leave, so it never rested.
+    yield* play.fire(composerPrompt, "focusout");
+    yield* play
+      .expect(composerSurface)
+      .toHaveAttribute("data-chat-composer-mobile-collapsed", "true");
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestMediaQueries.layer))),
 );
 
 it.effect("a phone's resting composer shows an offered prompt suggestion (#49796)", () =>
@@ -374,9 +406,8 @@ it.effect("a phone's resting composer shows an offered prompt suggestion (#49796
 
 it.effect(
   "Ctrl+Enter sends the first queued message, and sends the draft with none queued (#49707)",
-  () => {
-    const sent: Array<SendPromptInput> = [];
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
       const ctrlEnter = { ctrl: true, code: "Enter" } as const;
       const queued = yield* HtmlPlay.make(HostedComposer, {
         ...threadComposerProps,
@@ -385,15 +416,14 @@ it.effect(
       yield* queued.mounted(MountPromptEditor, edited("Ship"));
       yield* queued.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
       yield* queued.mounted(MountPromptEditor, submitRequested(1, "Ship"));
-      assert.strictEqual(sent.length, 0);
+      assert.strictEqual((yield* sentMessages).length, 0);
 
       const empty = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* empty.mounted(MountPromptEditor, edited("Ship"));
       yield* empty.keydown(HtmlLocator.label("Message"), "Enter", ctrlEnter);
       yield* empty.mounted(MountPromptEditor, submitRequested(1, "Ship"));
-      assert.strictEqual(sent.length, 1);
-    }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
-  },
+      assert.strictEqual((yield* sentMessages).length, 1);
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -416,23 +446,22 @@ it.effect(
   },
 );
 
-it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("Enter sends what the editor shows, even when its last edits arrive late", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Ship"));
     // Under load the key press is handled before the editor's later edits are delivered.
     yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
-    assert.strictEqual(sent.length, 0);
+    assert.strictEqual((yield* sentMessages).length, 0);
     yield* play.mounted(MountPromptEditor, edited("Ship the whole"));
     yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the whole thing"));
     assert.deepStrictEqual(
-      sent.map((input) => input.text),
+      (yield* sentMessages).map((message) => message.text),
       ["Ship the whole thing"],
     );
     yield* expectDraft(play, "");
-  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
-});
+  }).pipe(Effect.provide(playComposer())),
+);
 
 it.effect("a software keyboard's Enter leaves the newline to the editor, as apps/web", () =>
   Effect.gen(function* () {
@@ -1340,7 +1369,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("on this computer, the first mic press picks its environment and records there", () =>
@@ -1549,7 +1578,7 @@ it.effect("files the provider can't take are refused before they are read", () =
       )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Remove photo.jxl" })).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Attach is hidden when the server takes no uploads", () =>
@@ -1605,7 +1634,7 @@ it.effect("a saved draft's image comes back with its thumbnail", () =>
     });
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("editing a queued message leaves the thread's saved draft alone", () =>
@@ -1617,7 +1646,7 @@ it.effect("editing a queued message leaves the thread's saved draft alone", () =
     yield* play.mounted(MountPromptEditor, edited("Queued text, edited"));
     yield* TestClock.adjust("300 millis");
     yield* expectDraft(play, "");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {
@@ -1864,7 +1893,7 @@ it.effect(
       // A modal makes the menu inert; the tooltip sits in the top layer and must close itself.
       yield* play.mounted(TrackHighlightedDescription, { _tag: "DismissedDescription" });
       yield* play.expect(tooltip).toBeAbsent();
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -1885,7 +1914,7 @@ it.effect(
       yield* play.expect(tooltip).toBeAbsent();
       yield* play.mounted(TrackHighlightedDescription, { _tag: "RestoredDescription" });
       yield* play.expect(tooltip).toHaveText("Switch response model for this thread");
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -1921,7 +1950,7 @@ it.effect("modified arrows reach the editor while composer suggestions are open 
     }
     yield* play.keydown(prompt, "ArrowDown");
     yield* play.expect(row(/^\/side/)).toHaveAttribute("aria-selected", "true");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
@@ -1931,7 +1960,7 @@ it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
     yield* play
       .expect(Locator.text("The pasted image has not finished copying. Paste again in a moment."))
       .toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -1964,7 +1993,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
       yield* play.click(HtmlLocator.role("button", { name: "Discard" }));
       yield* expectDraft(play, "");
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Escape asks before discarding a citation comment, as apps/web (#51578)", () =>
@@ -1989,7 +2018,7 @@ it.effect("Escape asks before discarding a citation comment, as apps/web (#51578
     yield* play.click(HtmlLocator.role("button", { name: "Discard" }));
     yield* play.expect(comment).toBeAbsent();
     yield* expectDraft(play, "");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 const commentMic = Locator.inside(
@@ -2110,7 +2139,7 @@ it.effect("the picker's Permissions menu opens on the checked mode and Tab close
     yield* play
       .expect(HtmlLocator.role("button", { name: "Permissions: Full access" }))
       .toHaveAttribute("aria-expanded", "false");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Escape on a composer menu hands focus back to the prompt, as apps/web", () =>
@@ -2124,7 +2153,7 @@ it.effect("Escape on a composer menu hands focus back to the prompt, as apps/web
     yield* play.keydown(HtmlLocator.role("menuitemradio", { name: /^Supervised/ }), "Escape");
     yield* play.expect(trigger).toHaveAttribute("aria-expanded", "false");
     yield* play.expect(Locator.attr("data-composer-prompt", "true")).toBeFocused();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Escape on the picker's Permissions menu hands focus back to the prompt", () =>
@@ -2137,7 +2166,7 @@ it.effect("Escape on the picker's Permissions menu hands focus back to the promp
     yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
     yield* play.keydown(HtmlLocator.role("menuitemradio", { name: "Full access" }), "Escape");
     yield* play.expect(Locator.attr("data-composer-prompt", "true")).toBeFocused();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("typing saves the draft once it pauses", () =>
@@ -2151,7 +2180,7 @@ it.effect("typing saves the draft once it pauses", () =>
 
     yield* TestClock.adjust("100 millis");
     yield* expectDraft(play, "Draft");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a printable key pressed with nothing focused goes into the prompt", () =>
@@ -2163,7 +2192,7 @@ it.effect("a printable key pressed with nothing focused goes into the prompt", (
     yield* play.expectIgnored();
     yield* TestClock.adjust("300 millis");
     yield* expectDraft(play, "Hi!");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (#46623)", () =>
@@ -2177,7 +2206,7 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (
 
     yield* play.press("s", { meta: true });
     yield* expectDraft(play, "");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#46955)", () =>
@@ -2189,7 +2218,7 @@ it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#
     yield* play.press("s", { meta: true, editable: true });
     yield* play.expectIgnored();
     yield* expectDraft(play, "Draft in composer");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Stop takes Send's place while a turn runs, and waits until the stop lands", () =>
@@ -2212,7 +2241,7 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
     play.root.setProps({ ...running, isRunning: false });
     yield* play.expect(stop).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the stop shortcut shows Stop as Stopping, like a click, as apps/web (#57268)", () =>
@@ -2225,7 +2254,7 @@ it.effect("the stop shortcut shows Stop as Stopping, like a click, as apps/web (
     yield* play
       .expect(HtmlLocator.role("button", { name: "Stopping" }))
       .toHaveAttribute("disabled", "");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("holding Command while a turn runs flips Send to the alternate action", () =>
@@ -2237,7 +2266,7 @@ it.effect("holding Command while a turn runs flips Send to the alternate action"
     const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
     yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
     yield* play.expect(HtmlLocator.role("button", { name: "Queue message" })).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the prompt", () =>
@@ -2253,7 +2282,7 @@ it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the p
     yield* play.fire(use, "click", { pointerType: "touch" });
     yield* play.expect(use).toBeAbsent();
     yield* play.expect(Locator.text("Run the tests")).toExist();
-  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
 );
 
 it.effect(
@@ -2300,7 +2329,7 @@ it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified
     yield* play.keydown(prompt, "ArrowRight");
     yield* play.expect(use).toBeAbsent();
     yield* play.expect(Locator.text("Run the tests")).toExist();
-  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
 );
 
 it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
@@ -2309,7 +2338,7 @@ it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
     yield* play.expect(Locator.text("Run the tests")).toExist();
     yield* play.keydown(HtmlLocator.label("Message"), "Escape");
     yield* play.expect(Locator.text("Run the tests")).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
 );
 
 it.effect("a staged file opens its preview with Remove, and a video gets a play tile", () =>
@@ -2519,7 +2548,7 @@ it.effect("a digit key picks the open question's option, unless typed into a fie
     yield* play.press("2");
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
     yield* play.expect(HtmlLocator.role("button", { name: "Submit" })).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("in the answer box, Option (Alt) and a digit picks the question's option", () =>
@@ -2556,7 +2585,7 @@ it.effect("in the answer box, Option (Alt) and a digit picks the question's opti
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
     yield* play.keydown(prompt, "™", { code: "Digit2", alt: true });
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a slash query the provider's finished workspace scan has no match for says so", () =>
@@ -2570,22 +2599,21 @@ it.effect("a slash query the provider's finished workspace scan has no match for
 
 it.effect(
   "an app's message is queued after the turn on the thread's model, leaving the draft",
-  () => {
-    const sent: Array<SendPromptInput> = [];
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, {
         ...threadComposerProps,
         isRunning: true,
         request: { seq: 1, ask: ComposerAsk.SendQueued({ text: "From the app" }) },
       });
       yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const sent = yield* sentMessages;
       assert.strictEqual(sent.length, 1);
       assert.strictEqual(sent[0]?.text, "From the app");
-      assert.strictEqual(sent[0]?.dispatchMode, "queue");
-      assert.strictEqual(sent[0]?.model, "gpt-5");
+      assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "queue_after_active" });
+      assert.strictEqual(sent[0]?.modelSelection?.model, "gpt-5");
       yield* expectDraft(play, "");
-    }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
-  },
+    }).pipe(Effect.provide(playComposer())),
 );
 
 const repliedCitation: AssistantCitation = {
@@ -2643,7 +2671,7 @@ it.effect("a narrow footer's More composer controls menu holds the permissions",
     yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Full access/ }));
     // Back on the default mode, neither the chip nor its overflow has anything to show.
     yield* play.expect(HtmlLocator.role("button", { name: "More composer controls" })).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a thread whose provider the server no longer offers points to provider settings", () =>
@@ -2654,7 +2682,7 @@ it.effect("a thread whose provider the server no longer offers points to provide
     });
     yield* play.expect(HtmlLocator.role("button", { name: "Open provider settings" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /^GPT-5/ })).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("thread notices from the parent show above the composer, as apps/web's", () =>
@@ -2692,7 +2720,7 @@ it.effect("thread notices from the parent show above the composer, as apps/web's
     yield* play.expect(HtmlLocator.role("button", { name: "Keep it here" })).toExist();
     yield* play.expect(Locator.text("Branch changed from feature/x")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /^Switch to / })).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the stash badge sits in the banner dock and opens the stash over the prompt", () =>
@@ -2702,10 +2730,12 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
     yield* play.press("s", { meta: true });
     const badge = HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." });
     yield* play.click(badge);
+    // apps/web gives focus back to what opened the stash once Escape closes it.
+    yield* play.expectMount(ReturnStashFocus({}));
     yield* play
       .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
       .toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -2740,7 +2770,7 @@ it.effect(
       yield* play
         .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: First idea" }))
         .toExist();
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a stashed Hebrew prompt opening with an English word reads right to left", () =>
@@ -2751,7 +2781,7 @@ it.effect("a stashed Hebrew prompt opening with an English word reads right to l
     yield* play.press("s", { meta: true });
     yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
     yield* play.expect(Locator.text(text)).toHaveAttribute("dir", "rtl");
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("each stash replays the stash badge's pulse", () =>
@@ -2768,7 +2798,7 @@ it.effect("each stash replays the stash badge's pulse", () =>
     yield* play
       .expect(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }))
       .toHaveAttribute("class", /\banimate-stash-pulse-row-alt\b/);
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("Left in an empty model search moves focus to the provider rail", () =>
@@ -2777,7 +2807,7 @@ it.effect("Left in an empty model search moves focus to the provider rail", () =
     yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
     yield* play.keydown(HtmlLocator.label("Search models"), "ArrowLeft");
     yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toBeFocused();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 const withCodex = (
