@@ -412,7 +412,7 @@ function urlScanner(text: string): (at: number) => boolean {
 }
 
 /** Where `label` first appears not glued to a word, path or address on either side, or -1. */
-function indexOfStandaloneTerminalLabel(text: string, label: string): number {
+export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
   const isInsideUrl = urlScanner(text);
   let at = text.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
