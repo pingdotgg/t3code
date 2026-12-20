@@ -198,11 +198,18 @@ export function FloatingBotMenu({
   );
 }
 
-export function FloatingBotCloseButton({ onClose }: { readonly onClose: () => void }) {
+export function FloatingBotCloseButton({
+  onClose,
+  tooltipSide,
+}: {
+  readonly onClose: () => void;
+  readonly tooltipSide?: ComponentProps<typeof SharedTooltipTrigger>["side"];
+}) {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
       label={gt`Close bot`}
+      side={tooltipSide}
       render={
         <Button size="icon-xs-pill" variant="ghost" aria-label={gt`Close bot`} onClick={onClose} />
       }

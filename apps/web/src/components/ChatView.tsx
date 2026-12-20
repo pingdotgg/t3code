@@ -99,6 +99,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  isBotThreadId,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -376,6 +377,7 @@ import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
 } from "./chat/MessagesTimeline";
+import { BotQuestionCards, useBotQuestionCardsShown } from "./botWork/BotQuestions";
 import { BotCleanFeed } from "./chat/BotCleanFeed";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
@@ -3921,6 +3923,9 @@ export default function ChatView(props: ChatViewProps) {
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const botQuestionCardsShown = useBotQuestionCardsShown(
+    isBotThreadId(threadId) ? routeThreadRef : null,
+  );
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3960,6 +3965,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDeliveryStatusLine === null &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
+    !botQuestionCardsShown &&
     !hasQueuedTurns &&
     missingWorkspace === null ? (
       pendingHandoff
@@ -3976,6 +3982,7 @@ export default function ChatView(props: ChatViewProps) {
             onFileOpen={openFileAttachmentStable}
           />
         ) : null}
+        {botQuestionCardsShown ? <BotQuestionCards botRef={routeThreadRef} /> : null}
         {hasQueuedTurns ? queuedRunsControl : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning

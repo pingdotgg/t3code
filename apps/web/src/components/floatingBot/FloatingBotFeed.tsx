@@ -81,7 +81,7 @@ const MAX_FILL_LOADS = 8;
 // An arrival glides in on the spring the window opens with, critically damped.
 const GLIDE_RESPONSE_SECONDS = 0.22;
 const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
-const DOCK_BLUR_STD_DEVIATION = 8;
+const BAND_BLUR_STD_DEVIATION = 8;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -166,6 +166,7 @@ export function FloatingBotFeed({
   onGeometryFrame,
   footer,
   dock,
+  startInset = 0,
   endInset = 0,
   jump = null,
   onJumped,
@@ -188,6 +189,11 @@ export function FloatingBotFeed({
    * fade: the bubbles scroll behind it, and the newest one stops above it.
    */
   readonly dock?: ReactNode;
+  /**
+   * The height the host draws over the feed's top edge. The oldest message starts below it, the dock
+   * never grows into it, and the top fade begins once messages scroll under it.
+   */
+  readonly startInset?: number;
   /** The height the host draws over the feed's bottom edge, kept below the footer. */
   readonly endInset?: number;
   /**
@@ -251,7 +257,11 @@ export function FloatingBotFeed({
   const dockReady = !hasDock || measuredDockInset !== null;
   const [dockCovering, setDockCovering] = useState(false);
   const [dockBandTop, setDockBandTop] = useState(0);
-  const dockBlurId = `${useId()}-dock-blur`;
+  const [startCovering, setStartCovering] = useState(false);
+  const [startBandBottom, setStartBandBottom] = useState(0);
+  const blurId = useId();
+  const dockBlurId = `${blurId}-dock-blur`;
+  const startBlurId = `${blurId}-start-blur`;
 
   const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
@@ -348,11 +358,17 @@ export function FloatingBotFeed({
     const glide = glideRef.current.x;
     const nextCovering = hasDock && distanceFromBottom + glide > 1;
     setDockCovering((current) => (current === nextCovering ? current : nextCovering));
+    const nextStartCovering = hasDock && startInset > 0 && scroller.scrollTop - glide > 0;
+    setStartCovering((current) => (current === nextStartCovering ? current : nextStartCovering));
     const dock = dockRef.current;
     if (dock !== null) {
       const nextBandTop = dock.offsetTop - scroller.offsetTop;
       setDockBandTop((current) => (current === nextBandTop ? current : nextBandTop));
     }
+    const nextStartBandBottom = startInset - scroller.offsetTop;
+    setStartBandBottom((current) =>
+      current === nextStartBandBottom ? current : nextStartBandBottom,
+    );
 
     const scrollbarWidth = scroller.offsetWidth - scroller.clientWidth;
     if (scrollbarWidth !== appliedScrollbarWidthRef.current) {
@@ -364,7 +380,7 @@ export function FloatingBotFeed({
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
 
     const fade = computeFloatingBotFeedFade({
-      scrollTop: scroller.scrollTop - glide,
+      scrollTop: scroller.scrollTop - glide - startInset,
       distanceFromBottom: distanceFromBottom + glide,
     });
     const fadeKey = `${fade.top}:${fade.bottom}:${viewportHeight}`;
@@ -811,7 +827,8 @@ export function FloatingBotFeed({
         style={
           {
             "--floating-bot-feed-dock-inset": `${dockInset}px`,
-            filter: dockCovering ? `url(#${dockBlurId})` : undefined,
+            "--floating-bot-feed-dock-filter": dockCovering ? `url(#${dockBlurId})` : undefined,
+            "--floating-bot-feed-start-filter": startCovering ? `url(#${startBlurId})` : undefined,
           } as CSSProperties
         }
       >
@@ -827,6 +844,7 @@ export function FloatingBotFeed({
               "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
               pane ? "chat-content-lane gap-3" : "gap-1.5",
             )}
+            style={startInset > 0 ? { paddingTop: `calc(0.5rem + ${startInset}px)` } : undefined}
           >
             <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 
@@ -902,42 +920,57 @@ export function FloatingBotFeed({
       {hasFooter ? null : jumpLatest}
       {hasDock ? (
         <>
-          {/* The panel's window is transparent, so a backdrop-filter on the dock only draws a
-              blurred copy over the sharp bubbles. The feed blurs what it draws under the dock. */}
+          {/* The panel's window is transparent, so a backdrop-filter on the dock or the drag bar
+              only draws a blurred copy over the sharp bubbles. The feed blurs what it draws under
+              them. */}
           <svg aria-hidden className="absolute size-0">
-            <filter
-              id={dockBlurId}
-              x="0"
-              y="0"
-              width="100%"
-              height="100%"
-              colorInterpolationFilters="sRGB"
-            >
-              <feFlood y={dockBandTop} result="band" />
-              <feComposite in="SourceGraphic" in2="band" operator="in" result="behind" />
-              <feGaussianBlur
-                in="behind"
-                stdDeviation={DOCK_BLUR_STD_DEVIATION}
-                y={dockBandTop}
-                result="blurred"
-              />
-              <feComposite in="SourceGraphic" in2="band" operator="out" result="clear" />
-              <feMerge>
-                <feMergeNode in="clear" />
-                <feMergeNode in="blurred" />
-              </feMerge>
-            </filter>
+            <FeedBandBlurFilter id={dockBlurId} top={dockBandTop} />
+            {startInset > 0 ? (
+              <FeedBandBlurFilter id={startBlurId} top={0} bottom={startBandBottom} />
+            ) : null}
           </svg>
           <div
             ref={dockRef}
             data-floating-bot-feed-dock=""
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col gap-1.5"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5"
+            style={{ maxHeight: `calc(100% - ${startInset}px)` }}
           >
             {dock}
           </div>
         </>
       ) : null}
     </div>
+  );
+}
+
+/** Blurs what the feed draws from `top` to `bottom` of its box, or to its end. */
+function FeedBandBlurFilter({
+  id,
+  top,
+  bottom,
+}: {
+  readonly id: string;
+  readonly top: number;
+  readonly bottom?: number;
+}) {
+  const height = bottom === undefined ? undefined : bottom - top;
+  return (
+    <filter id={id} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+      <feFlood y={top} height={height} result="band" />
+      <feComposite in="SourceGraphic" in2="band" operator="in" result="behind" />
+      <feGaussianBlur
+        in="behind"
+        stdDeviation={BAND_BLUR_STD_DEVIATION}
+        y={top}
+        height={height}
+        result="blurred"
+      />
+      <feComposite in="SourceGraphic" in2="band" operator="out" result="clear" />
+      <feMerge>
+        <feMergeNode in="clear" />
+        <feMergeNode in="blurred" />
+      </feMerge>
+    </filter>
   );
 }
 

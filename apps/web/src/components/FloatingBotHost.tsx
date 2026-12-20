@@ -93,6 +93,7 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import { BotQuestionCards } from "./botWork/BotQuestions";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -101,6 +102,7 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
 const DRAG_THRESHOLD_PX = 3;
+const DRAG_BAR_HEIGHT_PX = 28;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
@@ -117,7 +119,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 ].join(",");
 
 const DOCK_CONTROL_SELECTOR =
-  "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
+  "button, a, input, textarea, label, [contenteditable='true'], [role='menuitem'], [role='button'], [role='radio']";
 const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], video, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 // Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
@@ -1284,6 +1286,25 @@ function FloatingBotAirFloatShell({
             ) : null}
           </div>
         ) : null}
+        {desktopPanel && buttonStash === null ? (
+          // Its surface is the box's air, so the stack's press handler moves the panel from it.
+          <div
+            data-slot="floating-bot-drag-bar"
+            className="floating-bot-glass-island floating-bot-drag-bar absolute z-5 flex items-center rounded-full px-2.5"
+            style={{
+              top: FLOATING_BOT_CONTENT_INSETS.top,
+              left: FLOATING_BOT_CONTENT_INSETS.left,
+              right: FLOATING_BOT_CONTENT_INSETS.right,
+              height: DRAG_BAR_HEIGHT_PX,
+            }}
+          >
+            <FloatingBotCloseButton onClose={closeFloatingBot} tooltipSide="bottom" />
+            <span
+              aria-hidden
+              className="absolute left-1/2 h-1 w-8 -translate-x-1/2 rounded-full bg-muted-foreground/35"
+            />
+          </div>
+        ) : null}
         {buttonStash !== null ? (
           <div className="pointer-events-none absolute" style={{ inset: PANEL_PADDING }}>
             <FloatingBotStashButton
@@ -1338,6 +1359,7 @@ function FloatingBotAirFloatShell({
                 fadeRef={feedFadeRef}
                 onGeometryChange={scheduleGeometrySync}
                 onGeometryFrame={syncGeometryNow}
+                startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
                 dock={
                   <>
                     {hudError !== null ? (
@@ -1360,6 +1382,7 @@ function FloatingBotAirFloatShell({
                       </div>
                     ) : null}
                     <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                    <BotQuestionCards botRef={threadRef} floating />
                     <FloatingBotComposer
                       threadRef={threadRef}
                       status={status}
