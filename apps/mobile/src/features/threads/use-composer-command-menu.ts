@@ -41,6 +41,7 @@ import {
 } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
 import {
+  type ComposerDraftInsertion,
   getComposerDraftSnapshot,
   composerContextImportsAtom,
   setComposerContextImporting,
@@ -143,6 +144,7 @@ export function buildComposerSlashCommandItems(
     readonly offersFreshSession?: boolean;
     readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
+    readonly offersSecret?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = m,
@@ -160,7 +162,17 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Only the model picker works inside a message.
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
+
+  // Only the model picker and /secret work inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -307,6 +319,7 @@ export function useComposerCommandMenu({
   onFreshSession,
   onForkLatest,
   offersSideChat = false,
+  onAddSecret,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -334,6 +347,8 @@ export function useComposerCommandMenu({
   readonly onFreshSession?: () => void;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
+  /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -482,6 +497,7 @@ export function useComposerCommandMenu({
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,
@@ -849,6 +865,13 @@ export function useComposerCommandMenu({
     if (item.type === "slash-command" && item.command === "model") {
       clearTrigger();
       onOpenModelPicker();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "secret" && onAddSecret) {
+      const cleared = replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, "");
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {

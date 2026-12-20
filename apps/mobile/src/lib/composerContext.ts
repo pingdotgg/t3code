@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -217,7 +218,8 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
-  const links = [...references, ...citations];
+  const secrets = pastedSecretReferenceFiles(text);
+  const links = [...references, ...citations, ...secrets];
   const inlineTokens = excludeOverlappingRanges(
     // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
     tokens.filter((token) => token.type !== "skill" || knownSkills.has(token.value)),
@@ -241,6 +243,13 @@ export function composerContextEditorTokens(
       type: "citation" as const,
       value: assistantCitationLabel(ref.citation),
       ...ref,
+    })),
+    ...secrets.map((ref) => ({
+      type: "secret" as const,
+      value: ref.name,
+      source: text.slice(ref.start, ref.end),
+      start: ref.start,
+      end: ref.end,
     })),
   ].sort((a, b) => a.start - b.start);
 }

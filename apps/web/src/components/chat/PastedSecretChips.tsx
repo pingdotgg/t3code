@@ -1,7 +1,8 @@
 import {
-  detectPastedSecret,
+  pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
+import type { SecretReference } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -20,6 +21,8 @@ export type PastedKey = {
   readonly name: string;
   readonly value: string;
   readonly text: string;
+  /** Saved by reading this through a secret provider; `value` then holds the reference text. */
+  readonly reference?: SecretReference;
 };
 
 interface PastedSecretChipsProps {
@@ -84,10 +87,10 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
   const trimmedName = name.trim();
   const canRename =
     trimmedName !== item.name &&
-    /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(trimmedName) &&
-    !detectPastedSecret(trimmedName) &&
-    !props.savedNames.includes(trimmedName) &&
-    !props.items.some((key) => key.name === trimmedName);
+    pastedSecretNameProblem(trimmedName, [
+      ...props.savedNames,
+      ...props.items.map((key) => key.name),
+    ]) === null;
   if (confirming)
     return (
       <div className="space-y-2 text-xs">

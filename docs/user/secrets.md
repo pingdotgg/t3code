@@ -26,7 +26,18 @@ When an agent calls `request_secret`, AgentVela displays a private card in the t
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For AgentVela tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
+## When you want to give the agent a secret
+
+Choose `/secret` from the command menu in the composer on web, desktop or mobile. Enter the value and a name, and the message gets a reference to a private file on the server instead of the value. The agent's commands can read the file for about 24 hours.
+
+- On mobile, start the thread first; the screen for a new thread does not have `/secret`.
+- Pick the entry from the menu. `/secret` followed by a value you typed yourself is sent as ordinary text.
+- If your server has a secret provider and you may manage providers, you can enter a 1Password reference instead of the value.
+- The value is a single line of up to 4,096 characters, so a multi-line private key does not fit.
+
 ## When you paste API keys
+
+On mobile, AgentVela asks whether to save a recognized key privately as soon as you paste it. **Paste as text** keeps it in the draft.
 
 On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older servers paste everything as text.
 
