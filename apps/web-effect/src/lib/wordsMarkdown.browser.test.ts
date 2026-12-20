@@ -12,7 +12,7 @@ import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
-import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
+import { markdownPlainText, renderWordsHtml, WordsMarkdown } from "./wordsMarkdown.ts";
 
 const Host = Html.component({
   name: "WordsMarkdownHost",
@@ -149,6 +149,15 @@ it.live.each([
       }
     }),
 );
+
+it("keeps a change request's backslash-escaped brackets as text, as its forge does, as apps/web (#60422)", () => {
+  const body = "- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)";
+  const html = renderWordsHtml(body, false, false, "dollar");
+  expect(html).not.toContain("<svg ");
+  expect(html).toContain("[Endpoint MFE] text, (foo bar)");
+  expect(renderWordsHtml(body)).toContain("<svg ");
+  expect(renderWordsHtml("$x^2$", false, false, "dollar")).toContain("<svg ");
+});
 
 it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
   expect(
