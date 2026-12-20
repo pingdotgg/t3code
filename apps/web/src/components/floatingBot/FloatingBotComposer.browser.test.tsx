@@ -1,11 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructure,
 } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  EMPTY_THREAD_HISTORY_META,
+  type ThreadHistoryMeta,
+} from "@t3tools/client-runtime/state/threads";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import {
   AuthStandardClientScopes,
@@ -21,8 +25,10 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type AuthSessionState,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +40,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { NO_FLOATING_BOT_FEED_FADE } from "~/lib/floatingBotSpring";
 import { useQuietThreadShell } from "~/state/entities";
 import { providersByEnvironmentIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
@@ -42,9 +49,12 @@ import {
   environmentThreadShells,
   startComposerTurn,
 } from "~/state/threads";
+import type { ChatMessage } from "~/types";
 import { render } from "../../../test/render";
+import { BotCleanFeed } from "../chat/BotCleanFeed";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { FloatingBotComposer } from "./FloatingBotComposer";
+import { FloatingBotFeed } from "./FloatingBotFeed";
 import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-floating-bot-test");
@@ -667,5 +677,522 @@ it("keeps idle sends auto and queues when steering is unavailable (compact or st
 
     await vi.waitFor(() => expect(harness.captured).toHaveLength(1));
     expect(harness.captured[0]?.dispatchMode).toBe("queue");
+  }
+});
+
+function makeBotConversationItems(
+  threadRef: ScopedThreadRef,
+  pairCount: number,
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+  const rows: OrchestrationV2ProjectedTurnItem[] = [];
+  for (let i = 0; i < pairCount; i += 1) {
+    const runId = RunId.make(`scroll-run-${i}`);
+    const userItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make(`scroll-user-${i}`),
+      threadId: threadRef.threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: i * 2 + 1,
+      status: "completed",
+      title: null,
+      startedAt: AT,
+      completedAt: AT,
+      updatedAt: AT,
+      type: "user_message",
+      messageId: MessageId.make(`scroll-user-msg-${i}`),
+      text: `Sample message ${i}: verifying scroll preservation with multiple lines of placeholder conversation content.`,
+      attachments: [],
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "web",
+    };
+    const replyText = `Sample reply ${i}: placeholder bot response content to fill the scroll viewport cleanly.`;
+    const replyItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make(`scroll-reply-${i}`),
+      threadId: threadRef.threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: i * 2 + 2,
+      status: "completed",
+      title: null,
+      startedAt: AT,
+      completedAt: AT,
+      updatedAt: AT,
+      type: "dynamic_tool",
+      toolName: "send_message",
+      input: { message: replyText, emotion: { label: "happy" as const }, final: true },
+      output: { sentMessage: replyText, emotion: { label: "happy" as const }, final: true },
+    };
+    rows.push(
+      {
+        position: rows.length,
+        visibility: "local",
+        sourceThreadId: threadRef.threadId,
+        sourceItemId: userItem.id,
+        item: userItem,
+      },
+      {
+        position: rows.length + 1,
+        visibility: "local",
+        sourceThreadId: threadRef.threadId,
+        sourceItemId: replyItem.id,
+        item: replyItem,
+      },
+    );
+  }
+  return rows;
+}
+
+function makeBotReplyRow(
+  threadRef: ScopedThreadRef,
+  id: string,
+  ordinal: number,
+  text: string,
+  final: boolean,
+): OrchestrationV2ProjectedTurnItem {
+  const item: OrchestrationV2TurnItem = {
+    id: TurnItemId.make(id),
+    threadId: threadRef.threadId,
+    runId: RunId.make("scroll-stream-run"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed",
+    title: null,
+    startedAt: AT,
+    completedAt: AT,
+    updatedAt: AT,
+    type: "dynamic_tool",
+    toolName: "send_message",
+    input: { message: text, emotion: { label: "happy" as const }, final },
+    output: { sentMessage: text, emotion: { label: "happy" as const }, final },
+  };
+  return {
+    position: ordinal - 1,
+    visibility: "local",
+    sourceThreadId: threadRef.threadId,
+    sourceItemId: item.id,
+    item,
+  };
+}
+
+function FloatingBotScrollHarness({
+  threadRef,
+  mounted,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly mounted: boolean;
+}) {
+  const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
+  const shell = useQuietThreadShell(threadRef);
+  const status = shell === null ? null : resolveThreadListStatus(shell);
+  const [optimistic, setOptimistic] = useState<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
+
+  return (
+    <div className="flex h-80 w-96 flex-col">
+      {mounted ? (
+        <FloatingBotFeed
+          threadRef={threadRef}
+          open
+          desktopPanel={false}
+          keepPlace
+          optimisticMessages={optimistic}
+          working={status === "working" || status === "preparing"}
+          onPruneOptimisticMessages={(ids) => {
+            const set = new Set(ids);
+            setOptimistic((current) => current.filter((item) => !set.has(item.id)));
+          }}
+          onExpandImage={() => {}}
+          onOpenFile={() => {}}
+          fadeRef={fadeRef}
+          onGeometryChange={() => {}}
+          onGeometryFrame={() => {}}
+          dock={
+            <FloatingBotComposer
+              threadRef={threadRef}
+              status={status}
+              optimisticMessages={optimistic}
+              editorRef={editorRef}
+              draggable={false}
+              dragHandlers={{}}
+              menu={null}
+              closeButton={null}
+              onOptimisticMessage={(_key, message) => {
+                setOptimistic((current) => [...current, message]);
+              }}
+              onRemoveOptimisticMessage={(_key, messageId) => {
+                setOptimistic((current) => current.filter((item) => item.id !== messageId));
+              }}
+              onExpandImage={() => {}}
+              onOpenFile={() => {}}
+              onError={() => {}}
+              onGeometryChange={() => {}}
+            />
+          }
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function scrollFeedTo(scroller: HTMLElement, top: number) {
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event("scroll"));
+}
+
+it("keeps floating bot scroll position when sending and streaming while scrolled up, and follows when at bottom", async () => {
+  const envId = EnvironmentId.make("env-floating-bot-scroll-test");
+  const threadId = botThreadId(envId);
+  const threadRef = scopeThreadRef(envId, threadId);
+  useComposerDraftStore.getState().clearComposerContent(threadRef);
+
+  const initialRows = makeBotConversationItems(threadRef, 8);
+  const idleRaw = makeRawBotShell({ id: threadId, status: "completed", activeRunId: null });
+  const shellAtom = Atom.make<EnvironmentThreadShell | null>(presentThreadShell(envId, idleRaw));
+  const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(
+    makeBotProjection({ rawShell: idleRaw, runStatus: "completed" }),
+  );
+  const visibleItemsAtom = Atom.make<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>(initialRows);
+  const historyAtom = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META);
+
+  const stack = new AsyncDisposableStack();
+  stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
+      .mockReturnValue(visibleItemsAtom),
+  );
+  stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
+  stack.use(
+    vi
+      .spyOn(environmentSession, "sessionStateAtom")
+      .mockReturnValue(
+        AUTHENTICATED_SESSION_ATOM as ReturnType<typeof environmentSession.sessionStateAtom>,
+      ),
+  );
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
+  stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
+  stack.use(
+    vi.spyOn(startComposerTurn, "run").mockImplementation(() => Effect.succeed({ sequence: 1 })),
+  );
+
+  const registry = createComposerRegistry();
+  stack.defer(() => registry.dispose());
+
+  const screen = await render(
+    <RegistryContext value={registry}>
+      <FloatingBotScrollHarness threadRef={threadRef} mounted />
+    </RegistryContext>,
+  );
+  stack.use(screen);
+
+  try {
+    const getScroller = () => {
+      const node = screen.container.querySelector<HTMLElement>('[data-slot="floating-bot-feed"]');
+      if (node === null) throw new Error("expected floating-bot-feed scroller");
+      return node;
+    };
+
+    await vi.waitFor(() => {
+      const scroller = getScroller();
+      expect(scroller.scrollHeight - scroller.clientHeight).toBeGreaterThan(200);
+      expect(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+
+    const scroller = getScroller();
+    scrollFeedTo(scroller, 40);
+    const latestButton = page.getByRole("button", { name: "Latest" });
+    await expect.element(latestButton).toBeVisible();
+
+    const editor = page.getByRole("textbox", { name: "Message Bot" });
+    await editor.click();
+    await userEvent.type(editor, "sent while reading older bubbles{Enter}");
+
+    await expect.element(page.getByText("sent while reading older bubbles")).toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+    await expect.element(latestButton).toBeVisible();
+
+    // Streaming reply growth while scrolled up must not pull the viewport down.
+    registry.set(
+      shellAtom,
+      presentThreadShell(envId, makeRawBotShell({ id: threadId, status: "running" })),
+    );
+    const firstReplyRow = makeBotReplyRow(
+      threadRef,
+      "stream-reply-1",
+      initialRows.length + 1,
+      "First streamed paragraph while the reader stays scrolled up.",
+      false,
+    );
+    registry.set(visibleItemsAtom, [...initialRows, firstReplyRow]);
+    await expect
+      .element(page.getByText("First streamed paragraph while the reader stays scrolled up."))
+      .toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+
+    registry.set(visibleItemsAtom, [
+      ...initialRows,
+      makeBotReplyRow(
+        threadRef,
+        "stream-reply-1",
+        initialRows.length + 1,
+        "First streamed paragraph while the reader stays scrolled up.\n\nSecond streamed paragraph with extra height that grows the bubble.",
+        false,
+      ),
+      makeBotReplyRow(
+        threadRef,
+        "stream-reply-2",
+        initialRows.length + 2,
+        "Final reply completing the run below the scrolled viewport.",
+        true,
+      ),
+    ]);
+    registry.set(shellAtom, presentThreadShell(envId, idleRaw));
+    await expect
+      .element(page.getByText("Final reply completing the run below the scrolled viewport."))
+      .toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+    await expect.element(latestButton).toBeVisible();
+
+    // Closing and reopening keeps the scrolled-up reading place instead of jumping to bottom.
+    await screen.rerender(
+      <RegistryContext value={registry}>
+        <FloatingBotScrollHarness threadRef={threadRef} mounted={false} />
+      </RegistryContext>,
+    );
+    await screen.rerender(
+      <RegistryContext value={registry}>
+        <FloatingBotScrollHarness threadRef={threadRef} mounted />
+      </RegistryContext>,
+    );
+    await vi.waitFor(() => {
+      const reopened = getScroller();
+      expect(Math.abs(reopened.scrollTop - 40)).toBeLessThanOrEqual(2);
+    });
+    await expect.element(latestButton).toBeVisible();
+
+    // Clicking Latest returns to the bottom, after which new sends follow automatically.
+    await latestButton.click();
+    await vi.waitFor(() => {
+      const reopened = getScroller();
+      expect(
+        reopened.scrollHeight - reopened.scrollTop - reopened.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+    await expect.element(latestButton).not.toBeInTheDocument();
+
+    const reopenedEditor = page.getByRole("textbox", { name: "Message Bot" });
+    await reopenedEditor.click();
+    await userEvent.type(reopenedEditor, "sent while already at bottom{Enter}");
+    await expect.element(page.getByText("sent while already at bottom")).toBeInTheDocument();
+    await vi.waitFor(() => {
+      const reopened = getScroller();
+      expect(
+        reopened.scrollHeight - reopened.scrollTop - reopened.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+  } finally {
+    await stack.disposeAsync();
+  }
+});
+
+it("keeps BotCleanFeed scroll position when sending or queueing while scrolled up, and follows when at bottom", async () => {
+  const envId = EnvironmentId.make("env-bot-clean-feed-scroll-test");
+  const threadId = botThreadId(envId);
+  const threadRef = scopeThreadRef(envId, threadId);
+  const threadKey = scopedThreadKey(threadRef);
+
+  const initialRows = makeBotConversationItems(threadRef, 8);
+  const idleRaw = makeRawBotShell({ id: threadId, status: "completed", activeRunId: null });
+  const shellAtom = Atom.make<EnvironmentThreadShell | null>(presentThreadShell(envId, idleRaw));
+  const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(
+    makeBotProjection({ rawShell: idleRaw, runStatus: "completed" }),
+  );
+  const visibleItemsAtom = Atom.make<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>(initialRows);
+  const historyAtom = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META);
+
+  const stack = new AsyncDisposableStack();
+  stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
+      .mockReturnValue(visibleItemsAtom),
+  );
+  stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
+  stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
+
+  const registry = createComposerRegistry();
+  stack.defer(() => registry.dispose());
+
+  const noop = () => {};
+  const listRef = { current: null };
+  const makeCleanFeedElement = (
+    optimisticMessages: ReadonlyArray<ChatMessage>,
+    options: { readonly isWorking?: boolean; readonly queuedText?: string } = {},
+  ) => (
+    <RegistryContext value={registry}>
+      <div className="flex h-80 w-96 flex-col">
+        <BotCleanFeed
+          threadDetailRef={threadRef}
+          entriesInput={{
+            optimisticMessages,
+          }}
+          draftEntries={null}
+          activeThreadKey={threadKey}
+          syncing={false}
+          detailLoading={false}
+          isWorking={options.isWorking ?? false}
+          listRef={listRef}
+          latestRun={null}
+          turnDiffSummaries={[]}
+          routeThreadKey={threadKey}
+          onOpenThread={noop}
+          supportsConversationRollback={false}
+          onRevertToTurnCount={noop}
+          isRevertingCheckpoint={false}
+          onImageExpand={noop}
+          activeThreadEnvironmentId={envId}
+          markdownCwd={undefined}
+          resolvedTheme="light"
+          timestampFormat="24-hour"
+          workspaceRoot={undefined}
+          runs={[]}
+          anchorMessageId={null}
+          onAnchorReady={noop}
+          onAnchorSizeChanged={noop}
+          contentInsetEndAdjustment={64}
+          onIsAtEndChange={noop}
+          liveFollowEnabled
+          emptyPlaceholderInset={64}
+          footer={
+            options.queuedText === undefined ? null : (
+              <div data-testid="queued-turn" className="py-4">
+                {options.queuedText}
+              </div>
+            )
+          }
+        />
+      </div>
+    </RegistryContext>
+  );
+
+  const screen = await render(makeCleanFeedElement([]));
+  stack.use(screen);
+
+  try {
+    const getScroller = () => {
+      const node = screen.container.querySelector<HTMLElement>('[data-slot="floating-bot-feed"]');
+      if (node === null) throw new Error("expected floating-bot-feed scroller");
+      return node;
+    };
+
+    await vi.waitFor(() => {
+      const scroller = getScroller();
+      expect(scroller.scrollHeight - scroller.clientHeight).toBeGreaterThan(200);
+      expect(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+
+    const scroller = getScroller();
+    scrollFeedTo(scroller, 40);
+    const latestButton = page.getByRole("button", { name: "Latest" });
+    await expect.element(latestButton).toBeVisible();
+
+    const sentWhileUp: ChatMessage = {
+      id: MessageId.make("pane-sent-while-up"),
+      role: "user",
+      text: "pane message sent while scrolled up",
+      runId: null,
+      createdAt: "2026-12-20T07:05:00.000Z",
+      updatedAt: "2026-12-20T07:05:00.000Z",
+      streaming: false,
+    };
+    await screen.rerender(makeCleanFeedElement([sentWhileUp], { isWorking: true }));
+    await expect.element(page.getByText("pane message sent while scrolled up")).toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+    await expect.element(latestButton).toBeVisible();
+
+    const queuedWhileUp: ChatMessage = {
+      id: MessageId.make("pane-queued-while-up"),
+      role: "user",
+      text: "pane queued message while scrolled up",
+      runId: null,
+      inputIntent: "queued_turn",
+      createdAt: "2026-12-20T07:05:05.000Z",
+      updatedAt: "2026-12-20T07:05:05.000Z",
+      streaming: false,
+    };
+    await screen.rerender(
+      makeCleanFeedElement([sentWhileUp, queuedWhileUp], {
+        isWorking: true,
+        queuedText: "Queued follow-up",
+      }),
+    );
+    await expect.element(page.getByText("Queued follow-up")).toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+
+    registry.set(visibleItemsAtom, [
+      ...initialRows,
+      makeBotReplyRow(
+        threadRef,
+        "pane-stream-reply",
+        initialRows.length + 1,
+        "Bot reply streaming into pane while scrolled up.",
+        true,
+      ),
+    ]);
+    await expect
+      .element(page.getByText("Bot reply streaming into pane while scrolled up."))
+      .toBeInTheDocument();
+    expect(Math.abs(scroller.scrollTop - 40)).toBeLessThanOrEqual(1);
+    await expect.element(latestButton).toBeVisible();
+
+    // Clicking Latest jumps to the bottom, and sends while already at bottom follow automatically.
+    await latestButton.click();
+    await vi.waitFor(() => {
+      expect(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+    await expect.element(latestButton).not.toBeInTheDocument();
+
+    const sentAtBottom: ChatMessage = {
+      id: MessageId.make("pane-sent-at-bottom"),
+      role: "user",
+      text: "pane message sent at bottom",
+      runId: null,
+      createdAt: "2026-12-20T07:06:00.000Z",
+      updatedAt: "2026-12-20T07:06:00.000Z",
+      streaming: false,
+    };
+    await screen.rerender(makeCleanFeedElement([sentWhileUp, sentAtBottom]));
+    await expect.element(page.getByText("pane message sent at bottom")).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
+      ).toBeLessThanOrEqual(2);
+    });
+  } finally {
+    await stack.disposeAsync();
   }
 });

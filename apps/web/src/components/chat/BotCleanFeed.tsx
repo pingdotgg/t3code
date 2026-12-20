@@ -2,14 +2,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { BellRingIcon } from "lucide-react";
-import {
-  createContext,
-  type ComponentProps,
-  type RefObject,
-  use,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { createContext, type ComponentProps, type RefObject, use, useRef } from "react";
 
 import { finishBotMessageJump, useBotMessageJumpStore } from "../../botMessageJump";
 import { updateClientSettings } from "../../hooks/useSettings";
@@ -90,16 +83,8 @@ export function BotCleanFeed({
   onFileOpen,
 }: ComponentProps<typeof ThreadTimeline>) {
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
-  const rootRef = useRef<HTMLDivElement>(null);
   const scrollToEndRef = use(BotCleanFeedScrollToEndRefContext);
   const sending = sendingBubbles(entriesInput.optimisticMessages);
-  const lastSubmittedId = entriesInput.optimisticMessages.at(-1)?.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the feed to the message the user just sent or queued; by itself the feed follows new bubbles only for a reader already at its end
-  useLayoutEffect(() => {
-    if (lastSubmittedId === undefined) return;
-    const scroller = rootRef.current?.querySelector('[data-slot="floating-bot-feed"]');
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [lastSubmittedId]);
   const threadKey = threadDetailRef === null ? null : scopedThreadKey(threadDetailRef);
   const jump = useBotMessageJumpStore((state) =>
     state.jump?.threadKey === threadKey ? state.jump : null,
@@ -152,7 +137,7 @@ export function BotCleanFeed({
     </div>
   ) : null;
   return (
-    <div ref={rootRef} data-slot="bot-clean-feed" className="flex min-h-0 flex-1 flex-col">
+    <div data-slot="bot-clean-feed" className="flex min-h-0 flex-1 flex-col">
       {threadDetailRef === null || initializing ? (
         <>
           <div className="flex flex-1 items-center justify-center">
