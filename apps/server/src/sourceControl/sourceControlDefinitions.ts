@@ -49,13 +49,17 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
       let end = -1;
       let inOptions = true;
       let skipNext = false;
-      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
-        SHELL_WORD,
-      )) {
+      const fragments = Array.from(args.matchAll(SHELL_WORD));
+      for (const [
+        i,
+        { 0: fragment, 1: double, 2: single, 3: bare, index },
+      ] of fragments.entries()) {
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
         if (continues) continue;
+        // `-t"Release"` carries its value, so the word after it is not that value.
+        const whole = fragments[i + 1]?.index !== end;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         if (skipNext) {
@@ -63,11 +67,15 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           continue;
         }
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
-        if (inOptions && word === "--") {
+        if (inOptions && whole && word === "--") {
           inOptions = false;
           continue;
         }
-        if (inOptions && (VALUE_OPTION.test(word) || (takesValueMessage && word === "-m"))) {
+        if (
+          inOptions &&
+          whole &&
+          (VALUE_OPTION.test(word) || (takesValueMessage && word === "-m"))
+        ) {
           skipNext = true;
           continue;
         }
