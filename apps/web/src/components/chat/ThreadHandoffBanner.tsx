@@ -19,6 +19,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { useConnectLinkedEnvironment } from "~/state/linkedThreadView";
 import {
   canMoveThreadsAtom,
   dismissedThreadHandoffsAtom,
@@ -26,7 +27,11 @@ import {
   threadHandoffEnvironment,
 } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { linkedThreadRouteParams } from "../../linkedThreadSurface";
+import {
+  linkedThreadRouteParams,
+  linkedThreadSurface,
+  type LinkedThreadSurface,
+} from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -90,12 +95,10 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
-  const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
   const [adopting, setAdopting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
@@ -188,8 +191,7 @@ export function useThreadHandoffBannerItem(
       };
     case "departing":
       return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
-    case "departed": {
-      const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
+    case "departed":
       return {
         id,
         variant: "info",
@@ -197,37 +199,17 @@ export function useThreadHandoffBannerItem(
         title: gt`This thread continues on ${{ machine }}`,
         description: gt`This copy is read-only.`,
         actions: (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              // Without a connection to that machine, this one reads the thread over its link.
-              void (connected.includes(handoff.environmentId)
-                ? navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(there),
-                  })
-                : navigate({
-                    to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-                    params: linkedThreadRouteParams({
-                      viaEnvironmentId: shell.environmentId,
-                      ...there,
-                    }),
-                    search: environmentTurnedOff(
-                      appAtomRegistry.get(environmentCatalog.catalogValueAtom),
-                      handoff.environmentId,
-                    )
-                      ? {}
-                      : { connect: true },
-                  }))
-            }
-          >
-            {gt`Open on ${{ machine }}`}
-            <ArrowUpRightIcon />
-          </Button>
+          <OpenOnDestination
+            surface={linkedThreadSurface({
+              viaEnvironmentId: shell.environmentId,
+              environmentId: handoff.environmentId,
+              threadId: handoff.threadId,
+              label: machine,
+              title: null,
+            })}
+          />
         ),
       };
-    }
     case "failed":
       if (dismissed.has(handoff.handoffId)) return null;
       return {
@@ -265,4 +247,38 @@ export function useThreadHandoffBannerItem(
         },
       };
   }
+}
+
+function OpenOnDestination({ surface }: { readonly surface: LinkedThreadSurface }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const connected = useConnectedEnvironmentIds();
+  const connection = useConnectLinkedEnvironment(null, surface);
+  const machine = surface.label;
+  const open = () => {
+    if (connected.includes(surface.environmentId)) {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(surface) });
+      return;
+    }
+    // The linked page shares this attempt. Back and reload must not start another one.
+    if (
+      connection.state.phase !== "connecting" &&
+      !environmentTurnedOff(
+        appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+        surface.environmentId,
+      )
+    ) {
+      void connection.connect({ unasked: true });
+    }
+    void navigate({
+      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      params: linkedThreadRouteParams(surface),
+    });
+  };
+  return (
+    <Button size="xs" variant="ghost" onClick={open}>
+      {gt`Open on ${{ machine }}`}
+      <ArrowUpRightIcon />
+    </Button>
+  );
 }
