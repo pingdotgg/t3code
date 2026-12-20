@@ -1,0 +1,61 @@
+---
+title: Surface Parity
+model: gpt-6-1-sol
+reasoning: medium
+input: full_diff
+tools:
+  - browse_code
+  - modify_pr
+include:
+  - "apps/web/src/**"
+  - "apps/mobile/src/**"
+  - "apps/mobile-nitro/src/**"
+  - "packages/client-runtime/src/**"
+  - "packages/contracts/src/**"
+exclude:
+  - "**/*.test.*"
+  - "**/i18n/**"
+  - "**/*.css"
+requires:
+  - Check
+maxBudgetPerRun: 2
+maxBudgetPerPR: 6
+conclusion: neutral
+---
+
+# Surface parity review
+
+T3 Code ships one product on web (also wrapped by desktop), `apps/mobile` (React Native, the shipping app) and `apps/mobile-nitro` (Nitro UI). Shared client logic belongs in `packages/client-runtime`. This check catches a change that lands on one client and silently skips another. Unlike the other checks, it reviews the whole PR: what matters is which clients the diff does not touch.
+
+Read the PR description first. When its **Surfaces** section gives a concrete reason a client is left out ("keyboard shortcut", "mobile has no terminal", "follow-up #123"), accept it and do not flag that client. A blank or "N/A" with no reason is not a reason.
+
+Answer four questions. Check each claim with `browse_code` on the PR head before you post it: name the file and symbol in the other client that is missing the change. If you cannot point at one, there is no finding.
+
+## 1. Capability on one client only
+
+The PR adds or changes something a user does or sees (a setting, thread or project action, PR/issue feature, composer or model-picker behavior, notification option) in one client's directory only.
+
+- Flag it when the other client already has the surrounding feature (the same settings page, menu, sheet or list) and lacks this addition. Name where it would go.
+- Do not flag platform-bound work: keyboard shortcuts, Electron windows and pop-outs, the browser panel, desktop install and update flows, drag and drop, hover; or haptics, widgets, Live Activities, camera, swipe gestures and native navigation on mobile.
+- When the contract or client-runtime piece already exists and only the other client's UI is missing, say so: that port is cheap.
+
+## 2. A fix in one copy of duplicated logic
+
+The PR fixes a bug in non-rendering logic (derivation, sorting, filtering, parsing, formatting, gating, drafts, model selection, PR or git status) inside `apps/web/src`, `apps/mobile/src` or `apps/mobile-nitro/src`.
+
+- Search the other clients and `packages/client-runtime` for the same function or rule. If another copy has the same bug on the PR head, flag the fix and point at that copy.
+- If client-runtime already holds a shared version that this client re-implements, ask the PR to use the shared one instead of patching the copy.
+
+## 3. New shared logic placed in an app
+
+The PR adds a new pure function or hook (no JSX, no DOM, React Native or native-module API) to one app that another client will need for the same feature. Ask for it in `packages/client-runtime` instead. Do not flag rendering, layout or platform adapters.
+
+## 4. Agent reach
+
+The PR adds a user-triggered capability (a new RPC in `packages/contracts`, or a new field on an existing command) that an agent could reasonably want. Check whether an MCP tool under `apps/server/src/mcp/toolkits` exposes it, or whether the new field reaches that tool's input schema. Flag a capability whose only caller is the WebSocket handler. Client-only preferences and playback need no tool.
+
+## Reporting
+
+Post one brief inline comment per finding, on the line that introduces the one-sided change. Name the other client's file and symbol and the smallest fix (port it, move it to client-runtime, extend the MCP input, or explain it in **Surfaces**). Do not comment on styling, copy, tests, or legacy gaps the PR does not touch.
+
+When there are no findings, make the entire final response exactly `All clear` on one line with nothing else.
