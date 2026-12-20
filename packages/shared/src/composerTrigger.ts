@@ -241,8 +241,12 @@ export function isForkComposerCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/fork";
 }
 
-/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
+/**
+ * `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. A `/btw` repeated on the
+ * same line counts once: Claude Code refuses a prompt that opens with `/btw` without calling the
+ * model. After `/side` it stays in the prompt, where it may name a path such as a `/btw` route.
+ */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  const match = /^\/(?:side|btw(?:[^\S\n]+\/btw)*)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
   return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }

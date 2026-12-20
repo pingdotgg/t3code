@@ -280,6 +280,8 @@ describe("parseSideChatCommand", () => {
       prompt: "why does this fail?\nline two",
     });
     expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
+    expect(parseSideChatCommand("/btw /BTW why?")).toEqual({ prompt: "why?" });
+    expect(parseSideChatCommand("/side /btw returns 404")).toEqual({ prompt: "/btw returns 404" });
   });
 
   it("ignores other commands and inline mentions", () => {
