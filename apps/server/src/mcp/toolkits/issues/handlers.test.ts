@@ -520,39 +520,49 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("links an issue another project only lends its tracker for by its URL alone", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
-        const harness = yield* makeHarness({
-          issueOverrides: {
-            detail: () => Effect.succeed(lent),
-            linkMetadata: () => Effect.succeed(lent),
-            resolveUrl: (url) =>
-              Effect.succeed({
-                projectId: ProjectId.make("other"),
-                tracker: GITHUB,
-                host: "github.com",
-                scope: "acme/api",
-                key: url.split("/").at(-1)!,
-                writable: false,
-              }),
-          },
-        });
-        const url = "https://github.com/acme/api/issues/5";
-        expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
-        for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
-          expect(yield* harness.call("link_issue", params)).toMatchObject({
-            projectId: PROJECT_ID,
-            tracker: "url",
-            url,
-          });
-        }
-        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
-          { projectId: PROJECT_ID, tracker: "url", url },
-        ]);
-      }),
-    ),
+  it.effect(
+    "links an issue another project only lends its tracker for under the asked-for project",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+          const url = "https://github.com/acme/api/issues/5";
+          for (const askedCanRead of [false, true]) {
+            const harness = yield* makeHarness({
+              issueOverrides: {
+                detail: () => Effect.succeed(lent),
+                // A git host serves only its own projects; a standalone tracker serves any.
+                linkMetadata: (ref) =>
+                  ref.projectId === PROJECT_ID && !askedCanRead
+                    ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
+                    : Effect.succeed(lent),
+                resolveUrl: (url) =>
+                  Effect.succeed({
+                    projectId: ProjectId.make("other"),
+                    tracker: GITHUB,
+                    host: "github.com",
+                    scope: "acme/api",
+                    key: url.split("/").at(-1)!,
+                    writable: false,
+                  }),
+              },
+            });
+            expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
+            const tracker = askedCanRead ? GITHUB : "url";
+            expect(yield* harness.call("link_issue", { url, projectId: PROJECT_ID })).toMatchObject(
+              {
+                projectId: PROJECT_ID,
+                tracker,
+                url,
+                alreadyLinked: false,
+              },
+            );
+            expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+              { projectId: PROJECT_ID, tracker, url },
+            ]);
+          }
+        }),
+      ),
   );
 
   it.effect("links, deduplicates and removes URL tickets without a configured tracker", () =>

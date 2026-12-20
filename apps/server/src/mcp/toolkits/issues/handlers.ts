@@ -316,16 +316,18 @@ const make = Effect.gen(function* () {
         const saved = savedLinkByUrl(thread, input.url);
         if (saved !== undefined) return { ...savedIdentity(saved), alreadyLinked: true };
         const resolved = yield* Effect.gen(function* () {
-          const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+          const found: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+          // A project that only lent its tracker does not own the link (the asked-for project's
+          // issues would never show it). The asked-for project reads the issue itself, as a
+          // standalone tracker's credential lets it; one that cannot keeps the URL alone.
+          const target: ResolvedTarget =
+            !found.writable && found.projectId !== projectId
+              ? { ...refOf(found), projectId, url: found.url, writable: false }
+              : found;
           const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
           return { target, issue };
         }).pipe(Effect.catchTags(orNullForUrl(input.url)));
-        // A project that only lent its tracker to read the issue does not own the link (the
-        // asked-for project's issues would never show it), so the URL is kept on its own.
-        if (
-          resolved === null ||
-          (!resolved.target.writable && resolved.target.projectId !== projectId)
-        ) {
+        if (resolved === null) {
           const linked = yield* threadIssues
             .linkUrl({ threadId: thread.id, projectId, url: input.url ?? "", source: "agent" })
             .pipe(Effect.catchCause(linkFailure));
