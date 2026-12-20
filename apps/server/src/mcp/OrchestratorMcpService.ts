@@ -1571,33 +1571,22 @@ function timelineItemsWithinBudget(
     : { items, start: 0 };
 }
 
-/**
- * Leading rows of a thread list page that fit THREAD_RESULT_MAX_BYTES. Never empty for a
- * non-empty page, so paging always moves on.
- */
 function threadListRowsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
   rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
-): ReadonlyArray<OrchestratorMcpThreadListItem> {
+): number {
   // The page ends with `null` or a cursor below `total`: count the wider of the two.
   let bytes = Math.max(
     jsonBytes({ ...envelope, threads: [], nextCursor: null }),
     jsonBytes({ ...envelope, threads: [], nextCursor: envelope.total }),
   );
-  const kept: Array<OrchestratorMcpThreadListItem> = [];
+  let count = 0;
   for (const row of rows) {
-    bytes += jsonBytes(row) + (kept.length === 0 ? 0 : 1);
-    if (bytes > THREAD_RESULT_MAX_BYTES) {
-      if (kept.length > 0) break;
-      // A provider can put an entire command in the description. Keep the task handles.
-      const pendingBackgroundTasks = row.pendingBackgroundTasks?.map(
-        ({ description: _description, ...task }) => task,
-      );
-      return [{ ...row, pendingBackgroundTasks }];
-    }
-    kept.push(row);
+    bytes += jsonBytes(row) + (count === 0 ? 0 : 1);
+    if (bytes > THREAD_RESULT_MAX_BYTES) break;
+    count += 1;
   }
-  return kept;
+  return count;
 }
 
 const make = Effect.gen(function* () {
@@ -4095,20 +4084,37 @@ const make = Effect.gen(function* () {
       }
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
-      const threads = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
+      const fit = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
+      // Always keep the first row so paging advances, even if the cursor reserve put it over.
+      const kept = Math.max(1, fit);
       // A page cut short for size resumes at the first thread left out.
-      const leftOut = page.at(threads.length);
+      const leftOut = page.at(kept);
       const resumeAt =
         leftOut === undefined
           ? cursor + limit
           : cursor + counted.findIndex(({ id }) => id === leftOut.id);
-      return {
+      const result = {
         projectId,
         currentThreadId,
-        threads,
+        threads: rows.slice(0, kept),
         nextCursor: resumeAt < total ? resumeAt : null,
         total,
       } satisfies OrchestratorMcpThreadListResult;
+      const first = result.threads[0];
+      if (
+        fit === 0 &&
+        first?.pendingBackgroundTasks?.length &&
+        jsonBytes(result) > THREAD_RESULT_MAX_BYTES
+      ) {
+        // A provider can put an entire command in the description. Keep the task handles.
+        result.threads[0] = {
+          ...first,
+          pendingBackgroundTasks: first.pendingBackgroundTasks.map(
+            ({ description: _description, ...task }) => task,
+          ),
+        };
+      }
+      return result;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const requestedRunLimit =
