@@ -73,6 +73,10 @@ interface WorktreeThread {
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
 
+interface RestoreWorktreeOptions {
+  readonly projectCommands?: TaskFolders.ProjectCommandsNow | undefined;
+}
+
 // Only folders holding nothing but leftovers are cleared, never user files.
 const isLeftoverWorktreeFolder = (
   fileSystem: FileSystem.FileSystem,
@@ -315,7 +319,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
 
   return Effect.fn("restoreMissingWorktree")(function* (
     thread: WorktreeThread,
-    options?: { readonly projectCommands?: TaskFolders.ProjectCommandsNow },
+    options?: RestoreWorktreeOptions,
   ) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
@@ -430,10 +434,6 @@ type RestoreError =
   | WorktreeRecreateError
   | WorktreeRecreateNoBaseError
   | TaskFolders.TaskFolderCheckoutBlockedError;
-
-interface RestoreWorktreeOptions {
-  readonly projectCommands?: TaskFolders.ProjectCommandsNow | undefined;
-}
 
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
@@ -633,19 +633,21 @@ export const layerThreadWorktreeRestore = Layer.effect(
         type Step =
           | { readonly done: true; readonly value: A | undefined }
           | { readonly done: false };
-        const awaitActive = (active: ActiveSetup): Effect.Effect<Step, E, R> =>
-          Effect.gen(function* () {
-            const exit = yield* Deferred.await(active.done);
-            if (Exit.isSuccess(exit)) {
-              return exit.value
-                ? { done: true, value: yield* options.onAwaitedSetupCompleted }
-                : { done: false };
-            }
-            if (Cause.hasInterruptsOnly(exit.cause)) {
-              return { done: false };
-            }
-            return yield* Effect.fail(options.mapAwaitedFailure(Cause.squash(exit.cause)));
-          });
+        // Shares the enclosing ThreadWorktreeRestore.restoreAndRunSetup span.
+        const awaitActive = Effect.fnUntraced(function* (
+          active: ActiveSetup,
+        ): Effect.fn.Return<Step, E, R> {
+          const exit = yield* Deferred.await(active.done);
+          if (Exit.isSuccess(exit)) {
+            return exit.value
+              ? { done: true, value: yield* options.onAwaitedSetupCompleted }
+              : { done: false };
+          }
+          if (Cause.hasInterruptsOnly(exit.cause)) {
+            return { done: false };
+          }
+          return yield* Effect.fail(options.mapAwaitedFailure(Cause.squash(exit.cause)));
+        });
         while (true) {
           const permitted = yield* options.claimSetup;
           const activeExisting = permitted ? setupRunning.get(key) : undefined;

@@ -468,7 +468,12 @@ it.effect(
           claimSetup: Effect.succeed(false),
           setup: Effect.die("denied caller must not run setup"),
           onAwaitedSetupCompleted: Effect.die("denied caller must not await setup"),
-          mapAwaitedFailure: (cause) => new Error(String(cause)),
+          mapAwaitedFailure: (cause) =>
+            new WorktreeRestore.WorktreeRecreateError({
+              worktreePath,
+              branch: thread.branch,
+              cause,
+            }),
         }),
       );
       assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
@@ -489,7 +494,12 @@ it.effect(
             return "ran";
           }),
           onAwaitedSetupCompleted: Effect.succeed("awaited"),
-          mapAwaitedFailure: (cause) => new Error(String(cause)),
+          mapAwaitedFailure: (cause) =>
+            new WorktreeRestore.WorktreeRecreateError({
+              worktreePath,
+              branch: thread.branch,
+              cause,
+            }),
         })
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(entered);
@@ -505,7 +515,12 @@ it.effect(
           claimSetup: Effect.succeed(true),
           setup: Effect.die("waiting retry must not run duplicate setup"),
           onAwaitedSetupCompleted: Effect.succeed("awaited"),
-          mapAwaitedFailure: (cause) => new Error(String(cause)),
+          mapAwaitedFailure: (cause) =>
+            new WorktreeRestore.WorktreeRecreateError({
+              worktreePath,
+              branch: thread.branch,
+              cause,
+            }),
         })
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.succeed(release, undefined);
