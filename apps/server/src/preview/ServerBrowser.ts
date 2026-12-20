@@ -3294,7 +3294,11 @@ const make = Effect.gen(function* () {
             navigateInput.timeoutMs ?? request.timeoutMs,
           ),
         );
-        return statusWithTitle(tab, request.agentSessionId);
+        return statusWithTitle(
+          tab,
+          request.agentSessionId,
+          PreviewAutomationBroker.unconfirmedReveal in navigateInput ? false : undefined,
+        );
       }
       case "resize": {
         const setting = resolvePreviewViewport(input as PreviewAutomationResizeInput);

@@ -44,6 +44,9 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
 
+// Carry a failed preview_open confirmation through navigation only on the in-process host.
+export const unconfirmedReveal = Symbol("unconfirmedReveal");
+
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly operation: PreviewAutomationOperation;
