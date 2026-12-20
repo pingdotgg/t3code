@@ -545,7 +545,7 @@ describe("BackgroundCompactionService", () => {
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
       const attempt = RunAttemptId.make("attempt-2");
-      const counts = { runReads: 0, prepares: 0 };
+      const counts = { runReads: 0, threadReads: 0, sessionGets: 0, prepares: 0 };
       let pinned = true;
       const current = () => ({
         ...providerThread,
@@ -562,13 +562,18 @@ describe("BackgroundCompactionService", () => {
                 run(2, { id, status: "running", activeAttemptId: attempt })
               ),
             ),
-          getThreadRecords: () => Effect.sync(() => ({ providerThreads: [current()] })),
+          getThreadRecords: () =>
+            Effect.sync(() => (counts.threadReads++, { providerThreads: [current()] })),
         } as never),
         Effect.provideService(ProviderSessionManagerV2, {
           get: () =>
-            Effect.succeedSome({
-              compactionRequiresUnpinnedHead: true,
-              prepareCompaction: () => Effect.sync(() => (counts.prepares++, null)),
+            Effect.sync(() => {
+              counts.sessionGets++;
+              return Option.some({
+                compactionRequiresUnpinnedHead: true,
+                compactionThreshold: () => Effect.succeed(67_000),
+                prepareCompaction: () => Effect.sync(() => (counts.prepares++, null)),
+              });
             }),
         } as never),
         Effect.provideService(ServerSettingsService, {
@@ -605,7 +610,8 @@ describe("BackgroundCompactionService", () => {
             providerThreadId,
             runAttemptId: attempt,
             status: "running",
-            tokenUsage: { ...usage(inputTokens, 1), inputTokens },
+            // The default window leaves the threshold to the session.
+            tokenUsage: { ...usage(inputTokens, 1), autoCompactThreshold: undefined, inputTokens },
           }),
           runId: RunId.make("run-2"),
         } as OrchestrationV2DomainEvent);
@@ -615,10 +621,10 @@ describe("BackgroundCompactionService", () => {
       for (let k = 0; k < 5; k++) yield* sendUsage(70_000 + k);
       yield* setPinned(true);
       yield* sendUsage(70_010);
-      expect(counts).toEqual({ runReads: 1, prepares: 0 });
+      expect(counts).toEqual({ runReads: 1, threadReads: 2, sessionGets: 2, prepares: 0 });
       yield* setPinned(false);
       yield* sendUsage(70_020);
-      expect(counts).toEqual({ runReads: 2, prepares: 1 });
+      expect(counts).toEqual({ runReads: 2, threadReads: 4, sessionGets: 4, prepares: 1 });
     }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 });

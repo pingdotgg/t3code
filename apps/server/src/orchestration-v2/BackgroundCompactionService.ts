@@ -484,6 +484,16 @@ export const make = Effect.gen(function* () {
       )
         return;
       const usage = event.payload.tokenUsage;
+      // Some providers only send totals. Exclude known output deltas from the retry key.
+      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
+      const last = skipped.get(event.payload.providerThreadId);
+      if (
+        last?.attempt === event.payload.runAttemptId &&
+        (last.reason === "failed" ||
+          last.reason === "pinned-head" ||
+          last.inputTokens === inputTokens)
+      )
+        return;
       if (
         !shouldPrepareBackgroundCompaction(
           usage,
@@ -502,16 +512,6 @@ export const make = Effect.gen(function* () {
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
       if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
-      // Some providers only send totals. Exclude known output deltas from the retry key.
-      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
-      const last = skipped.get(start.providerThreadId);
-      if (
-        last?.attempt === event.payload.runAttemptId &&
-        (last.reason === "failed" ||
-          last.reason === "pinned-head" ||
-          last.inputTokens === inputTokens)
-      )
-        return;
       if (!(yield* compactions.reserve(start))) return;
       skipped.delete(start.providerThreadId);
       yield* FiberMap.run(
