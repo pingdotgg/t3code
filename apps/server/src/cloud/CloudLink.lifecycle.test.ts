@@ -867,6 +867,72 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
   });
 
+  it.effect("reports a recovery relay request only once it contacts the relay", () => {
+    const first = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "first-token",
+      tunnelId: "first-tunnel",
+    } as const;
+    const relinked = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "relinked-token",
+      tunnelId: "relinked-tunnel",
+    } as const;
+    const { store, values } = makeMemorySecretStore([
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(first)],
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      let relayRequests = 0;
+      const onRelayRequest = Effect.sync(() => {
+        relayRequests += 1;
+      });
+      const recover = (config: typeof first | typeof relinked) =>
+        link.recoverManagedTunnel("http://127.0.0.1:3773", config, { onRelayRequest });
+
+      expect(yield* recover(relinked)).toBe(false);
+      expect(relayRequests).toBe(0);
+      expect(requests).toHaveLength(0);
+
+      expect(yield* recover(first)).toBe(false);
+      expect(relayRequests).toBe(1);
+      expect(requests).toHaveLength(1);
+      expect(applyConfigCalls).toEqual([]);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests,
+        onRequest: () =>
+          Effect.sync(() => {
+            values.set(
+              CLOUD_ENDPOINT_RUNTIME_CONFIG,
+              new TextEncoder().encode(JSON.stringify(relinked)),
+            );
+          }),
+        respond: () =>
+          Response.json({
+            endpoint: {
+              httpBaseUrl: "https://environment.example.test/",
+              wsBaseUrl: "wss://environment.example.test/ws",
+              providerKind: "cloudflare_tunnel",
+            },
+            endpointRuntime: {
+              providerKind: "cloudflare_tunnel",
+              connectorToken: "recovered-token",
+              tunnelId: "recovered-tunnel",
+            },
+          }),
+      }),
+    );
+  });
+
   it.effect.each([
     {
       status: 401,

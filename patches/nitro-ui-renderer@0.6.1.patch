@@ -1915,6 +1915,75 @@ index 00167f19bb9f2d09a8accdfd18e71645c56de1c7..e848ec454ab3debe0e6f9ea9293a8bb2
 +    return typeface
    }
  }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt b/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..feda0db43d6aa673364ade7ca9604b04f14871f5
+--- /dev/null
++++ b/android/src/main/java/com/margelo/nitro/renderer/FloatingChrome.kt
+@@ -0,0 +1,63 @@
++package com.margelo.nitro.renderer
++
++import android.view.View
++import java.lang.ref.WeakReference
++
++/**
++ * App chrome that floats over the bottom of screens, such as the compose button. A screen it covers
++ * counts it in its bottom safe area, the way an iOS tab root counts the floating tab bar, so content
++ * and floating controls clear it without restating its size.
++ */
++object FloatingChrome {
++  private class Entry(val view: WeakReference<View>, val clearancePx: Int, val counts: (View) -> Boolean)
++
++  private val entries = ArrayList<Entry>(2)
++  private val controllers = ArrayList<WeakReference<HybridViewController>>(32)
++
++  /** Counts `view` while it is visible and `counts(view)`, plus `clearancePx` of room above it. */
++  fun register(view: View, clearancePx: Int, counts: (View) -> Boolean = { true }) {
++    entries.removeAll { it.view.get().let { existing -> existing == null || existing === view } }
++    entries.add(Entry(WeakReference(view), clearancePx, counts))
++    changed()
++  }
++
++  /** Call after a registered view shows, hides or moves, so screens re-report their insets. */
++  fun changed() {
++    controllers.removeAll { it.get() == null }
++    for (controller in controllers.toList()) controller.get()?.emitSafeAreaInsets()
++  }
++
++  internal fun track(controller: HybridViewController) {
++    controllers.add(WeakReference(controller))
++  }
++
++  /** How far into `view`'s bottom, in pixels, chrome drawn over it reaches, plus its clearance. */
++  internal fun bottomOverlap(view: View, viewLeft: Int, viewTop: Int): Int {
++    var overlap = 0
++    val at = IntArray(2)
++    for (entry in entries) {
++      val chrome = entry.view.get() ?: continue
++      if (chrome.visibility != View.VISIBLE || !chrome.isAttachedToWindow || !entry.counts(chrome)) continue
++      // Only screens under the chrome's container: a sheet presented over the tabs is not covered.
++      val container = chrome.parent as? View ?: continue
++      if (!isDescendant(view, container)) continue
++      // The laid-out frame, not the drawn one: the button scales in and out from its center, and a
++      // snackbar lifts it only for a moment.
++      container.getLocationInWindow(at)
++      val left = at[0] + chrome.left
++      val top = at[1] + chrome.top
++      if (left + chrome.width <= viewLeft || left >= viewLeft + view.width) continue
++      overlap = maxOf(overlap, viewTop + view.height - (top - entry.clearancePx))
++    }
++    return overlap
++  }
++
++  private fun isDescendant(view: View, ancestor: View): Boolean {
++    var current: View? = view
++    while (current != null) {
++      if (current === ancestor) return true
++      current = current.parent as? View
++    }
++    return false
++  }
++}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3aef27042f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
@@ -2938,6 +3007,27 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..13a8a86a1eed2721b09ac126086c0be2
        editor.textSize = 17f
        editor.includeFontPadding = false
        editor.minWidth = 0
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
+index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672d8026039 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
+@@ -27,6 +27,7 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
+ 
+   init {
+     AndroidHost.register(this)
++    FloatingChrome.track(this)
+     val size = AndroidHost.viewportSize
+     val frame = Frame(0.0, 0.0, size.width, size.height)
+     rootState.setFrame(frame)
+@@ -61,7 +62,7 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
+     }
+   }
+ 
+-  private fun emitSafeAreaInsets() {
++  internal fun emitSafeAreaInsets() {
+     if (!nativeView.isAttachedToWindow) return
+     val value = rootState.safeAreaInsets
+     val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
@@ -3404,7 +3494,7 @@ index 9c19fa457adbb6ff2e27626e3dcfc452bde84bb6..eb36ea5a4e8f1a9e860a1c57d4c539ee
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71f7ad52ad 100644
+index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f5995450e31e 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 @@ -26,7 +26,7 @@ class ViewState(
@@ -3444,7 +3534,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    }
  
    /**
-@@ -124,7 +133,16 @@ class ViewState(
+@@ -124,11 +133,22 @@ class ViewState(
        val location = IntArray(2)
        view.getLocationInWindow(location)
        val root = view.rootView
@@ -3462,7 +3552,14 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
        val y = location[1]
        val top = maxOf(0, insets.top - y)
        val left = maxOf(0, insets.left - x)
-@@ -140,14 +158,22 @@ class ViewState(
+-      val bottom = maxOf(0, y + view.height - root.height + insets.bottom)
++      val windowX = location[0]
++      val bottom =
++        maxOf(0, y + view.height - root.height + insets.bottom, FloatingChrome.bottomOverlap(view, windowX, y))
+       val right = maxOf(0, x + view.width - root.width + insets.right)
+       val scale = density.toDouble()
+       shownSafeAreaInsets = EdgeInsets(top / scale, right / scale, bottom / scale, left / scale)
+@@ -140,14 +160,22 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -3487,7 +3584,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      }
    }
  
-@@ -171,18 +197,24 @@ class ViewState(
+@@ -171,18 +199,24 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -3516,7 +3613,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
        updateBorder()
      }
  
-@@ -191,6 +223,7 @@ class ViewState(
+@@ -191,6 +225,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -3524,7 +3621,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -203,41 +236,66 @@ class ViewState(
+@@ -203,41 +238,66 @@ class ViewState(
      applyAnimatedBorder(color, width)
    }
  
@@ -3606,7 +3703,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      view.invalidateOutline()
    }
  
-@@ -390,7 +448,11 @@ class ViewState(
+@@ -390,7 +450,11 @@ class ViewState(
      val state = of(child)
      val previous = state.view.parent as? ViewGroup
      previous?.removeView(state.view)
@@ -3619,7 +3716,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      state.parentReference = owner
    }
  
-@@ -415,15 +477,19 @@ class ViewState(
+@@ -415,15 +479,19 @@ class ViewState(
      state.parentReference = null
    }
  
@@ -3643,7 +3740,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -434,17 +500,79 @@ class ViewState(
+@@ -434,17 +502,79 @@ class ViewState(
      val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
      if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
@@ -3726,7 +3823,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    override fun setGestureRecognizers(gestureRecognizers: Array<HybridGestureRecognizerSpec>?) {
      gestures?.detach()
      // A dispatcher consumes every touch, so with no recognizers the touch must reach the parent.
-@@ -465,15 +593,26 @@ class ViewState(
+@@ -465,15 +595,26 @@ class ViewState(
    }
  
    private fun updateSolidColor(color: Int?) {
@@ -3759,7 +3856,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
    }
  
    internal fun applyAnimatedRadius(radius: Double) {
-@@ -482,6 +621,8 @@ class ViewState(
+@@ -482,6 +623,8 @@ class ViewState(
  
    companion object {
      private val squareCorners = FloatArray(8)
@@ -3768,7 +3865,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..f180968ff92c85075bcfdb0646ae9e71
      // Scratch space for getFrameInWindow. Views are only measured on the main thread, one at a time.
      private val windowMatrix = Matrix()
      private val windowRect = RectF()
-@@ -492,6 +633,31 @@ class ViewState(
+@@ -492,6 +635,31 @@ class ViewState(
          else -> error("View does not expose an Android native view.")
        }
  
