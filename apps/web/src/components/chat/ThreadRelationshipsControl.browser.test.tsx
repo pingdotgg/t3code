@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -29,7 +30,24 @@ const state = vi.hoisted(() => ({
   threadTitles: {} as Record<string, string>,
   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
   archivedThreads: [] as unknown[],
+  version: 0,
+  listeners: new Set<() => void>(),
 }));
+
+/** Stands in for the store updates that re-render the memoized panel. */
+const publishState = () =>
+  act(async () => {
+    state.version += 1;
+    for (const listener of state.listeners) listener();
+  });
+const useStateVersion = () =>
+  useSyncExternalStore(
+    (listener) => {
+      state.listeners.add(listener);
+      return () => state.listeners.delete(listener);
+    },
+    () => state.version,
+  );
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -79,10 +97,12 @@ vi.mock(import("../../state/entities"), () => ({
     )) as never,
   useQuietThreadProjection: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
-  useThreadRelationshipShells: (() =>
-    state.projection === null
+  useThreadRelationshipShells: (() => {
+    useStateVersion();
+    return state.projection === null
       ? []
-      : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
+      : [(state.projection as { thread: unknown }).thread, ...state.relatedShells];
+  }) as never,
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
@@ -91,10 +111,12 @@ vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id !== null && id === state.connectedEnvironment
-      ? { label: "Linked machine", connection: { phase: "connected" } }
-      : null) as never,
+  useEnvironmentLabel: ((id: EnvironmentId | null) =>
+    id !== null && id === state.connectedEnvironment ? "Linked machine" : null) as never,
+  useEnvironmentConnected: ((id: EnvironmentId | null) => {
+    useStateVersion();
+    return id !== null && id === state.connectedEnvironment;
+  }) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
@@ -482,12 +504,12 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
   await expect.element(fast).toBeInTheDocument();
 
   state.relatedShells = [childShell(false)];
-  await screen.rerender(panel());
+  await publishState();
   await expect.element(popup).toBeVisible();
   await expect.element(fast).not.toBeInTheDocument();
 
   state.relatedShells = [childShell(true)];
-  await screen.rerender(panel());
+  await publishState();
   await expect.element(fast).toBeInTheDocument();
 
   state.projection = {
@@ -500,7 +522,7 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
   } satisfies OrchestrationV2ThreadProjection;
   state.relatedShells = [];
   state.family = { snapshotSequence: 1, threads: [childShell(true)] };
-  await screen.rerender(panel());
+  await publishState();
   await screen.getByRole("button", { name: /Previous agents/ }).click();
   await userEvent.hover(screen.getByText(title, { exact: true }));
   await expect.element(fast).toBeInTheDocument();
@@ -610,7 +632,7 @@ it("shows a remote subagent's current title and falls back when disconnected", a
   const renamed = "Renamed remote child";
   state.connectedEnvironment = remoteEnvId;
   state.remoteShells.set(`${remoteEnvId}/${remoteThreadId}`, { title: renamed });
-  await screen.rerender(panel());
+  await publishState();
   const renamedRow = screen.getByRole("button", { name: new RegExp(renamed) });
   await expect.element(renamedRow).toBeVisible();
   await userEvent.hover(screen.getByRole("button", { name: /Previous agents/ }));
@@ -621,7 +643,7 @@ it("shows a remote subagent's current title and falls back when disconnected", a
 
   state.remoteShells.clear();
   state.threadTitles[remoteThreadId] = "Renamed idle remote child";
-  await screen.rerender(panel());
+  await publishState();
   await expect
     .element(screen.getByRole("button", { name: /Renamed idle remote child/ }))
     .toBeVisible();
@@ -1065,7 +1087,7 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   // so the row icon, badge, and hover card reflect Antigravity (G2) instead of Claude.
   state.relatedShells = [];
   state.family = { snapshotSequence: 2, threads: [switchedChildShell("completed")] };
-  await screen.rerender(panel());
+  await publishState();
   await screen.getByRole("button", { name: /Previous agents/ }).click();
   const previousRow = screen.getByRole("button", { name: new RegExp(title) });
   await expect.element(previousRow).toBeVisible();

@@ -148,8 +148,8 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id === environmentId ? environment : null) as never,
+  useEnvironmentLabel: (id: EnvironmentId | null) =>
+    id === environmentId ? environment.label : null,
 }));
 // The chat's renderer loads its highlighter; a question's body only has to reach the page.
 vi.mock("../ChatMarkdown", () => ({

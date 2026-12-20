@@ -50,8 +50,7 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: ((id: EnvironmentId | null) =>
-    id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
+  useEnvironmentLabel: (id: EnvironmentId | null) => (id === environmentId ? "Laptop" : null),
 }));
 // The thread itself is the chat's to render; these tests are about where the pane's button leads.
 vi.mock("./WorkflowThreadPane", () => ({
