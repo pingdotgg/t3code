@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
+import {
+  threadIssueKeyOf,
+  URL_ISSUE_TRACKER,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
@@ -53,7 +58,8 @@ function LinkedIssueRow({
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,
   );
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
-  const trackerPresentation = issueTrackerPresentation(link.tracker);
+  const urlOnly = link.tracker === URL_ISSUE_TRACKER;
+  const trackerPresentation = issueTrackerPresentation(urlOnly ? link.host : link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
@@ -67,7 +73,8 @@ function LinkedIssueRow({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!offersIssues) return;
+      // A link saved by URL alone has no detail to show: the anchor opens its page.
+      if (!offersIssues || urlOnly) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();

@@ -2,7 +2,9 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  IssueOperationError,
   IssueTrackerKind,
+  IssueUnavailableError,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -10,6 +12,7 @@ import {
   SourceControlProviderKind,
   ThreadId,
   type IssueDetail,
+  type IssueError,
   type IssueTrackerProjectBinding,
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
@@ -513,34 +516,164 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
+  it.effect("links a lent issue through the thread's project only when it reads the same one", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+        const other = ProjectId.make("other");
+        const url = "https://linear.app/b/issue/ENG-1";
+        // Two workspaces hold ENG-1: the lender reaches B's, the thread's project whichever `own` is.
+        const own = yield* Ref.make<string | null>("https://linear.app/a/issue/ENG-1/in-a");
         const harness = yield* makeHarness({
           issueOverrides: {
-            detail: () => Effect.succeed(lent),
-            linkMetadata: () => Effect.succeed(lent),
-            resolveUrl: (url) =>
+            linkMetadata: (ref) =>
+              ref.projectId === other
+                ? Effect.succeed({ ...detail, url: `${url}/in-b`, displayKey: "ENG-1", title: "B" })
+                : Ref.get(own).pipe(
+                    Effect.flatMap((ownUrl) =>
+                      ownUrl === null
+                        ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
+                        : Effect.succeed({
+                            ...detail,
+                            url: ownUrl,
+                            displayKey: "ENG-1",
+                            title: "A",
+                          }),
+                    ),
+                  ),
+            resolveUrl: () =>
               Effect.succeed({
-                projectId: ProjectId.make("other"),
-                tracker: GITHUB,
-                host: "github.com",
-                scope: "acme/api",
-                key: url.split("/").at(-1)!,
+                projectId: other,
+                tracker: LINEAR,
+                host: "linear.app",
+                scope: "ENG",
+                key: "ENG-1",
                 writable: false,
               }),
           },
         });
-        const url = "https://github.com/acme/api/issues/5";
-        expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
-        for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
-          expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
-            _tag: "IssueOperationError",
-            operation: "link",
-          });
+        const byUrl = { projectId: PROJECT_ID, tracker: "url", key: url, url };
+        expect(yield* harness.call("link_issue", { url })).toMatchObject(byUrl);
+        yield* Ref.set(own, null);
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({
+          ...byUrl,
+          alreadyLinked: true,
+        });
+        yield* Ref.set(own, `${url}/in-b`);
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({
+          projectId: PROJECT_ID,
+          tracker: "linear",
+          key: "ENG-1",
+          alreadyLinked: false,
+        });
+        // The live link replaced the one saved by URL.
+        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+          { projectId: PROJECT_ID, tracker: "linear", key: "ENG-1", title: "B", url },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("links, finds and removes a ticket URL no tracker here reads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ issueOverrides: null });
+        const url = "https://board.example.test/board/tasks/101790/fix-the-thing";
+        expect(yield* harness.call("link_issue", { url })).toEqual({
+          projectId: PROJECT_ID,
+          tracker: "url",
+          host: "board.example.test",
+          scope: "board.example.test",
+          key: url,
+          url,
+          alreadyLinked: false,
+        });
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({ alreadyLinked: true });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+          { url, displayKey: "101790", title: url },
+        ]);
+        expect(yield* harness.call("unlink_issue", { url })).toMatchObject({ wasLinked: true });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        expect(yield* harness.call("unlink_issue", { url })).toMatchObject({ wasLinked: false });
+        for (const unsafe of ["file:///tmp/ticket", "https://user:secret@board.example.test/1"]) {
+          expect(
+            yield* harness.call("link_issue", { url: unsafe }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "IssueOperationError" });
         }
-        expect(yield* Ref.get(harness.links)).toEqual([]);
+        expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("saves the URL when the tracker cannot read it, but not on a rate limit or a key", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const failure = yield* Ref.make<IssueError>(
+          new IssueUnavailableError({ reason: "unauthenticated" }),
+        );
+        const harness = yield* makeHarness({
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            linkMetadata: () => Effect.flip(Ref.get(failure)),
+          },
+        });
+        expect(yield* harness.call("link_issue", { key: "7" }).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueUnavailableError",
+        });
+        yield* Ref.set(
+          failure,
+          new IssueOperationError({
+            operation: "detail",
+            detail: "Rate limited.",
+            reason: "rate-limited",
+          }),
+        );
+        expect(
+          yield* harness.call("link_issue", { url: detail.url }).pipe(Effect.flip),
+        ).toMatchObject({ reason: "rate-limited" });
+        yield* Ref.set(failure, new IssueUnavailableError({ reason: "unauthenticated" }));
+        expect(yield* harness.call("link_issue", { url: detail.url })).toMatchObject({
+          tracker: "url",
+          alreadyLinked: false,
+        });
+      }),
+    ),
+  );
+
+  it.effect("keeps and removes a saved link by its URL after its tracker is gone", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          issueOverrides: {
+            resolveUrl: () =>
+              Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
+          },
+          issues: [
+            {
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "t3tools/t3code",
+              key: "7",
+              projectId: PROJECT_ID,
+              url: detail.url,
+              source: "manual",
+              linkedAt: "2026-08-10T00:00:00.000Z",
+              displayKey: "#7",
+              title: "Seven",
+            },
+          ],
+        });
+        expect(yield* harness.call("link_issue", { url: detail.url })).toMatchObject({
+          tracker: "github",
+          key: "7",
+          alreadyLinked: true,
+        });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
+        expect(yield* harness.call("unlink_issue", { url: detail.url })).toMatchObject({
+          tracker: "github",
+          key: "7",
+          wasLinked: true,
+        });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
       }),
     ),
   );

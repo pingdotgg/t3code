@@ -9,7 +9,12 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import {
+  URL_ISSUE_TRACKER,
+  type EnvironmentId,
+  type IssueState,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -55,7 +60,11 @@ export function useLinkedIssueDetail(
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
+  // A link saved by URL alone has no tracker to read.
+  const mode = useLinkedIssueReadMode(
+    environmentId,
+    link !== undefined && link.tracker !== URL_ISSUE_TRACKER,
+  );
   return useEnvironmentQueryData(
     link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   );
@@ -65,8 +74,9 @@ const emptySidebarIssueState = Atom.make<IssueState | null>(null);
 
 export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
-  links: ReadonlyArray<ThreadIssueLink> | undefined,
+  allLinks: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
+  const links = allLinks?.filter((link) => link.tracker !== URL_ISSUE_TRACKER);
   const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length));
   const aggregate =
     links?.length && mode
