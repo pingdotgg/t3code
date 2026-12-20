@@ -203,6 +203,12 @@ function capturedImageBounds(
     : null;
 }
 
+function clippedStrip(bounds: WindowBounds): string | undefined {
+  if (bounds.height <= 1) return `h:${bounds.y},${bounds.height}`;
+  if (bounds.width <= 1) return `v:${bounds.x},${bounds.width}`;
+  return undefined;
+}
+
 function accessibilityNode(
   element: AccessibilityElement,
   elementBounds: WindowBounds | null | undefined,
@@ -367,10 +373,12 @@ export async function accessibleWindowElementTree(
   const shouldContinue = options.shouldContinue ?? (() => true);
   let descendantLocationVaries = false;
   let rootBounds = sourceBounds;
-  // Chromium on macOS clips scrolled-out elements to the same 1 px strip at the scroll
-  // container's edge; unrelated elements sharing one such strip have no real location.
-  const thinFrames = new Map<string, Array<MutableAccessibilityNode>>();
+  // Chromium on macOS clips scrolled-out elements to a 1 px strip at the scroll container's
+  // edge. A thin non-separator on an ancestor's edge, or sharing a strip with an unrelated
+  // element (when the container is not in the tree), has no real location.
+  const clippedStrips = new Map<string, Array<MutableAccessibilityNode>>();
   const ancestors: Array<MutableAccessibilityNode> = [];
+  const ancestorFrames: Array<WindowBounds> = [];
 
   const descendantLocationsReliable = () =>
     options.locationsReliable !== false &&
@@ -412,21 +420,25 @@ export async function accessibleWindowElementTree(
     );
     nodes += 1;
     root ??= node;
-    if (
-      !required &&
-      node.bounds &&
-      elementBounds &&
-      (elementBounds.width <= 1 || elementBounds.height <= 1)
-    ) {
-      const key = `${elementBounds.x},${elementBounds.y},${elementBounds.width},${elementBounds.height}`;
-      const shared = thinFrames.get(key) ?? [];
+    const strip =
+      !required && node.bounds && elementBounds && node.role !== "separator"
+        ? clippedStrip(elementBounds)
+        : undefined;
+    if (strip && elementBounds) {
+      const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+      const onAncestorEdge = ancestorFrames.some((frame) =>
+        strip.startsWith("h")
+          ? near(elementBounds.y, frame.y) ||
+            near(elementBounds.y + elementBounds.height, frame.y + frame.height)
+          : near(elementBounds.x, frame.x) ||
+            near(elementBounds.x + elementBounds.width, frame.x + frame.width),
+      );
+      const shared = clippedStrips.get(strip) ?? [];
       const unrelated = shared.filter((other) => !ancestors.includes(other));
-      if (unrelated.length > 0) {
-        for (const other of unrelated) other.bounds = null;
-        node.bounds = null;
-      }
+      if (onAncestorEdge || unrelated.length > 0) node.bounds = null;
+      for (const other of unrelated) other.bounds = null;
       shared.push(node);
-      thinFrames.set(key, shared);
+      clippedStrips.set(strip, shared);
     }
     options.onProgress?.(root, true, descendantLocationsReliable());
 
@@ -447,7 +459,9 @@ export async function accessibleWindowElementTree(
       truncated = true;
       return node;
     }
+    const frame = elementBounds ?? (required ? sourceBounds : undefined);
     ancestors.push(node);
+    if (frame) ancestorFrames.push(frame);
     try {
       for (const child of children) {
         const childNode = await visit(child, false, depth + 1);
@@ -457,6 +471,7 @@ export async function accessibleWindowElementTree(
       }
     } finally {
       ancestors.pop();
+      if (frame) ancestorFrames.pop();
     }
     return node;
   };
