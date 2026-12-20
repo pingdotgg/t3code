@@ -4003,6 +4003,55 @@ it.effect("a full server takes back the slot of an idle hidden desktop tab no ag
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect.each(["headless", "desktop"] as const)(
+  "an idle %s tab whose page guards unsaved work keeps its slot and the next one gives up its own",
+  (runtime) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        yield* ServerBrowser.ServerBrowser;
+        yield* Effect.yieldNow;
+        const now = vi.spyOn(Date, "now").mockReturnValue(0);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const otherThreadId = ThreadId.make("browser-test-other-thread");
+        const opened: Array<string> = [];
+        for (let index = 0; index < 32; index++) {
+          now.mockReturnValue(index);
+          desktopRendersNext = runtime === "desktop";
+          opened.push((yield* manager.open({ threadId: otherThreadId, runtime: "server" })).tabId);
+          yield* Effect.yieldNow;
+        }
+        const pages = (runtime === "desktop" ? desktopConnections : contexts).map(
+          (connection) => ("context" in connection ? connection.context : connection).page,
+        );
+        expect(pages).toHaveLength(32);
+        pages[0]!.beforeUnload = "guard";
+
+        now.mockReturnValue(31 * 60 * 1000);
+        const open = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+        expect((yield* open).tabId).toBeDefined();
+        expect(pages[0]!.beforeUnloadDialog!.dismiss).toHaveBeenCalledTimes(1);
+        expect(pages[0]!.beforeUnloadDialog!.accept).not.toHaveBeenCalled();
+        expect(pages[0]!.isClosed()).toBe(false);
+        expect(pages[1]!.isClosed()).toBe(true);
+        const remaining = (yield* manager.list({ threadId: otherThreadId })).sessions.map(
+          (session) => session.tabId,
+        );
+        expect(remaining).toEqual(opened.filter((tabId) => tabId !== opened[1]));
+
+        // With every page left guarding its work, nothing closes and the agent is told so.
+        for (const page of pages.slice(2)) page.beforeUnload = "guard";
+        expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        expect(pages.filter((page) => page.isClosed())).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a desktop tab a person just looked at keeps its slot over an older idle agent tab", () =>
   Effect.scoped(
     Effect.gen(function* () {

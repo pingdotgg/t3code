@@ -582,6 +582,8 @@ interface ServerTab {
   /** What Reload loads after a crash; the reported URL is shortened and drops data payloads. */
   crashedUrl: string | undefined;
   closing: boolean;
+  /** Set while an idle page is asked to leave; called when its unsaved-changes guard says no. */
+  unloadRefused: (() => void) | null;
   recording: Recording | null;
   initialNavigation: Promise<void> | null;
   pendingInitialRequestUrl: string | null;
@@ -1271,11 +1273,11 @@ const make = Effect.gen(function* () {
   // A CDP binding, not `exposeFunction`: Playwright creates that one's disposable under the page,
   // and when the desktop destroys the webview first, the orphaned create throws uncaught.
   const unloadDesktopPage = async ({ page, cdp }: ServerTab) => {
-    const unloaded = Promise.withResolvers<void>();
-    const timeout = setTimeout(unloaded.resolve, PAGE_CLOSE_GRACE_MS);
+    const unloaded = Promise.withResolvers<boolean>();
+    const timeout = setTimeout(() => unloaded.resolve(false), PAGE_CLOSE_GRACE_MS);
     const binding = `__t3PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
     const onBinding = ({ name }: { name: string }) => {
-      if (name === binding) unloaded.resolve();
+      if (name === binding) unloaded.resolve(true);
     };
     cdp.on("Runtime.bindingCalled", onBinding);
     void (async () => {
@@ -1285,13 +1287,14 @@ const make = Effect.gen(function* () {
       });
       if (exceptionDetails) throw new Error(exceptionDetails.text);
       await page.close({ runBeforeUnload: true });
-    })().catch(unloaded.resolve);
-    await unloaded.promise;
+    })().catch(() => unloaded.resolve(false));
+    const left = await unloaded.promise;
     clearTimeout(timeout);
     cdp.off("Runtime.bindingCalled", onBinding);
+    return left;
   };
 
-  const unloadingTabs = new WeakMap<ServerTab, Promise<void>>();
+  const unloadingTabs = new WeakMap<ServerTab, Promise<unknown>>();
   yield* manager.registerBeforeClose((snapshots) =>
     Effect.suspend(() =>
       Effect.forEach(
@@ -1520,6 +1523,7 @@ const make = Effect.gen(function* () {
           : undefined,
       crashedUrl,
       closing: false,
+      unloadRefused: null,
       recording: null,
       recordingStart: null,
       initialNavigation: null,
@@ -1714,6 +1718,11 @@ const make = Effect.gen(function* () {
       // Closing is already decided, so an unsaved-changes guard must not keep the page open.
       if (tab.closing && dialog.type() === "beforeunload") {
         void dialog.accept().catch(constVoid);
+        return;
+      }
+      if (tab.unloadRefused && dialog.type() === "beforeunload") {
+        void dialog.dismiss().catch(constVoid);
+        tab.unloadRefused();
         return;
       }
       if (tab.dialog?.type === "auth") void tab.dialog.dismiss().catch(constVoid);
@@ -2190,6 +2199,32 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // Nobody chose to close a tab that is taken back, so a person's page is asked to leave
+  // before its session closes. One that guards unsaved work, has a dialog waiting on someone,
+  // or gives no answer in time stays open.
+  const leaveIdlePage = async (tab: ServerTab) => {
+    if (tab.dialog !== null) return false;
+    const left = Promise.withResolvers<boolean>();
+    const timeout = setTimeout(() => left.resolve(false), PAGE_CLOSE_GRACE_MS);
+    const onClose = () => left.resolve(true);
+    tab.unloadRefused = () => left.resolve(false);
+    tab.page.once("close", onClose);
+    if (tab.desktop) {
+      const unloading = unloadDesktopPage(tab);
+      // The session's close would otherwise unload the page a second time.
+      unloadingTabs.set(tab, unloading);
+      void unloading.then((unloaded) => unloaded && left.resolve(true));
+    } else {
+      void tab.page.close({ runBeforeUnload: true }).catch(() => left.resolve(tab.page.isClosed()));
+    }
+    const gone = await left.promise;
+    clearTimeout(timeout);
+    tab.unloadRefused = null;
+    tab.page.off("close", onClose);
+    if (!gone) unloadingTabs.delete(tab);
+    return gone;
+  };
+
   // Tabs no agent owns and tabs the desktop app renders are never swept, so idle ones would
   // otherwise hold the server's budget forever. Hidden ones give up their slots, longest idle
   // first, only when an agent needs one and has room for it.
@@ -2199,6 +2234,11 @@ const make = Effect.gen(function* () {
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
       try {
+        if (longestIdle.control.agentId === null && !(await leaveIdlePage(longestIdle))) {
+          // Asked again only after another idle period, so the next candidate gets its turn.
+          longestIdle.usedAt = Date.now();
+          return;
+        }
         await runPromise(
           manager.close({ threadId: longestIdle.threadId, tabId: longestIdle.tabId }),
         );
