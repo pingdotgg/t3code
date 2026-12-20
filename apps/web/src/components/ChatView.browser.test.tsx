@@ -22,8 +22,18 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerFileNeedsReattach,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  forgetVoiceRecording,
+  readVoiceRecording,
+  saveVoiceRecording,
+} from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -1192,6 +1202,59 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
 });
 
+it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {
+  const thread = threadWithHistory("thread-voice-reload", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const recording = new File([new Uint8Array(32_044)], "recording-1700000000000.wav", {
+    type: "audio/wav",
+  });
+  saveVoiceRecording(recording);
+  using _cleanup = { [Symbol.dispose]: () => forgetVoiceRecording(recording.name) };
+  await vi.waitFor(async () =>
+    expect(
+      await readVoiceRecording({ name: recording.name, sizeBytes: recording.size }),
+    ).not.toBeNull(),
+  );
+
+  useComposerDraftStore.getState().addFiles(threadRef, [
+    {
+      type: "file",
+      id: "voice-reload-1",
+      name: recording.name,
+      mimeType: "audio/wav",
+      sizeBytes: recording.size,
+      file: recording,
+    },
+  ]);
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await vi.waitFor(() => {
+    const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+    expect(recovered?.file).toBeInstanceOf(File);
+    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
+  });
+  await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
+});
+
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row
 it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
   await page.viewport(1400, 900);
@@ -1275,4 +1338,48 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("/fork in an embedded side chat forks from its last completed response", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-fork", 1);
+  const sideChat = { ...threadWithHistory("side-fork", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  await userEvent.click(sideEditor);
+  await insertText("/fork");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().find((command) => command.type === "thread.fork"),
+      "side chat /fork dispatches thread.fork",
+    ).toEqual(
+      expect.objectContaining({
+        sourceThreadId: sideChat.id,
+        sourcePoint: { type: "run", runId: sideChat.runs[0]!.id },
+      }),
+    );
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
+    .toBeVisible();
+  expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });

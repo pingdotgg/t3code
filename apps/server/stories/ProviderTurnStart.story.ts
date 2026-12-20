@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -275,6 +275,50 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect(
+    "[#59997] a failed native resume restores prompts before the latest completed run",
+    () => {
+      const parent = Thread.ref("resume-source");
+      const thread = Thread.ref("resume-older-prompts");
+      return Story.make({
+        name: "resume-older-prompts",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.runningTurn(parent, "Original constraints"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, thread)),
+        Story.when(Thread.send(thread, "Keep the first decision")),
+        Story.call(Provider.forkThread, { threadId: thread }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(thread, "Keep the first decision"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Keep the second decision")),
+        Story.turnStarts(thread, "Keep the second decision"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "Continue here")),
+        Story.call(Provider.resumeThread, { threadId: thread }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("missing"),
+            }),
+        ),
+        Story.turnStarts(
+          thread,
+          /Keep the first decision[\s\S]*Keep the second decision[\s\S]*Continue here/,
+        ),
+        Story.projection(thread, ({ contextHandoffs }) => {
+          assert.equal(contextHandoffs.at(-1)?.strategy, "full_thread_summary");
+          assert.deepEqual(contextHandoffs.at(-1)?.coveredRunOrdinals, { from: 1, to: 2 });
+        }),
+      );
+    },
+  );
+
   it.effect(
     "[#16367] fails immediately without retrying when opening a session requires sign-in",
     () => {
