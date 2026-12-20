@@ -43,6 +43,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
+  OrchestrationV2LinkedSender,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   isProviderNativeSubagentThread,
@@ -782,6 +783,8 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   createdAt: IsoDateTime,
+  /** Set on an earlier move's message, so the thread keeps showing that move where it lands. */
+  linkedSender: Schema.optional(OrchestrationV2LinkedSender),
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
@@ -837,14 +840,16 @@ export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImpor
 export const threadMoveMessageId = (threadId: ThreadId) => MessageId.make(`${threadId}:continue`);
 
 /**
- * Whether a user message is the one a move started the thread with. It names the thread it
- * came from as its sender, and clients draw it as a divider instead of a message.
+ * Whether a user message is the one a move started the thread with, or an earlier move's message
+ * that arrived in an imported history. It names the thread it came from as its sender, and
+ * clients draw it as a divider instead of a message.
  */
 export const isThreadMoveMessage = (message: {
   readonly id: string;
   readonly linkedSender?: unknown;
 }): boolean =>
-  message.linkedSender !== undefined && /^thread:import:[0-9a-f]+:continue$/.test(message.id);
+  message.linkedSender !== undefined &&
+  /^thread:import:[0-9a-f]+:(?:continue|\d{6})$/.test(message.id);
 
 export const OrchestratorMcpThreadImportResult = Schema.Struct({
   threadId: ThreadId,
