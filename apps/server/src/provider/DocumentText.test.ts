@@ -1014,7 +1014,7 @@ describe("DocumentText", () => {
               `<w:p><eq:oMath>${equations("x+y=5", "x−y=1")}</eq:oMath></w:p>` +
               '<w:p><w:r><w:t>log</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>' +
               '<w:r><w:t>16 = 4; 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r></w:p>' +
-              '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t>Ca</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2+</w:t></w:r><w:r><w:t> and SO</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>4</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2−</w:t></w:r><w:r><w:t> and Fe</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>3 +</w:t></w:r></w:p>' +
               "</w:body></w:document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
             "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
@@ -1044,7 +1044,7 @@ describe("DocumentText", () => {
             "2(3+4) vs 23+4",
             "x+y=5; x−y=1",
             "log₂16 = 4; 10⁻³",
-            "Ca²⁺ and SO₄²⁻",
+            "Ca²⁺ and SO₄²⁻ and Fe³ ⁺",
           ],
           absent: [
             "$500",
@@ -1535,7 +1535,7 @@ describe("DocumentText", () => {
           `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
           `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
           // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}</w:p>` +
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}</w:p>` +
           // Runs in a text box sit inside the drawing run that holds the box.
           '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
           `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
@@ -1545,7 +1545,7 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123\nCO₂");
+      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺\nCO₂");
     }).pipe(Effect.provide(layer)),
   );
 

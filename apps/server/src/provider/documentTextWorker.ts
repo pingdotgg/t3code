@@ -1632,7 +1632,7 @@ function xml(
       const value = node.children.join("");
       const number = value.trim();
       // A sign can follow the digits, as in Ca²⁺.
-      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+      if (/^[\d+−\s-]+$/u.test(number))
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
@@ -2531,7 +2531,7 @@ function applyWordRunStyleScripts(
     if (script && child.name === "t") {
       const value = child.children.join("");
       const number = value.trim();
-      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+      if (/^[\d+−\s-]+$/u.test(number))
         child.children = [value.replace(number, scriptNumber(number, script))];
     } else {
       // Text boxes sit inside a drawing run, so keep descending past runs.
