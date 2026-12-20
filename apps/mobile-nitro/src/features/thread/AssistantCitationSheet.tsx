@@ -20,7 +20,7 @@ import { useMemo, useState } from "react";
 import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -34,6 +34,7 @@ import { alert, copyText } from "../../ui/uikit.ts";
 import {
   assistantCitationDraftWithinLimit,
   extractQuotablePassages,
+  selectedCitationPassage,
 } from "./assistantCitationHelpers.ts";
 
 export { assistantCitationDraftWithinLimit, extractQuotablePassages };
@@ -44,14 +45,17 @@ function contextBefore(prefix: string) {
   const flat = prefix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
   const cut = flat.slice(-CONTEXT_CHARS);
-  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+  // A space only at the quote's edge marks no partial word to drop.
+  const start = cut.indexOf(" ") + 1;
+  return `…${cut.slice(start < cut.length ? start : 0)}`;
 }
 
 function contextAfter(suffix: string) {
   const flat = suffix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
   const cut = flat.slice(0, CONTEXT_CHARS);
-  return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+  const end = cut.lastIndexOf(" ");
+  return `${cut.slice(0, end > 0 ? end : -1)}…`;
 }
 
 type CitationSheetTarget =
@@ -449,6 +453,49 @@ function AssistantCitationSheetContent(props: {
   );
 }
 
+type CitationSource = Pick<AssistantCitation, "environmentId" | "threadId" | "messageId">;
+
+function passageCitation(
+  source: CitationSource,
+  normalized: string,
+  chosen: ReturnType<typeof selectedCitationPassage>,
+): AssistantCitation | null {
+  if (chosen.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+    alert(
+      mNow(msg("Quote is too long")),
+      mNow(
+        msg`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(currentFormattingLocale()) }} characters to cite.`,
+      ),
+    );
+    return null;
+  }
+  const selector = createAssistantTextSelector(normalized, chosen.start, chosen.end);
+  if (selector === null) {
+    alert(
+      mNow(msg("Unable to locate quote")),
+      mNow(msg("Select more surrounding text to cite its source accurately.")),
+    );
+    return null;
+  }
+  return {
+    version: 1,
+    environmentId: source.environmentId,
+    threadId: source.threadId,
+    messageId: source.messageId,
+    ...selector,
+  };
+}
+
+export function citeSelection(
+  source: CitationSource,
+  onQuote: (citation: AssistantCitation) => void,
+) {
+  return (text: string, start: number, end: number) => {
+    const citation = passageCitation(source, text, selectedCitationPassage(text, start, end));
+    if (citation) onQuote(citation);
+  };
+}
+
 function QuoteAssistantMessageContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -467,30 +514,8 @@ function QuoteAssistantMessageContent(props: {
 
   const confirmQuote = () => {
     if (chosen === null) return;
-    if (chosen.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
-      alert(
-        mNow(msg("Quote is too long")),
-        mNow(
-          msg`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString() }} characters to cite.`,
-        ),
-      );
-      return;
-    }
-    const selector = createAssistantTextSelector(normalized, chosen.start, chosen.end);
-    if (selector === null) {
-      alert(
-        mNow(msg("Unable to locate quote")),
-        mNow(msg("Select more surrounding text to cite its source accurately.")),
-      );
-      return;
-    }
-    const base: AssistantCitation = {
-      version: 1,
-      environmentId: props.environmentId,
-      threadId: props.threadId,
-      messageId: props.messageId,
-      ...selector,
-    };
+    const base = passageCitation(props, normalized, chosen);
+    if (!base) return;
     const trimmedComment = comment.trim();
     props.onCite(trimmedComment ? withAssistantCitationComment(base, trimmedComment) : base);
   };

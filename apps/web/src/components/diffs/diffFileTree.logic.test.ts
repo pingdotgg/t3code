@@ -14,6 +14,14 @@ describe("buildDiffFileTreeUpdates", () => {
       { type: "add", path: "src/lib/a.ts" },
     ]);
   });
+
+  it("removes a gone file's directories after the file, deepest first", () => {
+    expect(buildDiffFileTreeUpdates(["README.md", "src/lib/a.ts"], ["README.md"])).toEqual([
+      { type: "remove", path: "src/lib/a.ts" },
+      { type: "remove", path: "src/lib/", recursive: true },
+      { type: "remove", path: "src/", recursive: true },
+    ]);
+  });
 });
 
 describe("collectDirectoryPaths", () => {
