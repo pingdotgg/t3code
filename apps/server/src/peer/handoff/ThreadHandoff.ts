@@ -561,6 +561,7 @@ const make = Effect.gen(function* () {
     packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
       readonly snapshot?: string;
     },
+    beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
     const mimeType =
       packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
@@ -594,6 +595,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
         HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
@@ -724,7 +726,21 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        return yield* upload(scope, handoff.environmentId, archive);
+        // Remember a replacement before POST. Shutdown can lose the reply to a stored archive.
+        return yield* upload(
+          scope,
+          handoff.environmentId,
+          archive,
+          scratch === undefined
+            ? undefined
+            : (sentScratch) =>
+                setHandoff(
+                  threadId,
+                  "departing",
+                  { ...handoff, confirmingImport: true, sentScratch },
+                  `replace-scratch:${sentScratch}`,
+                ).pipe(Effect.uninterruptible),
+        );
       });
       if (projectId === undefined && scratch === undefined) {
         scratch = yield* uploadScratch;
@@ -853,24 +869,12 @@ const make = Effect.gen(function* () {
           uncertain = !missing;
           return yield* fromRemote(reply.failure);
         }
-        // Shutdown can cancel the transfer, but must let us record a completed upload.
-        scratch = yield* Effect.uninterruptibleMask((restore) =>
-          restore(uploadScratch).pipe(
-            Effect.tapError(() =>
-              Effect.sync(() => {
-                uncertain = handoff.confirmingImport === true && !missing;
-              }),
-            ),
-            Effect.tap((sentScratch) =>
-              setHandoff(
-                threadId,
-                "departing",
-                { ...handoff, confirmingImport: true, sentScratch },
-                `replace-scratch:${sentScratch}`,
-              ),
-            ),
-          ),
-        );
+        const replacement = yield* Effect.result(uploadScratch);
+        if (replacement._tag === "Failure") {
+          uncertain = handoff.confirmingImport === true && !missing;
+          return yield* replacement.failure;
+        }
+        scratch = replacement.success;
         reply = yield* Effect.result(importThere);
       }
       if (reply._tag === "Success") return reply.success;
