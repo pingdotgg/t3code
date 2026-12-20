@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "re
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
+import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -60,8 +61,8 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** A run or file still names its owner when opened from the combined list. */
   readonly allEnvironments?: boolean;
   readonly run?: string | undefined;
-  /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
-  readonly definitions?: boolean;
+  /** The list to return to from a file, which always opens on its own server. */
+  readonly definitions?: boolean | "all";
   readonly file?: string | undefined;
   /** Only what needs you, worked through as a queue, instead of every run. */
   readonly view?: "queue";
@@ -102,7 +103,8 @@ export function WorkflowsPage() {
       (restoring && environments.some((entry) => entry.environmentId === remembered)))
       ? remembered
       : null;
-  const filter = search.allEnvironments === true ? null : (owner ?? savedFilter);
+  const filter =
+    search.allEnvironments === true || search.definitions === "all" ? null : (owner ?? savedFilter);
   // A file needs its owner. A run opened from the combined list must not block other environments.
   const asked = search.file === undefined ? filter : owner;
   const visible = (
@@ -137,7 +139,7 @@ export function WorkflowsPage() {
   const selectedRun =
     owner === null || search.run === undefined ? null : { environmentId: owner, runId: search.run };
   const runs = selectedRun === null ? scope : runSearch(selectedRun);
-  const editing = search.definitions === true || search.file !== undefined;
+  const editing = Boolean(search.definitions) || search.file !== undefined;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
   const runOpen = search.detail === "run";
@@ -183,6 +185,9 @@ export function WorkflowsPage() {
   }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId = search.file === undefined || turnedOff ? null : owner;
+  const definitionSources =
+    fileEnvironmentId === null ? visible : [{ environmentId: fileEnvironmentId, label: null }];
+  const grouped = definitionSources.length > 1;
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null
@@ -398,37 +403,31 @@ export function WorkflowsPage() {
                 </p>
               }
             >
-              {fileEnvironmentId !== null ? (
-                <WorkflowDefinitionEditor
-                  key={fileEnvironmentId}
-                  environmentId={fileEnvironmentId}
-                  file={search.file ?? null}
-                  away={away}
-                  onOpen={(file) =>
-                    openDefinitions(file, file === null ? undefined : fileEnvironmentId)
-                  }
-                  actions={fileActions}
-                />
-              ) : (
-                <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-                  {visible.map(({ environmentId, label }) => (
-                    <section key={environmentId}>
-                      {visible.length > 1 ? (
-                        <h2 className="mx-auto max-w-3xl px-4 pt-4 text-sm font-medium sm:px-6">
-                          {label}
-                        </h2>
-                      ) : null}
-                      <WorkflowDefinitionEditor
-                        environmentId={environmentId}
-                        file={null}
-                        away={null}
-                        onOpen={(file) => openDefinitions(file, environmentId)}
-                        actions={null}
-                      />
-                    </section>
-                  ))}
-                </div>
-              )}
+              <div
+                className={cn(
+                  "scrollbar-gutter-both",
+                  grouped ? "min-h-0 flex-1 overflow-auto" : "contents",
+                )}
+              >
+                {definitionSources.map(({ environmentId: owner, label }) => (
+                  <section
+                    key={owner}
+                    className={
+                      grouped ? "mx-auto w-full max-w-3xl space-y-1 p-4 sm:p-6" : "contents"
+                    }
+                  >
+                    {!grouped ? null : <h2 className="truncate text-sm font-medium">{label}</h2>}
+                    <WorkflowDefinitionEditor
+                      environmentId={owner}
+                      file={search.file ?? null}
+                      away={away}
+                      onOpen={(file) => openDefinitions(file, file === null ? undefined : owner)}
+                      actions={fileActions}
+                      grouped={grouped}
+                    />
+                  </section>
+                ))}
+              </div>
             </Suspense>
           ) : starting ? (
             <p className="p-6 text-sm text-muted-foreground" role="status">

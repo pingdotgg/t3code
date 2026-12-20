@@ -90,12 +90,12 @@ const sections = [
               this off at any time; see “Product Usage Data” under Your Choices below.
             </li>
             <li>
-              <strong>Agent feedback reports.</strong> If you turn on Agent feedback in Settings,
-              coding agents can send us reports about problems with T3 Code. A report you approve
-              contains what the agent expected, what happened, any workaround, an outline of the
-              turn without its text, and, only if you choose to include it, up to 16 KB of the
-              conversation. In Automatic mode, reports sent without your review include the kind
-              of problem and the tool or command name. They can also include an error code,
+              <strong>Agent feedback reports.</strong> By default, coding agents prepare a report about
+              a problem with T3 Code only when you ask and send it to us only after you approve it.
+              A report you approve contains what the agent expected, what happened, any workaround,
+              an outline of the turn without its text, and, only if you choose to include it, up to
+              16 KB of the conversation. In Automatic mode, reports sent without your review include
+              the kind of problem and the tool or command name. They can also include an error code,
               provider, and model, but no report or conversation text. File paths, usernames,
               hostnames, git remotes, and secret-like strings are removed before a report is saved.
             </li>
@@ -399,9 +399,9 @@ const sections = [
             {" "}<strong>Settings → About T3 Code → Diagnostics</strong>.
           </p>
           <p>
-            Agent feedback is off unless you turn it on, and you can turn it off again under
-            {" "}<strong>Settings → Labs → Agent feedback</strong>. Holding webhooks while offline is
-            off unless you turn it on under <strong>Settings → Sharing &amp; access</strong>.
+            Agent feedback defaults to <strong>When I ask</strong>. You can turn it off or choose
+            Automatic under <strong>Settings → Maintenance → Agent feedback</strong>. Holding webhooks
+            while offline is off unless you turn it on under <strong>Settings → Sharing &amp; access</strong>.
           </p>
 
           <h3>Cookies and Local Data</h3>
