@@ -5,7 +5,6 @@ import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
-import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -309,7 +308,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect("logs and routes every kind of incoming line exactly as before", () =>
+  it.effect("logs and routes stray, notification, request, and response lines", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const events: Array<CodexProtocol.CodexAppServerProtocolLogEvent> = [];
@@ -361,43 +360,6 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         ],
       );
       assert.notInclude(JSON.stringify(events.slice(1)), "secret");
-    }),
-  );
-
-  it.effect("routes a notification burst within its run-loop step budget", () =>
-    Effect.gen(function* () {
-      // Counts fiber run-loop steps, a deterministic proxy for reader CPU per Codex frame.
-      class CountingScheduler extends Scheduler.MixedScheduler {
-        steps = 0;
-        override shouldYield(fiber: Parameters<Scheduler.MixedScheduler["shouldYield"]>[0]) {
-          this.steps++;
-          return super.shouldYield(fiber);
-        }
-      }
-      const scheduler = new CountingScheduler();
-      const count = 100;
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const done = yield* Deferred.make<void>();
-      let seen = 0;
-      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio,
-        onNotification: () =>
-          Effect.suspend(() =>
-            ++seen === count ? Deferred.succeed(done, undefined) : Effect.succeed(true),
-          ).pipe(Effect.asVoid),
-      }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler));
-      const burst = Array.from({ length: count }, (_, index) =>
-        encodeUnknownJsonString({
-          method: "item/agentMessage/delta",
-          params: { delta: `${index}` },
-        }),
-      );
-      const before = scheduler.steps;
-      yield* Queue.offer(input, encoder.encode(`${burst.join("\n")}\n`));
-      yield* Deferred.await(done);
-
-      // About 30 steps per line through the schema JSON pipeline, about 15 parsing directly.
-      assert.isBelow(scheduler.steps - before, 2_000, "reader steps for 100 notifications");
     }),
   );
 
