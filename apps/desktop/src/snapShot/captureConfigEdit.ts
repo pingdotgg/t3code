@@ -78,9 +78,16 @@ function hyprlandBinds(source: string, lua: boolean) {
   }[] = [];
   let start = 0;
   let submap = "";
+  let openSubmapStart: number | undefined;
   for (const line of source.split(/(?<=\n)/)) {
     const submapLine = !lua && /^\s*submap\s*=\s*([^#]*?)\s*(?:#.*)?$/.exec(line.trimEnd());
-    if (submapLine) submap = submapLine[1] === "reset" ? "" : submapLine[1]!;
+    if (submapLine) {
+      const name = submapLine[1]!.split(",", 1)[0]!.trim();
+      const next = name === "reset" ? "" : name;
+      if (!submap && next) openSubmapStart = start;
+      else if (!next) openSubmapStart = undefined;
+      submap = next;
+    }
     const legacy =
       !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
     const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
@@ -114,7 +121,7 @@ function hyprlandBinds(source: string, lua: boolean) {
       });
     start += line.length;
   }
-  return bindings;
+  return { bindings, openSubmapStart };
 }
 
 export function niriConfigIncludes(source: string) {
@@ -190,19 +197,23 @@ export function editCaptureConfig(
     ? (niriBinds(source)?.children ?? [])
         .filter((node) => niriCaptureNode(node, appId))
         .map((node) => ({ ...node, keys: node.name }))
-    : hyprlandBinds(source, format === "hyprland-lua").filter(
+    : hyprlandBinds(source, format === "hyprland-lua").bindings.filter(
         (bind) => bind.action === `${appId}:capture-window`,
       );
   const keys = captureConfigKeys(requestedKeys ?? existing[0]?.keys).label;
-  if (operation === "install" && existing.length === 1 && sameKeys(existing[0]!.keys, keys))
+  if (
+    operation === "install" &&
+    existing.length === 1 &&
+    sameKeys(existing[0]!.keys, keys) &&
+    !("namedSubmap" in existing[0]! && existing[0]!.namedSubmap)
+  )
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
   if (operation === "remove") return { after, shortcut: keys };
+  const hyprland = niri ? undefined : hyprlandBinds(after, format === "hyprland-lua");
   const conflict = niri
     ? niriConfigConflict(after, appId, keys)
-    : hyprlandBinds(after, format === "hyprland-lua").some(
-        (bind) => !bind.namedSubmap && sameKeys(bind.keys, keys),
-      );
+    : hyprland!.bindings.some((bind) => !bind.namedSubmap && sameKeys(bind.keys, keys));
   if (conflict) throw new Error(`${keys} is already used in this config. Choose another shortcut.`);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const binding = captureConfigBinding(format, appId, keys);
@@ -225,6 +236,12 @@ export function editCaptureConfig(
     } else
       after += `${after && !after.endsWith("\n") ? newline : ""}${newline}binds {${newline}    ${binding}${newline}}${newline}`;
     readKdlNodes(after);
+  } else if (hyprland!.openSubmapStart !== undefined) {
+    after =
+      after.slice(0, hyprland!.openSubmapStart) +
+      binding +
+      newline +
+      after.slice(hyprland!.openSubmapStart);
   } else {
     // Do not append executable Lua inside a block/string, or after an early return.
     after += `${after && !after.endsWith("\n") ? newline : ""}${newline}${binding}${newline}`;
