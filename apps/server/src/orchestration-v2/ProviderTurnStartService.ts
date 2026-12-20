@@ -2461,6 +2461,7 @@ export const layer: Layer.Layer<
             )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
               session.forkThread({
+                sourceBusy,
                 sourceProviderThread,
                 sourceProviderTurns: sourceProjection.providerTurns.filter(
                   (turn) =>

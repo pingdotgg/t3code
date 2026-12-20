@@ -914,7 +914,10 @@ export function openCodeBoundaryAfterProviderTurn(
   const selected = providerTurns.find((turn) => turn.id === selectedProviderTurnId);
   if (selected === undefined) return undefined;
   return providerTurns
-    .filter((turn) => turn.ordinal > selected.ordinal)
+    .filter(
+      (turn) =>
+        turn.providerThreadId === selected.providerThreadId && turn.ordinal > selected.ordinal,
+    )
     .toSorted((left, right) => left.ordinal - right.ordinal)
     .map((turn) => turn.nativeTurnRef?.nativeId)
     .find((nativeId): nativeId is string => nativeId !== null && nativeId !== undefined);
@@ -5299,12 +5302,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           forkThread: Effect.fn("OpencodeAdapter.forkThread")(
             function* (forkInput) {
               const sourceSessionId = nativeThreadId(forkInput.sourceProviderThread);
-              const sourceState = threads.get(sourceSessionId);
-              if (sourceState?.activeTurn !== null && sourceState?.activeTurn !== undefined) {
-                return yield* protocolError(
-                  `Cannot fork OpenCode thread ${forkInput.sourceProviderThread.id} while a turn is active`,
-                );
-              }
               let boundaryMessageId: string | undefined;
               if (forkInput.providerTurnId !== undefined) {
                 const sourceTurns = forkInput.sourceProviderTurns ?? [];
@@ -5315,6 +5312,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   );
                 }
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(sourceTurns, selected.id);
+              }
+              const sourceState = threads.get(sourceSessionId);
+              if (
+                boundaryMessageId === undefined &&
+                (forkInput.sourceBusy || sourceState?.activeTurn != null)
+              ) {
+                return yield* protocolError(
+                  `Cannot fork OpenCode thread ${forkInput.sourceProviderThread.id} while a turn is active`,
+                );
               }
               const nativeSession = yield* forkAtBoundary(sourceSessionId, boundaryMessageId);
               const forkedAt = yield* DateTime.now;
