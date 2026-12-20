@@ -1,4 +1,5 @@
 import {
+  containsSecretReference,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   globalIdleCompaction,
@@ -28,13 +29,18 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { applyServerSettingsPatch } from "./serverSettings.ts";
 import { readCustomModelEntries } from "./model.ts";
 
 export interface SettingsSyncApplyOptions {
+  readonly local?: boolean;
+  readonly enabled?: boolean | undefined;
+  readonly defaults?: ServerSettings;
   readonly isKeyLocked?: (key: SyncedServerSettingKey) => boolean;
   readonly isModelAvailable?: (
     key: ModelSelectionSyncedSettingKey,
     selection: ModelSelection | null,
+    settings: ServerSettings,
   ) => boolean;
 }
 
@@ -63,7 +69,7 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
     if (isKnownLocalKey(settingKey)) return null;
     try {
       const envId = decodeURIComponent(rawKey.slice(HOST_PREFIX.length, sep));
-      return envId.length > 0
+      return envId.length > 0 && hostOverrideEntryKey(envId as EnvironmentId, settingKey) === rawKey
         ? { kind: "hostOverride", envId: envId as EnvironmentId, key: settingKey }
         : null;
     } catch {
@@ -76,9 +82,22 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
     : { kind: "unknown", key: rawKey };
 }
 
+/** Preserve newer entries on disk without carrying unrecognized data to another server. */
+export function preferenceSyncEntries(entries: SettingsSyncEntries): SettingsSyncEntries {
+  let filtered: Record<string, SettingsSyncEntry> | undefined;
+  for (const [key, entry] of Object.entries(entries)) {
+    const parsed = parseEntryKey(key);
+    if (parsed && isSyncedServerSettingKey(parsed.key) && !containsSecretReference(entry.value))
+      continue;
+    filtered ??= { ...entries };
+    delete filtered[key];
+  }
+  return filtered ?? entries;
+}
+
 const fieldDecoders = new Map<SyncedServerSettingKey, (input: unknown) => Option.Option<unknown>>();
 function decodeSyncedValue(key: SyncedServerSettingKey, raw: unknown): Option.Option<unknown> {
-  if (raw === undefined) return Option.none();
+  if (raw === undefined || containsSecretReference(raw)) return Option.none();
   let decode = fieldDecoders.get(key);
   if (decode === undefined) {
     decode = Schema.decodeUnknownOption(
@@ -254,9 +273,6 @@ export function touchedSyncedKeysForPatch(
     if (value !== undefined && isSyncedServerSettingKey(key)) touched.add(key);
   }
   if (patch.compactIdleThreads !== undefined) touched.add("idleCompaction");
-  if (patch.setModelsHidden !== undefined || patch.setProviderModelOrder !== undefined) {
-    touched.add("providerModelPreferences");
-  }
   return [...touched];
 }
 
@@ -285,16 +301,32 @@ export function getSyncedKeyState(
 export function reconcileDiskSyncedSettings(input: {
   readonly settings: ServerSettings;
   readonly previousSettings: ServerSettings | null;
+  readonly previousResolved?: ServerSettings | undefined;
   readonly envId: EnvironmentId;
   readonly nowMs: number;
   readonly isKeyLocked?: (key: SyncedServerSettingKey) => boolean;
+  readonly enabled?: boolean | undefined;
   readonly seedUnstampedAtZero?: boolean;
+  readonly defaults?: ServerSettings;
 }): { readonly settings: ServerSettings; readonly changed: boolean } {
+  if (!(input.enabled ?? input.settings.syncSettingsEnabled))
+    return { settings: input.settings, changed: false };
+  const previous = input.previousSettings;
+  const pending =
+    previous &&
+    input.previousResolved &&
+    previous !== input.previousResolved &&
+    jsonEqual(previous.syncedSettings, input.settings.syncedSettings) &&
+    jsonEqual(previous.deferredSyncedKeys, input.settings.deferredSyncedKeys)
+      ? input.previousResolved
+      : undefined;
   const entries: Record<string, SettingsSyncEntry> = {};
-  const deferred = new Set(input.settings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
-  let entriesChanged = false;
+  const deferred = new Set(
+    (pending ?? input.settings).deferredSyncedKeys.filter(isSyncedServerSettingKey),
+  );
+  let entriesChanged = pending !== undefined;
 
-  for (const [key, entry] of Object.entries(input.settings.syncedSettings)) {
+  for (const [key, entry] of Object.entries((pending ?? input.settings).syncedSettings)) {
     if (parseEntryKey(key) === null) {
       entriesChanged = true;
       continue;
@@ -308,8 +340,13 @@ export function reconcileDiskSyncedSettings(input: {
   for (const key of SYNCED_SERVER_SETTING_KEYS) {
     if (input.isKeyLocked?.(key) === true) continue;
     const diskValue = readValue(nextSettings, key);
-    if (input.previousSettings !== null) {
-      if (jsonEqual(diskValue, readValue(input.previousSettings, key))) continue;
+    if (previous !== null && (input.enabled ?? previous.syncSettingsEnabled)) {
+      if (jsonEqual(diskValue, readValue(previous, key))) {
+        if (pending && !jsonEqual(diskValue, readValue(pending, key))) {
+          nextSettings = applyValue(nextSettings, key, readValue(pending, key));
+        }
+        continue;
+      }
       deferred.delete(key);
     } else {
       const hasAnyEntry =
@@ -317,35 +354,31 @@ export function reconcileDiskSyncedSettings(input: {
         activeHostOverride(entries, input.envId, key) !== undefined;
       if (!hasAnyEntry && seedAtZero) {
         // Seed unstamped non-default values per key at ms = 0 (first boot AND future allowlist additions).
-        if (!jsonEqual(diskValue, defaultValueFor(key))) {
+        if (!jsonEqual(diskValue, readValue(input.defaults ?? DEFAULT_SERVER_SETTINGS, key))) {
           entries[key] = { value: diskValue, stamp: { ms: 0, counter: 0, envId: input.envId } };
           entriesChanged = true;
         }
         continue;
       }
-      // Only skip keys explicitly marked deferred (unavailable model); offline hand-edits still stamp.
-      if (deferred.has(key)) continue;
       const desired = desiredEntryFor(entries, input.envId, key);
-      if (jsonEqual(diskValue, desired !== undefined ? desired.value : defaultValueFor(key))) {
-        continue;
-      }
-      // A peer-stamped entry not yet applied on disk (passthrough upgrade or lifted policy lock) applies rather than restamping.
-      if (
-        desired !== undefined &&
-        desired.stamp.envId !== input.envId &&
-        seedAtZero &&
-        jsonEqual(diskValue, defaultValueFor(key))
-      ) {
-        const decoded = decodeSyncedValue(key, desired.value);
-        if (Option.isSome(decoded)) {
-          if (isModelSelectionSyncedSettingKey(key) && decoded.value !== null) {
-            deferred.add(key);
-          } else {
-            nextSettings = applyValue(nextSettings, key, decoded.value);
-          }
+      if (deferred.has(key)) {
+        if (isModelSelectionSyncedSettingKey(key)) continue;
+        deferred.delete(key);
+        if (desired !== undefined) {
+          const decoded = decodeSyncedValue(key, desired.value);
+          if (Option.isSome(decoded)) nextSettings = applyValue(nextSettings, key, decoded.value);
         }
         continue;
       }
+      if (
+        jsonEqual(
+          diskValue,
+          desired !== undefined
+            ? desired.value
+            : readValue(input.defaults ?? DEFAULT_SERVER_SETTINGS, key),
+        )
+      )
+        continue;
     }
     const targetKey =
       activeHostOverride(entries, input.envId, key) !== undefined
@@ -381,22 +414,26 @@ function applyDesiredValues(
   const deferred = new Set(settings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
 
   for (const key of keys) {
-    if (options?.isKeyLocked?.(key) === true) continue;
+    if (options?.isKeyLocked?.(key) === true) {
+      deferred.add(key);
+      continue;
+    }
     const desired = desiredEntryFor(entries, selfEnvId, key);
     const candidate =
       desired !== undefined
         ? desired.value
         : fallbackToCodeDefault?.has(key) === true
-          ? defaultValueFor(key)
+          ? readValue(options?.defaults ?? DEFAULT_SERVER_SETTINGS, key)
           : undefined;
     if (candidate === undefined) continue;
 
     if (
       isModelSelectionSyncedSettingKey(key) &&
       candidate !== null &&
-      options?.isModelAvailable?.(key, candidate as ModelSelection) === false
+      options?.isModelAvailable?.(key, candidate as ModelSelection, settings) === false
     ) {
       if (!jsonEqual(readValue(settings, key), candidate)) deferred.add(key);
+      else deferred.delete(key);
       continue;
     }
     deferred.delete(key);
@@ -420,21 +457,27 @@ export function applyLocalPatchToSyncedSettings(input: {
   readonly nowMs: number;
   readonly options?: SettingsSyncApplyOptions | undefined;
 }): ServerSettings {
-  if (!input.nextSettings.syncSettingsEnabled) return input.nextSettings;
+  const touched = new Set(touchedSyncedKeysForPatch(input.patch));
+  if (!(input.options?.enabled ?? input.nextSettings.syncSettingsEnabled)) {
+    if (input.nextSettings.deferredSyncedKeys.length === 0) return input.nextSettings;
+    const pending = new Set(input.nextSettings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
+    for (const key of touched) pending.delete(key);
+    return withDeferredKeys(input.nextSettings, pending);
+  }
 
   // Stamp any local edits made while sync was disabled before peers can overwrite them.
-  let settings = !input.previousSettings.syncSettingsEnabled
+  let settings = !(input.options?.enabled ?? input.previousSettings.syncSettingsEnabled)
     ? reconcileDiskSyncedSettings({
         settings: input.nextSettings,
         previousSettings: null,
         envId: input.selfEnvId,
         nowMs: input.nowMs,
-        seedUnstampedAtZero: false,
+        seedUnstampedAtZero: Object.keys(input.previousSettings.syncedSettings).length === 0,
+        ...(input.options?.defaults ? { defaults: input.options.defaults } : {}),
         ...(input.options?.isKeyLocked ? { isKeyLocked: input.options.isKeyLocked } : {}),
       }).settings
     : input.nextSettings;
 
-  const touched = new Set(touchedSyncedKeysForPatch(input.patch));
   const overrides = input.patch.settingsSyncLocalOverrides ?? {};
   const affected = new Set<SyncedServerSettingKey>(touched);
   for (const key of Object.keys(overrides)) {
@@ -452,7 +495,8 @@ export function applyLocalPatchToSyncedSettings(input: {
     if (input.options?.isKeyLocked?.(key) === true) continue;
     const hostKey = hostOverrideEntryKey(input.selfEnvId, key);
     const wasPinned = activeHostOverride(entries, input.selfEnvId, key) !== undefined;
-    const intent = Object.hasOwn(overrides, key) ? overrides[key] : undefined;
+    const intent =
+      input.options?.local === true || (Object.hasOwn(overrides, key) ? overrides[key] : undefined);
 
     if (intent === true) {
       entries[hostKey] = { value: readValue(settings, key), stamp: nextStamp() };
@@ -471,7 +515,19 @@ export function applyLocalPatchToSyncedSettings(input: {
         rejoinKeys.add(key);
       }
     } else {
-      entries[key] = { value: readValue(settings, key), stamp: nextStamp() };
+      // A partial update to the fleet starts from its own value. Pinned fields stay local.
+      const base = getEntry(entries, key);
+      const fleet = wasPinned
+        ? applyServerSettingsPatch(
+            applyValue(
+              input.previousSettings,
+              key,
+              base === undefined ? defaultValueFor(key) : base.value,
+            ),
+            input.patch,
+          )
+        : settings;
+      entries[key] = { value: readValue(fleet, key), stamp: nextStamp() };
       entriesChanged = true;
       if (wasPinned) {
         settings = applyValue(settings, key, readValue(input.previousSettings, key));
@@ -505,7 +561,7 @@ export function mergeIncomingSyncedSettings(input: {
   readonly incomingEntries: SettingsSyncEntries;
   readonly options?: SettingsSyncApplyOptions | undefined;
 }): { readonly settings: ServerSettings; readonly changed: boolean } {
-  if (!input.currentSettings.syncSettingsEnabled) {
+  if (!(input.options?.enabled ?? input.currentSettings.syncSettingsEnabled)) {
     return { settings: input.currentSettings, changed: false };
   }
 
@@ -542,28 +598,21 @@ export function mergeIncomingSyncedSettings(input: {
       const key = parsed.key;
       // Preserve this host's unstamped pre-upgrade custom value against any conflicting peer (even stamped).
       const isLegacyCollision =
+        input.options?.isKeyLocked?.(key) !== true &&
         incoming.stamp.envId !== input.selfEnvId &&
         existing !== undefined &&
         existing.stamp.ms === 0 &&
         existing.stamp.envId === input.selfEnvId &&
-        activeHostOverride(entries, input.selfEnvId, key) === undefined &&
+        getEntry(entries, hostOverrideEntryKey(input.selfEnvId, key)) === undefined &&
         !jsonEqual(readValue(input.currentSettings, key), normalized.value);
 
       entries[key] = normalized;
       entriesChanged = true;
       if (isLegacyCollision) {
         const hostKey = hostOverrideEntryKey(input.selfEnvId, key);
-        const priorHost = getEntry(entries, hostKey);
         entries[hostKey] = {
           value: readValue(input.currentSettings, key),
-          stamp:
-            priorHost === undefined
-              ? { ms: 0, counter: 0, envId: input.selfEnvId }
-              : {
-                  ms: priorHost.stamp.ms,
-                  counter: priorHost.stamp.counter + 1,
-                  envId: input.selfEnvId,
-                },
+          stamp: { ms: 0, counter: 0, envId: input.selfEnvId },
         };
       } else {
         keysToApply.add(key);
@@ -609,7 +658,7 @@ export function reapplyPendingSyncedSettings(input: {
   readonly appliedKeys: ReadonlyArray<SyncedServerSettingKey>;
 } {
   if (
-    !input.currentSettings.syncSettingsEnabled ||
+    !(input.options?.enabled ?? input.currentSettings.syncSettingsEnabled) ||
     input.currentSettings.deferredSyncedKeys.length === 0
   ) {
     return { settings: input.currentSettings, appliedKeys: [] };

@@ -434,7 +434,7 @@ export function SettingsRow({
     ? []
     : projectOverrides(context, scopedKeys, settingField);
   const syncedKeys = settingKeys.filter(isSyncedServerSettingKey);
-  const hasFleet = context !== null && (context.allEnvironments ?? context.environments).length > 1;
+  const hasFleet = context?.hasSyncPeers === true;
   const isSyncActive = <
     T extends {
       readonly environment: { readonly capabilities?: { readonly settingsSync?: boolean } };
@@ -453,6 +453,7 @@ export function SettingsRow({
       );
       if (!env || !isSyncActive(env.serverConfig)) continue;
       for (const key of syncedKeys) {
+        if (isManagedSettingPath(env.serverConfig.managedPolicy, key)) continue;
         const keyState = getSyncedKeyState(
           env.serverConfig.settings,
           env.environmentId,
@@ -521,7 +522,15 @@ export function SettingsRow({
     hasFleet &&
     syncedKeys.length > 0 &&
     context.connectedEnvironments.length > 0 &&
-    context.connectedEnvironments.every((environment) => isSyncActive(environment.serverConfig));
+    context.connectedEnvironments.every(
+      ({ serverConfig }) =>
+        isSyncActive(serverConfig) &&
+        syncedKeys.every(
+          (key) =>
+            !isManagedSettingPath(serverConfig.managedPolicy, key) &&
+            serverConfig.settings.syncedSettings[key] !== undefined,
+        ),
+    );
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
     ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
@@ -568,7 +577,9 @@ export function SettingsRow({
           ? {
               onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
                 clearProjectOverrides(entries, scopedKeys, settingField),
-              ...(writable ? { onSetLocalOverride: setLocalOverride } : {}),
+              ...(writable && settingField === undefined
+                ? { onSetLocalOverride: setLocalOverride }
+                : {}),
             }
           : {})}
       />

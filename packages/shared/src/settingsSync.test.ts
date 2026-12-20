@@ -12,6 +12,7 @@ import {
   type SettingsSyncStamp,
   type SnoozePresetSetting,
 } from "@t3tools/contracts";
+import { applyServerSettingsPatch } from "./serverSettings.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyLocalPatchToSyncedSettings,
@@ -46,7 +47,7 @@ const edit = (
   applyLocalPatchToSyncedSettings({
     selfEnvId,
     previousSettings,
-    nextSettings: { ...previousSettings, ...patch } as ServerSettings,
+    nextSettings: applyServerSettingsPatch(previousSettings, patch),
     patch,
     nowMs,
     options,
@@ -71,7 +72,111 @@ const provider = (id: string, slug: string): ServerProvider => ({
   skills: [],
 });
 
+const enabled = { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true };
+
 describe("settingsSync", () => {
+  it("requires opt-in and keeps provider instance preferences on their own machine", () => {
+    expect(DEFAULT_SERVER_SETTINGS.syncSettingsEnabled).toBe(false);
+    const local = edit(envA, enabled, { providerModelPreferences: {} }, 100);
+    expect(local.syncedSettings).toEqual({});
+  });
+
+  it("keeps a cleared legacy pin cleared when another machine joins", () => {
+    const seeded = reconcileDiskSyncedSettings({
+      settings: { ...enabled, snoozePresets: presetsA },
+      previousSettings: null,
+      envId: envA,
+      nowMs: 1,
+    }).settings;
+    const pin = edit(
+      envA,
+      seeded,
+      {
+        snoozePresets: DEFAULT_SNOOZE_PRESETS,
+        settingsSyncLocalOverrides: { snoozePresets: true },
+      },
+      2,
+    );
+    const clear = edit(envA, pin, { settingsSyncLocalOverrides: { snoozePresets: false } }, 3);
+    const joined = merge(envA, clear, {
+      snoozePresets: { value: presetsB, stamp: stamp(4, 0, envB) },
+    });
+    expect(joined.snoozePresets).toEqual(presetsB);
+    expect(getSyncedKeyState(joined, envA, "snoozePresets").localOverride).toBe(false);
+  });
+
+  it("does not copy a pinned sibling field into a partial fleet edit", () => {
+    const pin = edit(
+      envA,
+      enabled,
+      {
+        sourceControlWritingStyle: { customInstructions: "Local" },
+        settingsSyncLocalOverrides: { sourceControlWritingStyle: true },
+      },
+      1,
+    );
+    const edited = edit(
+      envA,
+      pin,
+      { sourceControlWritingStyle: { followChangeRequestTemplates: false } },
+      2,
+    );
+    expect(edited.sourceControlWritingStyle.customInstructions).toBe("Local");
+    expect(merge(envB, enabled, edited.syncedSettings).sourceControlWritingStyle).toEqual({
+      ...enabled.sourceControlWritingStyle,
+      followChangeRequestTemplates: false,
+    });
+  });
+
+  it("keeps a replacement chosen while sync is off when a deferred model returns", () => {
+    const model = { instanceId: ProviderInstanceId.make("codex"), model: "remote" };
+    const received = merge(
+      envA,
+      enabled,
+      { defaultModelSelection: { value: model, stamp: stamp(1, 0, envB) } },
+      { isModelAvailable: () => false },
+    );
+    const off = edit(envA, received, { syncSettingsEnabled: false }, 2);
+    const chosen = { ...model, model: "local" };
+    const local = edit(envA, off, { defaultModelSelection: chosen }, 3);
+    const resumed = edit(envA, local, { syncSettingsEnabled: true }, 4);
+    expect(resumed.deferredSyncedKeys).toEqual([]);
+    expect(resumed.syncedSettings.defaultModelSelection?.value).toEqual(chosen);
+  });
+
+  it("keeps the winning remote stamp when policy stops locking a custom local value", () => {
+    const setting = { value: presetsB, stamp: stamp(10, 0, envB) };
+    const locked = merge(
+      envA,
+      { ...enabled, snoozePresets: presetsA },
+      { snoozePresets: setting },
+      { isKeyLocked: (key) => key === "snoozePresets" },
+    );
+    expect(locked.snoozePresets).toEqual(presetsA);
+    const unlocked = reconcileDiskSyncedSettings({
+      settings: locked,
+      previousSettings: null,
+      envId: envA,
+      nowMs: 20,
+    }).settings;
+    expect(unlocked.syncedSettings.snoozePresets).toEqual(setting);
+    expect(unlocked.snoozePresets).toEqual(presetsB);
+  });
+
+  it("does not overwrite an explicit offline reset to the built-in default", () => {
+    const settings = merge(envA, enabled, {
+      threadGroupsEnabled: { value: true, stamp: stamp(10, 0, envB) },
+    });
+    const reset = reconcileDiskSyncedSettings({
+      settings: { ...settings, threadGroupsEnabled: false },
+      previousSettings: null,
+      envId: envA,
+      nowMs: 20,
+    }).settings;
+    expect(reset.threadGroupsEnabled).toBe(false);
+    expect(reset.syncedSettings.threadGroupsEnabled?.value).toBe(false);
+  });
+
   it("merges commutatively, associatively, and idempotently with HLC clock-skew ordering", () => {
     const a: SettingsSyncEntries = {
       snoozePresets: { value: presetsA, stamp: stamp(1000, 0, envA) },
@@ -113,15 +218,10 @@ describe("settingsSync", () => {
       ).toBe(true);
     }
 
-    const fastA = edit(
-      envA,
-      DEFAULT_SERVER_SETTINGS,
-      { threadGroupsEnabled: true },
-      1_700_000_600_000,
-    );
+    const fastA = edit(envA, enabled, { threadGroupsEnabled: true }, 1_700_000_600_000);
     const laterB = edit(
       envB,
-      merge(envB, DEFAULT_SERVER_SETTINGS, fastA.syncedSettings),
+      merge(envB, enabled, fastA.syncedSettings),
       { threadGroupsEnabled: false },
       1_700_000_001_000,
     );
@@ -141,7 +241,7 @@ describe("settingsSync", () => {
       threadGroupsEnabled: { value: true, stamp: stamp(9000, 0, envB) },
       futureV2Toggle: { value: "on", stamp: stamp(9000, 0, envB) },
     };
-    const merged = merge(envA, DEFAULT_SERVER_SETTINGS, incoming);
+    const merged = merge(envA, enabled, incoming);
     expect(merged.worktreesDirectory).toBe("");
     expect(merged.mcpServers).toEqual({});
     expect(merged.threadGroupsEnabled).toBe(true);
@@ -156,16 +256,12 @@ describe("settingsSync", () => {
 
     const editA = edit(
       envA,
-      DEFAULT_SERVER_SETTINGS,
+      enabled,
       { snoozePresets: presetsA, defaultModelSelection: sel1 },
       1000,
     );
     const resetA = edit(envA, editA, { snoozePresets: DEFAULT_SNOOZE_PRESETS }, 2000);
-    const syncedB = merge(
-      envB,
-      merge(envB, DEFAULT_SERVER_SETTINGS, editA.syncedSettings),
-      resetA.syncedSettings,
-    );
+    const syncedB = merge(envB, merge(envB, enabled, editA.syncedSettings), resetA.syncedSettings);
     expect(syncedB.snoozePresets).toEqual(DEFAULT_SNOOZE_PRESETS);
 
     const pinnedNull = edit(
@@ -197,13 +293,13 @@ describe("settingsSync", () => {
     });
 
     const legacyA = reconcileDiskSyncedSettings({
-      settings: { ...DEFAULT_SERVER_SETTINGS, snoozePresets: presetsA },
+      settings: { ...enabled, snoozePresets: presetsA },
       previousSettings: null,
       envId: envA,
       nowMs: 0,
     }).settings;
     const legacyB = reconcileDiskSyncedSettings({
-      settings: { ...DEFAULT_SERVER_SETTINGS, snoozePresets: presetsB },
+      settings: { ...enabled, snoozePresets: presetsB },
       previousSettings: null,
       envId: envB,
       nowMs: 0,
@@ -213,7 +309,7 @@ describe("settingsSync", () => {
     expect(getSyncedKeyState(mergedA, envA, "snoozePresets").localOverride).toBe(true);
 
     // Staggered rollout: a stamped peer write (ms > 0) also preserves an unstamped local custom value.
-    const stampedB = edit(envB, DEFAULT_SERVER_SETTINGS, { snoozePresets: presetsB }, 9000);
+    const stampedB = edit(envB, enabled, { snoozePresets: presetsB }, 9000);
     const staggeredA = merge(envA, legacyA, stampedB.syncedSettings);
     expect(staggeredA.snoozePresets).toEqual(presetsA);
     expect(getSyncedKeyState(staggeredA, envA, "snoozePresets").localOverride).toBe(true);
@@ -222,7 +318,7 @@ describe("settingsSync", () => {
     const newlyAllowed = reconcileDiskSyncedSettings({
       settings: {
         ...stampedB,
-        storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnMerge: true },
+        storageCleanup: { ...enabled.storageCleanup, worktreeOnMerge: true },
       },
       previousSettings: null,
       envId: envB,
@@ -231,7 +327,7 @@ describe("settingsSync", () => {
     expect(newlyAllowed.syncedSettings.storageCleanup?.stamp).toEqual(stamp(0, 0, envB));
 
     // Patch-only deletion sentinels (e.g. null price override) are rejected without wedging other keys.
-    const mixedValidAndInvalid = merge(envA, DEFAULT_SERVER_SETTINGS, {
+    const mixedValidAndInvalid = merge(envA, enabled, {
       usagePriceOverrides: { value: { "gpt-5": null }, stamp: stamp(11_000, 0, envB) },
       threadGroupsEnabled: { value: true, stamp: stamp(11_000, 1, envB) },
     });
@@ -241,7 +337,8 @@ describe("settingsSync", () => {
     // Boot reconcile applies an unapplied peer-stamped entry instead of restamping the stale local value.
     const unappliedPeer = reconcileDiskSyncedSettings({
       settings: {
-        ...DEFAULT_SERVER_SETTINGS,
+        ...enabled,
+        deferredSyncedKeys: ["threadGroupsEnabled"],
         syncedSettings: { threadGroupsEnabled: { value: true, stamp: stamp(12_000, 0, envB) } },
       },
       previousSettings: null,
@@ -254,8 +351,8 @@ describe("settingsSync", () => {
 
   it("stamps disk hand-edits, ignores locked keys, and defers/re-applies unavailable models", () => {
     const edited = reconcileDiskSyncedSettings({
-      settings: { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true },
-      previousSettings: DEFAULT_SERVER_SETTINGS,
+      settings: { ...enabled, threadGroupsEnabled: true },
+      previousSettings: enabled,
       envId: envA,
       nowMs: 5000,
     }).settings;
@@ -274,11 +371,10 @@ describe("settingsSync", () => {
     const claude = provider("claudeAgent", "claude-opus-4-6");
     const deferred = merge(
       envB,
-      DEFAULT_SERVER_SETTINGS,
+      enabled,
       { defaultModelSelection: { value: claudeSel, stamp: stamp(7000, 0, envA) } },
       {
-        isModelAvailable: (k, s) =>
-          isSyncedModelAvailableOnEnvironment(k, s, DEFAULT_SERVER_SETTINGS, [codex]),
+        isModelAvailable: (k, s) => isSyncedModelAvailableOnEnvironment(k, s, enabled, [codex]),
       },
     );
     expect(deferred.defaultModelSelection).toBeNull();

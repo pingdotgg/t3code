@@ -1612,10 +1612,10 @@ export const ServerSettings = Schema.Struct({
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Sync user preferences with other connected T3 environments. Off keeps this machine isolated. */
-  syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Replicated LWW map of fleet defaults and per-host overrides; omitted when empty. */
   syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  /** Synced keys whose desired model was unavailable and awaits provider readiness; omitted when empty. */
+  /** Settings waiting on model availability or a managed lock. */
   deferredSyncedKeys: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2207,6 +2207,7 @@ export const resolveIdleCompaction = (
 
 export const ServerSettingsOperation = Schema.Literals([
   "normalize",
+  "mixed-settings-merge",
   "check-exists",
   "create-provider-instance",
   "read-file",
@@ -2244,6 +2245,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "mixed-settings-merge") {
+      return "Send synced settings separately from other changes.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }

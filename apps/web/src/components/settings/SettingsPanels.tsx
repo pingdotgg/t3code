@@ -40,6 +40,7 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
+import { getSyncedKeyState } from "@t3tools/shared/settingsSync";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -2559,34 +2560,54 @@ export function MaintenanceSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="updates" title={gt`Updates`}>
-        <SettingsRow
-          serverScoped
-          settingKeys={["syncSettingsEnabled"]}
-          {...setting("sync-settings-across-environments")}
-          description={gt`Sync user preferences such as snooze presets, Labs toggles, and default models across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
-          resetAction={
-            settings.syncSettingsEnabled !== DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset settings sync to default`}
-                onClick={() =>
-                  updateSettings({
-                    syncSettingsEnabled: DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled,
-                  })
+        {hasServerTargets &&
+        connectedEnvironments.every(
+          ({ serverConfig }) => serverConfig?.environment.capabilities.settingsSync === true,
+        ) ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["syncSettingsEnabled"]}
+            {...setting("sync-settings-across-environments")}
+            description={gt`Sync user preferences such as snooze presets, Labs toggles, and default models across your connected environments. Turn off to keep this machine isolated from fleet sync.`}
+            resetAction={
+              settings.syncSettingsEnabled !== DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset settings sync to default`}
+                  onClick={() =>
+                    updateSettings({
+                      syncSettingsEnabled: DEFAULT_UNIFIED_SETTINGS.syncSettingsEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["syncSettingsEnabled"]}
+                checked={settings.syncSettingsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ syncSettingsEnabled: Boolean(checked) })
                 }
+                aria-label={gt`Sync settings across environments`}
               />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["syncSettingsEnabled"]}
-              checked={settings.syncSettingsEnabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ syncSettingsEnabled: Boolean(checked) })
-              }
-              aria-label={gt`Sync settings across environments`}
+            }
+          />
+        ) : null}
+        {(["sourceControlWritingStyle", "storageCleanup"] as const).map((key) =>
+          connectedEnvironments.some(
+            ({ environmentId, serverConfig }) =>
+              serverConfig?.environment.capabilities.settingsSync === true &&
+              serverConfig.settings.syncSettingsEnabled &&
+              getSyncedKeyState(serverConfig.settings, environmentId, key).localOverride,
+          ) ? (
+            <SettingsRow
+              key={key}
+              serverScoped
+              settingKeys={[key]}
+              title={key === "storageCleanup" ? gt`Cleanup` : gt`Commits & pull requests`}
             />
-          }
-        />
+          ) : null,
+        )}
         <SettingsRow
           serverScoped
           settingKeys={["enableProviderUpdateChecks"]}

@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   globalIdleCompaction,
   IdleCompactionMode,
+  isManagedSettingPath,
   isSyncedServerSettingKey,
   PROJECT_FILE_BACKED_SETTINGS,
   type ProjectFileBackedSettingKey,
@@ -196,7 +197,8 @@ export function settingInheritanceLayers(
     )
       ? "environment"
       : keySource;
-  const environmentSet = !Equal.equals(environmentValue, defaultValue);
+  const environmentSet =
+    syncState?.hasFleetValue === true || !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const syncedKey = syncState !== undefined && isSyncedServerSettingKey(key);
   const localOverride = syncedKey && syncState.localOverride;
@@ -330,9 +332,7 @@ export function SettingInheritance({
   const syncedKeys = keys.filter(isSyncedServerSettingKey);
   const isProjectScope = targets.some((target) => target.projectId !== null);
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
-  const hasFleet =
-    hasMultipleEnvironments ||
-    (scopeContext?.allEnvironments ?? scopeContext?.environments ?? environments).length > 1;
+  const hasFleet = scopeContext?.hasSyncPeers === true;
   const overrideSummary =
     overridingProjects.length > 0
       ? gt`${{ summary }} · ${plural(
@@ -357,7 +357,10 @@ export function SettingInheritance({
       .join(" · ");
     const syncEnabled =
       environment.serverConfig.environment.capabilities.settingsSync === true &&
-      environment.serverConfig.settings.syncSettingsEnabled;
+      environment.serverConfig.settings.syncSettingsEnabled &&
+      !syncedKeys.some((settingKey) =>
+        isManagedSettingPath(environment.serverConfig?.managedPolicy, settingKey),
+      );
     const keySyncStates = syncEnabled
       ? syncedKeys.map((settingKey) =>
           getSyncedKeyState(
@@ -378,7 +381,9 @@ export function SettingInheritance({
       key,
       messages,
       field,
-      showSync ? primarySyncState : undefined,
+      showSync && (primarySyncState?.hasFleetValue || localOverride || unappliedSynced)
+        ? primarySyncState
+        : undefined,
     );
     const winningLayer = layers.find((layer) => layer.effective);
     return [
