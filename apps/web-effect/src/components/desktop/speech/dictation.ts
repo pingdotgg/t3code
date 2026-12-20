@@ -291,7 +291,16 @@ export const startDictation = Effect.fn("dictation.start")(function* (
   if (status?.state === "missing-model") {
     const environments = Option.getOrElse(
       Option.flatten(
-        yield* core.voiceEnvironments.pipe(Stream.runHead, Effect.timeoutOption("2 seconds")),
+        yield* core.voiceEnvironments.pipe(
+          // Each environment starts unknown until its config arrives, which says if it hears here.
+          Stream.filter((entries) =>
+            entries.some(
+              (entry) => entry.environmentId === environmentId && entry.voiceTranscription !== null,
+            ),
+          ),
+          Stream.runHead,
+          Effect.timeoutOption("2 seconds"),
+        ),
       ),
       () => [],
     );

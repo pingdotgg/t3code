@@ -85,6 +85,8 @@ import { Toast } from "../src/ui/index.ts";
 import { Toaster, ToasterRelay } from "../src/ui/Toaster.ts";
 import { Confirmations } from "../src/ui/Confirmations.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import { QUIET_NO_SPEECH_MS } from "../src/components/composer/ComposerVoice.ts";
+import { TrackCitationSource } from "../src/components/composer/ComposerCitations.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import {
@@ -4663,4 +4665,184 @@ it.effect(
       assert.deepInclude(sent?.context?.records[0], { kind: "image", source: CAPTURE_SOURCE });
     }).pipe(Effect.provide(composerApp({ url: "/threads/thread-1", desktop: captures.desktop })));
   },
+);
+
+const startVoice = HtmlLocator.role("button", { name: "Start voice input" });
+const voiceSetup = Locator.text("Set up voice input");
+
+it.effect(
+  "reopening voice setup shows the model download still running, as apps/web [#51764]",
+  () => {
+    const downloaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(startVoice);
+      yield* play.click(HtmlLocator.role("button", { name: "Download model" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Downloading…" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Close" }));
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      // The mic reopens setup on the running download instead of starting a second one.
+      yield* play.click(startVoice);
+      yield* play.expect(HtmlLocator.role("button", { name: "Downloading…" })).toExist();
+      assert.strictEqual(microphone.opened(), 0);
+      assert.lengthOf((yield* PlayServers).primary.voice.downloads, 1);
+      yield* Deferred.succeed(downloaded, undefined);
+    }).pipe(
+      Effect.provide(
+        playComposer({ voice: { model: "missing", download: () => Deferred.await(downloaded) } }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "on this computer a missing model downloads beside the mic, and a failed download opens setup, as apps/web",
+  () => {
+    const download = Deferred.makeUnsafe<void, FakeUnavailable>();
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(startVoice);
+      yield* play.expect(Locator.text("Starting…")).toExist();
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: "Cancel download" })).toExist();
+      yield* Deferred.fail(download, new FakeUnavailable());
+      yield* play.expect(voiceSetup).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Try again" })).toExist();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: {
+            origin: "http://127.0.0.1:3773",
+            voice: { model: "missing", download: () => Deferred.await(download) },
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("a dictation that heard nothing shows a quiet note that clears itself, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(startVoice);
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    // Silence is not a failure, so there is nothing to retry.
+    yield* play.expect(Locator.text("No speech heard")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
+    yield* TestClock.adjust(`${QUIET_NO_SPEECH_MS} millis`);
+    yield* play.expect(Locator.text("No speech heard")).toBeAbsent();
+    yield* play.expect(startVoice).toExist();
+  }).pipe(Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("  ") } }))),
+);
+
+it.effect("dictating in a quote's comment editor fills the comment, not the prompt", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const inbox = yield* PreviewComposerInbox;
+    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+    yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+    yield* play.expect(HtmlLocator.label("Comment on selected text")).toExist();
+    const prompt = yield* editorValue;
+    yield* play.click(commentMic);
+    // apps/web's TextFieldDictationCover: the empty comment, not the prompt, places the level.
+    yield* play.expect(Locator.attr("data-citation-comment-dictation-level", "true")).toExist();
+    yield* speak;
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-citation-comment-editor", "true"),
+        HtmlLocator.role("button", { name: "Stop voice input" }),
+      ),
+    );
+    yield* play.expect(HtmlLocator.label("Comment on selected text")).toHaveValue("Why here?");
+    assert.strictEqual(yield* editorValue, prompt);
+  }).pipe(
+    Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("Why here?") } })),
+  ),
+);
+
+it.effect(
+  "a fresh quote's comment opens at the quoted text, and at its chip once that text unloads",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+      const comment = HtmlLocator.label("Comment on selected text");
+      const sourceAnchor = Locator.attr("id", /-source$/);
+      yield* play.expect(sourceAnchor).toExist();
+      yield* play.type(comment, "Why");
+      // The timeline virtualizes rows: the editor stays open, with what was typed, over the chip.
+      yield* play.mounted(TrackCitationSource, "Lost");
+      yield* play.expect(sourceAnchor).toBeAbsent();
+      yield* play.expect(comment).toHaveValue("Why");
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "Right arrow in the model search picks the highlighted model and stays in the picker",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      const search = HtmlLocator.label("Search models");
+      yield* play.type(search, "show");
+      yield* play.keydown(search, "ArrowRight", { selectionStart: "show".length });
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "SelectedModel"),
+        [
+          ComposerEvents.SelectedModel({
+            provider: ProviderInstanceId.make("devReplay"),
+            model: "showcase",
+          }),
+        ],
+      );
+      yield* play.expect(search).toExist();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("an empty draft on a stopped thread resumes it instead of sending", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, canResume: true });
+    yield* play.click(HtmlLocator.role("button", { name: "Resume thread" }));
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "RequestedResume"),
+      [ComposerEvents.RequestedResume()],
+    );
+    assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a fallback model notice's Use action switches back to the default model", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      modelFallback: {
+        key: "claude:2026-12-04T00:00:00Z",
+        fallbackModelName: "GPT-5",
+        defaultProviderName: "Claude",
+        defaultModelName: "Opus",
+        resetsAt: null,
+        defaultProvider: ProviderInstanceId.make("claude"),
+        defaultModel: "opus",
+      },
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Use Opus" }));
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "SelectedModel"),
+      [
+        ComposerEvents.SelectedModel({
+          provider: ProviderInstanceId.make("claude"),
+          model: "opus",
+        }),
+      ],
+    );
+  }).pipe(Effect.provide(playComposer())),
 );

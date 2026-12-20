@@ -54,6 +54,8 @@ export interface FakeVoice {
   readonly cloudKeys?: CloudSpeechKeys;
   /** The environment's local model: downloaded and selected unless `missing`. */
   readonly model?: "ready" | "missing";
+  /** Each model download, which installs the model once it succeeds; at once unless set. */
+  readonly download?: () => Effect.Effect<void, FakeUnavailable>;
 }
 
 export interface FakeServerOptions {
@@ -287,7 +289,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
       Effect.sync(() => Response.json(speechModels())),
     ),
     downloads: route(host, "/api/voice/models/download", () =>
-      Effect.sync(() => {
+      orFailure(voiceOptions.download?.() ?? Effect.void, () => {
         modelInstalled = true;
         return Response.json(speechModels());
       }),
