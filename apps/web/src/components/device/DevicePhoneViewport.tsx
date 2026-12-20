@@ -9,6 +9,7 @@ import type { DeviceShapeProfile } from "@t3tools/client-runtime/device/shape-pr
 import type { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
 import type { DeviceScreenSize, DeviceStreamClient } from "@t3tools/client-runtime/device/stream";
 import { mountDeviceViewer } from "./mountDeviceViewer";
+import { isPressMove } from "~/lib/pressPointer";
 
 const loadPhoneViewer = () => import("@t3tools/client-runtime/device/phone-viewer");
 
@@ -28,6 +29,7 @@ export function DevicePhoneViewport(props: {
   const gt = useGT();
   const viewerRef = useRef<PhoneViewer | null>(null);
   const interactionRef = useRef<ReturnType<typeof createPhoneInteraction> | null>(null);
+  const pressRef = useRef<{ pointerId: number; pointerType: string } | null>(null);
   const screenRef = useRef(props.screen);
   const foldAngleRef = useRef(props.foldAngle);
   const profileRef = useRef(props.profile);
@@ -108,11 +110,16 @@ export function DevicePhoneViewport(props: {
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             if (!interactionRef.current?.begin(event.pointerId, point(event), event.altKey)) return;
+            pressRef.current = { pointerId: event.pointerId, pointerType: event.pointerType };
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
             (event.currentTarget.closest('[role="application"]') as HTMLElement | null)?.focus();
           }}
-          onPointerMove={(event) => interactionRef.current?.move(event.pointerId, point(event))}
+          onPointerMove={(event) => {
+            const press = pressRef.current;
+            if (press && isPressMove(press, event))
+              interactionRef.current?.move(press.pointerId, point(event));
+          }}
           onPointerUp={(event) => {
             interactionRef.current?.move(event.pointerId, point(event));
             interactionRef.current?.end(event.pointerId);

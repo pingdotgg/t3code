@@ -101,7 +101,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -213,6 +213,7 @@ export class GitManager extends Context.Service<
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
+    readonly readNonDefaultBranch: GitVcsDriver.GitVcsDriver["Service"]["readNonDefaultBranch"];
     readonly localStatus: (
       input: VcsStatusInput,
       options?: GitLocalStatusOptions,
@@ -809,18 +810,26 @@ const AGENT_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
 
 function appendCoAuthors(body: string, coAuthors: ReadonlyArray<string>): string {
   const trimmed = body.trim();
-  const lower = trimmed.toLowerCase();
-  const missing = coAuthors.filter(
-    (coAuthor) => !lower.includes(coAuthor.slice(coAuthor.indexOf("<")).toLowerCase()),
-  );
-  if (missing.length === 0) return trimmed;
-  const trailers = missing.map((coAuthor) => `Co-authored-by: ${coAuthor}`).join("\n");
-  if (trimmed.length === 0) return trailers;
   const lastParagraph = trimmed.slice(trimmed.lastIndexOf("\n\n") + 1);
   const endsWithTrailers = lastParagraph
     .trim()
     .split("\n")
     .every((line) => /^[A-Za-z][\w-]*: \S/.test(line));
+  const emails = new Set(
+    endsWithTrailers
+      ? lastParagraph
+          .split("\n")
+          .flatMap(
+            (line) => line.match(/^Co-authored-by: .*(<[^<>]+>)$/i)?.[1]?.toLowerCase() ?? [],
+          )
+      : [],
+  );
+  const missing = coAuthors.filter(
+    (author) => !emails.has(author.slice(author.indexOf("<")).toLowerCase()),
+  );
+  if (missing.length === 0) return trimmed;
+  const trailers = missing.map((author) => `Co-authored-by: ${author}`).join("\n");
+  if (!trimmed) return trailers;
   return `${trimmed}${endsWithTrailers ? "\n" : "\n\n"}${trailers}`;
 }
 
@@ -1045,14 +1054,13 @@ export const make = Effect.gen(function* () {
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
       if (threadId === undefined) return NO_THREAD_CONTEXT;
-      const { thread, runs, visibleTurnItems } = yield* threads.getThreadProjection(threadId);
+      const { thread, runs, visibleItems, history } =
+        yield* threads.getPullRequestThreadContext(threadId);
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
       // every model behind a turn still visible here. Ancestor runs are best-effort.
-      const visibleRunIds = new Set(visibleTurnItems.flatMap(({ item }) => item.runId ?? []));
+      const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
       const ancestorRuns = yield* Effect.forEach(
-        new Set(
-          visibleTurnItems.flatMap(({ item }) => (item.threadId === threadId ? [] : item.threadId)),
-        ),
+        new Set(visibleItems.flatMap((item) => (item.threadId === threadId ? [] : item.threadId))),
         (ancestorId) =>
           threads.getThreadRecords(ancestorId, ["runs"]).pipe(
             Effect.map((records) => records.runs),
@@ -1067,8 +1075,10 @@ export const make = Effect.gen(function* () {
       const runSelections = startedRuns.map((run) => run.modelSelection);
       // A run that only answered questions took part in the thread but not in the change.
       const editingRunIds = new Set(
-        visibleTurnItems.flatMap(({ item }) =>
-          item.type === "file_change" && item.runId ? [item.runId] : [],
+        history.flatMap((item) =>
+          item.type === "file_change" && item.status === "completed" && item.runId
+            ? [item.runId]
+            : [],
         ),
       );
       const providers = yield* providerRegistry.getProviders;
@@ -1098,9 +1108,7 @@ export const make = Effect.gen(function* () {
         ),
         history: () => {
           const selected = selectHistory({
-            messages: visibleTurnItems.flatMap(
-              ({ item }) => historicalMessage(limitCommandOutput(item)) ?? [],
-            ),
+            messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
             coverage: "Digest of the thread that made this change, oldest first.",
             budget: PR_THREAD_CONTEXT_BYTES,
           });
@@ -2574,7 +2582,13 @@ export const make = Effect.gen(function* () {
     if (headContext.headBranch === details.branch || tracksForkHead) {
       return { headContext, lookup: true };
     }
+    // A push publishes any other branch under its own name, so a differently named upstream is the
+    // base it was cut from, and that base's own pull requests are not this branch's.
+    const upstreamIsOwnHead =
+      isPullRequestWorktreeLocalBranchName(details.branch) ||
+      isAliasOfUpstreamHead(details.branch, headContext.headBranch, details.upstreamRef ?? "");
     const upstreamHeadIsBase =
+      !upstreamIsOwnHead ||
       headContext.headBranch === details.defaultBranch ||
       (details.defaultBranch === null &&
         (headContext.headBranch === "main" || headContext.headBranch === "master")) ||
@@ -3096,6 +3110,7 @@ export const make = Effect.gen(function* () {
       kind: "phase_started",
       phase: "commit",
       label: "Committing...",
+      ...(preResolvedSuggestion && branch ? { createdBranch: branch } : {}),
     });
 
     let currentHookName: string | null = null;
@@ -5243,6 +5258,7 @@ export const make = Effect.gen(function* () {
   return GitManager.of({
     createWorktree,
     updateWorktreeSubmodules,
+    readNonDefaultBranch: gitCore.readNonDefaultBranch,
     localStatus,
     remoteStatus,
     status,

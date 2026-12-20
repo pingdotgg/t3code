@@ -27,7 +27,7 @@ import {
   shortcutForContext,
   shortcutKeyFromEvent,
 } from "../../keybindings";
-import { getKeyboardLayoutMap } from "../../keyboardLayout";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -469,6 +469,10 @@ export function filterKeybindingRows(
   if (textQuery.length === 0) return rows;
   if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
+  const matchesUnassigned = matches(
+    resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
+  );
+  const matchesAlways = matches(resolve(msg("Always")));
   const shortcutTokens = textQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
@@ -481,10 +485,12 @@ export function filterKeybindingRows(
       matches(row.command) ||
       matches(commandLabel(row.command, resolve)) ||
       matches(row.key) ||
+      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
       (row.binding !== null &&
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
+      (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );
@@ -545,9 +551,15 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  const labels = new Map<KeybindingCommand, string>();
+  const label = (command: KeybindingCommand) => {
+    const cached = labels.get(command);
+    if (cached !== undefined) return cached;
+    const text = commandLabel(command, resolve);
+    labels.set(command, text);
+    return text;
+  };
+  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
@@ -725,6 +737,7 @@ function normalizeShortcutKeyToken(key: string): string | null {
   if (normalized === "delete" || normalized === "home" || normalized === "end") {
     return normalized;
   }
+  if (normalized === "insert") return normalized;
   if (normalized === "pageup" || normalized === "pagedown") return normalized;
   return null;
 }

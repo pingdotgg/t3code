@@ -39,18 +39,31 @@ const FILES_MENU_ITEM = {
   on: false,
   systemImage: "folder",
 } as const;
+const SECRET_MENU_ITEM = {
+  id: "secret",
+  title: msg("Add Secret"),
+  group: "",
+  on: false,
+  systemImage: "lock",
+} as const;
 
-/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files. */
+/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files / Add Secret. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
   /** Without server config only photos can be offered. */
   readonly supportsFiles: boolean;
   readonly onPick: (source: "media" | "camera" | "files") => void;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const items = props.supportsFiles ? [...MEDIA_MENU, FILES_MENU_ITEM] : MEDIA_MENU;
+  const items = [
+    ...MEDIA_MENU,
+    ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
+    ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
+  ];
   return (
     <View
       layout={{
@@ -72,7 +85,8 @@ export function AttachButton(props: {
           }))}
           onSelect={(id) => {
             const item = items.find((candidate) => candidate.id === id);
-            if (item !== undefined) props.onPick(item.id);
+            if (item?.id === "secret") props.onAddSecret?.();
+            else if (item !== undefined) props.onPick(item.id);
           }}
         />
       ) : null}

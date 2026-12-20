@@ -11,13 +11,14 @@ import { t3Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
+  incomingShareFingerprint,
   mergeSharedText,
   parseIncomingSharePayloads,
   type ParsedIncomingShare,
@@ -83,9 +84,16 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     if (choice < 0) return false;
   }
 
+  const sending = activeRoute.name === "NewChat" ? appAtomRegistry.get(newChatDraftAtom) : null;
+  // A share that arrives mid-send goes to the next draft, not the thread being sent.
+  if (sending !== null) await newChatSent(sending.threadId);
   let draft = appAtomRegistry.get(newChatDraftAtom);
-  if (activeRoute.name !== "NewChat" || draft === null) {
+  if (appAtomRegistry.get(activeNavigationRouteAtom).name !== "NewChat" || draft === null) {
     beginNewChat();
+    // Keep the environment the sent draft was on, which the share would have used before.
+    if (sending?.environmentId && appAtomRegistry.get(newChatDraftAtom)?.environmentId === null) {
+      updateNewChat({ environmentId: sending.environmentId });
+    }
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
   const environmentId = resolveNewChatEnvironmentId();
@@ -126,7 +134,15 @@ async function ingestOnce(): Promise<void> {
   waitingForTarget = null;
   if (parsed !== null) await cleanupShareFiles(parsed.allFileURIs);
   try {
-    platform.clearIncomingSharePayloads();
+    // Both platforms keep one batch. A new share can replace it while we wait for the picker or files.
+    if (
+      parsed !== null &&
+      incomingShareFingerprint(platform.getIncomingSharePayloads()) !== parsed.fingerprint
+    ) {
+      pendingRerun = true;
+    } else {
+      platform.clearIncomingSharePayloads();
+    }
     pendingClearFingerprint = null;
   } catch {}
 }

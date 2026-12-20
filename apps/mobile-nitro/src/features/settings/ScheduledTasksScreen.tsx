@@ -8,6 +8,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -20,7 +21,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
@@ -33,6 +34,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
@@ -48,7 +50,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -112,7 +114,7 @@ const tasksAtom = (environmentId: EnvironmentId) =>
 /** apps/mobile's failure alert: interrupted commands stay quiet. */
 function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>): void {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-    void showAlert(title, String(squashAtomCommandFailure(result)));
+    void showAlert(title, atomCommandFailureMessage(result, mNow));
   }
 }
 
@@ -599,6 +601,10 @@ function ScheduledTaskEditor(props: {
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
         : currentDraft.schedule,
+      cannotInheritWebhookSettings(
+        (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
+        task?.schedule.type,
+      ),
     );
     if (
       currentDraft.schedule.mode === "webhook" &&
@@ -828,15 +834,24 @@ function ScheduledTaskEditor(props: {
                   const project = projects.find((item) => item.id === id);
                   if (!project) return;
                   updateDraft((current) => {
+                    const selectedProvider = config?.providers.find(
+                      (provider) => provider.instanceId === current.modelSelection?.instanceId,
+                    );
                     const keepsExplicitModel =
                       current.modelSelectionIsExplicit &&
                       (current.modelSelection === null ||
                         !config?.settings ||
-                        resolveProjectProviderInstanceEnabled(
-                          config.settings,
-                          project.id,
-                          current.modelSelection.instanceId,
-                        ));
+                        (selectedProvider
+                          ? resolveReportedProviderEnabled(
+                              config.settings,
+                              project.id,
+                              selectedProvider,
+                            )
+                          : resolveProjectProviderInstanceEnabled(
+                              config.settings,
+                              project.id,
+                              current.modelSelection.instanceId,
+                            )));
                     return {
                       ...changeDraftProject(current, project.id),
                       modelSelection: keepsExplicitModel

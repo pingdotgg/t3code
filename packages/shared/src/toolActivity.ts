@@ -1,4 +1,11 @@
-import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+  ToolLifecycleItemType,
+} from "@t3tools/contracts";
+
+const MULTI_COMMAND_NOTIFICATION_JOINER =
+  /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
 
 // The single-command summary written by backgroundWorkNotification, including optional exit code.
 export function commandNotificationLabel(
@@ -9,7 +16,8 @@ export function commandNotificationLabel(
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  return match ? { label: match[1]!, command: match[2]!, suffix: match[3]! } : undefined;
+  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
+  return { label: match[1]!, command: match[2]!, suffix: match[3]! };
 }
 
 export function truncatedCommandNotificationPrefix(
@@ -25,12 +33,41 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+export function commandDescription(input: unknown) {
+  const description = asRecord(input)?.description;
+  return typeof description === "string" && description.trim() ? { description } : {};
+}
+
 function asTrimmedString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "added":
+    case "create":
+      return "create";
+    case "modify":
+    case "modified":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "deleted":
+      return "delete";
+    case "move":
+      return "move";
+  }
 }
 
 export function claudeSkillInvocation(
