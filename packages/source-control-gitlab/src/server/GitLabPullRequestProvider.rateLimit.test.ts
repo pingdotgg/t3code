@@ -60,21 +60,28 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
-const host = "gitlab.example.test";
+// Branch lookups name no host, so their requests count for glab's default one.
+const host = "gitlab.com";
 
 /** A host whose GraphQL answers arrive after its REST ones, as GitLab.com's do under load. */
 const summariesOn = (remaining: ((answered: number) => number) | null) =>
   Effect.gen(function* () {
     const calls = { started: 0, answered: 0 };
-    const provider = yield* GitLabPullRequestProvider.make.pipe(
+    const { provider, gitlab } = yield* Effect.all({
+      provider: GitLabPullRequestProvider.make,
+      gitlab: GitLabCli.GitLabCli,
+    }).pipe(
       Effect.provide(
         GitLabPullRequestCli.layer.pipe(
-          Layer.provide(GitLabCli.layer),
+          Layer.provideMerge(GitLabCli.layer),
           Layer.provide(
             TestSourceControlHost.layer({
               process: {
                 run: (input) => {
                   calls.started += 1;
+                  if (input.args[0] === "mr") {
+                    return Effect.succeed(TestSourceControlHost.processOutput("[]"));
+                  }
                   const graphql = input.args[1] === "graphql";
                   const number = Number(/merge_requests\/(\d+)/u.exec(input.args[1] ?? "")?.[1]);
                   return Effect.sleep(graphql ? "2 seconds" : "1 second").pipe(
@@ -122,7 +129,16 @@ const summariesOn = (remaining: ((answered: number) => number) | null) =>
       });
     const readOne = (project: number, number: number, deferrable = true) =>
       readTogether([read(project, number, deferrable)]).pipe(Effect.map(([result]) => result!));
-    return { calls, read, readOne, readTogether };
+    /** A branch's merge request lookup, as background discovery makes it. */
+    const lookUp = (branch: number, deferrable = true) =>
+      Effect.result(
+        gitlab.listMergeRequests({
+          cwd: "/repo-0",
+          headSelector: `feature-${branch}`,
+          state: "all",
+        }),
+      ).pipe(Effect.provideService(SourceControlRateLimit.Deferrable, deferrable));
+    return { calls, lookUp, read, readOne, readTogether };
   });
 
 it.effect("starts at most half a minute's quota of sweep reads across checkouts", () =>
@@ -160,17 +176,20 @@ it.effect("starts at most half a minute's quota of sweep reads across checkouts"
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
-it.effect("holds sweep reads once the host's remainder is spoken for by requests in flight", () =>
+it.effect("counts what the host says other clients spent against the sweep's share", () =>
   Effect.gen(function* () {
-    // Another client spent most of the minute: 12 are left when the record answers, and this
-    // read's two GraphQL requests are still on their way.
-    const { calls, readOne } = yield* summariesOn(() => 12);
+    // An agent on the same account spent most of the minute: 15 are left when the record answers.
+    const { calls, read, readOne, readTogether } = yield* summariesOn(() => 15);
     expect((yield* readOne(0, 1))._tag).toBe("Success");
 
-    expect(yield* readOne(1, 2)).toMatchObject({
-      _tag: "Failure",
-      failure: { reason: "rate-limited", retryAt: 60_000, rateLimitResource: "background-sync" },
-    });
+    // A wave that would fit in those 15 three times over is held back whole.
+    const wave = yield* readTogether(Array.from({ length: 15 }, (_, index) => read(index, 2)));
+    for (const result of wave) {
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "rate-limited", retryAt: 60_000, rateLimitResource: "background-sync" },
+      });
+    }
     expect((yield* readOne(1, 2, false))._tag).toBe("Success");
     expect(calls.started).toBe(6);
 
@@ -186,5 +205,26 @@ it.effect("stops pacing a host that reports no request limit", () =>
     const all = yield* readTogether(Array.from({ length: 40 }, (_, index) => read(index, 2)));
     expect(all.every((result) => result._tag === "Success")).toBe(true);
     expect(calls.started).toBe(3 + 120);
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+it.effect("admits background branch lookups from the same share as the sweep's summaries", () =>
+  Effect.gen(function* () {
+    const { calls, lookUp, read, readTogether } = yield* summariesOn((answered) => 100 - answered);
+    yield* readTogether(Array.from({ length: 16 }, (_, index) => read(index, 1)));
+    expect(calls.started).toBe(48);
+
+    // A cold backfill of 54 branches in the same minute gets what is left of the share.
+    const lookups = yield* Effect.all(
+      Array.from({ length: 54 }, (_, index) => lookUp(index)),
+      { concurrency: "unbounded" },
+    );
+    expect(lookups.filter((result) => result._tag === "Success")).toHaveLength(2);
+    expect(calls.started).toBe(50);
+    // A thread's own event still looks its branch up at once.
+    expect((yield* lookUp(0, false))._tag).toBe("Success");
+
+    yield* TestClock.adjust("55 seconds");
+    expect((yield* lookUp(2))._tag).toBe("Success");
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );

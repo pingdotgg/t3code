@@ -13,6 +13,7 @@ import type {
   PullRequestViewerPermissions,
 } from "@t3tools/contracts";
 
+import { deferredUntil } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";
@@ -115,7 +116,12 @@ function gitLabProviderFailure(
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
   if (error._tag === "GitLabCliRateLimitError") {
-    return { reason: "rate-limited", retryAt: error.retryAt, rateLimitResource: error.resource };
+    return {
+      reason: "rate-limited",
+      retryAt: error.retryAt,
+      // This server's own pacing, not the host's refusal: callers must not pause the host over it.
+      ...(deferredUntil(error) === undefined ? {} : { rateLimitResource: "background-sync" }),
+    };
   }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (

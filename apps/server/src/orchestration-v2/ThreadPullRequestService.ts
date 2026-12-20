@@ -8,6 +8,7 @@ import {
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -136,7 +137,17 @@ export const make = Effect.gen(function* () {
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
   };
-  const failBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
+  // A read the host's provider deferred keeps its backfill attempts for the next pass.
+  const failBackfill = (
+    threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>,
+    cause?: Cause.Cause<unknown>,
+  ) => {
+    if (
+      cause !== undefined &&
+      SourceControlRateLimit.deferredUntil(Cause.squash(cause)) !== undefined
+    ) {
+      return;
+    }
     for (const thread of threads) {
       const remaining = pendingBackfill.get(thread.id);
       if (remaining === undefined) continue;
@@ -417,7 +428,7 @@ export const make = Effect.gen(function* () {
                     threadId: thread.id,
                     cause: Cause.pretty(cause),
                   }).pipe(
-                    Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
+                    Effect.tap(() => Effect.sync(() => failBackfill([thread], cause))),
                     Effect.as(null),
                   ),
               ),
@@ -495,7 +506,7 @@ export const make = Effect.gen(function* () {
               Effect.logWarning("thread branch pull request lookup failed", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group, cause)))),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
@@ -530,6 +541,8 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
       Effect.provideService(VcsProcess.Background, true),
+      // Sweeps and backfills come round again; a thread's own events read at once.
+      Effect.provideService(SourceControlRateLimit.Deferrable, request.threadId === null),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

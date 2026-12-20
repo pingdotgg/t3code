@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -1844,6 +1845,10 @@ export const make = Effect.gen(function* () {
           return exit.value.latest?.state === "open"
             ? PR_LOOKUP_CACHE_TTL
             : PR_LOOKUP_NO_OPEN_PR_CACHE_TTL;
+        }
+        // A lookup the host's provider held back is not a failure to back off from.
+        if (SourceControlRateLimit.deferredUntil(Cause.squash(exit.cause)) !== undefined) {
+          return Duration.zero;
         }
         return nextPrLookupFailureTtl(key);
       },

@@ -994,8 +994,12 @@ describe("PullRequestSyncReactor", () => {
         const answered = new Map<number, Array<number>>();
         const fixture = yield* makeHarness({
           batchesReads: () => false,
+          // One checkout each: the host's quota is shared by all of them.
           threads: links.map((link) =>
-            makeThread(`thread-${link.number}`, { pullRequests: [link] }),
+            makeThread(`thread-${link.number}`, {
+              projectId: ProjectId.make(`project-${link.number}`),
+              pullRequests: [link],
+            }),
           ),
           summary: (input) =>
             Effect.gen(function* () {

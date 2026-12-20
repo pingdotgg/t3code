@@ -808,9 +808,9 @@ export const make = Effect.gen(function* () {
     const pools = {
       // Wider than one summary batch, so reads that finish their cache checks at different
       // times still share batches.
-      batched: { width: 100, reads: yield* Semaphore.make(100) },
+      batched: yield* Semaphore.make(100),
       // One read per pull request, often a CLI process, so these keep the narrower width.
-      unbatched: { width: 25, reads: yield* Semaphore.make(25) },
+      unbatched: yield* Semaphore.make(25),
     };
     const isPaused = (pauseKey: string, atMs: number) => (pausedUntil.get(pauseKey) ?? 0) > atMs;
     // Judged once a slot is free, so a stack retry a sibling flags meanwhile still counts, and
@@ -836,7 +836,7 @@ export const make = Effect.gen(function* () {
       Array.from(groups).filter(([key]) => scope === "all" || requested.has(key)),
       ([, entries]) => pauseKeyOf(entries[0]!),
     );
-    yield* Effect.forEach(
+    const dueHosts = yield* Effect.forEach(
       groupsByHost,
       ([pauseKey, hostGroups]) => {
         // A host paused or with nothing due skips the lookup. Stack retries only flag groups on
@@ -845,26 +845,27 @@ export const make = Effect.gen(function* () {
           isPaused(pauseKey, nowMs) ||
           !hostGroups.some(([key, entries]) => isDue(key, entries, nowMs))
         ) {
-          return Effect.void;
+          return Effect.succeed([]);
         }
         return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
-          Effect.flatMap((batches) => {
-            const { width, reads } = batches ? pools.batched : pools.unbatched;
-            // A host that defers part of a sweep must not defer the same links every time.
-            const leastRecentlyReadFirst = hostGroups.toSorted(
-              ([left], [right]) => (lastSyncedAt.get(left) ?? 0) - (lastSyncedAt.get(right) ?? 0),
-            );
-            return Effect.forEach(
-              leastRecentlyReadFirst,
-              ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
-              {
-                concurrency: width,
-                discard: true,
-              },
-            );
+          Effect.map((batches) => {
+            const reads = batches ? pools.batched : pools.unbatched;
+            return hostGroups.map(([key, entries]) => ({ key, entries, pauseKey, reads }));
           }),
         );
       },
+      { concurrency: "unbounded" },
+    );
+    // Projects can share one host's quota, and a host that defers part of a sweep must not defer
+    // the same links every time: the least recently read go first, whatever their project.
+    const leastRecentlyReadFirst = dueHosts
+      .flat()
+      .toSorted(
+        (left, right) => (lastSyncedAt.get(left.key) ?? 0) - (lastSyncedAt.get(right.key) ?? 0),
+      );
+    yield* Effect.forEach(
+      leastRecentlyReadFirst,
+      ({ key, entries, pauseKey, reads }) => readIfDue(key, entries, pauseKey, reads),
       { concurrency: "unbounded", discard: true },
     );
     for (const [reason, { count, key }] of skips) {

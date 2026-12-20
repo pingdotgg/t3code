@@ -37,6 +37,27 @@ export const Deferrable = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/** A provider held a `Deferrable` read back to keep quota free; the host refused nothing. */
+export class SourceControlReadDeferredError extends Schema.TaggedError<SourceControlReadDeferredError>()(
+  "SourceControlReadDeferredError",
+  { retryAt: Schema.Number },
+) {
+  override get message(): string {
+    return `Background reads are waiting for the host's request quota. ${retryHint(this.retryAt)}`;
+  }
+}
+
+const isReadDeferred = Schema.is(SourceControlReadDeferredError);
+
+/** When a read that was deferred somewhere below `error` may go out, if one was. */
+export function deferredUntil(error: unknown): number | undefined {
+  for (let depth = 0; depth < 8 && error instanceof Error; depth++) {
+    if (isReadDeferred(error)) return error.retryAt;
+    error = error.cause;
+  }
+  return undefined;
+}
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
