@@ -12,6 +12,12 @@ import {
   mcpServerNoteCopy,
   sortAgentMcpServers,
 } from "@t3tools/client-runtime/tools-settings";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   AuthSettingsWriteScope,
@@ -250,9 +256,10 @@ function McpServerRow(props: {
   const note = mcpServerNote(server, config);
   const copy = note === null ? null : mcpServerNoteCopy(note, false);
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
-  const run = async (action: () => Promise<unknown>) => {
+  const alertFailure = useFailureAlert();
+  const run = async (action: () => Promise<AtomCommandResult<unknown, unknown>>) => {
     setBusy(true);
-    await action();
+    alertFailure(await action());
     setBusy(false);
   };
   const remove = () =>
@@ -271,9 +278,9 @@ function McpServerRow(props: {
               environmentId: props.environmentId,
               input: { server: server.name, removingFrom: null },
             });
-            if (result._tag === "Failure") return;
+            if (result._tag === "Failure") return result;
           }
-          await save({
+          return save({
             environmentId: props.environmentId,
             input: { patch: { mcpServers: { [server.name]: null } } },
           });
@@ -382,15 +389,18 @@ function AgentMcpServerSection(props: {
   );
   const { settings } = props;
   const isOff = (name: string) => isAgentMcpServerOff(settings, name);
-  const turnOn = (name: string) => {
+  const alertFailure = useFailureAlert();
+  const turnOn = async (name: string) => {
     if (perServerUpdates) {
-      void updateSettings({
-        environmentId: props.environmentId,
-        input: { patch: { setAgentMcpServerOff: { name, off: false } } },
-      });
+      alertFailure(
+        await updateSettings({
+          environmentId: props.environmentId,
+          input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+        }),
+      );
       return;
     }
-    void writeAgentMcpServerOff(
+    const result = await writeAgentMcpServerOff(
       props.environmentId,
       settings.disabledAgentMcpServers,
       { server: name, off: false },
@@ -400,13 +410,14 @@ function AgentMcpServerSection(props: {
           input: { patch: { disabledAgentMcpServers } },
         }),
     );
+    alertFailure(result);
   };
   const turnOnAction = (name: string) => (
     <RowAction
       label={gt({ context: "lets agents load an MCP server again" })`Turn on`}
       accessibilityLabel={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
       disabled={!props.canSwitch}
-      onPress={() => turnOn(name)}
+      onPress={() => void turnOn(name)}
     />
   );
   const footer = [
@@ -492,6 +503,20 @@ function AgentMcpServerSection(props: {
       ))}
     </SettingsSection>
   );
+}
+
+/** The commands here only log a failure, so the user hears about it this way. */
+function useFailureAlert() {
+  const gt = useGT();
+  const m = useMessages();
+  return (result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`The settings could not be saved.`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+        gt`The environment request failed.`,
+    );
+  };
 }
 
 function StatusRow(props: { readonly children: ReactNode }) {
