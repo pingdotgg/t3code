@@ -11006,17 +11006,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fetchRemoteBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRemoteBranch"] = Effect.fn(
     "fetchRemoteBranch",
   )(function* (input) {
+    const targetRef = `refs/remotes/${input.remoteName}/${input.remoteBranch}`;
     yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
       "fetch",
       "--quiet",
       "--no-tags",
       "--",
       input.remoteName,
-      `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
+      `+refs/heads/${input.remoteBranch}:${targetRef}`,
     ]);
 
     const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
-    const targetRef = `${input.remoteName}/${input.remoteBranch}`;
     if (!localBranchAlreadyExists) {
       return yield* createBranchAt(
         "GitVcsDriver.fetchRemoteBranch.materialize",
