@@ -276,16 +276,24 @@ export const make = Effect.gen(function* () {
             // replaces. The permit keeps the in-process empty-secret repair off a file mid-write.
             Effect.catchIf(
               (cause) => cause.reason._tag !== "AlreadyExists",
-              () =>
-                emptySecretRepair.withPermits(1)(
+              () => {
+                let created = false;
+                return emptySecretRepair.withPermits(1)(
                   Effect.scoped(
                     Effect.gen(function* () {
                       const file = yield* fileSystem.open(secretPath, { flag: "wx", mode: 0o600 });
+                      created = true;
                       yield* file.writeAll(value);
                       yield* file.sync;
                     }),
+                  ).pipe(
+                    // A failed write must not leave an empty or partial secret behind.
+                    Effect.tapError(() =>
+                      created ? fileSystem.remove(secretPath).pipe(Effect.ignore) : Effect.void,
+                    ),
                   ),
-                ),
+                );
+              },
             ),
           );
         }).pipe(
