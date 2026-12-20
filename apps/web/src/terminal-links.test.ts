@@ -521,6 +521,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/notes.txt:1: teh ==> the", "my dir/notes.txt:1"],
+    ["/tmp/my dir/notes.txt:1: teh ==> the", "/tmp/my dir/notes.txt:1"],
+  ])("opens the spaced file of the codespell typo %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
@@ -578,6 +587,21 @@ describe("extractTerminalLinks", () => {
       start: 0,
       end: text.length,
     });
+  });
+
+  it.each([
+    [
+      "my dir/a.cc:2:  Line ends in whitespace.  Consider deleting these extra spaces.  [whitespace/end_of_line] [4]",
+      "my dir/a.cc:2",
+    ],
+    ["./my dir/a.cc:3:  Missing space after ,  [whitespace/comma] [3]", "./my dir/a.cc:3"],
+    ["/tmp/my dir/a.cc:3:  Missing space before {  [whitespace/braces] [5]", "/tmp/my dir/a.cc:3"],
+  ])("opens the spaced file of the cpplint error %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
   });
 
   it.each([
