@@ -57,4 +57,39 @@ describe("thread undo notice", () => {
     showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/next") });
     expect(threadUndoClaimsShortcut()).toBe(true);
   });
+
+  it("keeps a newer action as the next undo when an older draft undo is refused", async () => {
+    setup();
+    let refuse!: () => void;
+    const draftUndo = vi.fn(
+      () =>
+        new Promise<{ readonly _tag: "Refused"; readonly message: string }>((resolve) => {
+          refuse = () => resolve({ _tag: "Refused", message: "Draft has new content" });
+        }),
+    );
+    showThreadUndoNotice({
+      action: "Discarded",
+      failureTitle: "Restore failed",
+      undo: draftUndo,
+      claim: ThreadUndo.begin("discard", "env/draft"),
+    });
+    const pendingDraftUndo = notice().undo();
+    await vi.waitFor(() => expect(draftUndo).toHaveBeenCalledOnce());
+
+    const newerUndo = vi.fn(async () => AsyncResult.success(undefined));
+    showThreadUndoNotice({
+      action: "Unpinned",
+      failureTitle: "Restore failed",
+      undo: newerUndo,
+      claim: ThreadUndo.begin("pin", "env/other"),
+    });
+    expect(notice().action).toBe("Unpinned");
+
+    refuse();
+    await pendingDraftUndo;
+    expect(notice().action).toBe("Unpinned");
+    await notice().undo();
+    expect(newerUndo).toHaveBeenCalledOnce();
+    expect(draftUndo).toHaveBeenCalledOnce();
+  });
 });
