@@ -124,6 +124,21 @@ describe("GitLabMediaFetch", () => {
     });
   });
 
+  it.effect("rejects a same-host redirect to plain HTTP", () => {
+    const harness = makeHarness({
+      respond: () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://gitlab.example.test/storage/shot.png" },
+        }),
+    });
+    return Effect.gen(function* () {
+      const url = `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`;
+      expect(yield* fetchOnce(harness, url)).toBeNull();
+      expect(harness.requests).toHaveLength(1);
+    });
+  });
+
   it.effect("uses the environment token only for glab's default host", () => {
     const publicHarness = makeHarness({
       environment: { GITLAB_TOKEN: "env-token" },
@@ -219,6 +234,18 @@ describe("GitLabMediaFetch", () => {
           yield* canFetch(
             selfHosted,
             `https://gitlab.example.test/group/project/uploads/${SECRET}/shot.png`,
+          ),
+        ).toBe(false);
+        expect(
+          yield* canFetch(
+            selfHosted,
+            `https://cdn.example.test/team/gallery/uploads/${SECRET}/photo.png`,
+          ),
+        ).toBe(false);
+        expect(
+          yield* canFetch(
+            publicHarness,
+            `http://gitlab.com/group/project/uploads/${SECRET}/shot.png`,
           ),
         ).toBe(false);
         expect(

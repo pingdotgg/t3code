@@ -1017,6 +1017,12 @@ export function makeSourceControlDefinitionRegistry(
     mediaUrl: (value) => {
       const url = httpUrl(value);
       if (url === null) return null;
+      // A known host owns its assets even when a self-hosted forge matches the same path.
+      const owner = definitions.find((definition) => definition.publicHost === url.hostname);
+      if (owner?.mediaUrl) {
+        const media = owner.mediaUrl(url);
+        return media === null ? null : { ...media, definition: owner };
+      }
       for (const definition of definitions) {
         const media = definition.mediaUrl?.(url);
         if (media != null) return { ...media, definition };

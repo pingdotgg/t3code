@@ -11,6 +11,14 @@ const parse = (url: string) => {
 };
 const kindOf = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?.definition.kind;
 
+describe("sourceControlClients.mediaUrl", () => {
+  it("keeps TanStack Source assets even when their paths resemble GitLab uploads", () => {
+    const url =
+      "https://source.tanstack.com/acme/app.private/assets/uploads/648d97c6eef5fc5df8d1004565b3ee5a/home.png";
+    expect(sourceControlClients.mediaUrl(url)?.definition.kind).toBe("tanstack-source");
+  });
+});
+
 describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("reads a GitHub pull request, lower-casing the repository", () => {
     expect(parse("https://github.com/T3Tools/T3Code/pull/123")).toEqual({

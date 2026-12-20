@@ -64,20 +64,12 @@ export const make = Effect.gen(function* () {
   ) {
     let target = URL.parse(url);
     for (let hop = 0; target !== null; hop += 1) {
-      if (
-        (target.protocol !== "https:" && target.protocol !== "http:") ||
-        target.username !== "" ||
-        target.password !== ""
-      ) {
+      if (target.protocol !== "https:" || target.username !== "" || target.password !== "") {
         return null;
       }
       // The token only goes back to the host it belongs to, and never in clear text.
       const authorization =
-        token !== null &&
-        target.protocol === "https:" &&
-        target.host.toLowerCase() === credentialHost
-          ? `Bearer ${token}`
-          : null;
+        token !== null && target.host.toLowerCase() === credentialHost ? `Bearer ${token}` : null;
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
         .execute(
           HttpClientRequest.get(target.href).pipe(
@@ -107,11 +99,9 @@ export const make = Effect.gen(function* () {
   // self-hosted instance must have a login, the same one T3 needs to read its issues. The token
   // never goes over plain HTTP.
   const access = Effect.fnUntraced(function* (source: URL) {
+    if (source.protocol !== "https:") return null;
     const host = source.host.toLowerCase();
-    const token =
-      source.protocol === "https:"
-        ? yield* credential(host).pipe(Effect.orElseSucceed(() => null))
-        : null;
+    const token = yield* credential(host).pipe(Effect.orElseSucceed(() => null));
     if (token === null && source.hostname.toLowerCase() !== PUBLIC_HOST) return null;
     return { host, token };
   });
