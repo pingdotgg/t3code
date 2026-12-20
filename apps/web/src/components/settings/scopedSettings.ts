@@ -32,7 +32,7 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, getMessages, msg } from "gt-react";
 
-import { matchingProviderInstance, type ScopedModelTarget } from "../../providerInstances";
+import { matchingScopedModel, type ScopedModelTarget } from "../../providerInstances";
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -340,6 +340,7 @@ export function planScopedSettingsPatch(
   patch: ScopedSettingsPatch,
   options?: {
     readonly deviceOnly?: boolean;
+    readonly resetTextGenerationModel?: boolean;
     readonly modelSource?: ScopedModelTarget & {
       readonly providersFor: (id: EnvironmentId) => readonly ServerProvider[] | undefined;
     };
@@ -373,8 +374,8 @@ export function planScopedSettingsPatch(
     for (const key of MODEL_KEYS) {
       const selection = sharedPatch[key];
       if (!selection?.instanceId) continue;
-      const provider = source.providers.find((entry) => entry.instanceId === selection.instanceId);
-      if (!provider) continue; // Text generators do not have a provider snapshot.
+      // Reset restores each server's stock selection, even across different accounts.
+      if (key === "textGenerationModelSelection" && options?.resetTextGenerationModel) continue;
       const needsTextGeneration =
         key !== "defaultModelSelection" && key !== "fallbackModelSelection";
       for (const { environmentId, label, projectId, settings } of resolveScopedSettingsTargets(
@@ -384,11 +385,13 @@ export function planScopedSettingsPatch(
         // Like the picker's availability check, providers that have not loaded yet do not refuse the save.
         const providers = source.providersFor(environmentId);
         if (!providers) continue;
-        const local = matchingProviderInstance(
+        const local = matchingScopedModel(
           { instanceId: selection.instanceId, model: selection.model ?? "" },
           source,
           { providers, settings },
+          needsTextGeneration,
         );
+        if (local === "generator") continue;
         if (
           !local ||
           !resolveReportedProviderEnabled(settings, projectId, local) ||

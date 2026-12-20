@@ -1,7 +1,6 @@
 import {
   isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
-  textGeneratorForSelection,
   type UnifiedSettings,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -15,7 +14,7 @@ import {
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
-  matchingProviderInstance,
+  matchingScopedModel,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import {
@@ -37,6 +36,7 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
           { settings: target.settings, providers: byEnvironment.get(target.environmentId) ?? [] },
           other.settings[key],
           { settings: other.settings, providers: byEnvironment.get(other.environmentId) ?? [] },
+          key !== "fallbackModelSelection" && key !== "defaultModelSelection",
         ),
     )
   );
@@ -59,7 +59,6 @@ export function useScopedModelDisabledReason(
       entries.map((entry) => entry.snapshot),
   };
   return (instanceId: ProviderInstanceId, model: string): string | null => {
-    const shownGenerator = textGeneratorForSelection(settings, instanceId);
     for (const candidate of targets) {
       const environment = environments.find(
         (entry) => entry.environmentId === candidate.environmentId,
@@ -67,24 +66,18 @@ export function useScopedModelDisabledReason(
       const unavailable = environment
         ? gt`This model is unavailable on ${{ environment: environment.label }}. Select that environment to choose its model separately.`
         : gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`;
-      const generator = textGeneratorForSelection(candidate.settings, instanceId);
-      if (shownGenerator !== undefined || generator !== undefined) {
-        // Only the shown environment's model list is loaded; elsewhere it must reach the same API.
-        if (
-          !generator?.enabled ||
-          generator.kind !== shownGenerator?.kind ||
-          generator.baseUrl !== shownGenerator.baseUrl
-        ) {
-          return unavailable;
-        }
-        continue;
-      }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
-      const local = matchingProviderInstance({ instanceId, model }, from, {
-        settings: candidate.settings,
-        providers,
-      });
+      const local = matchingScopedModel(
+        { instanceId, model },
+        from,
+        {
+          settings: candidate.settings,
+          providers,
+        },
+        textGeneration,
+      );
+      if (local === "generator") continue;
       if (!local || !entries.some((entry) => entry.instanceId === instanceId)) return unavailable;
       const eligibleProviders = requireCheckoutInvestigation
         ? providers.filter(isProviderCheckoutInvestigationCapable)

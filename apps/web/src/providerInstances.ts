@@ -5,6 +5,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveReportedProviderEnabled,
+  textGeneratorForSelection,
   type ModelSelection,
   type ProjectId,
   type ProviderDriverKind,
@@ -46,13 +47,40 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
-export interface ScopedModelTarget {
+interface ProviderTarget {
   readonly providers: readonly ServerProvider[];
   readonly settings: Pick<ServerSettings, "providerInstances">;
 }
 
+export interface ScopedModelTarget extends ProviderTarget {
+  readonly settings: ServerSettings;
+}
+
+// Text generators take precedence over providers at dispatch. Check the destination's
+// local ID too, so translating a provider never redirects text to a different API.
+export function matchingScopedModel(
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+  from: ScopedModelTarget,
+  to: ScopedModelTarget,
+  textGeneration: boolean,
+): ServerProvider | "generator" | undefined {
+  if (textGeneration) {
+    const source = textGeneratorForSelection(from.settings, selection.instanceId);
+    if (source) {
+      const target = textGeneratorForSelection(to.settings, selection.instanceId);
+      return target?.enabled && target.kind === source.kind && target.baseUrl === source.baseUrl
+        ? "generator"
+        : undefined;
+    }
+  }
+  const local = matchingProviderInstance(selection, from, to);
+  return local && textGeneration && textGeneratorForSelection(to.settings, local.instanceId)
+    ? undefined
+    : local;
+}
+
 // Registry hydration creates default instances even without a settings entry.
-function isImplicitDefault(provider: ServerProvider, target: ScopedModelTarget) {
+function isImplicitDefault(provider: ServerProvider, target: ProviderTarget) {
   const client = getProviderClient(provider.driver);
   return (
     client !== undefined &&
@@ -62,7 +90,7 @@ function isImplicitDefault(provider: ServerProvider, target: ScopedModelTarget) 
   );
 }
 
-function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, model: string) {
+function sharedModelScope(provider: ServerProvider, target: ProviderTarget, model: string) {
   const instance = target.settings.providerInstances[provider.instanceId];
   const { auth } = provider;
   if (auth.endpoint || auth.status === "unauthenticated") return undefined;
@@ -81,8 +109,8 @@ function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, m
 /** Match a setting, never a session or credentials. */
 export function matchingProviderInstance(
   selection: Pick<ModelSelection, "instanceId" | "model">,
-  from: ScopedModelTarget,
-  to: ScopedModelTarget,
+  from: ProviderTarget,
+  to: ProviderTarget,
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
   if (!source) return undefined;
@@ -106,7 +134,7 @@ export function matchingProviderInstance(
     if (!differentAccount && !placeholder) return exact;
   }
   if (!scope) return undefined;
-  const candidatesFor = (target: ScopedModelTarget) =>
+  const candidatesFor = (target: ProviderTarget) =>
     target.providers.filter(
       (provider) =>
         provider.driver === source.driver &&

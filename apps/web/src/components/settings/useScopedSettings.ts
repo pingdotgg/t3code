@@ -151,7 +151,10 @@ export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly, target } = useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
-  return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) => {
+  return (
+    patch: ScopedSettingsPatch,
+    options?: { readonly onFailed?: () => void; readonly resetTextGenerationModel?: boolean },
+  ) => {
     const modelSource =
       target && scope.environmentIds.length > 1
         ? {
@@ -167,7 +170,11 @@ export function useUpdateScopedSettings() {
           scope,
           current,
           patch,
-          { deviceOnly, ...(modelSource ? { modelSource } : {}) },
+          {
+            deviceOnly,
+            resetTextGenerationModel: options?.resetTextGenerationModel === true,
+            ...(modelSource ? { modelSource } : {}),
+          },
           m,
         ),
       options?.onFailed,

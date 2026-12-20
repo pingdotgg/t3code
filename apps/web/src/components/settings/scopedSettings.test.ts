@@ -967,6 +967,47 @@ describe("model selections across environments", () => {
     ]);
   });
 
+  it("resets each server to its own default even when accounts differ", () => {
+    const patch = {
+      textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      confirmThreadDelete: true,
+    };
+    const source = options([otherWorkspace]);
+    const reset = planScopedSettingsPatch(all, configured, patch, {
+      ...source,
+      resetTextGenerationModel: true,
+    });
+    expect(reset.clientPatch).toEqual({ confirmThreadDelete: true });
+    expect(reset.serverWrites.map((write) => write.patch.textGenerationModelSelection)).toEqual([
+      patch.textGenerationModelSelection,
+      patch.textGenerationModelSelection,
+    ]);
+    expect(planScopedSettingsPatch(all, configured, patch, source).serverWrites).toEqual([]);
+  });
+
+  it("never redirects generated text to an API that shadows the matching account", () => {
+    const settings = {
+      ...remoteSettings,
+      textGenerators: {
+        [remote.instanceId]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://example.com/v1",
+          enabled: true,
+          apiKey: "",
+        },
+      },
+    };
+    const targets = [configured[0]!, environment("Server", { settings })];
+    const plan = planScopedSettingsPatch(
+      all,
+      targets,
+      { textGenerationModelSelection: selection },
+      options([remote]),
+    );
+    expect(plan.unavailableReason).toContain("Server");
+    expect(plan.serverWrites).toEqual([]);
+  });
+
   it("compares workspaces and model options consistently from either environment", () => {
     const mixed = (choice: typeof selection, shown: number) =>
       defaultModelSelectionsAreMixed(

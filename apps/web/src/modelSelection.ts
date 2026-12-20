@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
+  textGeneratorForSelection,
 } from "@t3tools/contracts";
 import {
   type CustomModelDefinition,
@@ -331,11 +332,18 @@ export function sameScopedModelSelection(
   from: ScopedModelTarget,
   other: ModelSelection | null,
   to: ScopedModelTarget,
+  textGeneration = false,
 ): boolean {
-  // Text generators and providers still loading may have no snapshot.
+  if (!selection || !other) return Equal.equals(selection, other);
+  if (textGeneration) {
+    const a = textGeneratorForSelection(from.settings, selection.instanceId);
+    const b = textGeneratorForSelection(to.settings, other.instanceId);
+    if (a || b) {
+      return a?.kind === b?.kind && a?.baseUrl === b?.baseUrl && Equal.equals(selection, other);
+    }
+  }
+  // Preserve exact comparisons while provider snapshots are loading.
   if (
-    !selection ||
-    !other ||
     !from.providers.some((provider) => provider.instanceId === selection.instanceId) ||
     !to.providers.some((provider) => provider.instanceId === other.instanceId)
   ) {
