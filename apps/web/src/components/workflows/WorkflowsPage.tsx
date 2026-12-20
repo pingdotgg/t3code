@@ -28,7 +28,7 @@ import {
   ALL_ENVIRONMENTS_VALUE,
   settingsScopeEnvironmentLabel,
 } from "../settings/settingsScopeAxis";
-import type { WorkflowRunTarget } from "./workflowInbox.logic";
+import { workflowRunKey, type WorkflowRunTarget } from "./workflowInbox.logic";
 import { Button } from "../ui/button";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -155,9 +155,12 @@ export function WorkflowsPage() {
   const router = useRouter();
   // The history entry the run was opened from: Back returns there only from the entry it pushed,
   // not from an older one reached by Back or a saved link.
-  const runDetailFrom = useRef<number | null>(null);
+  const runDetailFrom = useRef<{ index: number; key: string } | null>(null);
   const openRunDetail = (target: WorkflowRunTarget) => {
-    runDetailFrom.current = router.state.location.state.__TSR_index;
+    runDetailFrom.current = {
+      index: router.state.location.state.__TSR_index,
+      key: workflowRunKey(target),
+    };
     // The entry under it names this run first: a pick in the list does not reach the address,
     // and Back would otherwise land on whatever run the address named before.
     void navigate({
@@ -166,12 +169,16 @@ export function WorkflowsPage() {
       replace: true,
     }).then(() => go({ ...runSearch(target), ...scopeView, detail: "run" }));
   };
-  const closeRunDetail = () => {
+  const closeRunDetail = (target: WorkflowRunTarget) => {
     const from = runDetailFrom.current;
     runDetailFrom.current = null;
-    if (from !== null && router.state.location.state.__TSR_index === from + 1) {
+    if (
+      from !== null &&
+      from.key === workflowRunKey(target) &&
+      router.state.location.state.__TSR_index === from.index + 1
+    ) {
       router.history.back();
-    } else select({ ...runs, ...scopeView });
+    } else select({ ...runSearch(target), ...scopeView });
   };
   const sidebar = useSidebar();
   // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.

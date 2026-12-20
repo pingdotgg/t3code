@@ -226,7 +226,7 @@ export function WorkflowInbox({
   /** The picked question's run shows in place of the question, with the decision below. */
   readonly runOpen: boolean;
   readonly onOpenRunDetail: (target: WorkflowRunTarget) => void;
-  readonly onCloseRunDetail: () => void;
+  readonly onCloseRunDetail: (target: WorkflowRunTarget) => void;
   /** Shows another run, such as the one a run was started by. */
   readonly onOpenRun: (target: WorkflowRunTarget) => void;
   /** The linked item shown in place of the detail, or null while the detail shows. */
@@ -333,9 +333,12 @@ export function WorkflowInbox({
   );
   const lookupPending = lookUp && unlisted.data === null && unlisted.error === null;
   const unlistedError = isWorkflowRequestError(unlisted.failure) ? null : unlisted.error;
-  // A failed read pins the pick like a link until its server can tell us what happened.
-  const named = source?.result._tag === "Success" && unlistedError === null ? linkedRun : wanted;
-  const extraEnvironmentId = unlisted.data === null ? null : wanted?.environmentId;
+  // Keep the pick while its linked item is open or its server cannot confirm its state.
+  const named =
+    shownTab === null && source?.result._tag === "Success" && unlistedError === null
+      ? linkedRun
+      : wanted;
+  const extraEnvironmentId = unlisted.isSuccess ? wanted?.environmentId : null;
   const sources = live.flatMap(({ environmentId, result }) => {
     if (result._tag !== "Success") return [];
     const snapshot =
@@ -606,7 +609,7 @@ export function WorkflowInbox({
       } else if (opener?.isConnected) opener.focus({ preventScroll: true });
       else focusList();
     }
-    onCloseRunDetail();
+    if (selected !== null) onCloseRunDetail(selected);
   };
   /** Esc in a layer: the linked item, then the run over the question, then back to the list. */
   const closeLayerOf = (target: EventTarget | null) => {
@@ -688,7 +691,7 @@ export function WorkflowInbox({
   // still in Needs you. Not by the row's key: the subscription can drop the question before the
   // answer's reply arrives.
   const advance = useStableCallback((from: string, picksAtAnswer: number) => {
-    if (allRuns || picks.current !== picksAtAnswer) return;
+    if (root.current === null || allRuns || picks.current !== picksAtAnswer) return;
     const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
     const row = queue.find((candidate) => candidate.key === next) ?? null;
     keepFocusInQueue(row);
