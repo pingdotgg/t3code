@@ -152,6 +152,7 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
+  detailsCardInlineDisabled = false,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -159,21 +160,27 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
+  /** Keeps an empty draft's card in the popover so the hero stays centered in the full canvas. */
+  detailsCardInlineDisabled?: boolean;
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
   const detailsCardTopInset = findBar?.bottom ?? 0;
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
+  const inlineCardEnabled = !detailsCardInlineDisabled;
+  const inlineCardOpen = inlineCardEnabled && detailsCardInlineOpen;
   // The preview avoids where an open inline card would sit, whether or not a
   // preview overlap has pushed the card itself into popover mode.
-  const preferredDetailsCard = resolveThreadDetailsCardLayout({
-    container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: null,
-    topInset: detailsCardTopInset,
-  });
+  const preferredDetailsCard = inlineCardEnabled
+    ? resolveThreadDetailsCardLayout({
+        container,
+        narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+        width: measurements.detailsCardWidth,
+        lane,
+        frame: null,
+        topInset: detailsCardTopInset,
+      })
+    : null;
   const measuredHeight =
     threadRef !== null &&
     detailsCardMeasurement !== null &&
@@ -208,12 +215,11 @@ export function resolveChatCanvasModel({
       findBar,
     });
   const { layout, chatLaneInsetEnd } = reserveWaitingCardLane(
-    resolveLayout(detailsCardInlineOpen ? detailsCard : null),
+    resolveLayout(inlineCardOpen ? detailsCard : null),
     {
       measurements,
       preview,
-      cardWaitsForTransition:
-        detailsCardInlineOpen && threadRef !== null && preferredDetailsCard === null,
+      cardWaitsForTransition: inlineCardOpen && threadRef !== null && preferredDetailsCard === null,
     },
   );
   // A closed card reports the presentation it would open in; otherwise opening it under a
@@ -230,15 +236,17 @@ export function resolveChatCanvasModel({
       : null);
   const openLayout =
     detailsCardInlineOpen || !openCard || !preview ? layout : resolveLayout(openCard);
-  const detailsCardPlacement = resolveThreadDetailsCardLayout({
-    container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: openLayout.frame,
-    overlapsDetailsCard: openLayout.overlapsDetailsCard,
-    topInset: detailsCardTopInset,
-  });
+  const detailsCardPlacement = inlineCardEnabled
+    ? resolveThreadDetailsCardLayout({
+        container,
+        narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+        width: measurements.detailsCardWidth,
+        lane,
+        frame: openLayout.frame,
+        overlapsDetailsCard: openLayout.overlapsDetailsCard,
+        topInset: detailsCardTopInset,
+      })
+    : null;
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,

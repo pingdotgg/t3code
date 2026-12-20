@@ -39,6 +39,28 @@ describe("chat canvas model", () => {
     expect(resolve(1400, 900)).toBe("popover");
   });
 
+  it("keeps an empty draft's details card in the popover so the hero stays centered", () => {
+    const resolve = (detailsCardInlineDisabled: boolean) =>
+      resolveChatCanvasModel({
+        measurements: { ...measurements(1200), maxChatWidth: 736, maxHtmlPreviewWidth: 736 },
+        detailsCardMeasurement: null,
+        threadRef,
+        preview: null,
+        detailsCardInlineOpen: true,
+        detailsCardInlineDisabled,
+      });
+    const inline = resolve(false);
+    expect(inline.detailsCardMode).toBe("inline");
+    expect(inline.layout.chat.left).toBeLessThan((1200 - 736) / 2);
+
+    const draft = resolve(true);
+    expect(draft.detailsCardMode).toBe("popover");
+    expect(draft.detailsCardPlacement).toBeNull();
+    expect(draft.preferredDetailsCard).toBeNull();
+    expect(draft.layout.chat).toEqual({ left: 232, width: 736, insetStart: 0, insetEnd: 0 });
+    expect(draft.chatLaneInsetEnd).toBe("0px");
+  });
+
   it("gives a closed card the presentation it opens in beside a dragged preview", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight: number | null = 400) =>
       resolveChatCanvasModel({
