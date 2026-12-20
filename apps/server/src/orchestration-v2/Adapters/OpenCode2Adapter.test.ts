@@ -47,6 +47,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -755,6 +756,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         })).terminal.status,
         "completed",
       );
+    }),
+  );
+
+  it.effect("gives an owned server's session the workspace variables and takes them back", () =>
+    Effect.gen(function* () {
+      const base = { PATH: "/usr/bin" };
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.environment", {
+            sessionID: SESSION,
+            variables: { ...base, GH_TOKEN: "work-token" },
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...promptSeq(),
+          execOk(),
+          ...req("session.environment", { sessionID: SESSION, variables: base }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { environment: base },
+      );
+      const work = { environment: { GH_TOKEN: Redacted.make("work-token") } };
+      yield* thread.turn("hi", { runtimePolicy: work });
+      yield* thread.turn("hi", { runtimePolicy: work });
+      yield* thread.turn("hi", { runtimePolicy: { environment: {} } });
     }),
   );
 
