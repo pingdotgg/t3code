@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "scenarios": "E2E_TELEMETRY_DISABLED=1 e2e run",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
@@ -17,7 +16,7 @@
     "@t3tools/provider-testing": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
-    "agent-device": "0.21.41",
+    "agent-device": "0.22.0",
     "e2e": "0.24.0",
     "effect": "catalog:",
     "playwright-core": "1.64.1",

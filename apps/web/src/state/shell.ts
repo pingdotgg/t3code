@@ -76,11 +76,11 @@ export const liveShellEnvironmentIdsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("web-live-shell-environment-ids"));
 
 export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
-  const catalog = AsyncResult.value(get(environmentCatalog.catalogAtom));
-  if (Option.isNone(catalog)) {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady || !catalogHasExpectedPrimary(catalog, expectsPrimaryEnvironment())) {
     return false;
   }
-  for (const environmentId of enabledEnvironmentIds(catalog.value)) {
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
     if (Option.isSome(get(environmentShell.stateValueAtom(environmentId)).snapshot)) {
       continue;
     }
@@ -88,7 +88,11 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
     );
-    if (connectionProjectionPhase(connection) !== "disconnected") {
+    // An enabled environment only reads as available until its supervisor publishes.
+    if (
+      connection.phase === "available" ||
+      connectionProjectionPhase(connection) !== "disconnected"
+    ) {
       return false;
     }
     if (connection.phase === "backoff" && connection.desired && connection.attempt <= 2) {
@@ -135,15 +139,23 @@ function catalogIsComplete(
   allowUnavailableDiscovery: boolean,
 ): boolean {
   if (!catalog.isReady) return false;
-  if (requiresPrimaryEnvironment) {
-    return Array.from(catalog.entries.values()).some(
-      (entry) => entry.target._tag === "PrimaryConnectionTarget",
-    );
-  }
+  if (!catalogHasExpectedPrimary(catalog, requiresPrimaryEnvironment)) return false;
   if (catalog.entries.size > 0) return true;
   const cloudDiscovery = readEmptyCatalogCloudDiscovery();
   return (
     cloudDiscovery === "settled" || (allowUnavailableDiscovery && cloudDiscovery === "unavailable")
+  );
+}
+
+function catalogHasExpectedPrimary(
+  catalog: EnvironmentCatalogState,
+  requiresPrimaryEnvironment: boolean,
+): boolean {
+  return (
+    !requiresPrimaryEnvironment ||
+    Array.from(catalog.entries.values()).some(
+      (entry) => entry.target._tag === "PrimaryConnectionTarget",
+    )
   );
 }
 

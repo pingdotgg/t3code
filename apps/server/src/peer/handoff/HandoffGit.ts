@@ -110,7 +110,7 @@ export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBa
   }
 }
 
-/** The branch is checked out in another worktree here, at another commit. */
+/** A carried subagent branch is checked out in another worktree here, at another commit. */
 export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBranchCheckedOutError>()(
   "HandoffBranchCheckedOutError",
   { branch: Schema.String },
@@ -216,6 +216,7 @@ interface SubmoduleDeclaration {
   readonly name: string;
   readonly path: string;
   readonly url: string | null;
+  readonly updateNone?: boolean;
   readonly invalidReason?: string;
 }
 
@@ -541,7 +542,7 @@ const make = Effect.gen(function* () {
         "--blob",
         `${rev}:.gitmodules`,
         "--get-regexp",
-        "^submodule\\..*\\.(path|url)$",
+        "^submodule\\..*\\.(path|url|update)$",
       ],
       { allowNonZeroExit: true, outputMode: "error" },
     );
@@ -554,19 +555,20 @@ const make = Effect.gen(function* () {
         detail: "Could not read .gitmodules.",
       });
     }
-    const byName = new Map<string, { path?: string; url?: string }>();
+    const byName = new Map<string, { path?: string; url?: string; update?: string }>();
     for (const record of listed.stdout.split("\0")) {
       if (record === "") continue;
       const newline = record.indexOf("\n");
       if (newline === -1) continue;
-      const match = /^submodule\.(.+)\.(path|url)$/.exec(record.slice(0, newline));
+      const match = /^submodule\.(.+)\.(path|url|update)$/.exec(record.slice(0, newline));
       if (match === null) continue;
       const [, name, field] = match;
       if (name === undefined || field === undefined) continue;
       const current = byName.get(name) ?? {};
       const value = record.slice(newline + 1);
       if (field === "path") current.path = value;
-      else current.url = value;
+      else if (field === "url") current.url = value;
+      else current.update = value;
       byName.set(name, current);
     }
     const byPath = new Map<string, SubmoduleDeclaration>();
@@ -606,7 +608,12 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-      byPath.set(normalized, { name, path: normalized, url: entryData.url });
+      byPath.set(normalized, {
+        name,
+        path: normalized,
+        url: entryData.url,
+        updateNone: entryData.update === "none",
+      });
     }
     return byPath;
   });
@@ -1875,13 +1882,14 @@ const make = Effect.gen(function* () {
             const decl = nestedDeclared.get(nestedPath);
             if (decl === undefined) continue;
             const nestedDisplay = `${displayPath}/${nestedPath}`;
+            const valid = yield* requireValidDeclaration(decl, nestedDisplay);
+            if (decl.updateNone === true) continue;
             if (fenced && !sub.trustedParent) {
               return yield* new HandoffGitStepError({
                 step: "submodule",
                 detail: `Submodule ${nestedDisplay} comes from a changed submodule commit, which requires a full-access link.`,
               });
             }
-            const valid = yield* requireValidDeclaration(decl, nestedDisplay);
             const nestedUrl = yield* resolveDeclaredUrl(sub.url, valid.url, nestedDisplay);
             nestedPlanned.push({
               name: valid.name,
@@ -2063,6 +2071,7 @@ const make = Effect.gen(function* () {
           : new Map<string, string>();
         const baseRemoteUrl = yield* readBaseRemoteUrl(repoRoot, input.branch);
         const skippedUncommittedChanges: Array<string> = [];
+        const updateNoneUncommittedChanges: Array<string> = [];
 
         for (const [subPath, snapshotSha] of snapshotGitlinks) {
           const decl = declaredByPath.get(subPath);
@@ -2083,14 +2092,36 @@ const make = Effect.gen(function* () {
             continue;
           }
 
+          const headDecl = trustedHeadModules.get(subPath);
+          const nameMatchesTrustedHead = headDecl !== undefined && headDecl.name === valid.name;
+          let localConfiguredUpdate: string | null = null;
+          if (nameMatchesTrustedHead) {
+            const localUpdateResult = yield* git(
+              repoRoot,
+              ["config", "--local", "--includes", "--get", "--", `submodule.${valid.name}.update`],
+              { allowNonZeroExit: true },
+            );
+            if (localUpdateResult.exitCode === 0 && localUpdateResult.stdout.trim() !== "") {
+              localConfiguredUpdate = localUpdateResult.stdout.trim();
+            }
+          }
+          const skipByUpdateNone =
+            localConfiguredUpdate !== null
+              ? localConfiguredUpdate === "none"
+              : decl.updateNone === true;
+          if (skipByUpdateNone) {
+            if (tipGitlinks.get(subPath) !== snapshotSha) {
+              updateNoneUncommittedChanges.push(subPath);
+            }
+            continue;
+          }
+
           const resolvedSnapshotUrl = yield* resolveDeclaredUrl(
             baseRemoteUrl,
             valid.url,
             subPath,
             repoRoot,
           );
-          const headDecl = trustedHeadModules.get(subPath);
-          const nameMatchesTrustedHead = headDecl !== undefined && headDecl.name === valid.name;
           const resolvedHeadUrl =
             headDecl !== undefined && headDecl.invalidReason === undefined && headDecl.url !== null
               ? resolveRelativeSubmoduleUrl(baseRemoteUrl, headDecl.url, path, repoRoot)
@@ -2142,6 +2173,12 @@ const make = Effect.gen(function* () {
             detail: `This move changes submodule ${skippedUncommittedChanges.join(", ")}, but worktree submodules are set to Skip here. Enable submodules in project settings, then move again.`,
           });
         }
+        if (updateNoneUncommittedChanges.length > 0) {
+          return yield* new HandoffGitStepError({
+            step: "submodule",
+            detail: `This move changes submodule ${updateNoneUncommittedChanges.join(", ")}, which is configured with update = none. Commit the submodule change or override its update setting, then move again.`,
+          });
+        }
         const plannedOverlap = findSubmoduleOverlap(plannedSubmodules, "");
         if (plannedOverlap !== null) {
           return yield* new HandoffGitStepError({ step: "submodule", detail: plannedOverlap });
@@ -2152,7 +2189,8 @@ const make = Effect.gen(function* () {
         resolvedCommonDir,
         Effect.gen(function* () {
           // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. A matching branch already checked out stays there.
+          // as the thread's own branch. The thread's branch stays with a checkout that already
+          // has it, whatever its commit there, and the moved work arrives detached.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2176,16 +2214,18 @@ const make = Effect.gen(function* () {
               allowNonZeroExit: true,
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
-            if (previous === commit) {
-              if (name === targetBranch && !(yield* branchAvailable)) targetBranch = null;
-              continue;
+            if (!(yield* branchAvailable)) {
+              if (name === targetBranch) {
+                targetBranch = null;
+                continue;
+              }
+              if (previous === commit) continue;
+              return yield* new HandoffBranchCheckedOutError({ branch: name });
             }
+            if (previous === commit) continue;
             const canAdvance =
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
-            if (!(yield* branchAvailable)) {
-              return yield* new HandoffBranchCheckedOutError({ branch: name });
-            }
             if (!canAdvance) {
               return yield* new HandoffBranchDivergedError({ branch: name });
             }

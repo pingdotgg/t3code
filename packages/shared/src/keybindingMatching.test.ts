@@ -82,4 +82,30 @@ describe("matchesKeybindingShortcut", () => {
     expect(matchesKeybindingShortcut(altGraph, ctrlAltEuro, "Win32")).toBe(false);
     expect(matchesKeybindingShortcut(altGraph, ctrlAltEuro, "MacIntel")).toBe(true);
   });
+
+  it("rejects standalone AltGraph ASCII input for unmodified shortcuts off macOS", () => {
+    const getModifierState = (k: "AltGraph") => k === "AltGraph";
+    const bareL = shortcut("l");
+    const altGrL = event("l", { code: "KeyL", getModifierState });
+
+    expect(matchesKeybindingShortcut(altGrL, bareL, "Linux")).toBe(false);
+    expect(matchesKeybindingShortcut(altGrL, bareL, "Win32")).toBe(false);
+    expect(matchesKeybindingShortcut(event("l", { code: "KeyL" }), bareL, "Linux")).toBe(true);
+
+    const ctrlAltE = { ...shortcut("e"), ctrlKey: true, altKey: true };
+    const conflatedCtrlAltE = event("e", {
+      code: "KeyE",
+      ctrlKey: true,
+      altKey: true,
+      getModifierState,
+    });
+    expect(matchesKeybindingShortcut(conflatedCtrlAltE, ctrlAltE, "Win32")).toBe(true);
+  });
+
+  it("matches Ctrl+Numpad2 that Electron on Wayland reports as Unidentified", () => {
+    const ctrl2 = { ...shortcut("2"), ctrlKey: true };
+    const ctrlNumpad2 = event("Unidentified", { code: "Numpad2", ctrlKey: true });
+
+    expect(matchesKeybindingShortcut(ctrlNumpad2, ctrl2, "Linux")).toBe(true);
+  });
 });

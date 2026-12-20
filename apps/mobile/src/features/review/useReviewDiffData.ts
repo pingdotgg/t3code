@@ -154,6 +154,8 @@ export function useReviewDiffData(input: {
   readonly draftContext: OrchestrationMessageContext | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
   readonly repositoryFilter: { readonly folder: string; readonly folders: string } | null;
+  /** A file kept even when test files are hidden, as the one a file link opened. */
+  readonly includePath?: string | undefined;
 }) {
   const { draftMessage, draftContext, selectedSection, threadKey } = input;
   const messages = useMessages();
@@ -302,11 +304,14 @@ export function useReviewDiffData(input: {
     if (!selectedSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
     }
-    return inlineReviewComments.filter((comment) => comment.sectionId === selectedSectionId);
+    return inlineReviewComments.filter(
+      (comment) => comment.sectionId === selectedSectionId && comment.text.trim().length > 0,
+    );
   }, [inlineReviewComments, selectedSectionId]);
+  const { includePath } = input;
   const shownDiff = useMemo(
-    () => filterPullRequestTestFiles(parsedDiff, hideTestFiles),
-    [parsedDiff, hideTestFiles],
+    () => filterPullRequestTestFiles(parsedDiff, hideTestFiles, includePath),
+    [parsedDiff, hideTestFiles, includePath],
   );
   const fileFilter = {
     ...hideTestFilesPreference,
@@ -319,6 +324,8 @@ export function useReviewDiffData(input: {
   const nativeReviewDiffData = getCachedNativeReviewDiffData({
     parsedDiff: fileFilter.parsed,
     comments: selectedSectionInlineComments,
+    locale,
+    resolve: messages,
   });
   const pendingReviewCommentCount = inlineReviewComments.length;
 

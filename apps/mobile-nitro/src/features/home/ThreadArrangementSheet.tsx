@@ -6,7 +6,7 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  getThreadListV2OrderedSection,
+  getThreadListOrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
@@ -40,6 +40,11 @@ import {
   threadListEnvironmentsAtom,
   useThreadListNow,
 } from "../../state/threadList.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
   steadyNavigationThreadShellsAtom,
@@ -50,6 +55,7 @@ import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
@@ -201,7 +207,8 @@ export function ThreadArrangementSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
@@ -215,17 +222,25 @@ export function ThreadArrangementSheet() {
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
+  // Older settled threads load in pages, as in the thread list.
+  const olderSettledScopes = useMemo(
+    () => [...configs.keys()].map((environmentId) => ({ environmentId, projectIds: null })),
+    [configs],
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderSettledScopes,
+    expanded: expanded.settled,
+    visibleCount: settledVisibleCount,
+  });
 
   const sections = useMemo(() => {
     const shared = {
       threads,
       now,
       pendingOrder,
-      settlementEnvironmentIds: new Set(configs.keys()),
-      snoozeEnvironmentIds: new Set(configs.keys()),
     };
-    const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
-    const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
+    const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
+    const active = getThreadListOrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
@@ -240,10 +255,16 @@ export function ThreadArrangementSheet() {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
-  const visibleSettled = sections.settled.slice(0, settledVisibleCount);
-  const settledCount = sections.settled.length;
+  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  const listedSettled = useMemo(
+    () => sections.settled.filter(isListedSettled),
+    [sections.settled, isListedSettled],
+  );
+  const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
+  const visibleSettled = listedSettled.slice(0, settledVisibleCount);
+  const settledCount = sections.settled.length + countUnloadedSettled(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
 
   const planners = useMemo(() => {
@@ -398,8 +419,7 @@ export function ThreadArrangementSheet() {
 
   const visiblePreview = preview?.orderVersion === orderVersion ? preview : null;
   const lastRow = rows.at(-1);
-  const contentHeight =
-    (lastRow ? lastRow.offset + lastRow.height : 0) + Math.max(insets.bottom, 24);
+  const contentHeight = (lastRow ? lastRow.offset + lastRow.height : 0) + Math.max(bottomInset, 24);
   const sourceRow = visiblePreview
     ? rows.find((row) => row.key === keyOf(visiblePreview.thread))
     : undefined;
@@ -445,7 +465,7 @@ export function ThreadArrangementSheet() {
               height: contentHeight,
               paddingLeft: insets.left,
               paddingRight: insets.right,
-              paddingBottom: Math.max(insets.bottom, 24),
+              paddingBottom: Math.max(bottomInset, 24),
             }}
           >
             {rows.map((item) => {
@@ -572,21 +592,28 @@ export function ThreadArrangementSheet() {
                     </>
                   ) : item.more ? (
                     <Pressable
-                      onPress={() =>
-                        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT)
-                      }
+                      onPress={() => {
+                        if (olderSettledShelf.loading) return;
+                        showMoreOlderSettled(olderSettledShelf, olderSettledFailed, () =>
+                          setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
+                        );
+                      }}
                       layout={{ flex: 1, height: item.height, justifyContent: "center" }}
                     >
                       <Text fontSize={14} color={theme.muted}>
-                        {m(
-                          msg`${plural(
-                            { count: settledCount - visibleSettled.length },
-                            {
-                              one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                              other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                            },
-                          )}`,
-                        )}
+                        {olderSettledShelf.loading
+                          ? m(msg({ context: "older threads are loading" })`Loading`)
+                          : olderSettledFailed
+                            ? m(msg`Could not load older threads. Retry`)
+                            : m(
+                                msg`${plural(
+                                  { count: settledCount - visibleSettled.length },
+                                  {
+                                    one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                    other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                  },
+                                )}`,
+                              )}
                       </Text>
                     </Pressable>
                   ) : (
