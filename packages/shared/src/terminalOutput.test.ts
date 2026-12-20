@@ -260,6 +260,18 @@ describe("appendTerminalOutput under adversarial output", () => {
     expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
     expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
   });
+
+  it("moves forward one tab stop per forward tab count, as saved output does", () => {
+    // `tput -T ansi ht` writes CSI I instead of a literal tab.
+    expect(feed(["lint:   FAIL\r\u001b[", "IPASS"]).text).toBe("lint:   PASS");
+    for (const [line, expected] of [
+      ["0123456789abcdefghij\r\u001b[2IX", "0123456789abcdefXhij"],
+      ["12345678\u009bIX", "12345678        X"],
+    ] as const) {
+      expect(feed([line]).text).toBe(expected);
+      expect(terminalOutputReplayLineEdits(line)).toBe(expected);
+    }
+  });
 });
 
 describe("terminalOutputResumeText", () => {

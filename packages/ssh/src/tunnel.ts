@@ -882,6 +882,43 @@ process.exitCode =
     : 1;
 NODE
 }
+# A home shared between machines has one owner lock for all of them. The server
+# also locks a file named <boot and PID namespace>@<hostname> (serverOwnerMachine.ts),
+# so one held under another machine's name is a server that no PID or loopback
+# port here reaches. Prints that hostname. Linux only.
+owner_elsewhere() {
+  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper owner-elsewhere "$DEFAULT_SERVER_HOME" 2>/dev/null
+    return
+  fi
+  node - "$DEFAULT_SERVER_HOME/userdata/server-owner-machines" 2>/dev/null <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const dir = process.argv[2];
+const machine = (
+  fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() +
+  "-" +
+  fs.readlinkSync("/proc/self/ns/pid")
+).replace(/[^a-z0-9-]/gi, "");
+for (const entry of fs.readdirSync(dir)) {
+  const at = entry.indexOf("@");
+  if (at <= 0 || !entry.endsWith(".sqlite") || entry.slice(0, at) === machine) continue;
+  let db;
+  try {
+    db = new DatabaseSync(path.join(dir, entry), { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 0; SELECT 1 FROM sqlite_schema;");
+  } catch (error) {
+    if (error?.errcode === 5) {
+      process.stdout.write(entry.slice(at + 1, -".sqlite".length));
+      break;
+    }
+  } finally {
+    db?.close();
+  }
+}
+NODE
+}
 resolve_default_runtime_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
@@ -1124,6 +1161,11 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
+  OWNER_HOST="$(owner_elsewhere || true)"
+  if [ -n "$OWNER_HOST" ]; then
+    printf 'The T3 server that holds %s runs on %s, which shares this home directory, so no server was started here. To use T3 on both machines, stop that server and replace %s with a symlink to a directory on a disk the machines do not share. Each machine then has its own T3 home.\\n' "$DEFAULT_SERVER_HOME" "$OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
+    exit 1
+  fi
   if [ "$OWNER_WAITED" -ge @@T3_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
     printf 'A T3 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
