@@ -66,7 +66,7 @@ import {
   openSpeechStream,
   speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
-import { claimSpeechPrewarm, forgetSpeechPrewarm } from "./speechPrewarm.ts";
+import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -1241,6 +1241,7 @@ const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
   const microphone = yield* Microphone.Microphone;
+  const speechPrewarm = yield* SpeechPrewarm.SpeechPrewarm;
   // Held sends outlive their composer, so they run in the service's own scope.
   const scope = yield* Effect.scope;
   const environments = yield* Environments.Environments;
@@ -2013,7 +2014,7 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
   const prewarm = Effect.fn("ComposerApi.voice.prewarm")(function* (environmentId: EnvironmentId) {
-    const claim = claimSpeechPrewarm(environmentId, yield* Clock.currentTimeMillis);
+    const claim = speechPrewarm.claim(environmentId, yield* Clock.currentTimeMillis);
     if (claim === null) return;
     const speech = yield* status(environmentId);
     // An exclusive preparation would reject a recording started while the model loads.
@@ -2184,7 +2185,7 @@ const make = Effect.gen(function* () {
         environmentId,
       ),
     selectModel: (environmentId, modelId) =>
-      Effect.sync(() => forgetSpeechPrewarm(environmentId)).pipe(
+      Effect.sync(() => speechPrewarm.forget(environmentId)).pipe(
         Effect.andThen(
           speechPost(
             "/api/voice/models/select",

@@ -19,8 +19,8 @@ export class FakeMicrophone extends Context.Service<
     readonly setDevices: (devices: ReadonlyArray<BrowserMicrophone>) => Effect.Effect<void>;
     /** Delivers `samples` to every recording open now. */
     readonly say: (samples: Float32Array) => void;
-    /** The recordings open now. */
-    readonly open: () => number;
+    /** How many recordings opened, stopped or not. */
+    readonly opened: () => number;
   }
 >()("@t3tools/web-effect/testkit/FakeMicrophone") {}
 
@@ -31,6 +31,7 @@ export const layer = Layer.effectContext(
     let devices: ReadonlyArray<BrowserMicrophone> = [{ deviceId: "mic-1", label: "Microphone" }];
     let nextFailure: string | null = null;
     const listeners = new Set<(samples: Float32Array, sampleRate: number) => void>();
+    let opened = 0;
     const microphone = Microphone.of({
       devices: Effect.sync(() => devices),
       changes: Stream.fromPubSub(changes),
@@ -46,6 +47,7 @@ export const layer = Layer.effectContext(
               }),
             );
           }
+          opened += 1;
           listeners.add(onSamples);
           return Effect.succeed({ stop: Effect.sync(() => void listeners.delete(onSamples)) });
         }),
@@ -62,7 +64,7 @@ export const layer = Layer.effectContext(
       say: (samples) => {
         for (const listener of listeners) listener(samples, SAMPLE_RATE);
       },
-      open: () => listeners.size,
+      opened: () => opened,
     });
     return Context.make(Microphone, microphone).pipe(Context.add(FakeMicrophone, control));
   }),

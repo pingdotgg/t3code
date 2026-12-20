@@ -24,6 +24,7 @@ import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/ht
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -104,6 +105,7 @@ import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
 import {
   CODEX_ENCODED,
   type FakeServer,
+  FakeUnavailable,
   type FakeServerOptions,
   provider,
   replay,
@@ -524,6 +526,27 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
   }),
 );
 
+/** A second of quiet, heard by every recording open now. */
+const speak = Effect.map(FakeMicrophone.FakeMicrophone, (microphone) =>
+  microphone.say(new Float32Array(16_000)),
+);
+
+/** The composer over a server whose Codex models hear audio, so a recording can attach raw. */
+const playComposerHearingAudio = makePlayApp({
+  url: "/threads/thread-1",
+  primary: {
+    serverConfig: {
+      providers: [
+        replay,
+        provider({
+          ...CODEX_ENCODED,
+          models: CODEX_ENCODED.models.map((model) => ({ ...model, supportsAudioInput: true })),
+        }),
+      ],
+    },
+  },
+});
+
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 const dictationPill = Locator.attr("data-chat-composer-dictation-pill", "true");
 
@@ -544,33 +567,25 @@ it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web [
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect(
-  "reaching the idle mic loads the environment's speech model, as apps/web [#53103]",
-  () => {
-    const prewarmed: Array<string> = [];
-    return Effect.gen(function* () {
-      yield* chooseEnvironmentVoice;
-      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      const mic = HtmlLocator.role("button", { name: "Start voice input" });
-      yield* play.fire(mic, "pointerenter");
-      yield* play.fire(mic, "focus");
-      assert.deepStrictEqual(prewarmed, [memoryEnvironmentId, memoryEnvironmentId]);
-      yield* play.click(mic);
-      const stop = HtmlLocator.role("button", { name: "Stop voice input" });
-      yield* play.fire(stop, "pointerenter");
-      assert.strictEqual(prewarmed.length, 2);
-      yield* play.click(stop);
-      yield* play.expect(mic).toExist();
-    }).pipe(
-      Effect.provide(
-        composerLayers({
-          voice: {
-            prewarm: (environmentId) => Effect.sync(() => void prewarmed.push(environmentId)),
-          },
-        }),
-      ),
-    );
-  },
+it.effect("reaching the idle mic loads the environment's speech model, as apps/web [#53103]", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const mic = HtmlLocator.role("button", { name: "Start voice input" });
+    yield* play.fire(mic, "pointerenter");
+    yield* play.fire(mic, "focus");
+    // Hover and focus both reach for the model; one load runs per interval.
+    assert.strictEqual(server.voice.prepares.length, 1);
+    yield* play.click(mic);
+    // Past the interval, the recording's Stop still loads nothing.
+    yield* TestClock.adjust("3 minutes");
+    const stop = HtmlLocator.role("button", { name: "Stop voice input" });
+    yield* play.fire(stop, "pointerenter");
+    assert.strictEqual(server.voice.prepares.length, 1);
+    yield* play.click(stop);
+    yield* play.expect(mic).toExist();
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -586,29 +601,15 @@ it.effect(
       yield* play.expect(dictationPill).toExist();
       yield* play.expect(dictationLevel).toBeAbsent();
       yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+      yield* speak;
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
       yield* play.expect(Locator.text("Cleaning up…")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
       yield* expectDraft(play, "hello world");
       yield* play.expect(dictationPill).toBeAbsent();
     }).pipe(
-      Effect.provide(
-        composerLayers({
-          voice: {
-            activity: Stream.concat(
-              Stream.succeed({
-                level: 0.4,
-                levels: 1,
-                preview: { committed: "hello ", tentative: "wor" },
-              }),
-              Stream.never,
-            ),
-            stop: Effect.succeed("hello world"),
-            // Cleanup never answers, so only Skip can finish the dictation.
-            cleanUp: () => Effect.never,
-          },
-        }),
-      ),
+      // Cleanup never answers, so only Skip can finish the dictation.
+      Effect.provide(playComposer({ voice: { cleanUp: () => Effect.never } })),
     ),
 );
 
@@ -621,18 +622,13 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Ship"));
       yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
-      yield* play.expect(Locator.attr("data-chat-composer-dictation-pill", "true")).toExist();
+      yield* play.expect(dictationPill).toExist();
       yield* play.expect(dictationLevel).toBeAbsent();
+      yield* speak;
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
       yield* expectDraft(play, "Ship hello world");
-      yield* play.expect(Locator.attr("data-chat-composer-dictation-pill", "true")).toBeAbsent();
-    }).pipe(
-      Effect.provide(
-        composerLayers({
-          voice: { activity: Stream.never, stop: Effect.succeed("hello world") },
-        }),
-      ),
-    ),
+      yield* play.expect(dictationPill).toBeAbsent();
+    }).pipe(Effect.provide(playComposer())),
 );
 
 // Two threads' composers on one page, as App keeps them, with the indicator App shows.
@@ -696,6 +692,7 @@ it.effect(
 
       play.root.setProps({ firstShown: false });
       yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toExist();
+      yield* speak;
       yield* play.click(
         Locator.inside(
           Locator.attr("data-voice-owner-indicator", ""),
@@ -710,7 +707,7 @@ it.effect(
 
       play.root.setProps({ firstShown: true });
       yield* expectDraft(play, "hello world");
-    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 // A new-thread page's draft composer, which unmounts when the page is left, with App's indicator.
@@ -772,31 +769,34 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
       play.root.setProps({ shown: false });
+      yield* speak;
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
       yield* play.expect(indicator).toBeAbsent();
       const stored = yield* api.loadDraft("draft:draft-1");
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
-    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
   "a raw recording stopped from the indicator after its draft's page left attaches to that draft, as apps/web",
   () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(1_765_000_000_000);
       yield* chooseEnvironmentVoice;
       yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
         core.updateDevicePreferences({ voiceRawAudio: true }),
       );
+      const server = (yield* PlayServers).primary;
       const api = yield* ComposerApi.ComposerApi;
       const indicator = Locator.attr("data-voice-owner-indicator", "");
       const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      const startedAt = yield* Clock.currentTimeMillis;
       yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
       play.root.setProps({ shown: false });
+      yield* speak;
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
@@ -808,24 +808,9 @@ it.effect(
         stored?.attachments.map((attachment) => attachment.type),
         ["file"],
       );
-      assert.strictEqual(stored?.attachments[0]?.name, "recording-1765000000000.wav");
-    }).pipe(
-      Effect.provide(
-        composerLayers({
-          catalog: {
-            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
-            providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) => ({
-              ...provider,
-              models: provider.models.map((model) => ({ ...model, supportsAudioInput: true })),
-            })),
-          },
-          voice: {
-            stop: Effect.succeed("transcribed instead"),
-            stopRecording: Effect.succeed(new Uint8Array(4 * 16_000)),
-          },
-        }),
-      ),
-    ),
+      assert.strictEqual(stored?.attachments[0]?.name, `recording-${startedAt}.wav`);
+      assert.strictEqual(server.voice.transcriptions.length, 0);
+    }).pipe(Effect.provide(playComposerHearingAudio)),
 );
 
 let held: Deferred.Deferred<void> | null = null;
@@ -895,6 +880,7 @@ it.effect(
       const api = yield* ComposerApi.ComposerApi;
       const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
       yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* speak;
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Transcribing…" })).toExist();
 
@@ -904,7 +890,7 @@ it.effect(
       yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toBeAbsent();
       const stored = yield* api.loadDraft("draft:draft-1");
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
-    }).pipe(Effect.provide(composerLayers({ voice: { stop: Deferred.await(heard) } })));
+    }).pipe(Effect.provide(playComposer({ voice: { transcribe: () => Deferred.await(heard) } })));
   },
 );
 
@@ -922,6 +908,7 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
       play.root.setProps({ shown: false });
+      yield* speak;
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
@@ -931,18 +918,7 @@ it.effect(
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
     }).pipe(
       Effect.provide(
-        composerLayers({
-          voice: {
-            stop: Effect.succeed("hello world"),
-            cleanUp: () =>
-              Effect.fail(
-                new ComposerApi.VoiceCaptureError({
-                  stage: "cleanup",
-                  cause: "cleanup down",
-                }),
-              ),
-          },
-        }),
+        playComposer({ voice: { cleanUp: () => Effect.fail(new FakeUnavailable()) } }),
       ),
     ),
 );
@@ -1000,12 +976,12 @@ const QuestionComposerPage = Html.component({
 
 it.effect(
   "a question's dictation finished after its thread was left cleans up against the answer and lands in it, as apps/web",
-  () => {
-    const contexts: Array<string> = [];
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const api = yield* ComposerApi.ComposerApi;
       const registry = yield* AtomRegistry.AtomRegistry;
+      const server = (yield* PlayServers).primary;
       const key = threadKey({
         environmentId: memoryEnvironmentId,
         threadId: ThreadId.make("thread-1"),
@@ -1030,11 +1006,15 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
       play.root.setProps({ shown: false });
+      yield* speak;
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
       yield* play.expect(indicator).toBeAbsent();
-      assert.deepStrictEqual(contexts, ["Use Postgres"]);
+      assert.deepStrictEqual(
+        server.voice.cleanups.map((request) => request.draft.text),
+        ["Use Postgres"],
+      );
       assert.strictEqual(
         registry.get(drafts)[answerQuestion.requestId]?.draft?.answers["db"]?.customAnswer,
         "Use Postgres or SQLite",
@@ -1044,20 +1024,8 @@ it.effect(
         "the thread's own prompt",
       );
     }).pipe(
-      Effect.provide(
-        composerLayers({
-          voice: {
-            stop: Effect.succeed("or SQLite"),
-            cleanUp: (request) =>
-              Effect.sync(() => {
-                contexts.push(request.draft.text);
-                return request.transcript;
-              }),
-          },
-        }),
-      ),
-    );
-  },
+      Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("or SQLite") } })),
+    ),
 );
 
 it.effect(
@@ -1202,20 +1170,23 @@ it.effect(
       const location = router.location();
       assert.strictEqual(location.route._tag, "NewThread");
       assert.include(location.url, "project=proj-1");
+      yield* speak;
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
       yield* play.expect(indicator).toBeAbsent();
-    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a failed transcription offers Retry, which transcribes the kept recording", () => {
-  const retried: Array<string> = [];
-  let starts = 0;
+  let attempts = 0;
   return Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
+    const server = (yield* PlayServers).primary;
+    const microphone = yield* FakeMicrophone.FakeMicrophone;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* speak;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
 
     yield* play.expect(Locator.text("Transcription failed")).toExist();
@@ -1230,26 +1201,15 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
     );
 
     yield* expectDraft(play, "hello world");
-    assert.deepStrictEqual(retried, ["voice-recording-1"]);
-    assert.strictEqual(starts, 1);
+    assert.strictEqual(server.voice.transcriptions.length, 2);
+    assert.strictEqual(microphone.opened(), 1);
     yield* play.expect(Locator.text("Transcription failed")).toBeAbsent();
   }).pipe(
     Effect.provide(
-      composerLayers({
+      playComposer({
         voice: {
-          start: () => Effect.sync(() => void starts++),
-          stop: Effect.fail(
-            new ComposerApi.VoiceCaptureError({
-              stage: "transcribe",
-              cause: "transcriber down",
-              recording: "voice-recording-1",
-            }),
-          ),
-          retry: (recording) =>
-            Effect.sync(() => {
-              retried.push(recording);
-              return "hello world";
-            }),
+          transcribe: () =>
+            attempts++ === 0 ? Effect.fail(new FakeUnavailable()) : Effect.succeed("hello world"),
         },
       }),
     ),
@@ -1264,10 +1224,10 @@ it.effect("a microphone that failed to open offers Record again, which records a
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.expect(Locator.text("Mic blocked")).toExist();
-    assert.strictEqual(microphone.open(), 0);
+    assert.strictEqual(microphone.opened(), 0);
     yield* play.click(HtmlLocator.role("button", { name: "Record again" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
-    assert.strictEqual(microphone.open(), 1);
+    assert.strictEqual(microphone.opened(), 1);
     yield* play.expect(Locator.text("Mic blocked")).toBeAbsent();
     // A thread's recording outlives its composer, so stop it before this one unmounts.
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
@@ -1289,12 +1249,10 @@ it.effect("a missing microphone says so and offers Voice settings, as apps/web [
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("a cloud choice records at once and transcribes with that provider", () => {
-  const started: Array<ComposerApi.CloudVoiceTarget | null> = [];
-  const keyChecks: Array<string> = [];
-  let statusReads = 0;
-  return Effect.gen(function* () {
+it.effect("a cloud choice records at once and transcribes with that provider", () =>
+  Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const server = (yield* PlayServers).primary;
     yield* core.updateDevicePreferences({
       voiceDestination: "cloud",
       voiceEnvironmentId: memoryEnvironmentId,
@@ -1303,38 +1261,23 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
 
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* speak;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     yield* expectDraft(play, "hello world");
     // No status probe, so no "Set up voice input" model download.
     yield* play.expect(Locator.text("Set up voice input")).toBeAbsent();
-    assert.strictEqual(statusReads, 0);
-    assert.deepStrictEqual(keyChecks, ["openai"]);
-    const target = started[0];
-    assert.exists(target);
-    assert.strictEqual(target.provider, "openai");
-    assert.strictEqual(target.environmentId, memoryEnvironmentId);
-    assert.isTrue(yield* target.stillChosen);
-    // Choosing another destination drops audio still meant for OpenAI.
+    assert.strictEqual(server.voice.statusReads.length, 0);
+    assert.strictEqual(server.voice.cloudKeyReads.length, 1);
+    assert.deepStrictEqual(server.voice.transcriptions, [{ cloudProvider: "openai" }]);
+
+    // Choosing another destination mid-recording drops audio still meant for OpenAI.
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* speak;
     yield* chooseEnvironmentVoice;
-    assert.isFalse(yield* target.stillChosen);
-  }).pipe(
-    Effect.provide(
-      composerLayers({
-        voice: {
-          status: () =>
-            Effect.sync(() => {
-              statusReads++;
-              return null;
-            }),
-          requireCloudKey: (target) => Effect.sync(() => void keyChecks.push(target.provider)),
-          start: (_microphones, options) =>
-            Effect.sync(() => void started.push(options?.cloud ?? null)),
-          stop: Effect.succeed("hello world"),
-        },
-      }),
-    ),
-  );
-});
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    assert.deepStrictEqual(server.voice.transcriptions, [{ cloudProvider: "openai" }]);
+  }).pipe(Effect.provide(playComposer({ voice: { cloudKeys: { openai: true, xai: false } } }))),
+);
 
 it.effect("a cloud provider without its key shows the provider's message, not a model setup", () =>
   Effect.gen(function* () {
@@ -1351,22 +1294,7 @@ it.effect("a cloud provider without its key shows the provider's message, not a 
       .expect(HtmlLocator.role("status", { name: "Add your OpenAI API key in Settings → Voice." }))
       .toHaveText("Voice input failed");
     yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toExist();
-  }).pipe(
-    Effect.provide(
-      composerLayers({
-        voice: {
-          requireCloudKey: () =>
-            Effect.fail(
-              new ComposerApi.VoiceCaptureError({
-                stage: "prepare",
-                cause: "missing-key",
-                reason: "Add your OpenAI API key in Settings → Voice.",
-              }),
-            ),
-        },
-      }),
-    ),
-  ),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -2038,11 +1966,21 @@ it.effect(
       yield* play.expect(level).toBeAbsent();
       yield* play.click(commentMic);
       yield* play.expect(level).toExist();
+      // A text field's mic becomes an xs Stop while it records, as apps/web.
+      yield* play
+        .expect(
+          Locator.and(
+            HtmlLocator.role("button", { name: "Stop voice input" }),
+            Locator.className("size-7"),
+          ),
+        )
+        .toExist();
+      yield* play.expect(Locator.attr("data-slot", "voice-input-pill")).toBeAbsent();
       // The prompt keeps its text: the comment, not the prompt, is dictated.
-      yield* play.expect(Locator.attr("data-chat-composer-dictation-level", "true")).toBeAbsent();
+      yield* play.expect(dictationLevel).toBeAbsent();
       yield* play.keydown(HtmlLocator.label("Comment on selected text"), "Escape");
       yield* play.expect(level).toBeAbsent();
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the mics follow a voice choice made while the composer is open, as apps/web", () =>
@@ -2060,7 +1998,7 @@ it.effect("the mics follow a voice choice made while the composer is open, as ap
 
     yield* core.updateDevicePreferences({ voiceDestination: "off", voiceEnvironmentId: null });
     yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the mic follows the chosen environment's connection, as apps/web", () =>

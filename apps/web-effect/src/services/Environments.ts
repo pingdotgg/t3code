@@ -605,6 +605,13 @@ const make = Effect.gen(function* () {
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
   const sameOriginHttp = mediaHttp.pipe(HttpClient.filterStatusOk);
+  const { origin: pageOrigin } = yield* ConnectionPlatform.PageOrigin;
+  // The page's own server takes paths relative to the page.
+  const pageOriginHttp = sameOriginHttp.pipe(
+    HttpClient.mapRequest((request) =>
+      request.url.startsWith("/") ? HttpClientRequest.prependUrl(request, pageOrigin) : request,
+    ),
+  );
 
   const catalog = SubscriptionRef.changes(registry.entries);
   const pullRequestRoutingPermissions = yield* PullRequestRoutingPermissions;
@@ -813,9 +820,9 @@ const make = Effect.gen(function* () {
     // In Electron the page's origin is the app protocol, so the primary goes through its
     // connection (and the desktop's bearer) like every other environment. With no primary the
     // page's origin serves no environment, and the stand-in is a saved machine.
-    const pageOrigin = environmentId === null && !isElectron && expectsPrimaryEnvironment();
-    const http = pageOrigin
-      ? sameOriginHttp
+    const onPage = environmentId === null && !isElectron && expectsPrimaryEnvironment();
+    const http = onPage
+      ? pageOriginHttp
       : sameOriginHttp.pipe(
           HttpClient.mapRequestEffect((request) =>
             Effect.gen(function* () {
@@ -850,8 +857,8 @@ const make = Effect.gen(function* () {
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
           ),
         );
-    const signedHttp = pageOrigin
-      ? sameOriginHttp
+    const signedHttp = onPage
+      ? pageOriginHttp
       : sameOriginHttp.pipe(
           HttpClient.mapRequestEffect((request) =>
             Effect.gen(function* () {
@@ -878,8 +885,8 @@ const make = Effect.gen(function* () {
           ),
         );
     const resolveUrl = (relativeUrl: string) =>
-      pageOrigin
-        ? Effect.sync(() => new URL(relativeUrl, window.location.origin).href)
+      onPage
+        ? Effect.sync(() => new URL(relativeUrl, pageOrigin).href)
         : Effect.gen(function* () {
             const resolved = yield* id;
             const current = yield* registry.run(resolved, currentPrepared);
@@ -889,9 +896,9 @@ const make = Effect.gen(function* () {
             return new URL(relativeUrl, current.value.httpBaseUrl).href;
           });
     const mediaAccess = (basePath: string): Effect.Effect<DeviceHubAccess, MediaAccessError> =>
-      pageOrigin
+      onPage
         ? Effect.sync(() => {
-            const httpBase = `${window.location.origin}${basePath}`;
+            const httpBase = `${pageOrigin}${basePath}`;
             return {
               httpBase,
               wsBase: httpBase.replace(/^http/u, "ws"),

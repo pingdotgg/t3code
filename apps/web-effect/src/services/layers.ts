@@ -27,6 +27,7 @@ import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as Microphone from "./Microphone.ts";
+import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import * as UploadTransport from "./UploadTransport.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
@@ -96,7 +97,7 @@ export const layerWith = <A, E, R, P, PE, PR>(
     Layer.provideMerge(EnvironmentServices.layer),
     Layer.provideMerge(AttachmentUploads.layer),
     Layer.provideMerge(environments),
-    Layer.provideMerge(platform),
+    Layer.provideMerge(Layer.merge(platform, SpeechPrewarm.layer)),
     Layer.provideMerge(CloudAuth.layer),
   );
 

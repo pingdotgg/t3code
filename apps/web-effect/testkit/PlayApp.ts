@@ -30,9 +30,10 @@ import * as Socket from "effect/socket/Socket";
 import { Router } from "effect/ui";
 import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppRoute } from "../src/routes.ts";
-import { analyticsDevice } from "../src/services/connection/platform.ts";
+import { analyticsDevice, PageOrigin } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import { layerStorage, layerUploadTransport } from "./FakeBrowser.ts";
@@ -92,6 +93,7 @@ const DEFAULT_CAPABILITIES = {
   freshContext: true,
   requiredWorktreeBootstrap: true,
   voiceTranscription: true,
+  cloudVoiceTranscription: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {
@@ -189,6 +191,7 @@ const servers = (options: PlayAppOptions) =>
       relay.layerClient.pipe(Layer.provide(Layer.merge(remoteHttp, signer.layer))),
       Layer.succeed(Socket.WebSocketConstructor, webSocket),
       Layer.succeed(ClientCapabilities.AnalyticsDevice, analyticsDevice),
+      Layer.succeed(PageOrigin, { origin: primary.host.httpBaseUrl }),
     );
     const environments = Environments.layerWith(
       connectionPlatform,
@@ -205,6 +208,10 @@ const servers = (options: PlayAppOptions) =>
     );
   });
 
+/** 2026-01-01T00:00:00Z: a Play's clock starts where a browser's would, before anything is scheduled. */
+const PLAY_START = 1_767_225_600_000;
+const layerStartTime = Layer.effectDiscard(TestClock.setTime(PLAY_START));
+
 // `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
 const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 
@@ -216,5 +223,5 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
-    Layer.provideMerge(Layer.merge(testHost, layerStorage)),
+    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, layerStartTime)),
   );

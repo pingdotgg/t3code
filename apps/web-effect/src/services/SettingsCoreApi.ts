@@ -60,7 +60,7 @@ import {
   storedString,
   type StoredValue,
 } from "../lib/storage.ts";
-import { forgetSpeechPrewarm } from "./speechPrewarm.ts";
+import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import {
   errorMessage,
   HiddenNavigationEntries,
@@ -1194,6 +1194,7 @@ const environmentServerSettings = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const microphone = yield* Microphone.Microphone;
+  const speechPrewarm = yield* SpeechPrewarm.SpeechPrewarm;
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, themeReadFailed, ...stores } = yield* makeDeviceStores;
@@ -1428,7 +1429,7 @@ const make = Effect.gen(function* () {
         action._tag === "UnloadTimeout" ||
         action._tag === "Unload"
       )
-        forgetSpeechPrewarm(environmentId);
+        speechPrewarm.forget(environmentId);
       switch (action._tag) {
         case "Download":
           return yield* post("/api/voice/models/download", { modelId: action.modelId });

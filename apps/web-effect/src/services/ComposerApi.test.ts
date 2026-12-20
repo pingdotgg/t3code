@@ -38,6 +38,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as FakeMicrophone from "../../testkit/FakeMicrophone.ts";
+import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import * as ComposerApi from "./ComposerApi.ts";
 import {
   APPS_WEB_STASH_KEY,
@@ -166,6 +167,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
         ThreadOpens.layer,
         uploads,
         FakeMicrophone.layer,
+        SpeechPrewarm.layer,
       ]),
     ),
   );

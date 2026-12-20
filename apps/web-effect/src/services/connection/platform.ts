@@ -434,7 +434,13 @@ const layerRelay = ManagedRelay.layer({
   clientId: RelayWebClientId,
 }).pipe(Layer.provideMerge(layerRelaySigner), Layer.provide(layerHttpClient));
 
+/** The origin of the server that served this page, which takes paths relative to the page. */
+export class PageOrigin extends Context.Service<PageOrigin, { readonly origin: string }>()(
+  "@t3tools/web-effect/services/connection/platform/PageOrigin",
+) {}
+
 export const layer = Layer.mergeAll(
+  Layer.sync(PageOrigin, () => ({ origin: window.location.origin })),
   layerRelay,
   layerStorage,
   layerConnectivity,
