@@ -121,8 +121,10 @@ function renumberFollowingItems(
   marker: Extract<ListMarker, { kind: "ordered" }>,
   tokens: ReturnType<typeof inlineTokenRanges>,
   startExpected = Number.parseInt(marker.numberText, 10) + 2,
+  minIndent = 0,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
+  const shift = Math.max(0, minIndent - baseWidth);
   const parts: string[] = [];
   // Track the original content columns: a tab after a marker can absorb a width change.
   const parents: Array<{ column: number; shift: number }> = [];
@@ -173,13 +175,13 @@ function renumberFollowingItems(
     const replacement = current.numberText.startsWith("0")
       ? String(expected).padStart(current.numberText.length, "0")
       : String(expected);
-    if (replacement !== current.numberText) {
-      parts.push(value.slice(copiedUntil, numberStart), replacement);
+    if (shift || replacement !== current.numberText) {
+      const indent = shift ? " ".repeat(width + shift) : "";
+      parts.push(value.slice(copiedUntil, shift ? lineStart : numberStart), indent + replacement);
       copiedUntil = numberEnd;
-      if (replacement.length !== current.numberText.length) {
-        const after = parseListMarker(
-          current.indent + replacement + value.slice(numberEnd, lineEnd),
-        )!;
+      const tail = (indent || current.indent) + replacement + value.slice(numberEnd, lineEnd);
+      const after = parseListMarker(tail)!;
+      if (after.contentColumn !== parsed.contentColumn) {
         parents.push({
           column: parsed.contentColumn,
           shift: after.contentColumn - parsed.contentColumn,
@@ -332,12 +334,13 @@ function editSelectedLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+  editLine: (value: string, cursor: number, skip?: boolean) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
+  const lastAtWidth = new Map<number, number>();
   let flatBullets = true;
   let endLine = 0;
   let endFromLineEnd = 0;
@@ -358,6 +361,7 @@ function editSelectedLines(
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
+        lastAtWidth.set(width, index);
         while (open.length > 0 && open[open.length - 1]!.width >= width) open.pop();
         const parent = open[open.length - 1];
         if (parent) children.push({ index, width, parent: parent.index, root: parent.root });
@@ -381,7 +385,8 @@ function editSelectedLines(
     contentColumnAt(value, lineStartAt(value, index));
   const editAt = (index: number) => {
     const lineStart = lineStartAt(next, index);
-    const edit = editLine(next, lineStart);
+    const width = indentWidth(currentLine(value, lineStartAt(value, index)).text);
+    const edit = editLine(next, lineStart, lastAtWidth.get(width) !== index);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
     shifts.set(index, shiftAt(index));
@@ -525,7 +530,7 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-function outdentListLine(value: string, start: number): ComposerListEdit | null {
+function outdentListLine(value: string, start: number, skip = false): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
@@ -547,8 +552,12 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
       ? line.start + indent.length
       : start - replacedEnd + line.start + replacement.length;
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens) : null;
+  const lifted = parseListMarker(replacement + value.slice(replacedEnd, line.end));
   // The lifted item's later siblings now nest under it, so their numbers restart at 1.
-  const leftBehind = continues ? renumberFollowingItems(value, line.end, marker, tokens, 1) : null;
+  const leftBehind =
+    marker.kind === "ordered" && (!skip || continues)
+      ? renumberFollowingItems(value, line.end, marker, tokens, 1, skip ? 0 : lifted?.contentColumn)
+      : null;
   // The parent's renumbering skips those deeper lines, so its edits start after these.
   const following =
     leftBehind && renumbered
