@@ -434,9 +434,6 @@ function BotRouterView({
   const [detailsView, setDetailsView] = useState<BotMissionDetailsView>("mission");
   const [missionTab, setMissionTab] = useState<BotMissionPanelTab>("queue");
   const [memoryTab, setMemoryTab] = useState<BotMemoryTab>("memory");
-  const [missionPanelOpen, setMissionPanelOpen] = useState(() =>
-    typeof window === "undefined" ? true : !window.matchMedia("(max-width: 767px)").matches,
-  );
   const [fallbackDetailsOpen, setFallbackDetailsOpen] = useState(false);
   const fallbackHeaderRef = useRef<HTMLElement | null>(null);
   const ensuredAttemptKeyRef = useRef<string | null>(null);
@@ -529,21 +526,9 @@ function BotRouterView({
     presentation: "popover",
     setOpen: setFallbackDetailsOpen,
   };
-  const openMissionPanel = (tab: BotMissionPanelTab) => {
-    setMissionTab(tab);
-    setMissionPanelOpen(true);
-  };
-  const openFallbackMissionPanel = (tab: BotMissionPanelTab, controls: BotDetailsPanelControls) => {
+  const openMissionPanel = (tab: BotMissionPanelTab, controls: BotDetailsPanelControls) => {
     setDetailsView("mission");
     setMissionTab(tab);
-    controls.setOpen(true);
-  };
-  const openMemoryPanel = (controls: BotDetailsPanelControls) => {
-    if (controls.open && detailsView === "memory") {
-      controls.setOpen(false);
-      return;
-    }
-    setDetailsView("memory");
     controls.setOpen(true);
   };
   const headerAddonFor = (onOpenMissionPanel: (tab: BotMissionPanelTab) => void) => (
@@ -559,30 +544,15 @@ function BotRouterView({
   const fallbackTrailing = (
     <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <BotRouterHeaderTrailing
-        memoryActive={fallbackDetailsOpen && detailsView === "memory"}
-        onOpenMemory={() => openMemoryPanel(fallbackControls)}
-        settingsActive={fallbackDetailsOpen && detailsView === "settings"}
-        onOpenSettings={() => {
-          setDetailsView("settings");
-          setFallbackDetailsOpen(!fallbackDetailsOpen || detailsView !== "settings");
-        }}
-        missionPanelOpen={fallbackDetailsOpen && detailsView === "mission"}
+        missionPanelOpen={fallbackDetailsOpen}
         pendingCount={pendingCount}
         hasDanger={inbox.badge.danger}
         onToggleMissionPanel={() => {
           setDetailsView("mission");
-          setFallbackDetailsOpen(!fallbackDetailsOpen || detailsView !== "mission");
+          setFallbackDetailsOpen((open) => !open);
         }}
       />
     </div>
-  );
-  const readyTrailing = (
-    <BotRouterHeaderTrailing
-      missionPanelOpen={missionPanelOpen}
-      pendingCount={pendingCount}
-      hasDanger={inbox.badge.danger}
-      onToggleMissionPanel={() => setMissionPanelOpen((open) => !open)}
-    />
   );
   const missionPanelRuntime: BotMissionPanelRuntime = {
     botName,
@@ -599,8 +569,6 @@ function BotRouterView({
   const missionDetails: BotMissionDetailsState = {
     runtime: missionPanelRuntime,
     view: detailsView,
-    open: missionPanelOpen,
-    onOpenChange: setMissionPanelOpen,
     missionTab,
     memoryTab,
     onViewChange: setDetailsView,
@@ -618,7 +586,7 @@ function BotRouterView({
               headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={headerAddonFor((tab) => openFallbackMissionPanel(tab, fallbackControls))}
+              addon={headerAddonFor((tab) => openMissionPanel(tab, fallbackControls))}
               trailing={fallbackTrailing}
             />
             <PoppedOutThreadState threadRef={activeThreadRef} />
@@ -631,8 +599,7 @@ function BotRouterView({
             routeKind="server"
             botPage
             hideLegacyBotDetails
-            botHeaderAddon={headerAddonFor(openMissionPanel)}
-            botHeaderTrailing={readyTrailing}
+            botHeaderAddon={(controls) => headerAddonFor((tab) => openMissionPanel(tab, controls))}
             botMissionDetails={missionDetails}
           />
         ) : (
@@ -641,7 +608,7 @@ function BotRouterView({
               headerRef={fallbackHeaderRef}
               botName={botName}
               botIcon={botIcon}
-              addon={headerAddonFor((tab) => openFallbackMissionPanel(tab, fallbackControls))}
+              addon={headerAddonFor((tab) => openMissionPanel(tab, fallbackControls))}
               trailing={fallbackTrailing}
             />
             <Empty className="flex-1">

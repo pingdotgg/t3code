@@ -116,7 +116,6 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      wide
       contentKey={`bot:${order.join()}:${BOT_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join()}`}

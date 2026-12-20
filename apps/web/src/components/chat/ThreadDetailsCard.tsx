@@ -26,7 +26,6 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
-  wide = false,
   onContextMenu,
   children,
 }: {
@@ -35,7 +34,6 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
-  wide?: boolean;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -210,7 +208,6 @@ export function ThreadDetailsCard({
         side="bottom"
         sideOffset={topInset}
         variant="panel"
-        panelWidth={wide ? "wide" : "default"}
         padding="none"
       >
         {mode === "popover" ? (

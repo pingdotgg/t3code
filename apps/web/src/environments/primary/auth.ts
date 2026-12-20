@@ -289,10 +289,19 @@ async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionS
 
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = 15_000;
+const DESKTOP_BOOTSTRAP_RETRY_TIMEOUT_MS = 90_000;
+const DESKTOP_BOOTSTRAP_TOKEN_WAIT_TIMEOUT_MS = 10_000;
 const BOOTSTRAP_RETRY_STEP_MS = 500;
+
+function resolveBootstrapRetryTimeoutMs(): number {
+  return typeof window !== "undefined" && window.desktopBridge !== undefined
+    ? DESKTOP_BOOTSTRAP_RETRY_TIMEOUT_MS
+    : BOOTSTRAP_RETRY_TIMEOUT_MS;
+}
 
 async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<T> {
   const startedAt = Date.now();
+  const timeoutMs = resolveBootstrapRetryTimeoutMs();
   while (true) {
     try {
       return await operation();
@@ -301,13 +310,44 @@ async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<
         throw error;
       }
 
-      if (Date.now() - startedAt >= BOOTSTRAP_RETRY_TIMEOUT_MS) {
+      if (Date.now() - startedAt >= timeoutMs) {
         throw error;
       }
 
       await waitForBootstrapRetry(BOOTSTRAP_RETRY_STEP_MS);
     }
   }
+}
+
+function hasPendingDesktopPrimaryBootstrap(): boolean {
+  const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
+  const primary = bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+  return (
+    primary !== undefined &&
+    !(typeof primary.bootstrapToken === "string" && primary.bootstrapToken.length > 0)
+  );
+}
+
+async function waitForDesktopBootstrapCredential(): Promise<string | null> {
+  const initial = getDesktopBootstrapCredential();
+  if (initial !== null || typeof window === "undefined" || window.desktopBridge === undefined) {
+    return initial;
+  }
+  if (!hasPendingDesktopPrimaryBootstrap()) {
+    return null;
+  }
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < DESKTOP_BOOTSTRAP_TOKEN_WAIT_TIMEOUT_MS) {
+    await waitForBootstrapRetry(BOOTSTRAP_RETRY_STEP_MS);
+    const credential = getDesktopBootstrapCredential();
+    if (credential !== null) {
+      return credential;
+    }
+    if (!hasPendingDesktopPrimaryBootstrap()) {
+      return null;
+    }
+  }
+  return null;
 }
 
 function waitForBootstrapRetry(delayMs: number): Promise<void> {
@@ -338,7 +378,7 @@ async function bootstrapServerAuth(urlCredential: string | null): Promise<Server
     return { status: "authenticated" };
   }
 
-  const bootstrapCredential = urlCredential ?? getDesktopBootstrapCredential();
+  const bootstrapCredential = urlCredential ?? (await waitForDesktopBootstrapCredential());
   if (!bootstrapCredential) {
     return {
       status: "requires-auth",

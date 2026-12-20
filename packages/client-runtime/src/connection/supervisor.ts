@@ -315,6 +315,12 @@ function offlineState(
   };
 }
 
+const SESSION_PENDING_RECHECK_DELAYS = [
+  Duration.seconds(15),
+  Duration.minutes(1),
+  Duration.minutes(5),
+] as const;
+
 function requiresCloudSession(route: ConnectionRoute): boolean {
   return route.target._tag === "RelayConnectionTarget" || isOrdinaryConnectRoute(route);
 }
@@ -1845,6 +1851,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let backoffFailures = 0;
     let retryAfterWake = false;
     let approvalWaits = 0;
+    let sessionPendingRechecks = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
@@ -1852,6 +1859,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       backoffFailures = 0;
       retryAfterWake = false;
       approvalWaits = 0;
+      sessionPendingRechecks = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1888,15 +1896,33 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const routes = usableRoutes(yield* Ref.get(currentEntry));
       const needsCloudSession =
         cloudSession !== null && routes.length > 0 && routes.every(requiresCloudSession);
+      const waitForCloudSession = () => {
+        const delay =
+          SESSION_PENDING_RECHECK_DELAYS[
+            Math.min(sessionPendingRechecks, SESSION_PENDING_RECHECK_DELAYS.length - 1)
+          ]!;
+        return waitForSignal.pipe(
+          Effect.timeoutOption(delay),
+          Effect.map((result) => {
+            if (Option.isNone(result)) {
+              sessionPendingRechecks += 1;
+              return false;
+            }
+            sessionPendingRechecks = 0;
+            return result.value;
+          }),
+        );
+      };
       if (needsCloudSession && Option.isNone(yield* cloudSession.identity)) {
         yield* clearLease;
         yield* setState(sessionPendingState(currentIntent, generation));
-        const applicationActivated = yield* waitForSignal;
+        const applicationActivated = yield* waitForCloudSession();
         if (applicationActivated) {
           resetRetryLadder();
         }
         continue;
       }
+      sessionPendingRechecks = 0;
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
@@ -1975,12 +2001,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       if (error.reason === "session-pending" && needsCloudSession) {
-        yield* setState(sessionPendingState(yield* Ref.get(intent), generation));
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
-          resetRetryLadder();
+        if (Option.isNone(yield* cloudSession.identity)) {
+          yield* setState(sessionPendingState(yield* Ref.get(intent), generation));
+          const applicationActivated = yield* waitForCloudSession();
+          if (applicationActivated) {
+            resetRetryLadder();
+          }
+          continue;
         }
-        continue;
       }
 
       if (failedProbe) {

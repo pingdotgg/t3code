@@ -169,9 +169,13 @@ export function SidebarProjectScopeMenu({
     formatDisambiguatedProjectName(project, disambiguators),
   );
   const scopedProjectNames = disambiguatedScopedNames.join(", ");
+  const firstScopedProject = scopedProjectGroups[0];
   const triggerScopedLabel =
-    disambiguatedScopedNames.length > 2
-      ? `${disambiguatedScopedNames[0]} +${disambiguatedScopedNames.length - 1}`
+    scopedProjectGroups.length > 1 && firstScopedProject !== undefined
+      ? t("{project} ({count})", {
+          project: firstScopedProject.displayName,
+          count: scopedProjectGroups.length,
+        })
       : scopedProjectNames;
 
   const pinShortcutLabel = hasPopupContent
