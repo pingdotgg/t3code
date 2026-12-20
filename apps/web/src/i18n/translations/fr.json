@@ -10238,7 +10238,6 @@
   "1b701d046029f013": "Impossible d’ouvrir le fichier dans le navigateur",
   "e302f2ff8b95e12b": "Échec de la copie du chemin relatif",
   "62464c2e857ca14f": "Échec de la copie du chemin complet",
-  "b0f0eb1ac68d5dc8": "API Presse-papiers indisponible.",
   "c0da2587fc795ced": "Aperçu du média",
   "ca22903258f8a238": "Ouvrir dans le navigateur intégré",
   "46377bad527326ed": "Télécharger",
@@ -10345,42 +10344,6 @@
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "015a485547489ae6": "Pas encore de messages",
   "70267e0b78c1df51": "Envoyez un message pour démarrer la conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexte compacté de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
   "a060187e70ab99ff": "Nouveau modèle",
   "9c02cb24883723b8": "Nouveau",
@@ -20210,7 +20173,6 @@
     " pour gérer ses fournisseurs de secrets."
   ],
   "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
-  "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
   "086f5a6d6476d383": [
     "Supprimer ",
     {
@@ -22880,7 +22842,6 @@
   "e84e6c201ab89df1": "Revenir à la valeur héritée",
   "ee3a7b625ec7399d": "Cette connexion n’est pas autorisée à modifier les paramètres de l’environnement principal.",
   "68449937bfdab97c": "Reconnectez l’environnement sélectionné pour modifier ce paramètre.",
-  "2e31de228d8d4aa6": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
   "ef28651b439c7ef2": "Enregistré sur cet appareil. Sélectionnez Tous les projets pour le modifier.",
   "4bec371d2bc40155": "Varie selon les environnements sélectionnés",
   "3e5dfaef8d5cc08a": "Remplacé pour ce projet",
@@ -26296,5 +26257,46 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "b8121b7a84d31032": "Bot d’équipe",
-  "8446f1c8af494108": "Bot personnel"
+  "8446f1c8af494108": "Bot personnel",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
+  "9934be8a15d616f3": [["amount"], " (partiel)"],
+  "2f138fe15b316411": "Chargement des totaux",
+  "2c9a9539e606d4fd": "Aucun fil dans les environnements sélectionnés",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
+  "34cd7ecdba15034c": "Contexte compacté",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tokens)"
+  ],
+  "08e4f118ba567126": "En attente d’une nouvelle tentative",
+  "fd0322cdd77dacec": "Préparation du téléchargement du fichier…",
+  "ddadb39f4b251309": [["count"], "+ fichiers"],
+  "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
+  "613ad09677b05c45": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "cd87cdd348f8dc82": "Impossible de charger les tickets"
 }

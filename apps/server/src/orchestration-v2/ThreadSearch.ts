@@ -141,6 +141,8 @@ const MESSAGE_HIT_LIMIT = 2000;
 // How many of the newest index hits the filters may pass over to fill that
 // limit: a rare short word or hidden threads would otherwise read every hit.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
+// Up to this many index hits, visibility is checked only on the threads they belong to.
+const HIT_THREAD_PROBE_LIMIT = 200;
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
@@ -446,38 +448,68 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const visibleThreads =
+    botsOnly === true
+      ? sql`
+    SELECT threads.thread_id, threads.project_id, bot_conversations.bot_id
+    FROM bot_conversation AS bot_conversations
+    INNER JOIN bot
+      ON bot.bot_id = bot_conversations.bot_id
+    INNER JOIN orchestration_v2_projection_threads AS threads
+      ON threads.thread_id = bot_conversations.thread_id
+    INNER JOIN projection_projects AS projects
+      ON projects.project_id = threads.project_id
+    WHERE ${searchableThreadCondition(sql, "threads")}
+      AND projects.deleted_at IS NULL
+      AND bot_conversations.channel = ${BOT_T3_CHANNEL}
+      AND bot_conversations.conversation_key NOT LIKE 'routine:%'
+      AND bot_conversations.conversation_key != 'behaviour:proactive'
+      ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+      AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+  `
+      : sql`
+    SELECT threads.thread_id, threads.project_id, NULL AS bot_id
+    FROM orchestration_v2_projection_threads AS threads
+    INNER JOIN projection_projects AS projects
+      ON projects.project_id = threads.project_id
+    WHERE ${searchableThreadCondition(sql, "threads")}
+      AND projects.deleted_at IS NULL
+      ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+      AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+  `;
   return sql`
-    WITH eligible AS MATERIALIZED (
-      ${
-        botsOnly === true
-          ? sql`
-            SELECT threads.thread_id, threads.project_id, bot_conversations.bot_id
-            FROM bot_conversation AS bot_conversations
-            INNER JOIN bot
-              ON bot.bot_id = bot_conversations.bot_id
-            INNER JOIN orchestration_v2_projection_threads AS threads
-              ON threads.thread_id = bot_conversations.thread_id
-            INNER JOIN projection_projects AS projects
-              ON projects.project_id = threads.project_id
-            WHERE ${searchableThreadCondition(sql, "threads")}
-              AND projects.deleted_at IS NULL
-              AND bot_conversations.channel = ${BOT_T3_CHANNEL}
-              AND bot_conversations.conversation_key NOT LIKE 'routine:%'
-              AND bot_conversations.conversation_key != 'behaviour:proactive'
-              ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-              AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-          `
-          : sql`
-            SELECT threads.thread_id, threads.project_id, NULL AS bot_id
-            FROM orchestration_v2_projection_threads AS threads
-            INNER JOIN projection_projects AS projects
-              ON projects.project_id = threads.project_id
-            WHERE ${searchableThreadCondition(sql, "threads")}
-              AND projects.deleted_at IS NULL
-              ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-              AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-          `
-      }
+    WITH ${
+      indexMatch === null
+        ? sql``
+        : sql`few_hits AS MATERIALIZED (
+            -- Unordered: any order finds every hit under the limit, and FTS5 reads
+            -- ascending without first reversing each doclist.
+            SELECT ${index}.rowid AS rowid
+            FROM ${index}
+            WHERE ${index} MATCH ${indexMatch}
+            LIMIT ${HIT_THREAD_PROBE_LIMIT + 1}
+          ),`
+    }
+    eligible AS MATERIALIZED (${
+      indexMatch === null
+        ? visibleThreads
+        : sql`
+          -- With few hits, only their threads are checked: scanning every thread costs a rare
+          -- word its speed. With many, each thread is checked once, as checking each hit would
+          -- cost a common word or a busy thread.
+          ${visibleThreads}
+            AND (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT}
+          UNION ALL
+          ${visibleThreads}
+            AND threads.thread_id IN (
+              SELECT messages.thread_id
+              FROM few_hits
+              CROSS JOIN orchestration_v2_projection_messages AS messages
+                ON messages.rowid = few_hits.rowid
+              WHERE (SELECT count(*) FROM few_hits) <= ${HIT_THREAD_PROBE_LIMIT}
+            )
+        `
+    }
     )${
       indexMatch === null
         ? sql`

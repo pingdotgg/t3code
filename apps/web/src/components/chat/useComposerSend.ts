@@ -150,6 +150,7 @@ import {
   watchComposerSendEdits,
 } from "./preparingComposerImages";
 import {
+  composerImageDedupKey,
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
@@ -772,6 +773,10 @@ export function useComposerSend(input: ComposerSendInput) {
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
         return onSideChat({
           attachments,
+          // In-place image edits retain the draft id but change the cached byte fingerprint.
+          draftAttachments: snapshot.attachments.map((attachment) =>
+            attachment.type === "image" ? { id: composerImageDedupKey(attachment) } : attachment,
+          ),
           ...withMessageContext({
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
@@ -2087,10 +2092,12 @@ export function useComposerSend(input: ComposerSendInput) {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
-        : refreshBeforeSend();
+        : refreshBeforeSend(isGitRepo);
     if (refresh === null) return onSend(...args);
-    const { result: ready, draftReady } = await waitBeforeSend(refresh);
-    if (ready && draftReady) return onSendLatest(...args);
+    const { result, draftReady } = await waitBeforeSend(refresh);
+    if (!draftReady) return;
+    if (result === "changed") return reportDraftChangedBeforeSend();
+    if (result) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {

@@ -30,6 +30,7 @@ import {
   rankPullRequestsByMergeReadiness,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
+  isPullRequestSearchShortcut,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -286,6 +287,24 @@ describe("merging the environments' own listings", () => {
       [ENV_2, 2],
       [ENV_1, 1],
     ]);
+  });
+
+  it("puts unreadable times last and keeps equal times in arrival order", () => {
+    const merged = mergePullRequestLists([
+      [
+        ENV_1,
+        answer({
+          entries: [
+            entry({ number: 1, updatedAt: "not a date" }),
+            entry({ number: 2, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 3, updatedAt: "" }),
+            entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 5, updatedAt: "2026-08-01T00:00:00Z" }),
+          ],
+        }),
+      ],
+    ]);
+    expect(merged?.entries.map((row) => row.number)).toEqual([5, 2, 4, 1, 3]);
   });
 
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
@@ -604,5 +623,20 @@ describe("filter picker choices", () => {
     const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
 
     expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+  });
+});
+
+describe("isPullRequestSearchShortcut", () => {
+  const plain = { key: "f", code: "KeyF", shiftKey: false, altKey: false };
+  it.each([
+    ["Ctrl+F", { ...plain, metaKey: false, ctrlKey: true }, true],
+    ["Cmd+F on a Russian layout", { ...plain, key: "а", metaKey: true, ctrlKey: false }, true],
+    [
+      "Cmd on the Dvorak key that types u",
+      { ...plain, key: "u", metaKey: true, ctrlKey: false },
+      false,
+    ],
+  ] as const)("%s", (_, event, expected) => {
+    expect(isPullRequestSearchShortcut(event)).toBe(expected);
   });
 });
