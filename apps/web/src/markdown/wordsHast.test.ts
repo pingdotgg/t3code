@@ -462,10 +462,14 @@ describe("wordsHast", () => {
       start: { offset: prefix.length },
       end: { offset: example.length },
     });
-    const tex = "a".repeat(16_000);
+    const tex = "a".repeat(16_000) + " _x_ b";
     const repeated = wordsHtml(`$${tex}$ and \`${tex}\``);
     expect(repeated).toContain(`$${tex}$ and `);
     expect(repeated).toContain(`>${tex}</code>`);
+    expect(wordsHtml("Set $HOME and ~~$PATH~~ now.")).toContain("<del>$PATH</del>");
+    const indented = wordsHtml("$$\na_{b} + g_{c}\n\n    c_{d}\n$$");
+    expect(indented).toContain("a_{b} + g_{c}");
+    expect(indented).toContain("<pre><code>c_{d}\n</code></pre>");
     expect(wordsHtml("$x$\n\n\\[\n- x\n\\]")).toContain("<li>x\n]</li>");
     expect(wordsHtml("*$HOME* and _$PATH_")).toContain("<em>$HOME</em> and <em>$PATH</em>");
     const loss = String.raw`$\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}$`;

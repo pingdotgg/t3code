@@ -26,6 +26,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { markdownMathRanges as sourceMathRanges } from "@t3tools/shared/markdownMath";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
@@ -1301,14 +1302,7 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
-/**
- * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
- * at the same indentation closes; the end of the text closes one that never does. Lines in code
- * neither open nor close one, and an opening Words does not read as a quote's first line, as in
- * an HTML block or a quote's lazy line, stays text.
- */
-function insightSource(text: string, options: RenderOptions): InsightSource | null {
-  if (!text.includes("★ Insight")) return null;
+function codeBlockRanges(text: string, options: RenderOptions) {
   const code: Array<readonly [number, number]> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
@@ -1319,6 +1313,18 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     }
   };
   findCode(parse(text, options));
+  return code;
+}
+
+/**
+ * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
+ * at the same indentation closes; the end of the text closes one that never does. Lines in code
+ * neither open nor close one, and an opening Words does not read as a quote's first line, as in
+ * an HTML block or a quote's lazy line, stays text.
+ */
+function insightSource(text: string, options: RenderOptions): InsightSource | null {
+  if (!text.includes("★ Insight")) return null;
+  const code = codeBlockRanges(text, options);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1605,22 +1611,30 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
-// Let Words find formulas in context, then escape Markdown punctuation only inside
-// dollar math. Ordinary Markdown still owns the surrounding lists, quotes and fences.
-function protectMathSource(text: string) {
+// Words only reports ranges for formulas it can typeset. The source parser also
+// recognizes oversized formulas, whose underscores need the same protection.
+function protectMathSource(text: string, options: RenderOptions) {
+  const punctuation = /[\\_*`~[\]<&|]/g;
+  if (text.search(punctuation) === -1) return null;
   let source = "";
   let from = 0;
   const escapes: number[] = [];
-  // Footnote definitions can appear in a different order in the rendered tree.
-  const formulas = markdownMathRanges(text).sort((a, b) => a.start - b.start);
-  for (const { start, end } of formulas) {
-    if (text[start] !== "$") continue;
+  const formulas = sourceMathRanges(text).filter((formula) => formula.source.startsWith("$"));
+  // A display can contain an indented code block when read as ordinary Markdown.
+  const code = formulas.some((formula) => /[\r\n]/.test(formula.source))
+    ? codeBlockRanges(text, options).sort(([a], [b]) => a - b)
+    : [];
+  let block = 0;
+
+  for (const { start, end, source: formula } of formulas) {
     // The apparent closer in "$HOME and **$PATH**" starts an emphasized variable.
-    if (/[*_]/.test(text[end - 2]!) && /[A-Za-z_]/.test(text[end] ?? "")) continue;
-    const formula = text.slice(start, end);
+    if (/[*_~]/.test(text[end - 2]!) && /[A-Za-z_]/.test(text[end] ?? "")) continue;
     source += text.slice(from, start);
-    source += formula.replace(/[\\_*`~[\]<&|]/g, (character: string, index: number) => {
-      escapes.push(start + index + escapes.length);
+    source += formula.replace(punctuation, (character: string, index: number) => {
+      const offset = start + index;
+      while (block < code.length && code[block]![1] <= offset) block++;
+      if (block < code.length && code[block]![0] <= offset) return character;
+      escapes.push(offset + escapes.length);
       return "\\" + character;
     });
     from = end;
@@ -1670,7 +1684,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     !extensions.userMessage &&
     !extensions.changeRequest &&
     text.indexOf("$") !== text.lastIndexOf("$")
-      ? protectMathSource(text)
+      ? protectMathSource(text, renderOptions)
       : null;
   const markdown = literal?.source ?? text;
   const insights = options.insights ? insightSource(markdown, renderOptions) : null;
