@@ -33,6 +33,8 @@ interface FloatingBotState {
   readonly expanded: boolean;
   /** The size the user gave the desktop panel by dragging its edges; expanding grows from it. */
   readonly size: FloatingBotContentSize;
+  /** Dragged down to minimum: hides the feed and fits the window to the composer alone. */
+  readonly composerOnly: boolean;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
   readonly surface: FloatingBotSurface | null;
   /** The screen edges a throw left the desktop panel against, showing as a button; null while whole. */
@@ -40,6 +42,22 @@ interface FloatingBotState {
 }
 
 const SIZE_STORAGE_KEY = "t3code:floating-bot-size:v1";
+const COMPOSER_ONLY_STORAGE_KEY = "t3code:floating-bot-composer-only:v1";
+
+function readStoredComposerOnly(): boolean {
+  try {
+    return window.localStorage.getItem(COMPOSER_ONLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredComposerOnly(composerOnly: boolean): void {
+  try {
+    if (composerOnly) window.localStorage.setItem(COMPOSER_ONLY_STORAGE_KEY, "1");
+    else window.localStorage.removeItem(COMPOSER_ONLY_STORAGE_KEY);
+  } catch {}
+}
 
 function readStoredSize(): FloatingBotContentSize {
   try {
@@ -68,6 +86,7 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
   mounted: false,
   expanded: false,
   size: readStoredSize(),
+  composerOnly: readStoredComposerOnly(),
   nativeGlassKind: "none",
   surface: null,
   stash: null,
@@ -76,6 +95,25 @@ export const useFloatingBotStore = create<FloatingBotState>(() => ({
 let openedSurfaces = 0;
 let openGeneration = 0;
 let warmingPromise: Promise<FloatingBotSurface | null> | null = null;
+let floatingBotHeadroom = 0;
+const headroomListeners = new Set<(headroom: number) => void>();
+
+export function getFloatingBotHeadroom(): number {
+  return floatingBotHeadroom;
+}
+
+export function subscribeFloatingBotHeadroom(listener: (headroom: number) => void): () => void {
+  headroomListeners.add(listener);
+  return () => {
+    headroomListeners.delete(listener);
+  };
+}
+
+export function setFloatingBotComposerOnly(composerOnly: boolean): void {
+  if (useFloatingBotStore.getState().composerOnly === composerOnly) return;
+  useFloatingBotStore.setState({ composerOnly });
+  writeStoredComposerOnly(composerOnly);
+}
 
 /** The floating bot window if it currently owns keyboard focus. */
 export function focusedFloatingBotWindow(): Window | undefined {
@@ -84,10 +122,16 @@ export function focusedFloatingBotWindow(): Window | undefined {
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
+  floatingBotHeadroom = headroom;
   const surface = useFloatingBotStore.getState().surface;
-  if (!surface) return;
-  surface.box.style.top = `${headroom}px`;
-  surface.box.style.setProperty("--floating-bot-cut", `${Math.max(0, -headroom)}px`);
+  if (surface) {
+    surface.box.style.top = `${headroom}px`;
+    surface.box.style.setProperty("--floating-bot-cut", `${Math.max(0, -headroom)}px`);
+  }
+  for (const listener of headroomListeners) listener(headroom);
+});
+window.desktopBridge?.onFloatingBotComposerOnly?.((composerOnly) => {
+  setFloatingBotComposerOnly(composerOnly);
 });
 
 function mirrorFloatingBotStyles(child: Document): () => void {
@@ -216,6 +260,7 @@ export function ensureFloatingBotSurface(): Promise<FloatingBotSurface | null> {
     child.addEventListener("pagehide", () => {
       if (useFloatingBotStore.getState().surface === surface) {
         openGeneration += 1;
+        floatingBotHeadroom = 0;
         surface.stopMirroringStyles();
         useFloatingBotStore.setState({
           surface: null,
@@ -308,9 +353,13 @@ export async function toggleFloatingBot(): Promise<boolean> {
 }
 
 export function setFloatingBotExpanded(expanded: boolean): void {
-  const { expanded: prev, size, stash } = useFloatingBotStore.getState();
+  const { expanded: prev, size, stash, composerOnly } = useFloatingBotStore.getState();
   // A stash button sits in the window's box at a screen edge; resizing the box would move it.
   if (stash !== null) return;
+  if (composerOnly) {
+    if (expanded) setFloatingBotComposerOnly(false);
+    return;
+  }
   useFloatingBotStore.setState({ expanded });
   if (prev !== expanded && isElectron) {
     void window.desktopBridge?.resizeFloatingBot?.(floatingBotTargetContentSize(size, expanded));
@@ -324,13 +373,24 @@ export function readFloatingBotContentSize(): Promise<FloatingBotContentSize | n
 
 /**
  * Adopts the size an edge drag left the desktop panel at, as the size to expand from. A press on
- * an edge that moved nothing changes neither the size nor the expanded state.
+ * an edge that moved nothing changes neither the size nor the expanded state. Collapsing to
+ * composer-only keeps the pre-collapse height so unfolding returns to it.
  */
 export async function commitFloatingBotResize(
   sizeBefore: Promise<FloatingBotContentSize | null>,
 ): Promise<void> {
   const [before, size] = await Promise.all([sizeBefore, readFloatingBotContentSize()]);
   if (size === null) return;
+  const state = useFloatingBotStore.getState();
+  if (state.composerOnly) {
+    if (size.width === state.size.width) return;
+    const nextSize = { width: size.width, height: state.size.height };
+    useFloatingBotStore.setState({ size: nextSize });
+    try {
+      window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(nextSize));
+    } catch {}
+    return;
+  }
   if (before !== null && before.width === size.width && before.height === size.height) return;
   useFloatingBotStore.setState({ size, expanded: false });
   try {
@@ -340,6 +400,7 @@ export async function commitFloatingBotResize(
 
 export function destroyFloatingBotSurface(): void {
   openGeneration += 1;
+  floatingBotHeadroom = 0;
   const surface = useFloatingBotStore.getState().surface;
   useFloatingBotStore.setState({
     open: false,

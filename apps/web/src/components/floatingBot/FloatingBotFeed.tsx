@@ -25,6 +25,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   computeFloatingBotFeedFade,
   floatingBotFeedMaskProperties,
+  NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
   type FloatingBotFeedFade,
   type SpringState,
@@ -168,6 +169,8 @@ export function FloatingBotFeed({
   onGeometryFrame,
   footer,
   dock,
+  feedVisible = true,
+  feedRevealRef,
   startInset = 0,
   endInset = 0,
   jump = null,
@@ -191,6 +194,10 @@ export function FloatingBotFeed({
    * fade: the bubbles scroll behind it, and the newest one stops above it.
    */
   readonly dock?: ReactNode;
+  /** False in composer-only state: hides the scrollable feed while keeping the dock mounted. */
+  readonly feedVisible?: boolean;
+  /** Applied to the feed scroller so the host can spring-unfold it out of the composer. */
+  readonly feedRevealRef?: RefObject<HTMLDivElement | null>;
   /**
    * The height the host draws over the feed's top edge. The oldest message starts below it, the dock
    * never grows into it, and the top fade begins once messages scroll under it.
@@ -236,6 +243,7 @@ export function FloatingBotFeed({
   const stickToBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const pendingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
+  const lastReadingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
   const jumpingToLatestRef = useRef(false);
   const prependActiveRef = useRef(false);
   const prependAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
@@ -381,6 +389,11 @@ export function FloatingBotFeed({
 
     const nextScrolled = scroller.scrollTop > 4;
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
+    if (keepPlace && pendingPlaceRef.current === null) {
+      lastReadingPlaceRef.current = stickToBottomRef.current
+        ? null
+        : captureTopVisibleBubbleAnchor(scroller);
+    }
 
     const fade = computeFloatingBotFeedFade({
       scrollTop: scroller.scrollTop - glide - startInset,
@@ -577,8 +590,31 @@ export function FloatingBotFeed({
     return observeResize(element, () => setMeasuredDockInset(element.offsetHeight));
   }, [hasDock]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens on the place the reader left above the newest message, or on the newest message, and records that place when the feed closes
+  const newestSentAt = optimisticMessages.at(-1)?.createdAt ?? "";
+  const shownSentAtRef = useRef(newestSentAt);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a message the reader just sent brings the feed down to it from a place further up
   useLayoutEffect(() => {
+    if (!keepPlace || newestSentAt <= shownSentAtRef.current) return;
+    shownSentAtRef.current = newestSentAt;
+    readingPlaces.delete(threadKey);
+    lastReadingPlaceRef.current = null;
+    pendingPlaceRef.current = null;
+    stickToBottomRef.current = true;
+    jumpingToLatestRef.current = false;
+    prependActiveRef.current = false;
+    prependAnchorRef.current = null;
+  }, [keepPlace, newestSentAt, threadKey]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens on the place the reader left above the newest message, or on the newest message, and records that place when the feed closes or collapses
+  useLayoutEffect(() => {
+    if (!feedVisible) {
+      fadeRef.current = NO_FLOATING_BOT_FEED_FADE;
+      appliedFadeKeyRef.current = "";
+      tailRef.current = null;
+      endGlide();
+      onGeometryChange();
+      return;
+    }
     const scroller = scrollRef.current;
     if (!open || !dockReady || scroller === null) return;
     pendingPlaceRef.current = (keepPlace ? readingPlaces.get(threadKey) : undefined) ?? null;
@@ -594,33 +630,27 @@ export function FloatingBotFeed({
     return () => {
       // A place still pending means the conversation never loaded, so that place stands.
       if (!keepPlace || pendingPlaceRef.current !== null) return;
-      const place = stickToBottomRef.current ? null : captureTopVisibleBubbleAnchor(scroller);
+      const place = stickToBottomRef.current
+        ? null
+        : scroller.isConnected
+          ? captureTopVisibleBubbleAnchor(scroller)
+          : lastReadingPlaceRef.current;
       if (place === null) readingPlaces.delete(threadKey);
       else readingPlaces.set(threadKey, place);
     };
   }, [
     open,
+    feedVisible,
     dockReady,
     keepPlace,
     threadKey,
     scrollRef,
+    fadeRef,
+    endGlide,
     restorePendingPlace,
     updateScrollFlags,
     onGeometryChange,
   ]);
-
-  const newestSentAt = optimisticMessages.at(-1)?.createdAt ?? "";
-  const shownSentAtRef = useRef(newestSentAt);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a message the reader just sent brings the feed down to it from a place further up
-  useLayoutEffect(() => {
-    if (!keepPlace || newestSentAt <= shownSentAtRef.current) return;
-    shownSentAtRef.current = newestSentAt;
-    pendingPlaceRef.current = null;
-    stickToBottomRef.current = true;
-    jumpingToLatestRef.current = false;
-    prependActiveRef.current = false;
-    prependAnchorRef.current = null;
-  }, [keepPlace, newestSentAt]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the message a question asked for once its bubble is drawn, and leaves the end so the feed stays there
   useLayoutEffect(() => {
@@ -644,15 +674,15 @@ export function FloatingBotFeed({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
-    if (!dockReady || feedLayoutKey.length === 0) return;
+    if (!feedVisible || !dockReady || feedLayoutKey.length === 0) return;
     reconcileFeedScroll(threadHistory.loading);
-  }, [dockReady, feedLayoutKey, threadHistory.loading, reconcileFeedScroll]);
+  }, [feedVisible, dockReady, feedLayoutKey, threadHistory.loading, reconcileFeedScroll]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- chains the next earlier history page when a completed load still leaves the reader inside the top threshold
   useEffect(() => {
     const wasLoading = previousLoadingRef.current;
     previousLoadingRef.current = threadHistory.loading;
-    if (!wasLoading || threadHistory.loading || !open || !hasAnyEarlier) return;
+    if (!wasLoading || threadHistory.loading || !open || !feedVisible || !hasAnyEarlier) return;
     // The store has already transitioned loading -> false, so clear loadingInFlightRef ahead of .finally().
     loadingInFlightRef.current = false;
     const scroller = scrollRef.current;
@@ -674,6 +704,7 @@ export function FloatingBotFeed({
     threadHistory.loading,
     threadHistory.error,
     open,
+    feedVisible,
     hasAnyEarlier,
     visibleTurnItems.length,
     firstItemId,
@@ -684,6 +715,7 @@ export function FloatingBotFeed({
   const hasFooter = footer !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-syncs scroll pinning and native glass bubble rects when streaming bubbles, the footer or panel height resize
   useEffect(() => {
+    if (!feedVisible) return;
     const content = contentRef.current;
     const scroller = scrollRef.current;
     if (content === null || scroller === null) return;
@@ -713,6 +745,7 @@ export function FloatingBotFeed({
       endGlide();
     };
   }, [
+    feedVisible,
     hasFooter,
     scrollRef,
     updateScrollFlags,
@@ -726,7 +759,7 @@ export function FloatingBotFeed({
   useEffect(() => {
     const scroller = scrollRef.current;
     const sentinel = topSentinelRef.current;
-    if (!open || scroller === null || sentinel === null || !hasAnyEarlier) {
+    if (!open || !feedVisible || scroller === null || sentinel === null || !hasAnyEarlier) {
       return;
     }
     if (typeof IntersectionObserver !== "function") return;
@@ -745,7 +778,7 @@ export function FloatingBotFeed({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [open, hasAnyEarlier, scrollRef, triggerLoadEarlier]);
+  }, [open, feedVisible, hasAnyEarlier, scrollRef, triggerLoadEarlier]);
 
   const handleScroll = () => {
     const scroller = scrollRef.current;
@@ -808,144 +841,155 @@ export function FloatingBotFeed({
     </div>
   ) : null;
 
+  const assignScrollRef = (node: HTMLDivElement | null) => {
+    scrollRef.current = node;
+    if (feedRevealRef !== undefined) feedRevealRef.current = node;
+  };
+
   return (
     <div
       data-floating-bot-feed-viewport=""
       className="pointer-events-none relative flex min-h-0 flex-1 flex-col"
     >
-      <div
-        ref={scrollRef}
-        data-slot="floating-bot-feed"
-        data-pane={pane ? "" : undefined}
-        onScroll={handleScroll}
-        onWheel={handleWheel}
-        onPointerDown={handlePointerDown}
-        className={cn(
-          "floating-bot-feed flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text",
-          pane && "virtualized-scroll-fade",
-          desktopPanel || pane || scrolledFromTop || showJumpLatest
-            ? "pointer-events-auto"
-            : "pointer-events-none",
-        )}
-        style={
-          {
-            "--floating-bot-feed-dock-inset": `${dockInset}px`,
-            "--floating-bot-feed-dock-filter": dockCovering ? `url(#${dockBlurId})` : undefined,
-            "--floating-bot-feed-start-filter": startCovering ? `url(#${startBlurId})` : undefined,
-          } as CSSProperties
-        }
-      >
+      {feedVisible ? (
         <div
+          ref={assignScrollRef}
+          data-slot="floating-bot-feed"
+          data-pane={pane ? "" : undefined}
+          onScroll={handleScroll}
+          onWheel={handleWheel}
+          onPointerDown={handlePointerDown}
           className={cn(
-            "floating-bot-feed-glide-clip flex shrink-0 grow flex-col",
-            pane && "chat-composer-lane",
+            "floating-bot-feed flex min-h-0 flex-1 origin-bottom flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text will-change-[transform,opacity]",
+            pane && "virtualized-scroll-fade",
+            desktopPanel || pane || scrolledFromTop || showJumpLatest
+              ? "pointer-events-auto"
+              : "pointer-events-none",
           )}
+          style={
+            {
+              "--floating-bot-feed-dock-inset": `${dockInset}px`,
+              "--floating-bot-feed-dock-filter": dockCovering ? `url(#${dockBlurId})` : undefined,
+              "--floating-bot-feed-start-filter": startCovering
+                ? `url(#${startBlurId})`
+                : undefined,
+            } as CSSProperties
+          }
         >
           <div
-            ref={contentRef}
-            data-floating-bot-feed-content=""
-            data-loading-history={threadHistory.loading ? "" : undefined}
             className={cn(
-              "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
-              pane ? "chat-content-lane gap-3" : "gap-1.5",
+              "floating-bot-feed-glide-clip flex shrink-0 grow flex-col",
+              pane && "chat-composer-lane",
             )}
-            style={startInset > 0 ? { paddingTop: `calc(0.5rem + ${startInset}px)` } : undefined}
           >
-            <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
+            <div
+              ref={contentRef}
+              data-floating-bot-feed-content=""
+              data-loading-history={threadHistory.loading ? "" : undefined}
+              className={cn(
+                "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
+                pane ? "chat-content-lane gap-3" : "gap-1.5",
+              )}
+              style={startInset > 0 ? { paddingTop: `calc(0.5rem + ${startInset}px)` } : undefined}
+            >
+              <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 
-            {threadHistory.loading ? (
-              <div className="flex justify-center py-1">
-                <span
-                  data-floating-glass-rect="bubble"
-                  data-floating-glass-radius="999"
-                  className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
-                >
-                  <Spinner size="xs" tone="muted" />
-                  {gt`Loading earlier…`}
-                </span>
-              </div>
-            ) : threadHistory.error !== null && hasAnyEarlier ? (
-              <div className="flex justify-center py-1">
-                <button
-                  type="button"
-                  data-floating-glass-rect="bubble"
-                  data-floating-glass-radius="999"
-                  onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
-                  className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
-                >
-                  <RotateCwIcon aria-hidden className="size-3" />
-                  {gt`Retry loading earlier`}
-                </button>
-              </div>
-            ) : null}
-
-            {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
-              <div className="flex justify-center py-3">
-                <div
-                  data-floating-glass-rect="bubble"
-                  data-floating-glass-radius="16"
-                  className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
-                >
-                  {gt`Ask Bot anything…`}
+              {threadHistory.loading ? (
+                <div className="flex justify-center py-1">
+                  <span
+                    data-floating-glass-rect="bubble"
+                    data-floating-glass-radius="999"
+                    className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
+                  >
+                    <Spinner size="xs" tone="muted" />
+                    {gt`Loading earlier…`}
+                  </span>
                 </div>
-              </div>
-            ) : (
-              bubbles.map((bubble) => {
-                const questions =
-                  bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
-                return (
-                  <Fragment key={bubble.id}>
-                    <FloatingBotBubbleRow
-                      bubble={bubble}
-                      threadRef={threadRef}
-                      workspaceRoot={workspaceRoot}
-                      pane={pane}
-                      onExpandImage={onExpandImage}
-                      onOpenFile={onOpenFile}
-                    />
-                    {questions === undefined ? null : (
-                      <BotQuestionCard
-                        botRef={threadRef}
-                        questions={questions}
-                        surface={pane ? "pane" : "floating"}
-                      />
-                    )}
-                  </Fragment>
-                );
-              })
-            )}
-            {showWorking ? <FloatingBotWorkingBubble /> : null}
-            {hasDock ? (
-              <div aria-hidden className="shrink-0" style={{ height: dockInset }} />
-            ) : null}
-          </div>
-        </div>
-        {hasFooter ? (
-          <div
-            ref={footerRef}
-            className="sticky bottom-0 z-10 flex shrink-0 flex-col bg-background"
-            // The footer takes at most 3/5 of what the inset leaves of the feed.
-            style={{ maxHeight: `calc((100% - ${endInset}px) * 0.6 + ${endInset}px)` }}
-          >
-            {jumpLatest}
-            {footer}
-            <div aria-hidden className="shrink-0" style={{ height: endInset }} />
-          </div>
-        ) : null}
-      </div>
+              ) : threadHistory.error !== null && hasAnyEarlier ? (
+                <div className="flex justify-center py-1">
+                  <button
+                    type="button"
+                    data-floating-glass-rect="bubble"
+                    data-floating-glass-radius="999"
+                    onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
+                    className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
+                  >
+                    <RotateCwIcon aria-hidden className="size-3" />
+                    {gt`Retry loading earlier`}
+                  </button>
+                </div>
+              ) : null}
 
-      {hasFooter ? null : jumpLatest}
+              {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
+                <div className="flex justify-center py-3">
+                  <div
+                    data-floating-glass-rect="bubble"
+                    data-floating-glass-radius="16"
+                    className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
+                  >
+                    {gt`Ask Bot anything…`}
+                  </div>
+                </div>
+              ) : (
+                bubbles.map((bubble) => {
+                  const questions =
+                    bubble.kind === "assistant" ? questionsByMessage.get(bubble.id) : undefined;
+                  return (
+                    <Fragment key={bubble.id}>
+                      <FloatingBotBubbleRow
+                        bubble={bubble}
+                        threadRef={threadRef}
+                        workspaceRoot={workspaceRoot}
+                        pane={pane}
+                        onExpandImage={onExpandImage}
+                        onOpenFile={onOpenFile}
+                      />
+                      {questions === undefined ? null : (
+                        <BotQuestionCard
+                          botRef={threadRef}
+                          questions={questions}
+                          surface={pane ? "pane" : "floating"}
+                        />
+                      )}
+                    </Fragment>
+                  );
+                })
+              )}
+              {showWorking ? <FloatingBotWorkingBubble /> : null}
+              {hasDock ? (
+                <div aria-hidden className="shrink-0" style={{ height: dockInset }} />
+              ) : null}
+            </div>
+          </div>
+          {hasFooter ? (
+            <div
+              ref={footerRef}
+              className="sticky bottom-0 z-10 flex shrink-0 flex-col bg-background"
+              // The footer takes at most 3/5 of what the inset leaves of the feed.
+              style={{ maxHeight: `calc((100% - ${endInset}px) * 0.6 + ${endInset}px)` }}
+            >
+              {jumpLatest}
+              {footer}
+              <div aria-hidden className="shrink-0" style={{ height: endInset }} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasFooter || !feedVisible ? null : jumpLatest}
       {hasDock ? (
         <>
-          {/* The panel's window is transparent, so a backdrop-filter on the dock or the drag bar
-              only draws a blurred copy over the sharp bubbles. The feed blurs what it draws under
-              them. */}
-          <svg aria-hidden className="absolute size-0">
-            <FeedBandBlurFilter id={dockBlurId} top={dockBandTop} />
-            {startInset > 0 ? (
-              <FeedBandBlurFilter id={startBlurId} top={0} bottom={startBandBottom} />
-            ) : null}
-          </svg>
+          {feedVisible ? (
+            /* The panel's window is transparent, so a backdrop-filter on the dock or the drag bar
+               only draws a blurred copy over the sharp bubbles. The feed blurs what it draws under
+               them. */
+            <svg aria-hidden className="absolute size-0">
+              <FeedBandBlurFilter id={dockBlurId} top={dockBandTop} />
+              {startInset > 0 ? (
+                <FeedBandBlurFilter id={startBlurId} top={0} bottom={startBandBottom} />
+              ) : null}
+            </svg>
+          ) : null}
           <div
             ref={dockRef}
             data-floating-bot-feed-dock=""

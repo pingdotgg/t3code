@@ -16,6 +16,10 @@ import type * as Electron from "electron";
 
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
+/** Feed room below which a downward height drag snaps to composer-only, and pull distance to leave it. */
+export const FLOATING_BOT_COLLAPSE_SNAP_MARGIN = 24;
+const FLOATING_BOT_COLLAPSE_HYSTERESIS = 12;
+const FLOATING_BOT_COLLAPSE_MIN_PULL = 16;
 const MAX_FLOATING_BOT_GLASS_RECTS = 40;
 const INSET_WIDTH = FLOATING_BOT_CONTENT_INSETS.left + FLOATING_BOT_CONTENT_INSETS.right;
 const INSET_HEIGHT = FLOATING_BOT_CONTENT_INSETS.top + FLOATING_BOT_CONTENT_INSETS.bottom;
@@ -109,6 +113,7 @@ export function computeFloatingBotPanelBounds(
   area: FloatingBotRect,
   rememberedOffset: FloatingBotPoint | undefined,
   content: FloatingBotContentSize,
+  headroom = 0,
 ): FloatingBotRect {
   const { width, height } = floatingBotPanelSize(content, area);
   const defaultPosition = {
@@ -119,8 +124,12 @@ export function computeFloatingBotPanelBounds(
     rememberedOffset === undefined
       ? defaultPosition
       : { x: area.x + rememberedOffset.x, y: area.y + rememberedOffset.y };
-  const clamped = clampFloatingBotPosition(desired, { width, height }, area);
-  return { x: clamped.x, y: clamped.y, width, height };
+  const clampedShown = clampFloatingBotPosition(
+    { x: desired.x, y: desired.y - headroom },
+    { width, height: Math.max(1, height + headroom) },
+    area,
+  );
+  return { x: clampedShown.x, y: clampedShown.y + headroom, width, height };
 }
 
 /** Whether `point` lies in the transparent margin of a window that fits `box`. */
@@ -185,21 +194,62 @@ export function floatingBotBoxWithMinimumHeight(box: FloatingBotRect): FloatingB
   return { x: box.x, y: box.y + box.height - minHeight, width: box.width, height: minHeight };
 }
 
+/**
+ * Restores the pre-collapse box height with the dragged composer-only bottom edge kept in place,
+ * so unfolding returns to the height used before collapsing.
+ */
+export function floatingBotCollapsedRestoreBox(
+  dragged: FloatingBotRect,
+  restoreHeight: number,
+): FloatingBotRect {
+  const height = Math.max(
+    FLOATING_BOT_MIN_CONTENT_SIZE.height + INSET_HEIGHT,
+    restoreHeight,
+    dragged.height,
+  );
+  return {
+    x: dragged.x,
+    y: dragged.y + dragged.height - height,
+    width: dragged.width,
+    height,
+  };
+}
+
+/**
+ * Shifts `box` into `area` only when showing it with `headroom` would reach past `area`'s borders
+ * — for example, a composer-only bar moved right under the menu bar that now unfolds downward.
+ */
+export function floatingBotBoxForHeadroom(
+  box: FloatingBotRect,
+  headroom: number,
+  area: FloatingBotRect,
+): FloatingBotRect {
+  const clamped = clampFloatingBotPosition(
+    { x: box.x, y: box.y - headroom },
+    { width: box.width, height: Math.max(1, box.height + headroom) },
+    area,
+  );
+  const nextY = clamped.y + headroom;
+  if (clamped.x === box.x && nextY === box.y) return box;
+  return { ...box, x: clamped.x, y: nextY };
+}
+
 /** Whether a gesture drags the box's top or bottom edge, which sets the box's height. */
 export function floatingBotGestureResizesHeight(gesture: FloatingBotGesture): boolean {
   return gesture !== "move" && (gesture.includes("n") || gesture.includes("s"));
 }
 
 /**
- * The box a gesture starts from. A top or bottom edge starts from the part of the box the window
- * shows, where the user took hold of it; the rest keep the whole box.
+ * The box a gesture starts from. A top or bottom edge — and moving a composer-only bar — starts
+ * from the part of the box the window shows; the rest keep the whole box.
  */
 export function floatingBotGestureStartBox(
   gesture: FloatingBotGesture,
   box: FloatingBotRect,
   headroom: number,
+  moveShown = false,
 ): FloatingBotRect {
-  if (headroom >= 0 || !floatingBotGestureResizesHeight(gesture)) return box;
+  if (headroom >= 0 || (!moveShown && !floatingBotGestureResizesHeight(gesture))) return box;
   return { x: box.x, y: box.y - headroom, width: box.width, height: box.height + headroom };
 }
 
@@ -280,11 +330,16 @@ export function computeFloatingBotDraggedPosition(
   };
 }
 
+export interface FloatingBotEdgeResizeResult {
+  readonly bounds: FloatingBotRect;
+  readonly collapsed: boolean;
+}
+
 /**
  * Moves the dragged edges with the cursor and leaves the opposite edges where they were. An edge
  * stops at the minimum size and at the area's border, but never jumps back inside an area the
- * panel already overhung when the drag began, nor out to a minimum height a box fitted to a short
- * conversation began below.
+ * panel already overhung when the drag began. When `collapsedContentHeight` is given, pulling a
+ * vertical edge down to it snaps into the composer-only state, and pulling back up leaves it.
  */
 export function computeFloatingBotEdgeResizedBounds(input: {
   readonly edge: FloatingBotResizeEdge;
@@ -292,7 +347,10 @@ export function computeFloatingBotEdgeResizedBounds(input: {
   readonly currentCursor: FloatingBotPoint;
   readonly startBounds: FloatingBotRect;
   readonly area: FloatingBotRect;
-}): FloatingBotRect {
+  readonly collapsedContentHeight?: number | null;
+  readonly startedCollapsed?: boolean;
+  readonly wasCollapsed?: boolean;
+}): FloatingBotEdgeResizeResult {
   const { edge, startBounds, area } = input;
   const deltaX = input.currentCursor.x - input.startCursor.x;
   const deltaY = input.currentCursor.y - input.startCursor.y;
@@ -312,22 +370,69 @@ export function computeFloatingBotEdgeResizedBounds(input: {
       Math.max(right + deltaX, left + minWidth),
     );
   }
-  if (edge.includes("n")) {
-    top = Math.max(
-      Math.min(area.y, top),
-      Math.min(top + deltaY, Math.max(top, bottom - minHeight)),
-    );
-  }
-  if (edge.includes("s")) {
-    bottom = Math.min(
-      Math.max(area.y + area.height, bottom),
-      Math.max(bottom + deltaY, Math.min(bottom, top + minHeight)),
-    );
+
+  let collapsed = input.wasCollapsed === true;
+  const resizesHeight = edge.includes("n") || edge.includes("s");
+  if (resizesHeight) {
+    const collapsedContentHeight = input.collapsedContentHeight ?? null;
+    if (collapsedContentHeight === null) {
+      collapsed = false;
+      if (edge.includes("n")) {
+        top = Math.max(
+          Math.min(area.y, top),
+          Math.min(top + deltaY, Math.max(top, bottom - minHeight)),
+        );
+      }
+      if (edge.includes("s")) {
+        bottom = Math.min(
+          Math.max(area.y + area.height, bottom),
+          Math.max(bottom + deltaY, Math.min(bottom, top + minHeight)),
+        );
+      }
+    } else {
+      const floor = Math.min(
+        Math.round(Math.ceil(collapsedContentHeight) + INSET_HEIGHT),
+        area.height,
+      );
+      const startedCollapsed = input.startedCollapsed === true;
+      const wasCollapsed = input.wasCollapsed === true;
+      const rawTop = edge.includes("n") ? Math.max(Math.min(area.y, top), top + deltaY) : top;
+      const rawBottom = edge.includes("s")
+        ? Math.min(Math.max(area.y + area.height, bottom), bottom + deltaY)
+        : bottom;
+      const rawHeight = rawBottom - rawTop;
+
+      const collapseAt = startedCollapsed
+        ? floor + FLOATING_BOT_COLLAPSE_SNAP_MARGIN - FLOATING_BOT_COLLAPSE_HYSTERESIS
+        : startBounds.height <= floor
+          ? startBounds.height - FLOATING_BOT_COLLAPSE_MIN_PULL
+          : Math.max(
+              floor,
+              Math.min(
+                floor + FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
+                startBounds.height - FLOATING_BOT_COLLAPSE_MIN_PULL,
+              ),
+            );
+      const expandAt = startedCollapsed
+        ? floor + FLOATING_BOT_COLLAPSE_SNAP_MARGIN
+        : collapseAt + FLOATING_BOT_COLLAPSE_HYSTERESIS;
+      collapsed = wasCollapsed ? rawHeight < expandAt : rawHeight <= collapseAt;
+
+      if (edge.includes("n")) {
+        top = collapsed ? bottom - floor : Math.min(rawTop, Math.max(top, bottom - floor));
+      }
+      if (edge.includes("s")) {
+        bottom = collapsed ? top + floor : Math.max(rawBottom, Math.min(bottom, top + floor));
+      }
+    }
   }
 
   const x = Math.round(left);
   const y = Math.round(top);
-  return { x, y, width: Math.round(right) - x, height: Math.round(bottom) - y };
+  return {
+    bounds: { x, y, width: Math.round(right) - x, height: Math.round(bottom) - y },
+    collapsed,
+  };
 }
 
 export interface FloatingBotCursorSample {
@@ -703,6 +808,18 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     if (fitHeight === null || fitHeight <= 0) return null;
   }
 
+  let composerOnlyHeight: number | null = null;
+  if (value.composerOnlyHeight !== null && value.composerOnlyHeight !== undefined) {
+    composerOnlyHeight = parseFrameNumber(value.composerOnlyHeight);
+    if (composerOnlyHeight === null || composerOnlyHeight <= 0) return null;
+  }
+
+  let composerOnly = false;
+  if (value.composerOnly !== undefined) {
+    if (typeof value.composerOnly !== "boolean") return null;
+    composerOnly = value.composerOnly;
+  }
+
   return {
     rects,
     feedRects,
@@ -710,6 +827,8 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     interactiveRect,
     backdrop,
     fitHeight,
+    composerOnlyHeight,
+    composerOnly,
     isDark: value.isDark,
   };
 }
