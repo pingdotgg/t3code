@@ -51,7 +51,7 @@ import {
   getComposerDraftSnapshot,
   setComposerDraftText,
   composerContextImportsAtom,
-  countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
@@ -970,12 +970,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         Math.max(0, paste.selection.end - paste.selection.start) +
                         paste.text.length >
                       PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+                    const retained = getComposerDraftAfterSelection(composerDraftKey, {
+                      text: paste.value,
+                      ...paste.selection,
+                    });
+                    const keptCount =
+                      queuedEdit === null
+                        ? 0
+                        : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
                     const canAttach =
                       maxBytes !== null &&
-                      countComposerDraftAttachmentsAfterSelection(composerDraftKey, {
-                        text: paste.value,
-                        ...paste.selection,
-                      }) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+                      retained.attachments.length + keptCount <
+                        PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
                       new TextEncoder().encode(paste.text).byteLength <= maxBytes;
                     if (
                       pastedTextDisposition({

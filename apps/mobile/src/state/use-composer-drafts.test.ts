@@ -1095,6 +1095,40 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).text).toBe(`replaced ${link}`);
   });
 
+  it("limits attachments by what the draft keeps after the selection is replaced", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+    const cleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        cleanup.resolve();
+      });
+    const key = "environment-1:limit-after-selection";
+    const file = (id: string) => ({
+      id,
+      type: "file" as const,
+      name: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: `file:///${id}.txt`,
+    });
+    appendComposerDraftAttachments(key, [file("selected")], { appendReference: true });
+    const { text } = getComposerDraftSnapshot(key);
+
+    const rejected = appendComposerDraftAttachments(key, [file("first"), file("second")], {
+      appendReference: true,
+      insertion: captureComposerDraftInsertion(key, { start: 0, end: text.length }),
+      maxAttachments: (retained) => 1 - retained.attachments.length,
+    });
+
+    expect(rejected).toBe(1);
+    expect(getComposerDraftSnapshot(key).attachments.map(({ id }) => id)).toEqual(["first"]);
+    await cleanup.promise;
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith("file:///second.txt");
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith("file:///selected.txt");
+  });
+
   it("inserts an attachment inside an opening bold delimiter without breaking it", () => {
     const key = "environment-1:bold-thread";
     const file = {

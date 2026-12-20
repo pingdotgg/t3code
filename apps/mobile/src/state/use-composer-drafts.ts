@@ -1656,7 +1656,7 @@ export function appendComposerDraftAttachments(
     readonly restore?: boolean;
     readonly appendReference?: boolean;
     readonly insertion?: ComposerDraftInsertion;
-    readonly maxAttachments?: number;
+    readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** The work that prepared them, when it took time: keeps them in the order they were added. */
     readonly addition?: AttachmentAddition;
   },
@@ -1681,13 +1681,14 @@ export function appendComposerDraftAttachments(
           return true;
         });
     duplicates = incoming.filter((attachment) => !attachments.includes(attachment));
+    const limit = options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     const remaining = options?.restore
       ? attachments.length
       : Math.max(
           0,
           Math.min(
             PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-            options?.maxAttachments ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+            typeof limit === "number" ? limit : limit(retained),
           ) - retained.attachments.length,
         );
     const contextCapacity =
