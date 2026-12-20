@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering } from "./markdownDocument";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
@@ -67,5 +68,23 @@ describe("ruby annotations inside emphasis", () => {
     ["~~<ruby>茶<rt>ちゃ</rt></ruby>~~", "~~茶 (ちゃ)​~~"],
   ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
+  });
+});
+
+describe("wide-indented list items", () => {
+  it("parse natively as the item's text, keeping extra indentation as code", async () => {
+    const tree = await parseEnrichedMarkdown(
+      render(
+        "-         **first**\r\n\r\n          [second](https://example.com)\n\n              nested",
+      ),
+    );
+    expect(tree.children?.[0]?.children?.[0]?.children).toMatchObject([
+      { type: "Paragraph", children: [{ type: "Strong" }] },
+      {
+        type: "Paragraph",
+        children: [{ type: "Link", attributes: { url: "https://example.com" } }],
+      },
+      { type: "CodeBlock", children: [{ content: "nested\n" }] },
+    ]);
   });
 });
