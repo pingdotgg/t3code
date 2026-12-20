@@ -113,10 +113,14 @@ export function useSecurePastedKeys(input: {
       fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
     ) {
       const { draftKey } = input;
-      // The native editor drops an edit made inside its own change event, so remove it a frame later.
+      const pasted = next.slice(paste.start, paste.end);
+      // The native editor drops an edit made inside its own change event, so remove it a frame
+      // later, finding it again if another edit moved it first.
       requestAnimationFrame(() => {
-        if (getComposerDraftSnapshot(draftKey).text !== next) return;
-        insertComposerDraftText(draftKey, "", { text: next, start: paste.start, end: paste.end });
+        const { text } = getComposerDraftSnapshot(draftKey);
+        const start = text === next ? paste.start : text.indexOf(pasted);
+        if (start < 0) return;
+        insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
       });
       return;
     }
