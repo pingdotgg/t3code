@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type EnvironmentId,
+  isManagedSettingPath,
   requiredScopesForServerSettingsPatch,
   type ServerSettingsPatch,
   type SyncedItemCollection,
@@ -18,6 +21,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { SettingsInertControl } from "./settingsLayout";
 
 export function SyncedItemShareControl({
   environmentId,
@@ -34,6 +38,11 @@ export function SyncedItemShareControl({
   const m = useMessages();
   const { environments } = useEnvironments();
   const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const itemKey = syncedItemEntryKey(collection, itemId);
+  const sharePatch = { settingsSyncSharedItems: { [itemKey]: true } };
+  const permitted = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId, { patch: sharePatch }),
+  );
   const env = environments.find((candidate) => candidate.environmentId === environmentId);
   const config = env?.serverConfig;
   if (
@@ -52,7 +61,13 @@ export function SyncedItemShareControl({
       : Object.hasOwn(config.settings[collection], itemId);
   if (!state.shared && !itemExists) return null;
 
-  const itemKey = syncedItemEntryKey(collection, itemId);
+  const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
+  const reason =
+    config.managedPolicy && isManagedSettingPath(config.managedPolicy, path)
+      ? gt`Managed by ${{ organization: config.managedPolicy.organization }}.`
+      : !permitted
+        ? m(msg("This connection lacks permission to change these settings."))
+        : undefined;
   const sendPatch = (patch: ServerSettingsPatch) => {
     const missing = requiredScopesForServerSettingsPatch(patch).find(
       (scope) => !readEnvironmentScope(environmentId, scope),
@@ -71,32 +86,28 @@ export function SyncedItemShareControl({
       toastManager.add({
         type: "error",
         title: m(msg("Setting not saved")),
-        description: failure instanceof Error ? failure.message : String(failure),
+        description: errorDisplayMessage(failure, m) ?? m(msg("An unexpected error occurred.")),
       });
     });
   };
 
-  if (!state.shared) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            disabled={disabled}
-            onClick={() => sendPatch({ settingsSyncSharedItems: { [itemKey]: true } })}
-          />
-        }
-        label={gt`Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.`}
-      >
-        <GlobeIcon aria-hidden className="size-3" />
-        <T>Share</T>
-      </SharedTooltipTrigger>
-    );
-  }
-
-  return (
+  const control = !state.shared ? (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={disabled || reason !== undefined}
+          onClick={() => sendPatch(sharePatch)}
+        />
+      }
+      label={gt`Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.`}
+    >
+      <GlobeIcon aria-hidden className="size-3" />
+      <T>Share</T>
+    </SharedTooltipTrigger>
+  ) : (
     <Menu>
       <MenuTrigger
         render={
@@ -104,7 +115,7 @@ export function SyncedItemShareControl({
             type="button"
             size="xs"
             variant={state.localOverride ? "outline" : "secondary"}
-            disabled={disabled}
+            disabled={disabled || reason !== undefined}
           />
         }
       >
@@ -135,5 +146,10 @@ export function SyncedItemShareControl({
         </MenuItem>
       </MenuPopup>
     </Menu>
+  );
+  return reason === undefined ? (
+    control
+  ) : (
+    <SettingsInertControl reason={reason}>{control}</SettingsInertControl>
   );
 }
