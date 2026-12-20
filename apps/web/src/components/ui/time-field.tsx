@@ -148,7 +148,16 @@ export function TimeField({
           }
         }}
       >
-        <div className="relative w-full">
+        <div
+          className="relative w-full"
+          onKeyDownCapture={(event) => {
+            if (event.key === "Enter" && isInvalidDraft) {
+              // Keep Enter from closing the popup or submitting an enclosing form while invalid text is shown.
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
           <ComboboxInput
             id={id}
             size={size}
@@ -186,12 +195,8 @@ export function TimeField({
                 selectOnMouseUpRef.current = false;
               }
             }}
-            onKeyDown={(event) => {
+            onKeyDown={() => {
               selectOnMouseUpRef.current = false;
-              if (event.key === "Enter" && isInvalidDraft) {
-                // Keep Enter from submitting an enclosing form with the stale time while invalid text is shown.
-                event.preventDefault();
-              }
             }}
             onBlur={() => {
               selectOnMouseUpRef.current = false;
