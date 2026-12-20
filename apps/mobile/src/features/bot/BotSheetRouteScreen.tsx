@@ -72,6 +72,7 @@ import {
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { openSettings } from "../settings/settings-navigation";
+import { BotTimestampRevealConfigContext } from "../threads/BotFeedBubbles";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
@@ -297,6 +298,15 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const chatSafeLeft = botLayout.railEdge === "left" ? 0 : Math.round(insets.left);
   const chatSafeRight =
     botLayout.railEdge === "right" || dockedVisible ? 0 : Math.round(insets.right);
+  const timestampRevealConfig = {
+    paneWidth: activeChatPaneWidth,
+    windowWidth: viewportWidth,
+    safeLeft: Math.round(insets.left),
+    safeRight: Math.round(insets.right),
+    drawerEdge:
+      !botLayout.dockedWorkPanel && botLayout.railEdge === null ? ("right" as const) : null,
+    drawerOpen: !botLayout.dockedWorkPanel && workDrawer.shown,
+  };
 
   const chatPane = (
     <View
@@ -312,13 +322,15 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         safeLeft={chatSafeLeft}
         safeRight={chatSafeRight}
       >
-        <ComposerAutoFocusContext value>
-          <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
-            <ThreadFeedPositionMemoryContext value>
-              <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
-            </ThreadFeedPositionMemoryContext>
-          </BotThreadGate>
-        </ComposerAutoFocusContext>
+        <BotTimestampRevealConfigContext value={timestampRevealConfig}>
+          <ComposerAutoFocusContext value>
+            <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
+              <ThreadFeedPositionMemoryContext value>
+                <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+              </ThreadFeedPositionMemoryContext>
+            </BotThreadGate>
+          </ComposerAutoFocusContext>
+        </BotTimestampRevealConfigContext>
       </BotChatContextScope>
       <SheetHeaderFade
         colorClassName="accent-screen"
