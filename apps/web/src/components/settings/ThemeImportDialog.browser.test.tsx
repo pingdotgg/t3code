@@ -1,3 +1,4 @@
+import "~/index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -136,4 +137,48 @@ describe("ThemeImportDialog batch imports", () => {
       if (!alreadyInstalled) expect(getCustomThemes()[0]!.variants?.dark).toBeDefined();
     },
   );
+});
+
+describe("ThemeImportDialog JSON editor scroll alignment", () => {
+  it("keeps the syntax overlay aligned with the textarea for trailing newlines", async () => {
+    using _themes = isolateThemes();
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const body = JSON.stringify(
+      Object.fromEntries(Array.from({ length: 24 }, (_, index) => [`key${index}`, `#${index}`])),
+      null,
+      2,
+    );
+    const textarea = document.querySelector<HTMLTextAreaElement>("#theme-json-editor")!;
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["none", body],
+      ["lf", `${body}\n`],
+      ["crlf", `${body}\r\n`],
+      ["cr", `${body}\r`],
+      ["double-lf", `${body}\n\n`],
+    ];
+    for (const [label, json] of cases) {
+      await userEvent.upload(
+        input,
+        new File([json], `${label}.json`, { type: "application/json" }),
+      );
+      const expectedValue = json.replace(/\r\n|\r/g, "\n");
+      await expect
+        .element(page.getByRole("textbox", { name: "Theme JSON" }))
+        .toHaveValue(expectedValue);
+      const overlay = document.querySelector<HTMLPreElement>("pre[aria-hidden]")!;
+      textarea.scrollTop = textarea.scrollHeight;
+      textarea.dispatchEvent(new Event("scroll"));
+      expect(textarea.scrollTop, label).toBeGreaterThan(0);
+      expect(overlay.scrollHeight, `${label} scrollHeight`).toBe(textarea.scrollHeight);
+      expect(overlay.scrollTop, `${label} scrollTop`).toBe(textarea.scrollTop);
+    }
+  });
 });
