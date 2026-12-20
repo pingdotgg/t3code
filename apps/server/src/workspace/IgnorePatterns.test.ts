@@ -82,4 +82,11 @@ describe("parseIgnoreFile", () => {
     expect(decide(`${"[".repeat(30_000)}]`, "x")).toBeUndefined();
     expect(decide("[a][", "a[")).toBe("ignored");
   });
+
+  it("matches patterns with more states than the shared pool holds", () => {
+    const pattern = `${"a*".repeat(2_100)}b`;
+    expect(decide(pattern, `${"a".repeat(2_100)}b`)).toBe("ignored");
+    expect(decide(pattern, `${"a".repeat(2_099)}b`)).toBeUndefined();
+    expect(decide("a*b", "aab")).toBe("ignored");
+  });
 });

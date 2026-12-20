@@ -25,7 +25,12 @@ interface Pattern {
 export type IgnoreDecision = "ignored" | "included";
 
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) => Buffer.from(value).toString("latin1");
+function globBytes(value: string) {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return Buffer.from(value).toString("latin1");
+  }
+  return value;
+}
 
 const namedClasses = new Map<string, string>([
   ["alnum", "09AZaz"],
@@ -162,58 +167,101 @@ function parseLine(rawLine: string): Pattern | undefined {
   return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
+// `matches` is synchronous and per-call allocations regress against Sets; the 4,096-state cap
+// (64 KiB) keeps oversized rules from pinning module memory.
+const SPARSE_POOL_CAP = 4096;
+const createSparsePool = (cap: number) =>
+  [new Int32Array(cap), new Int32Array(cap), new Int32Array(cap), new Int32Array(cap)] as const;
+let sparsePool: ReturnType<typeof createSparsePool> | undefined;
+
 /**
- * States are token positions. A `folders` token that has consumed part of a segment is `~position`
- * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
+ * States are token positions `0..tokens.length`. A `folders` token that has consumed part of a
+ * segment uses `position + tokens.length + 1` instead: it may only finish after the next `/`, so
+ * an inner globstar never matches `xbar` as `bar`.
  */
 function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
-  let states = new Set<number>();
-  const add = (set: Set<number>, position: number) => {
+  const tokenCount = tokens.length;
+  const folderOffset = tokenCount + 1;
+  const needed = folderOffset * 2;
+  let [currDense, currPos, nextDense, nextPos] =
+    needed <= SPARSE_POOL_CAP
+      ? (sparsePool ??= createSparsePool(SPARSE_POOL_CAP))
+      : createSparsePool(needed);
+
+  let currLen = 0;
+  let nextLen = 0;
+  const addNext = (position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
-    for (; position <= tokens.length && !set.has(position); position += 1) {
-      set.add(position);
+    for (; position <= tokenCount; position += 1) {
+      const existing = nextPos[position]!;
+      if (existing < nextLen && nextDense[existing] === position) return;
+      nextPos[position] = nextLen;
+      nextDense[nextLen] = position;
+      nextLen += 1;
       const type = tokens[position]?.type;
       if (type !== "star" && type !== "any" && type !== "folders") return;
     }
   };
-  add(states, 0);
-  for (const char of path) {
-    const next = new Set<number>();
-    for (const state of states) {
-      const position = state < 0 ? ~state : state;
+  const swap = () => {
+    const tmpDense = currDense;
+    currDense = nextDense;
+    nextDense = tmpDense;
+    const tmpPos = currPos;
+    currPos = nextPos;
+    nextPos = tmpPos;
+    currLen = nextLen;
+  };
+
+  addNext(0);
+  swap();
+  for (let pathIndex = 0; pathIndex < path.length; pathIndex += 1) {
+    const char = path[pathIndex]!;
+    nextLen = 0;
+    for (let stateIndex = 0; stateIndex < currLen; stateIndex += 1) {
+      const state = currDense[stateIndex]!;
+      const position = state >= folderOffset ? state - folderOffset : state;
       const token = tokens[position];
       if (!token) continue;
       switch (token.type) {
         case "char":
-          if (token.char === char) add(next, position + 1);
+          if (token.char === char) addNext(position + 1);
           break;
         case "one":
-          if (char !== "/") add(next, position + 1);
+          if (char !== "/") addNext(position + 1);
           break;
         case "class": {
           let inRange = false;
           for (let index = 0; index < token.ranges.length && !inRange; index += 2) {
             inRange = token.ranges[index]! <= char && char <= token.ranges[index + 1]!;
           }
-          if (char !== "/" && inRange !== token.negated) add(next, position + 1);
+          if (char !== "/" && inRange !== token.negated) addNext(position + 1);
           break;
         }
         case "star":
-          if (char !== "/") add(next, position);
+          if (char !== "/") addNext(position);
           break;
         case "any":
-          add(next, position);
+          addNext(position);
           break;
         case "folders":
-          if (char === "/") add(next, position);
-          else next.add(~position);
+          if (char === "/") addNext(position);
+          else {
+            const folderState = position + folderOffset;
+            const existing = nextPos[folderState]!;
+            if (!(existing < nextLen && nextDense[existing] === folderState)) {
+              nextPos[folderState] = nextLen;
+              nextDense[nextLen] = folderState;
+              nextLen += 1;
+            }
+          }
           break;
       }
     }
-    if (next.size === 0) return false;
-    states = next;
+    if (nextLen === 0) return false;
+    swap();
   }
-  return states.has(tokens.length);
+  const acceptPos = currPos[tokenCount]!;
+  return acceptPos < currLen && currDense[acceptPos] === tokenCount;
 }
 
 export interface IgnoreFile {
