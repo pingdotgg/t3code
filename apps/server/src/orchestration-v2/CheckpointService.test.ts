@@ -264,8 +264,15 @@ it.effect(
 );
 
 it.effect.each([
-  { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy", "snapshot"] },
-  { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot", "snapshot"] },
+  { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy"] },
+  {
+    label: "a copy in a shared checkout",
+    source: 2,
+    copy: true,
+    shared: true,
+    calls: ["copy", "snapshot"],
+  },
+  { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot"] },
 ])("baselines a turn after steered queued messages with $label", (row) =>
   Effect.gen(function* () {
     const scope = scopeFor("queue-gap", "/repo/queue-gap");
@@ -294,6 +301,9 @@ it.effect.each([
           scope,
           ordinalWithinScope: 4,
           sourceOrdinalWithinScope: row.source,
+          ...(row.shared
+            ? { thread: { projectId: ProjectId.make("project:queue-gap"), worktreePath: null } }
+            : {}),
         })
         .pipe(Effect.forkChild);
       yield* TestClock.adjust("5 seconds");

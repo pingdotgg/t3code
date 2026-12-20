@@ -411,17 +411,10 @@ export const layer: Layer.Layer<
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
-    const lastCaptures = new Map<
-      string,
-      { readonly count: number; readonly timedOut: boolean; readonly ref?: CheckpointRef }
-    >();
-    const noteCapture = (cwd: string, timedOut: boolean, ref?: CheckpointRef) =>
+    const lastCaptures = new Map<string, { readonly count: number; readonly timedOut: boolean }>();
+    const noteCapture = (cwd: string, timedOut: boolean) =>
       Effect.sync(() => {
-        lastCaptures.set(cwd, {
-          count: (lastCaptures.get(cwd)?.count ?? 0) + 1,
-          timedOut,
-          ...(ref === undefined ? {} : { ref }),
-        });
+        lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
       });
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
@@ -486,7 +479,7 @@ export const layer: Layer.Layer<
             Effect.gen(function* () {
               yield* Cache.invalidate(captureTimeouts, input.cwd);
               yield* Cache.invalidate(preparationAttempts, input.cwd);
-              yield* noteCapture(input.cwd, false, baseline ? undefined : input.checkpointRef);
+              yield* noteCapture(input.cwd, false);
             }),
           ),
           Effect.tapError((error) =>
@@ -554,38 +547,29 @@ export const layer: Layer.Layer<
       return true;
     });
 
-    const captureScopeBaselineLocked = Effect.fnUntraced(function* (input: {
+    const captureScopeBaselineLocked = (input: {
+      readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly sourceOrdinalWithinScope?: number | undefined;
       readonly excludePaths: ReadonlyArray<string> | undefined;
-    }) {
-      const checkpointRef = yield* checkpointRefFor({
-        scopeId: input.scope.id,
-        ordinalWithinScope: input.ordinalWithinScope,
-      });
-      const capturesBeforeLock = capturesSoFar(input.scope.cwd);
-      return yield* withWorkspaceLock(
+    }) =>
+      withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
           if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
             return;
           }
 
+          const checkpointRef = yield* checkpointRefFor({
+            scopeId: input.scope.id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
           const exists = yield* checkpointStore.hasCheckpointRef({
             cwd: input.scope.cwd,
             checkpointRef,
           });
-          // An in-flight completion just wrote this baseline ref before handing over the lock.
-          const last = lastCaptures.get(input.scope.cwd);
-          if (
-            exists &&
-            last !== undefined &&
-            last.count === capturesBeforeLock + 1 &&
-            last.ref === checkpointRef
-          ) {
-            return;
-          }
+          const shared = input.ordinalWithinScope > 0 && input.thread !== undefined;
           const copied =
             !exists &&
             input.sourceOrdinalWithinScope !== undefined &&
@@ -602,15 +586,14 @@ export const layer: Layer.Layer<
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
                 Effect.orElseSucceed(() => false),
               ));
-          const startRef =
-            input.ordinalWithinScope > 0
-              ? turnStartRef(
-                  yield* checkpointRefFor({
-                    scopeId: input.scope.id,
-                    ordinalWithinScope: input.ordinalWithinScope + 1,
-                  }),
-                )
-              : undefined;
+          const startRef = shared
+            ? turnStartRef(
+                yield* checkpointRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.ordinalWithinScope + 1,
+                }),
+              )
+            : undefined;
           // Steering restarts the same run: an existing start keeps its earlier attempts' edits in
           // the diff. The start goes first, so a restart after a baseline made here still finds it.
           const refs = [
@@ -652,7 +635,6 @@ export const layer: Layer.Layer<
             }),
         ),
       );
-    });
 
     // With no ref to copy, the skip needs no lock: waiting on another thread's capture only to
     // learn it would hold this turn start for that capture's whole timeout.
