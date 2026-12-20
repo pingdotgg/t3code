@@ -190,8 +190,8 @@ export function FloatingBotFeed({
    */
   readonly dock?: ReactNode;
   /**
-   * The height the host draws over the feed's top edge. The oldest message starts below it, and the
-   * top fade begins once messages scroll under it.
+   * The height the host draws over the feed's top edge. The oldest message starts below it, the dock
+   * never grows into it, and the top fade begins once messages scroll under it.
    */
   readonly startInset?: number;
   /** The height the host draws over the feed's bottom edge, kept below the footer. */
@@ -257,6 +257,7 @@ export function FloatingBotFeed({
   const dockReady = !hasDock || measuredDockInset !== null;
   const [dockCovering, setDockCovering] = useState(false);
   const [dockBandTop, setDockBandTop] = useState(0);
+  const [startCovering, setStartCovering] = useState(false);
   const [startBandBottom, setStartBandBottom] = useState(0);
   const blurId = useId();
   const dockBlurId = `${blurId}-dock-blur`;
@@ -357,6 +358,8 @@ export function FloatingBotFeed({
     const glide = glideRef.current.x;
     const nextCovering = hasDock && distanceFromBottom + glide > 1;
     setDockCovering((current) => (current === nextCovering ? current : nextCovering));
+    const nextStartCovering = hasDock && startInset > 0 && scroller.scrollTop - glide > 0;
+    setStartCovering((current) => (current === nextStartCovering ? current : nextStartCovering));
     const dock = dockRef.current;
     if (dock !== null) {
       const nextBandTop = dock.offsetTop - scroller.offsetTop;
@@ -825,8 +828,7 @@ export function FloatingBotFeed({
           {
             "--floating-bot-feed-dock-inset": `${dockInset}px`,
             "--floating-bot-feed-dock-filter": dockCovering ? `url(#${dockBlurId})` : undefined,
-            "--floating-bot-feed-start-filter":
-              hasDock && startInset > 0 ? `url(#${startBlurId})` : undefined,
+            "--floating-bot-feed-start-filter": startCovering ? `url(#${startBlurId})` : undefined,
           } as CSSProperties
         }
       >
@@ -930,7 +932,8 @@ export function FloatingBotFeed({
           <div
             ref={dockRef}
             data-floating-bot-feed-dock=""
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex max-h-full flex-col gap-1.5"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5"
+            style={{ maxHeight: `calc(100% - ${startInset}px)` }}
           >
             {dock}
           </div>
