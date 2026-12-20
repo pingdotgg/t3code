@@ -448,6 +448,10 @@ describe("wordsHast", () => {
       '<code class="language-math" data-code-meta="title=&#x22;loss&#x22;">x_1',
     );
     expect(html).not.toMatch(/<svg|<em>[^L]/);
+    expect(wordsHtml("$$\ny_1\n$$", { breaks: true })).toBe('<p dir="ltr">$$<br>\ny_1<br>\n$$</p>');
+    // Words writes a formula too large to typeset as code without its delimiters.
+    const large = `$${"a+".repeat(600)}b$`;
+    expect(wordsHtml(large)).toBe(`<p dir="ltr">${large}</p>`);
   });
 
   it("renders math as SVG, and keeps money as text", () => {

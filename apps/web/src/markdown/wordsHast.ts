@@ -932,7 +932,7 @@ function mathSource(
   walk: Walk,
   inLink: boolean,
   inCode: boolean,
-): ElementContent {
+): ElementContent[] {
   const start = svg.position!.start.offset!;
   const line = walk.source.slice(walk.source.lastIndexOf("\n", start - 1) + 1, start);
   const quotes = /^(?:[ \t]*>)*/.exec(line)![0].split(">").length - 1;
@@ -945,13 +945,16 @@ function mathSource(
     const fence = parse(source, { math: false, codeMeta: true, windowsPaths: true });
     transform(fence, { ...walk, source }, inLink, inCode);
     const block = fence.children.find((child) => child.type === "element");
-    if (block) return block;
+    if (block) return [block];
   }
   const text: Text = { type: "text", value: source };
+  const paragraph: Element = { type: "element", tagName: "p", properties: {}, children: [text] };
+  // The paragraph around the formula already took its line breaks, before the formula had lines.
+  breakLines(paragraph, walk.options.breaks);
   const block = /display:\s*block/.test(String(svg.properties.style));
   return block && (parent.type === "root" || parent.tagName === "blockquote")
-    ? { type: "element", tagName: "p", properties: {}, children: [text] }
-    : text;
+    ? [paragraph]
+    : paragraph.children;
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
@@ -983,7 +986,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
       if (!walk.mathEnabled && child.position) {
-        children[index] = mathSource(child, node, walk, inLink, inCode);
+        const parts = mathSource(child, node, walk, inLink, inCode);
+        if (parts.length === 1) children[index] = parts[0]!;
+        else (expanded ??= expandChildren(children)).replace(index, parts);
         continue;
       }
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
@@ -1641,20 +1646,29 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+/** Whether Words wrote a formula as code, as it does unmarked for one too large to typeset. */
+function hasRejectedMath(node: Root | Element, source: string): boolean {
+  return node.children.some((child) => {
+    if (child.type !== "element") return false;
+    if (child.tagName === "pre") return /^(?:\$\$|\\\[)/.test(sourceOf(child, source));
+    if (child.tagName !== "code") return hasRejectedMath(child, source);
+    const tex = textOf(child);
+    return [`$${tex}$`, `\\(${tex}\\)`, `\\[${tex}\\]`].some((formula) => source.includes(formula));
+  });
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
   // Recognize closed formulas before Markdown can consume their underscores and backslashes,
   // even when the user wants to see the TeX source.
-  const math =
-    mathEnabled ||
-    (!extensions.userMessage &&
-      !extensions.changeRequest &&
-      (text.includes("\\(") ||
-        text.includes("\\[") ||
-        text.indexOf("$") !== text.lastIndexOf("$")));
-  const renderOptions: RenderOptions = {
+  const showMathSource =
+    !mathEnabled &&
+    !extensions.userMessage &&
+    !extensions.changeRequest &&
+    (text.includes("\\(") || text.includes("\\[") || text.indexOf("$") !== text.lastIndexOf("$"));
+  const optionsFor = (math: boolean): RenderOptions => ({
     math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
     // escaped brackets, so change request bodies keep them as text.
@@ -1673,10 +1687,22 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       : extensions.preview || extensions.inert
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
+  });
+  const render = (math: boolean) => {
+    const renderOptions = optionsFor(math);
+    const insights = options.insights ? insightSource(text, renderOptions) : null;
+    const source = insights?.source ?? text;
+    return {
+      renderOptions,
+      insights,
+      source,
+      tree: insights?.tree ?? parse(source, renderOptions),
+    };
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+  let rendered = render(mathEnabled || showMathSource);
+  // Words writes a formula too large to typeset as code, dropping its delimiters.
+  if (showMathSource && hasRejectedMath(rendered.tree, rendered.source)) rendered = render(false);
+  const { renderOptions, insights, source, tree } = rendered;
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>
