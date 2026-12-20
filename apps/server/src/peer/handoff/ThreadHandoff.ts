@@ -5,7 +5,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  OrchestratorMcpFailure,
+  type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
@@ -27,7 +27,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -61,7 +60,6 @@ const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
-const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
@@ -649,7 +647,7 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
-    const cached = recovery.upload;
+    let replaceBundle = false;
     const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
@@ -719,9 +717,12 @@ const make = Effect.gen(function* () {
         ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
         ...[...checkouts].map(([cwd, branch]) => ({ cwd, branch })),
       ];
-      // A retry still confirms the import it sent when the checkout is gone since.
-      const orSentBundle = <E>(error: E) =>
-        handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
+      // After a restart the saved bundle lacks its branch list and LFS notice. The receiver
+      // checks for a committed import before rejecting a non-pending id for a new checkout.
+      const confirmOnly =
+        !replaceBundle && !recovery.upload && handoff.sentBundle
+          ? { ...handoff.sentBundle, attachmentId: "confirm-only" }
+          : undefined;
       let scratch = handoff.sentScratch;
       if (projectId === undefined && scratch === undefined) {
         if (!project) {
@@ -740,9 +741,14 @@ const make = Effect.gen(function* () {
         );
         scratch = yield* upload(scope, handoff.environmentId, archive);
       }
-      // After a source restart the persisted bundle lacks the branch list and LFS notice.
+      if (replaceBundle && cwd === undefined) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "The checkout for this move is unavailable.",
+        });
+      }
       const packed =
-        projectId === undefined || cwd === undefined || recovery.upload !== undefined
+        projectId === undefined || cwd === undefined || confirmOnly || recovery.upload
           ? undefined
           : yield* git
               .pack({
@@ -757,15 +763,13 @@ const make = Effect.gen(function* () {
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
-                Effect.catch(orSentBundle),
               );
       if (packed !== undefined) {
-        // A failed replacement must retry later. The old bundle may be refused or lack these commits.
         const attachmentId = yield* upload(scope, handoff.environmentId, packed);
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
-      const bundle = recovery.upload?.bundle ?? handoff.sentBundle;
+      const bundle = recovery.upload?.bundle ?? confirmOnly;
       const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
@@ -827,6 +831,20 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
+      if (
+        bundle !== undefined &&
+        (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
+        (confirmOnly
+          ? reply.failure.message ===
+            "The file must be a pending upload from t3_attachment_prepare_upload."
+          : reply.failure.message === UPLOAD_OWNER_REFUSAL ||
+            reply.failure.message === "The upload was not found. Upload it again.")
+      ) {
+        delete recovery.upload;
+        replaceBundle = true;
+        uncertain = true;
+        return yield* fromRemote(reply.failure);
+      }
       if (reply.failure.code !== "orchestration_error") {
         // A retried import returns the thread an earlier one created, so a refusal means none landed.
         uncertain = false;
@@ -836,17 +854,8 @@ const make = Effect.gen(function* () {
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
-    // A receiver restart loses upload ownership. Only replace a cached upload on its
-    // explicit refusal. A lost reply must keep retrying the same upload.
-    const refusal = result._tag === "Failure" ? result.failure.cause : undefined;
-    if (
-      cached !== undefined &&
-      isOrchestratorMcpFailure(refusal) &&
-      (refusal.code === "thread_not_found" || refusal.code === "invalid_request") &&
-      refusal.message === UPLOAD_OWNER_REFUSAL
-    ) {
-      delete recovery.upload;
-      uncertain = true;
+    // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
+    if (replaceBundle && handoff.confirmingImport) {
       result = yield* attempt;
     }
     if (result._tag === "Failure") {
