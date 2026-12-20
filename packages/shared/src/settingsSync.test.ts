@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   hostOverrideEntryKey,
   McpServerName,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   requiredScopesForServerSettingsPatch,
@@ -311,223 +312,191 @@ describe("settingsSync", () => {
     expect(handEdited.settings.syncedSettings.defaultModelSelection?.value).toEqual(codexSel);
   });
 
-  it("shares infra items opt-in, strips inline secrets while keeping secretRefs, auto-pins collisions, and gates scopes", () => {
-    const deadbolt = McpServerName.make("deadbolt");
-    const deadboltKey = syncedItemEntryKey("mcpServers", deadbolt);
-    const cliproxyId = UsageLimitSourceId.make("cliproxy");
-    const cliproxyKey = syncedItemEntryKey("usageLimitSources", cliproxyId);
-    const scriptKey = syncedItemEntryKey("defaultProjectScripts", "lint-all");
-
-    // Scope enforcement: provider items need providers:manage; scripts need orchestration:operate.
-    expect(
-      requiredScopesForServerSettingsPatch({ settingsSyncSharedItems: { [deadboltKey]: true } }),
-    ).toContain("providers:manage");
-    expect(
-      requiredScopesForServerSettingsPatch({ settingsSyncSharedItems: { [scriptKey]: true } }),
-    ).toContain("orchestration:operate");
-
-    // Unshared items stay completely local; opting in sanitizes inline secrets and preserves secretRefs.
-    const aWithItems: ServerSettings = {
+  it("shares only opted-in templates and keeps activation and private fields on each host", () => {
+    const name = McpServerName.make("helper");
+    const mcp = syncedItemEntryKey("mcpServers", name);
+    const script = syncedItemEntryKey("defaultProjectScripts", "lint");
+    const providerId = ProviderInstanceId.make("work");
+    const providerKey = syncedItemEntryKey("providerInstances", providerId);
+    const sourceId = UsageLimitSourceId.make("quota");
+    const sourceKey = syncedItemEntryKey("usageLimitSources", sourceId);
+    const reference = { provider: SecretProviderId.make("example"), reference: "local-only" };
+    const local: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       mcpServers: {
-        [deadbolt]: {
+        [name]: {
           enabled: true,
           transport: {
             type: "stdio",
-            command: "deadbolt-mcp",
+            command: "helper",
             args: [],
-            env: [
-              { name: "TOKEN", value: "super-secret", sensitive: true },
-              { name: "MODE", value: "strict", sensitive: false },
-            ],
+            env: [{ name: "TOKEN", value: "local-only", sensitive: true }],
           },
+        },
+      },
+      providerInstances: {
+        [providerId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          usageAccess: "allowed",
+          config: { binaryPath: "/local-only", launchArgs: ["local-only"] },
+          environment: [{ name: "TOKEN", value: reference, sensitive: true }],
         },
       },
       usageLimitSources: {
-        [cliproxyId]: {
-          kind: "cliproxy",
-          url: "https://cliproxy.tailnet:8443",
-          managementKey: {
-            provider: SecretProviderId.make("1password"),
-            reference: "op://Vault/cliproxy/key",
-          },
+        [sourceId]: {
+          kind: "http",
+          url: "https://example.invalid",
+          managementKey: reference,
           enabled: true,
         },
       },
+      defaultProjectScripts: [
+        {
+          id: "lint",
+          name: "Lint",
+          command: "pnpm lint",
+          icon: "play",
+          runOnWorktreeCreate: true,
+          runOnSettle: true,
+          previewUrl: "https://local-only.invalid",
+          autoOpenPreview: true,
+        },
+      ],
     };
-    const sharedA = edit(
-      envA,
-      aWithItems,
-      { settingsSyncSharedItems: { [deadboltKey]: true, [cliproxyKey]: true } },
-      1000,
+    const patch = {
+      settingsSyncSharedItems: {
+        [mcp]: true,
+        [script]: true,
+        [providerKey]: true,
+        [sourceKey]: true,
+      },
+    };
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual(
+      expect.arrayContaining(["providers:manage", "orchestration:operate"]),
     );
-    expect(getSyncedItemState(sharedA, envA, "mcpServers", deadbolt).shared).toBe(true);
-    const syncedDeadbolt = sharedA.syncedSettings[deadboltKey]?.value as
-      | { transport: { env: Array<{ value: string }> } }
-      | undefined;
-    expect(syncedDeadbolt?.transport.env[0]?.value).toBe("");
-    const syncedCliproxy = sharedA.syncedSettings[cliproxyKey]?.value as
-      | { managementKey: unknown }
-      | undefined;
-    expect(syncedCliproxy?.managementKey).toEqual({
-      provider: "1password",
-      reference: "op://Vault/cliproxy/key",
+    expect(
+      reconcileDiskSyncedSettings({
+        settings: local,
+        previousSettings: null,
+        envId: envA,
+        nowMs: 1,
+      }).settings.syncedSettings,
+    ).toEqual({});
+    const shared = edit(envA, local, patch, 100);
+    expect(shared.providerInstances).toEqual(local.providerInstances);
+    expect(JSON.stringify(shared.syncedSettings)).not.toContain("local-only");
+    expect(shared.syncedSettings[providerKey]?.value).toEqual({ driver: "codex", enabled: false });
+    const landed = merge(envB, DEFAULT_SERVER_SETTINGS, shared.syncedSettings);
+    expect(landed.usageLimitSources[sourceId]).toMatchObject({ managementKey: "", enabled: false });
+    expect(landed.providerInstances[providerId]?.enabled).toBe(false);
+    expect(landed.mcpServers[name]?.enabled).toBe(false);
+    expect(landed.defaultProjectScripts[0]).toMatchObject({
+      runOnWorktreeCreate: false,
+      runOnSettle: false,
     });
-
-    // Peer B adopts deadbolt disabled+pinned (stdio command safety), and auto-pins its own custom cliproxy.
-    const bLocal: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      usageLimitSources: {
-        [cliproxyId]: {
-          kind: "cliproxy",
-          url: "http://127.0.0.1:8443",
-          managementKey: "",
-          enabled: true,
-        },
-      },
-    };
-    const mergedB = merge(envB, bLocal, sharedA.syncedSettings);
-    expect(mergedB.mcpServers[deadbolt]?.transport.type).toBe("stdio");
-    expect(mergedB.mcpServers[deadbolt]?.enabled).toBe(false);
-    expect(getSyncedItemState(mergedB, envB, "mcpServers", deadbolt).localOverride).toBe(true);
-    expect(mergedB.usageLimitSources[cliproxyId]?.url).toBe("http://127.0.0.1:8443");
-    expect(getSyncedItemState(mergedB, envB, "usageLimitSources", cliproxyId).localOverride).toBe(
-      true,
-    );
-
-    // Accepting "Use shared version" on B unpins deadbolt and enables it; subsequent A edits flow through.
-    const acceptedB = edit(
+    expect(getSyncedItemState(landed, envB, "mcpServers", name).localOverride).toBe(true);
+    const project = ProjectId.make("project");
+    const withOverrides = merge(
       envB,
-      mergedB,
-      { settingsSyncLocalOverrides: { [deadboltKey]: false } },
-      1500,
-    );
-    expect(acceptedB.mcpServers[deadbolt]?.enabled).toBe(true);
-    expect(getSyncedItemState(acceptedB, envB, "mcpServers", deadbolt).localOverride).toBe(false);
-
-    // Auto-run default scripts also land with triggers disabled+pinned until accepted locally.
-    const aWithScript = edit(
-      envA,
       {
-        ...sharedA,
-        defaultProjectScripts: [
-          {
-            id: "lint-all",
-            name: "Lint",
-            command: "pnpm lint",
-            icon: "play",
-            runOnWorktreeCreate: true,
-            runOnSettle: true,
-          },
-        ],
-      },
-      { settingsSyncSharedItems: { [scriptKey]: true } },
-      1600,
-    );
-    const bWithScript = merge(envB, acceptedB, aWithScript.syncedSettings);
-    const landedScript = bWithScript.defaultProjectScripts.find((s) => s.id === "lint-all");
-    expect(landedScript?.runOnWorktreeCreate).toBe(false);
-    expect(landedScript?.runOnSettle).toBe(false);
-    expect(
-      getSyncedItemState(bWithScript, envB, "defaultProjectScripts", "lint-all"),
-    ).toMatchObject({ shared: true, localOverride: true });
-    const bAcceptedScript = edit(
-      envB,
-      bWithScript,
-      { settingsSyncLocalOverrides: { [scriptKey]: false } },
-      1700,
-    );
-    expect(
-      bAcceptedScript.defaultProjectScripts.find((s) => s.id === "lint-all")?.runOnWorktreeCreate,
-    ).toBe(true);
-
-    // Sharing disabled then enabling remotely still keeps peer disabled+pinned (no escalation),
-    // and Tier 1->2 boot materialization applies the same disabled+pinned rule.
-    const helperName = McpServerName.make("helper");
-    const helperKey = syncedItemEntryKey("mcpServers", helperName);
-    const helperOff = {
-      enabled: false,
-      transport: { type: "stdio" as const, command: "helper-mcp", args: [], env: [] },
-    };
-    const aHelperOff = edit(
-      envA,
-      { ...aWithScript, mcpServers: { ...aWithScript.mcpServers, [helperName]: helperOff } },
-      { settingsSyncSharedItems: { [helperKey]: true } },
-      1750,
-    );
-    const bHelperOff = merge(envB, bAcceptedScript, aHelperOff.syncedSettings);
-    expect(bHelperOff.mcpServers[helperName]?.enabled).toBe(false);
-    expect(getSyncedItemState(bHelperOff, envB, "mcpServers", helperName).localOverride).toBe(
-      false,
-    );
-    const aHelperOn = edit(
-      envA,
-      aHelperOff,
-      { mcpServers: { [helperName]: { ...helperOff, enabled: true } } },
-      1800,
-    );
-    const bHelperAfterOn = merge(envB, bHelperOff, aHelperOn.syncedSettings);
-    expect(bHelperAfterOn.mcpServers[helperName]?.enabled).toBe(false);
-    expect(getSyncedItemState(bHelperAfterOn, envB, "mcpServers", helperName).localOverride).toBe(
-      true,
-    );
-    const bootMaterialized = reconcileDiskSyncedSettings({
-      settings: {
         ...DEFAULT_SERVER_SETTINGS,
-        syncedSettings: { [helperKey]: aHelperOn.syncedSettings[helperKey]! },
+        projectSettingsOverrides: {
+          [project]: {
+            providerInstances: { [providerId]: { enabled: true } },
+            mcpServers: { [name]: { enabled: true } },
+          },
+        },
       },
-      previousSettings: null,
-      envId: envB,
-      nowMs: 1900,
-    }).settings;
-    expect(bootMaterialized.mcpServers[helperName]?.enabled).toBe(false);
-    expect(getSyncedItemState(bootMaterialized, envB, "mcpServers", helperName).localOverride).toBe(
-      true,
+      shared.syncedSettings,
     );
-
-    // Unsharing on A tombstones the fleet entry while keeping both A's and B's local copies intact.
-    const unsharedA = edit(
-      envA,
-      sharedA,
-      { settingsSyncSharedItems: { [deadboltKey]: false } },
-      2000,
+    expect(withOverrides.mcpServers[name]).toBeUndefined();
+    expect(withOverrides.providerInstances[providerId]).toBeUndefined();
+    const accepted = edit(
+      envB,
+      landed,
+      { settingsSyncLocalOverrides: { [mcp]: false, [script]: false } },
+      200,
     );
-    expect(unsharedA.mcpServers[deadbolt]).toBeDefined();
-    const afterUnshareB = merge(envB, mergedB, unsharedA.syncedSettings);
-    expect(afterUnshareB.mcpServers[deadbolt]).toBeDefined();
-    expect(getSyncedItemState(afterUnshareB, envB, "mcpServers", deadbolt).shared).toBe(false);
-
-    // Unsharing on A clears B's stale auto-pin while keeping B's local copy intact;
-    // re-sharing later still auto-pins B's custom local copy strictly above the prior tombstone.
-    const unsharedCliproxyA = edit(
-      envA,
-      unsharedA,
-      { settingsSyncSharedItems: { [cliproxyKey]: false } },
-      2500,
-    );
-    const bAfterStop = merge(envB, afterUnshareB, unsharedCliproxyA.syncedSettings);
-    expect(getSyncedItemState(bAfterStop, envB, "usageLimitSources", cliproxyId)).toEqual({
-      shared: false,
-      localOverride: false,
-      hasFleetValue: false,
+    expect(accepted.mcpServers[name]?.enabled).toBe(false);
+    expect(accepted.defaultProjectScripts[0]?.runOnSettle).toBe(false);
+    expect(getSyncedItemState(accepted, envB, "mcpServers", name).localOverride).toBe(false);
+    const enabled = edit(envB, accepted, { mcpServers: local.mcpServers }, 300);
+    expect(enabled.syncedSettings[mcp]).toEqual(shared.syncedSettings[mcp]);
+    const changed = merge(envB, enabled, {
+      [mcp]: {
+        value: {
+          enabled: true,
+          transport: { type: "stdio", command: "helper", args: ["--other"], env: [] },
+        },
+        stamp: stamp(400, 0, envA),
+      },
     });
-    expect(bAfterStop.usageLimitSources[cliproxyId]?.url).toBe("http://127.0.0.1:8443");
-    const stopTombstone = bAfterStop.syncedSettings[hostOverrideEntryKey(envB, cliproxyKey)]?.stamp;
-    expect(stopTombstone).toBeDefined();
+    expect(changed.mcpServers).toEqual(local.mcpServers);
+    expect(getSyncedItemState(changed, envB, "mcpServers", name).localOverride).toBe(true);
+  });
 
-    const resharedA = edit(
-      envA,
-      unsharedCliproxyA,
-      { settingsSyncSharedItems: { [cliproxyKey]: true } },
-      4000,
-    );
-    const bAfterReshare = merge(envB, bAfterStop, resharedA.syncedSettings);
-    expect(bAfterReshare.usageLimitSources[cliproxyId]?.url).toBe("http://127.0.0.1:8443");
-    expect(
-      getSyncedItemState(bAfterReshare, envB, "usageLimitSources", cliproxyId).localOverride,
-    ).toBe(true);
-    const resharePin = bAfterReshare.syncedSettings[hostOverrideEntryKey(envB, cliproxyKey)]?.stamp;
-    expect(resharePin).toBeDefined();
-    expect(compareSettingsSyncStamps(resharePin!, stopTombstone!)).toBeGreaterThan(0);
+  it("pins upgrade collisions and keeps deleted or unshared items local across restart", () => {
+    const id = UsageLimitSourceId.make("quota");
+    const key = syncedItemEntryKey("usageLimitSources", id);
+    const source = {
+      kind: "http",
+      url: "https://shared.invalid",
+      enabled: false,
+      managementKey: "",
+    } as const;
+    const local = { ...source, url: "https://local.invalid" };
+    const entries = { [key]: { value: source, stamp: stamp(100, 0, envA) } };
+    const boot = (settings: ServerSettings) =>
+      reconcileDiskSyncedSettings({ settings, previousSettings: null, envId: envB, nowMs: 200 })
+        .settings;
+    const legacy = boot({
+      ...DEFAULT_SERVER_SETTINGS,
+      syncedSettings: {
+        [key]: {
+          value: { ...source, enabled: true, managementKey: "local-only" },
+          stamp: stamp(100, 0, envA),
+        },
+        [hostOverrideEntryKey(envA, key)]: { value: local, stamp: stamp(100, 1, envA) },
+      },
+    });
+    expect(legacy.usageLimitSources[id]).toEqual(source);
+    expect(legacy.syncedSettings[key]?.value).toEqual(source);
+    expect(legacy.syncedSettings[hostOverrideEntryKey(envA, key)]?.value).toBeNull();
+    const upgraded = boot({
+      ...DEFAULT_SERVER_SETTINGS,
+      usageLimitSources: { [id]: local },
+      syncedSettings: entries,
+    });
+    expect(getSyncedItemState(upgraded, envB, "usageLimitSources", id).localOverride).toBe(true);
+    const edited = merge(envB, upgraded, {
+      [key]: { value: { ...source, label: "Renamed" }, stamp: stamp(300, 0, envA) },
+    });
+    expect(edited.usageLimitSources[id]).toEqual(local);
+    const rejected = edit(envB, edited, { settingsSyncLocalOverrides: { [key]: false } }, 400, {
+      isItemAllowed: () => false,
+    });
+    expect(getSyncedItemState(rejected, envB, "usageLimitSources", id).localOverride).toBe(true);
+    const deleted = edit(envB, edited, { usageLimitSources: {} }, 450);
+    expect(boot(deleted).usageLimitSources[id]).toBeUndefined();
+    const accepted = edit(envB, edited, { settingsSyncLocalOverrides: { [key]: false } }, 460);
+    expect(accepted.usageLimitSources[id]?.url).toBe(source.url);
+    const removed = boot({ ...accepted, usageLimitSources: {} });
+    expect(removed.usageLimitSources[id]).toBeUndefined();
+    expect(removed.syncedSettings[key]?.cleared).toBe(true);
+    const stopped = merge(envB, edited, {
+      [key]: { value: null, cleared: true, stamp: stamp(500, 0, envA) },
+    });
+    expect(stopped.usageLimitSources[id]).toEqual(local);
+    expect(getSyncedItemState(stopped, envB, "usageLimitSources", id).shared).toBe(false);
+    const reshared = merge(envB, stopped, { [key]: { value: source, stamp: stamp(600, 0, envA) } });
+    expect(getSyncedItemState(reshared, envB, "usageLimitSources", id).localOverride).toBe(true);
+    expect(reshared.usageLimitSources[id]).toEqual(local);
+    const paused = boot({
+      ...DEFAULT_SERVER_SETTINGS,
+      syncedSettings: entries,
+      syncSettingsEnabled: false,
+    });
+    expect(paused.usageLimitSources[id]).toBeUndefined();
   });
 });

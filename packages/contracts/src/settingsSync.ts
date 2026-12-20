@@ -106,7 +106,9 @@ export function parseSyncedItemEntryKey(
   if (!isSyncedItemCollection(collection)) return null;
   try {
     const itemId = decodeURIComponent(rawKey.slice(sep + 1));
-    return itemId.length > 0 ? { collection, itemId } : null;
+    return itemId.length > 0 && rawKey === syncedItemEntryKey(collection, itemId)
+      ? { collection, itemId }
+      : null;
   } catch {
     return null;
   }

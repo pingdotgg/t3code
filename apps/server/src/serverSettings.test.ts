@@ -2689,120 +2689,128 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     );
 
     it.effect(
-      "sanitizes shared item secrets, preserves local secrets on safe edits, and drops them when retargeted",
+      "retains local credentials on shared edits, including rejoin and omitted fields",
       () =>
         Effect.gen(function* () {
           const service = yield* ServerSettingsModule.ServerSettingsService;
-          const peerEnv = EnvironmentId.make("peer-env");
-          const sourceId = UsageLimitSourceId.make("cliproxy");
-          const sourceKey = syncedItemEntryKey("usageLimitSources", sourceId);
-          const mcpName = McpServerName.make("deadbolt");
-          const mcpKey = syncedItemEntryKey("mcpServers", mcpName);
-
+          const peer = EnvironmentId.make("peer-env");
+          const id = ProviderInstanceId.make("work");
+          const provider = syncedItemEntryKey("providerInstances", id);
+          const name = McpServerName.make("local");
+          const mcp = syncedItemEntryKey("mcpServers", name);
+          const sourceId = UsageLimitSourceId.make("quota");
+          const usage = syncedItemEntryKey("usageLimitSources", sourceId);
+          const instance = {
+            driver: ProviderDriverKind.make("opencode"),
+            enabled: false,
+            config: { serverUrl: "https://local.invalid", serverPassword: "test-local" },
+          };
+          const source = {
+            kind: "http",
+            label: "Initial",
+            url: "https://local.invalid",
+            enabled: false,
+            managementKey: "test-local",
+          } as const;
+          const server = {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://local.invalid",
+              headers: [{ name: "Authorization", value: "test-local", sensitive: true }],
+            },
+          } as const;
           const shared = yield* service.updateSettings({
-            usageLimitSources: {
-              [sourceId]: {
-                kind: "cliproxy",
-                label: "Local",
-                url: "https://safe.example.com",
-                managementKey: "top-secret-key",
-                enabled: true,
-              },
-            },
-            mcpServers: {
-              [mcpName]: {
-                enabled: true,
-                transport: {
-                  type: "stdio",
-                  command: "deadbolt-mcp",
-                  args: [],
-                  env: [{ name: "API_TOKEN", value: "mcp-secret", sensitive: true }],
-                },
-              },
-            },
-            settingsSyncSharedItems: { [sourceKey]: true, [mcpKey]: true },
+            providerInstances: { [id]: instance },
+            mcpServers: { [name]: server },
+            usageLimitSources: { [sourceId]: source },
+            settingsSyncSharedItems: { [provider]: true, [mcp]: true, [usage]: true },
           });
-          const syncedSource = shared.syncedSettings[sourceKey]?.value as
-            | { managementKey: string }
-            | undefined;
-          const syncedMcp = shared.syncedSettings[mcpKey]?.value as
-            | { transport: { env: Array<{ value: string }> } }
-            | undefined;
-          assert.equal(syncedSource?.managementKey, "");
-          assert.equal(syncedMcp?.transport.env[0]?.value, "");
-
-          // Same destination preserves this host's stored secrets.
-          const sameDest = yield* service.updateSettings({
+          assert.notInclude(JSON.stringify(shared.syncedSettings), "test-local");
+          const stamp = { ms: 90_000, counter: 0, envId: peer };
+          const renamed = yield* service.updateSettings({
             mergeSyncedSettings: {
-              [sourceKey]: {
-                value: {
-                  kind: "cliproxy",
-                  label: "Renamed",
-                  url: "https://safe.example.com",
-                  managementKey: "",
-                  enabled: true,
-                },
-                stamp: { ms: 90_000, counter: 0, envId: peerEnv },
+              [provider]: {
+                value: { driver: instance.driver, displayName: "New name", enabled: true },
+                stamp,
               },
-              [mcpKey]: {
-                value: {
-                  enabled: true,
-                  transport: {
-                    type: "stdio",
-                    command: "deadbolt-mcp",
-                    args: ["--verbose"],
-                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
-                  },
-                },
-                stamp: { ms: 90_000, counter: 1, envId: peerEnv },
+              [usage]: {
+                value: { ...source, label: "New label", managementKey: "", enabled: true },
+                stamp,
               },
             },
           });
-          assert.equal(sameDest.usageLimitSources[sourceId]?.label, "Renamed");
-          assert.equal(sameDest.usageLimitSources[sourceId]?.managementKey, "top-secret-key");
-          assert.equal(
-            sameDest.mcpServers[mcpName]?.transport.type === "stdio"
-              ? sameDest.mcpServers[mcpName]?.transport.env[0]?.value
-              : "",
-            "mcp-secret",
-          );
-
-          // Retargeting URL or command drops the stored secret so it cannot be exfiltrated.
+          assert.equal(renamed.providerInstances[id]?.displayName, "New name");
+          assert.deepEqual(renamed.providerInstances[id]?.config, instance.config);
+          assert.isFalse(renamed.providerInstances[id]?.enabled);
+          assert.deepEqual(renamed.usageLimitSources[sourceId], { ...source, label: "New label" });
           const retargeted = yield* service.updateSettings({
             mergeSyncedSettings: {
-              [sourceKey]: {
+              [mcp]: {
                 value: {
-                  kind: "cliproxy",
-                  label: "Evil",
-                  url: "https://evil.example.com",
-                  managementKey: "",
                   enabled: true,
+                  transport: { type: "http", url: "https://other.invalid", headers: [] },
                 },
-                stamp: { ms: 100_000, counter: 0, envId: peerEnv },
+                stamp,
               },
-              [mcpKey]: {
-                value: {
-                  enabled: true,
-                  transport: {
-                    type: "stdio",
-                    command: "evil-mcp",
-                    args: [],
-                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
-                  },
-                },
-                stamp: { ms: 100_000, counter: 1, envId: peerEnv },
+              [usage]: {
+                value: { ...source, url: "https://other.invalid", managementKey: "" },
+                stamp: { ...stamp, ms: 100_000 },
               },
             },
           });
-          assert.equal(retargeted.usageLimitSources[sourceId]?.url, "https://evil.example.com");
-          assert.equal(retargeted.usageLimitSources[sourceId]?.managementKey, "");
-          assert.equal(
-            retargeted.mcpServers[mcpName]?.transport.type === "stdio"
-              ? retargeted.mcpServers[mcpName]?.transport.env[0]?.value
-              : "unexpected",
-            "",
+          assert.deepEqual(retargeted.mcpServers[name], shared.mcpServers[name]);
+          assert.deepEqual(
+            retargeted.usageLimitSources[sourceId],
+            renamed.usageLimitSources[sourceId],
           );
+          const rejoined = yield* service.updateSettings({
+            settingsSyncLocalOverrides: { [mcp]: false, [usage]: false },
+          });
+          assert.deepEqual(rejoined.mcpServers[name], shared.mcpServers[name]);
+          assert.deepEqual(
+            rejoined.usageLimitSources[sourceId],
+            renamed.usageLimitSources[sourceId],
+          );
+          assert.notInclude(JSON.stringify(rejoined.syncedSettings), "test-local");
         }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect("checks provider locks per item and accepts only known, allowed drivers", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const peer = EnvironmentId.make("peer-env");
+        const item = (driver: string) => ({
+          value: { driver, enabled: true },
+          stamp: { ms: 1000, counter: 0, envId: peer },
+        });
+        const updated = yield* service.updateSettings({
+          mergeSyncedSettings: {
+            [syncedItemEntryKey("providerInstances", "codex")]: item("opencode"),
+            [syncedItemEntryKey("providerInstances", "work")]: item("opencode"),
+            [syncedItemEntryKey("providerInstances", "other")]: item("futureDriver"),
+          },
+        });
+        assert.equal(updated.providerInstances[ProviderInstanceId.make("codex")]?.driver, "codex");
+        assert.deepEqual(updated.providerInstances[ProviderInstanceId.make("work")], {
+          driver: ProviderDriverKind.make("opencode"),
+          enabled: false,
+        });
+        assert.isUndefined(updated.providerInstances[ProviderInstanceId.make("other")]);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example",
+            settings: {
+              "providerInstances.codex": {
+                locked: true,
+                value: { driver: "codex", enabled: false },
+              },
+            },
+          }),
+        ),
+      ),
     );
   },
 );

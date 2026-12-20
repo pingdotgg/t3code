@@ -18,6 +18,7 @@ import {
   parseSyncedItemEntryKey,
   ProjectScript,
   ProviderInstanceConfig,
+  ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   type ServerProvider,
@@ -49,17 +50,6 @@ export interface SettingsSyncApplyOptions {
     itemId: string,
     value: unknown,
   ) => boolean;
-  readonly sanitizeItem?: (
-    collection: SyncedItemCollection,
-    itemId: string,
-    value: unknown,
-  ) => unknown;
-  readonly mergeLocalItemSecrets?: (
-    collection: SyncedItemCollection,
-    itemId: string,
-    existing: unknown,
-    incoming: unknown,
-  ) => unknown;
 }
 
 export interface SyncedKeyState {
@@ -117,6 +107,7 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
           itemKey: settingKey,
         };
       }
+      if (settingKey.startsWith("item:")) return null;
       return { kind: "hostOverride", envId: envId as EnvironmentId, key: settingKey };
     } catch {
       return null;
@@ -126,103 +117,105 @@ function parseEntryKey(rawKey: string): ParsedEntryKey | null {
   if (item !== null) {
     return { kind: "item", collection: item.collection, itemId: item.itemId, itemKey: rawKey };
   }
-  if (isKnownLocalKey(rawKey)) return null;
+  if (rawKey.startsWith("item:") || isKnownLocalKey(rawKey)) return null;
   return isSyncedServerSettingKey(rawKey)
     ? { kind: "default", key: rawKey }
     : { kind: "unknown", key: rawKey };
 }
 
 const fieldDecoders = new Map<SyncedServerSettingKey, (input: unknown) => Option.Option<unknown>>();
-let cachedItemDecoders:
-  | Readonly<Record<SyncedItemCollection, (input: unknown) => Option.Option<unknown>>>
-  | undefined;
-let cachedDecodeMcpServerName: ((input: unknown) => Option.Option<McpServerName>) | undefined;
-function decodeSyncedItemValue(
-  collection: SyncedItemCollection,
-  itemId: string,
-  raw: unknown,
-): Option.Option<unknown> {
-  if (collection === "mcpServers") {
-    const checkName = (cachedDecodeMcpServerName ??= Schema.decodeUnknownOption(McpServerName));
-    if (Option.isNone(checkName(itemId))) return Option.none();
+const isProviderInstanceId = Schema.is(ProviderInstanceId);
+const isMcpServerName = Schema.is(McpServerName);
+const decodeItem = {
+  mcpServers: Schema.decodeUnknownOption(McpServerConfig),
+  providerInstances: Schema.decodeUnknownOption(Schema.toType(ProviderInstanceConfig)),
+  usageLimitSources: Schema.decodeUnknownOption(UsageLimitSourceConfig),
+  defaultProjectScripts: Schema.decodeUnknownOption(ProjectScript),
+};
+
+function portableUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
   }
-  const decoders = (cachedItemDecoders ??= {
-    mcpServers: Schema.decodeUnknownOption(Schema.toCodecJson(McpServerConfig)),
-    providerInstances: Schema.decodeUnknownOption(Schema.toCodecJson(ProviderInstanceConfig)),
-    usageLimitSources: Schema.decodeUnknownOption(Schema.toCodecJson(UsageLimitSourceConfig)),
-    defaultProjectScripts: Schema.decodeUnknownOption(Schema.toCodecJson(ProjectScript)),
-  });
-  const decoded = decoders[collection](raw);
-  if (Option.isNone(decoded)) return Option.none();
-  if (collection === "defaultProjectScripts" && (decoded.value as ProjectScript).id !== itemId) {
-    return Option.none();
-  }
-  return decoded;
 }
 
-/** Strips inline/stored secrets from a synced item while preserving portable `SecretReference`s. */
-function defaultSanitizeItem(collection: SyncedItemCollection, value: unknown): unknown {
-  if (collection === "mcpServers") {
-    const config = value as McpServerConfig;
-    const stripVars = (
-      vars: ReadonlyArray<{
-        readonly name: string;
-        readonly value: string;
-        readonly sensitive: boolean;
-      }>,
-    ) =>
-      vars.map(({ name, value: v, sensitive }) =>
-        sensitive ? { name, value: "", sensitive: true } : { name, value: v, sensitive: false },
-      );
-    if (config.transport.type === "stdio") {
+// Construct templates from portable fields only. The same projection handles local edits,
+// old passthrough entries on disk and incoming peers, including earlier full-item payloads.
+function itemTemplate(collection: SyncedItemCollection, itemId: string, raw: unknown) {
+  switch (collection) {
+    case "providerInstances": {
+      const decoded = decodeItem.providerInstances(raw);
+      if (Option.isNone(decoded) || !isProviderInstanceId(itemId)) return;
+      const { driver, displayName, accentColor } = decoded.value;
       return {
-        enabled: config.enabled,
-        transport: { ...config.transport, env: stripVars(config.transport.env) },
-      };
+        driver,
+        ...(displayName === undefined ? {} : { displayName }),
+        ...(accentColor === undefined ? {} : { accentColor }),
+        enabled: false,
+      } satisfies ProviderInstanceConfig;
     }
-    const oauth = config.transport.oauth
-      ? {
-          ...config.transport.oauth,
-          ...(config.transport.oauth.clientSecret !== undefined
-            ? {
-                clientSecret: {
-                  value: config.transport.oauth.clientSecret.sensitive
-                    ? ""
-                    : config.transport.oauth.clientSecret.value,
-                  sensitive: config.transport.oauth.clientSecret.sensitive,
-                },
-              }
-            : {}),
-        }
-      : undefined;
-    return {
-      enabled: config.enabled,
-      transport: {
-        type: "http" as const,
-        url: config.transport.url,
-        headers: stripVars(config.transport.headers),
-        ...(oauth !== undefined ? { oauth } : {}),
-      },
-    };
+    case "usageLimitSources": {
+      const decoded = decodeItem.usageLimitSources(raw);
+      if (Option.isNone(decoded) || !portableUrl(decoded.value.url)) return;
+      const { kind, url, label } = decoded.value;
+      return {
+        kind,
+        url,
+        ...(label === undefined ? {} : { label }),
+        managementKey: "",
+        enabled: false,
+      } satisfies UsageLimitSourceConfig;
+    }
+    case "mcpServers": {
+      const decoded = decodeItem.mcpServers(raw);
+      if (Option.isNone(decoded) || !isMcpServerName(itemId)) return;
+      const { transport } = decoded.value;
+      if (transport.type === "http" && !portableUrl(transport.url)) return;
+      return {
+        enabled: false,
+        transport:
+          transport.type === "stdio"
+            ? { type: "stdio", command: transport.command, args: transport.args, env: [] }
+            : { type: "http", url: transport.url, headers: [] },
+      } satisfies McpServerConfig;
+    }
+    case "defaultProjectScripts": {
+      const decoded = decodeItem.defaultProjectScripts(raw);
+      if (Option.isNone(decoded) || decoded.value.id !== itemId) return;
+      const { id, name, icon, command } = decoded.value;
+      return {
+        id,
+        name,
+        icon,
+        command,
+        runOnWorktreeCreate: false,
+        runOnSettle: false,
+      } satisfies ProjectScript;
+    }
   }
-  if (collection === "providerInstances") {
-    const config = value as ProviderInstanceConfig;
-    if (config.environment === undefined) return config;
-    return {
-      ...config,
-      environment: config.environment.map((variable) => {
-        const { valueRedacted: _redacted, ...rest } = variable;
-        return variable.sensitive && typeof variable.value === "string"
-          ? { ...rest, value: "" }
-          : rest;
-      }),
-    };
+}
+
+/** Older servers carry opaque item payloads. Project them before forwarding to another peer. */
+export function portableSyncedItemEntry(
+  key: string,
+  entry: SettingsSyncEntry,
+): SettingsSyncEntry | undefined {
+  const item = parseEntryKey(key);
+  if (item?.kind === "hostItemOverride" || entry.cleared) {
+    return { ...normalizeEntry(entry), value: null };
   }
-  if (collection === "usageLimitSources") {
-    const config = value as UsageLimitSourceConfig;
-    return typeof config.managementKey === "string" ? { ...config, managementKey: "" } : config;
-  }
-  return value;
+  if (item?.kind !== "item") return;
+  const value = itemTemplate(item.collection, item.itemId, entry.value);
+  return value === undefined ? undefined : { value, stamp: entry.stamp };
 }
 
 function autoPinStamp(
@@ -234,52 +227,118 @@ function autoPinStamp(
     : { ms: priorHost.stamp.ms, counter: priorHost.stamp.counter + 1, envId };
 }
 
-/** Disables auto-executed local shell triggers when a peer receives a command item not enabled locally. */
-function disableIncomingCommandTriggers(
-  collection: SyncedItemCollection,
-  incoming: unknown,
-  localItem: unknown,
-): { readonly disabled: true; readonly value: unknown } | { readonly disabled: false } {
-  if (collection === "mcpServers") {
-    const config = incoming as McpServerConfig;
-    const localConfig = localItem as McpServerConfig | undefined;
-    const locallyEnabled = localConfig?.transport.type === "stdio" && localConfig.enabled === true;
-    if (config.transport.type === "stdio" && config.enabled && !locallyEnabled) {
-      return { disabled: true, value: { ...config, enabled: false } };
-    }
-    return { disabled: false };
-  }
-  if (collection === "defaultProjectScripts") {
-    const script = incoming as ProjectScript;
-    const localScript = localItem as ProjectScript | undefined;
-    const blockWorktreeCreate =
-      script.runOnWorktreeCreate && localScript?.runOnWorktreeCreate !== true;
-    const blockSettle = script.runOnSettle === true && localScript?.runOnSettle !== true;
-    if (blockWorktreeCreate || blockSettle) {
-      return {
-        disabled: true,
-        value: {
-          ...script,
-          runOnWorktreeCreate: script.runOnWorktreeCreate && !blockWorktreeCreate,
-          ...(script.runOnSettle !== undefined
-            ? { runOnSettle: script.runOnSettle && !blockSettle }
-            : {}),
-        },
+type SharedItem = Extract<ParsedEntryKey, { kind: "item" }>;
+type ItemTemplate = NonNullable<ReturnType<typeof itemTemplate>>;
+
+// Peers can edit portable metadata. A different target needs an explicit rejoin, and
+// even that must leave a configured local item intact until the user clears it.
+function applySharedItem(
+  settings: ServerSettings,
+  { collection, itemId }: SharedItem,
+  template: ItemTemplate,
+  intent: "receive" | "follow" | "accept",
+  options?: SettingsSyncApplyOptions,
+): ServerSettings | undefined {
+  const local = readSyncedItem(settings, collection, itemId);
+  let candidate: unknown = template;
+  if (local !== undefined) {
+    if (intent === "receive") return;
+    const current = itemTemplate(collection, itemId, local);
+    if (current === undefined) return;
+    if ("driver" in template && "driver" in current && current.driver === template.driver) {
+      candidate = {
+        ...(local as ProviderInstanceConfig),
+        displayName: template.displayName,
+        accentColor: template.accentColor,
       };
+    } else if (
+      "kind" in template &&
+      "kind" in current &&
+      current.kind === template.kind &&
+      current.url === template.url
+    ) {
+      candidate = { ...(local as UsageLimitSourceConfig), label: template.label };
+    } else if (
+      "command" in template &&
+      "command" in current &&
+      current.command === template.command
+    ) {
+      candidate = { ...(local as ProjectScript), name: template.name, icon: template.icon };
+    } else if (jsonEqual(template, current)) {
+      candidate = local;
+    } else if (intent !== "accept" || !jsonEqual(local, current)) {
+      return;
     }
-    return { disabled: false };
   }
-  return { disabled: false };
+  // An existing project switch can turn a newly installed environment item back on.
+  if (
+    candidate === template &&
+    (collection === "mcpServers" || collection === "providerInstances")
+  ) {
+    for (const project of Object.values(settings.projectSettingsOverrides)) {
+      if (collection === "mcpServers") {
+        const override = project.mcpServers?.[itemId];
+        if (override?.enabled && !override.transport) return;
+      } else if (project.providerInstances?.[itemId as ProviderInstanceId]?.enabled) {
+        return;
+      }
+    }
+  }
+  if (options?.isItemAllowed?.(collection, itemId, candidate) === false) return;
+  return jsonEqual(local, candidate)
+    ? settings
+    : writeSyncedItem(settings, collection, itemId, candidate);
 }
 
-function sanitizeSyncedItem(
-  collection: SyncedItemCollection,
-  itemId: string,
-  value: unknown,
+function receiveSharedItem(
+  settings: ServerSettings,
+  entries: Record<string, SettingsSyncEntry>,
+  self: EnvironmentId,
+  item: SharedItem,
+  template: ItemTemplate,
+  firstShare: boolean,
   options?: SettingsSyncApplyOptions,
-): unknown {
-  const base = defaultSanitizeItem(collection, value);
-  return options?.sanitizeItem ? options.sanitizeItem(collection, itemId, base) : base;
+) {
+  if (activeHostItemOverride(entries, self, item.itemKey) !== undefined) return settings;
+  const applied = applySharedItem(
+    settings,
+    item,
+    template,
+    firstShare ? "receive" : "follow",
+    options,
+  );
+  if (firstShare || applied === undefined) {
+    const hostKey = hostOverrideEntryKey(self, item.itemKey);
+    entries[hostKey] = { value: null, stamp: autoPinStamp(getEntry(entries, hostKey), self) };
+  }
+  return applied ?? settings;
+}
+
+function recordSharedEdit(
+  entries: Record<string, SettingsSyncEntry>,
+  self: EnvironmentId,
+  item: SharedItem,
+  before: unknown,
+  after: unknown,
+  nextStamp: () => SettingsSyncStamp,
+  options?: SettingsSyncApplyOptions,
+) {
+  const { collection, itemId, itemKey } = item;
+  if (activeHostItemOverride(entries, self, itemKey) !== undefined) return false;
+  if (after === undefined) {
+    if (before === undefined) return false;
+    entries[itemKey] = { value: null, cleared: true, stamp: nextStamp() };
+    return true;
+  }
+  const value = itemTemplate(collection, itemId, after);
+  if (
+    value === undefined ||
+    options?.isItemAllowed?.(collection, itemId, after) === false ||
+    jsonEqual(value, itemTemplate(collection, itemId, before))
+  )
+    return false;
+  entries[itemKey] = { value, stamp: nextStamp() };
+  return true;
 }
 
 function readSyncedItem(
@@ -303,11 +362,6 @@ function writeSyncedItem(
   if (collection === "defaultProjectScripts") {
     const scripts = settings.defaultProjectScripts;
     const index = scripts.findIndex((script) => script.id === itemId);
-    if (value === undefined) {
-      return index < 0
-        ? settings
-        : { ...settings, defaultProjectScripts: scripts.filter((_, i) => i !== index) };
-    }
     const nextScript = value as ProjectScript;
     const nextScripts =
       index < 0
@@ -315,14 +369,7 @@ function writeSyncedItem(
         : scripts.map((script, i) => (i === index ? nextScript : script));
     return { ...settings, defaultProjectScripts: nextScripts };
   }
-  const map = { ...(settings[collection] as Record<string, unknown>) };
-  if (value === undefined) {
-    if (!Object.hasOwn(map, itemId)) return settings;
-    delete map[itemId];
-  } else {
-    map[itemId] = value;
-  }
-  return { ...settings, [collection]: map };
+  return { ...settings, [collection]: { ...settings[collection], [itemId]: value } };
 }
 
 const activeHostItemOverride = (
@@ -630,62 +677,52 @@ export function reconcileDiskSyncedSettings(input: {
   }
 
   for (const [rawKey, entry] of Object.entries(entries)) {
-    const parsed = parseEntryKey(rawKey);
-    if (parsed?.kind !== "item" || entry.cleared === true) continue;
-    const pinned = activeHostItemOverride(entries, input.envId, rawKey);
-    const curr = readSyncedItem(nextSettings, parsed.collection, parsed.itemId);
-    if (input.previousSettings !== null || !seedAtZero) {
-      const baseline =
-        input.previousSettings !== null
-          ? readSyncedItem(input.previousSettings, parsed.collection, parsed.itemId)
-          : (pinned?.value ?? entry.value);
-      const prevSanitized =
-        baseline === undefined || baseline === null
-          ? undefined
-          : sanitizeSyncedItem(parsed.collection, parsed.itemId, baseline, input.options);
-      const currSanitized =
-        curr === undefined
-          ? undefined
-          : sanitizeSyncedItem(parsed.collection, parsed.itemId, curr, input.options);
-      if (jsonEqual(prevSanitized, currSanitized)) continue;
-      if (pinned !== undefined) {
-        entries[hostOverrideEntryKey(input.envId, rawKey)] =
-          currSanitized === undefined
-            ? { value: null, cleared: true, stamp: nextStamp() }
-            : { value: currSanitized, stamp: nextStamp() };
-      } else if (currSanitized === undefined) {
-        entries[rawKey] = { value: null, cleared: true, stamp: nextStamp() };
-      } else {
-        entries[rawKey] = { value: currSanitized, stamp: nextStamp() };
-      }
+    const item = parseEntryKey(rawKey);
+    if (item?.kind === "hostItemOverride" && entry.value !== null) {
+      // The pin records intent only. The local item, including any secrets, never rides with it.
+      entries[rawKey] = { ...entry, value: null };
       entriesChanged = true;
-    } else if (curr === undefined && pinned === undefined) {
-      // Materialize active item entries stored as Tier 1 passthrough on upgrade to Tier 2.
-      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, entry.value);
-      if (Option.isSome(decoded)) {
-        const sanitized = sanitizeSyncedItem(
-          parsed.collection,
-          parsed.itemId,
-          decoded.value,
-          input.options,
-        );
-        const safe =
-          entry.stamp.envId !== input.envId
-            ? disableIncomingCommandTriggers(parsed.collection, sanitized, undefined)
-            : { disabled: false as const };
-        const effective = safe.disabled ? safe.value : sanitized;
-        if (input.options?.isItemAllowed?.(parsed.collection, parsed.itemId, effective) !== false) {
-          if (safe.disabled) {
-            const hostKey = hostOverrideEntryKey(input.envId, rawKey);
-            entries[hostKey] = {
-              value: safe.value,
-              stamp: autoPinStamp(getEntry(entries, hostKey), input.envId),
-            };
-            entriesChanged = true;
-          }
-          nextSettings = writeSyncedItem(nextSettings, parsed.collection, parsed.itemId, effective);
-        }
-      }
+    }
+    if (item?.kind !== "item" || entry.cleared === true) continue;
+    const { collection, itemId } = item;
+    const template = itemTemplate(collection, itemId, entry.value);
+    if (template === undefined) {
+      delete entries[rawKey];
+      entriesChanged = true;
+      continue;
+    }
+    if (!jsonEqual(entry.value, template)) {
+      entries[rawKey] = { value: template, stamp: entry.stamp };
+      entriesChanged = true;
+    }
+    if (
+      !input.settings.syncSettingsEnabled ||
+      input.options?.isItemAllowed?.(collection, itemId, template) === false
+    )
+      continue;
+    const hostKey = hostOverrideEntryKey(input.envId, rawKey);
+    const host = getEntry(entries, hostKey);
+    if (host !== undefined && !host.cleared) continue;
+    if (host === undefined && entry.stamp.envId !== input.envId) {
+      nextSettings = receiveSharedItem(
+        nextSettings,
+        entries,
+        input.envId,
+        item,
+        template,
+        true,
+        input.options,
+      );
+      entriesChanged = true;
+      continue;
+    }
+    const current = readSyncedItem(nextSettings, collection, itemId);
+    const before =
+      input.previousSettings === null
+        ? template
+        : readSyncedItem(input.previousSettings, collection, itemId);
+    if (recordSharedEdit(entries, input.envId, item, before, current, nextStamp, input.options)) {
+      entriesChanged = true;
     }
   }
 
@@ -824,87 +861,59 @@ export function applyLocalPatchToSyncedSettings(input: {
     const hostKey = hostOverrideEntryKey(input.selfEnvId, itemKey);
     if (share) {
       const localItem = readSyncedItem(settings, collection, itemId);
-      if (localItem === undefined) continue;
-      const sanitized = sanitizeSyncedItem(collection, itemId, localItem, input.options);
-      if (input.options?.isItemAllowed?.(collection, itemId, sanitized) === false) continue;
-      entries[itemKey] = { value: sanitized, stamp: nextStamp() };
-      if (activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined) {
-        entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
-      }
-      entriesChanged = true;
-    } else if (
-      getEntry(entries, itemKey)?.cleared !== true &&
-      getEntry(entries, itemKey) !== undefined
-    ) {
+      const template = itemTemplate(collection, itemId, localItem);
+      if (
+        template === undefined ||
+        input.options?.isItemAllowed?.(collection, itemId, localItem) === false
+      )
+        continue;
+      entries[itemKey] = { value: template, stamp: nextStamp() };
+    } else {
+      const current = getEntry(entries, itemKey);
+      if (!current || current.cleared) continue;
       entries[itemKey] = { value: null, cleared: true, stamp: nextStamp() };
-      if (activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined) {
-        entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
-      }
-      entriesChanged = true;
     }
+    entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
+    entriesChanged = true;
   }
 
-  for (const { collection, itemId, itemKey, keepLocal } of explicitItemOverrides) {
+  for (const override of explicitItemOverrides) {
+    const { collection, itemId, itemKey, keepLocal } = override;
+    if (handledItemKeys.has(itemKey)) continue;
     handledItemKeys.add(itemKey);
     const hostKey = hostOverrideEntryKey(input.selfEnvId, itemKey);
     const fleetEntry = getEntry(entries, itemKey);
-    const hasActiveFleet = fleetEntry !== undefined && fleetEntry.cleared !== true;
-    const wasPinned = activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined;
+    if (!fleetEntry || fleetEntry.cleared) continue;
     if (keepLocal) {
-      if (!hasActiveFleet) continue;
-      const localItem = readSyncedItem(settings, collection, itemId);
-      if (localItem === undefined) continue;
-      const sanitized = sanitizeSyncedItem(collection, itemId, localItem, input.options);
-      entries[hostKey] = { value: sanitized, stamp: nextStamp() };
-      entriesChanged = true;
-    } else if (wasPinned) {
-      entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
-      entriesChanged = true;
-      if (hasActiveFleet) {
-        if (input.options?.isItemAllowed?.(collection, itemId, fleetEntry.value) !== false) {
-          const existingLocal = readSyncedItem(settings, collection, itemId);
-          const mergedValue =
-            existingLocal !== undefined && input.options?.mergeLocalItemSecrets
-              ? input.options.mergeLocalItemSecrets(
-                  collection,
-                  itemId,
-                  existingLocal,
-                  fleetEntry.value,
-                )
-              : fleetEntry.value;
-          settings = writeSyncedItem(settings, collection, itemId, mergedValue);
-        }
-      }
-    }
-  }
-
-  // Propagate edits or deletions of already-shared items (unshared items stay untouched).
-  for (const { collection, itemId, itemKey } of activeSharedItemKeys) {
-    if (handledItemKeys.has(itemKey)) continue;
-    const prevRaw = readSyncedItem(input.previousSettings, collection, itemId);
-    const nextRaw = readSyncedItem(settings, collection, itemId);
-    const prevSan =
-      prevRaw === undefined
-        ? undefined
-        : sanitizeSyncedItem(collection, itemId, prevRaw, input.options);
-    const nextSan =
-      nextRaw === undefined
-        ? undefined
-        : sanitizeSyncedItem(collection, itemId, nextRaw, input.options);
-    if (jsonEqual(prevSan, nextSan)) continue;
-    const pinned = activeHostItemOverride(entries, input.selfEnvId, itemKey) !== undefined;
-    if (pinned) {
-      // Deleting a pinned item clears the override so no hidden null override locks the item out permanently.
-      entries[hostOverrideEntryKey(input.selfEnvId, itemKey)] =
-        nextSan === undefined
-          ? { value: null, cleared: true, stamp: nextStamp() }
-          : { value: nextSan, stamp: nextStamp() };
-    } else if (nextSan === undefined) {
-      entries[itemKey] = { value: null, cleared: true, stamp: nextStamp() };
+      entries[hostKey] = { value: null, stamp: nextStamp() };
     } else {
-      entries[itemKey] = { value: nextSan, stamp: nextStamp() };
+      if (!activeHostItemOverride(entries, input.selfEnvId, itemKey)) continue;
+      const template = itemTemplate(collection, itemId, fleetEntry.value);
+      if (template === undefined) continue;
+      const applied = applySharedItem(
+        settings,
+        { kind: "item", ...override },
+        template,
+        "accept",
+        input.options,
+      );
+      if (!applied) continue;
+      settings = applied;
+      entries[hostKey] = { value: null, cleared: true, stamp: nextStamp() };
     }
     entriesChanged = true;
+  }
+
+  for (const item of activeSharedItemKeys) {
+    const { collection, itemId, itemKey } = item;
+    if (handledItemKeys.has(itemKey)) continue;
+    const before = readSyncedItem(input.previousSettings, collection, itemId);
+    const after = readSyncedItem(settings, collection, itemId);
+    if (
+      before !== after &&
+      recordSharedEdit(entries, input.selfEnvId, item, before, after, nextStamp, input.options)
+    )
+      entriesChanged = true;
   }
 
   for (const key of affected) {
@@ -974,21 +983,50 @@ export function mergeIncomingSyncedSettings(input: {
     input.currentSettings.deferredSyncedKeys.filter(isSyncedServerSettingKey),
   );
   const clearedSelfKeys = new Set<SyncedServerSettingKey>();
-  const itemsToApply = new Map<
-    string,
-    {
-      readonly collection: SyncedItemCollection;
-      readonly itemId: string;
-      readonly itemKey: string;
-      readonly hadPriorActiveFleet: boolean;
-    }
-  >();
+  const itemsToApply: Array<{ item: SharedItem; template: ItemTemplate; firstShare: boolean }> = [];
 
   for (const [rawKey, incoming] of Object.entries(input.incomingEntries)) {
     const parsed = parseEntryKey(rawKey);
     if (parsed === null) continue;
     const existing = getEntry(entries, rawKey);
     if (existing !== undefined && compareSettingsSyncStamps(incoming.stamp, existing.stamp) <= 0) {
+      continue;
+    }
+
+    if (parsed.kind === "hostItemOverride") {
+      // Only this host can accept an item or release its own pin.
+      if (parsed.envId !== input.selfEnvId) {
+        entries[rawKey] = { ...normalizeEntry(incoming), value: null };
+        entriesChanged = true;
+      }
+      continue;
+    }
+    if (parsed.kind === "item") {
+      if (incoming.cleared) {
+        entries[rawKey] = normalizeEntry(incoming);
+        const hostKey = hostOverrideEntryKey(input.selfEnvId, rawKey);
+        const pin = activeHostItemOverride(entries, input.selfEnvId, rawKey);
+        if (pin)
+          entries[hostKey] = {
+            value: null,
+            cleared: true,
+            stamp: autoPinStamp(pin, input.selfEnvId),
+          };
+      } else {
+        const template = itemTemplate(parsed.collection, parsed.itemId, incoming.value);
+        if (
+          !template ||
+          input.options?.isItemAllowed?.(parsed.collection, parsed.itemId, template) === false
+        )
+          continue;
+        entries[rawKey] = { value: template, stamp: incoming.stamp };
+        itemsToApply.push({
+          item: parsed,
+          template,
+          firstShare: !existing || existing.cleared === true,
+        });
+      }
+      entriesChanged = true;
       continue;
     }
 
@@ -1002,24 +1040,6 @@ export function mergeIncomingSyncedSettings(input: {
       const decoded = decodeSyncedValue(parsed.key as SyncedServerSettingKey, incoming.value);
       if (Option.isNone(decoded)) continue;
       normalized = { value: decoded.value, stamp: incoming.stamp };
-    } else if (parsed.kind === "item" && incoming.cleared !== true) {
-      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, incoming.value);
-      if (Option.isNone(decoded)) continue;
-      normalized = {
-        value: sanitizeSyncedItem(parsed.collection, parsed.itemId, decoded.value, input.options),
-        stamp: incoming.stamp,
-      };
-    } else if (
-      parsed.kind === "hostItemOverride" &&
-      incoming.cleared !== true &&
-      incoming.value !== null
-    ) {
-      const decoded = decodeSyncedItemValue(parsed.collection, parsed.itemId, incoming.value);
-      if (Option.isNone(decoded)) continue;
-      normalized = {
-        value: sanitizeSyncedItem(parsed.collection, parsed.itemId, decoded.value, input.options),
-        stamp: incoming.stamp,
-      };
     } else {
       normalized = normalizeEntry(incoming);
     }
@@ -1046,76 +1066,6 @@ export function mergeIncomingSyncedSettings(input: {
       } else {
         keysToApply.add(key);
       }
-    } else if (parsed.kind === "item") {
-      const hadPriorActiveFleet = existing !== undefined && existing.cleared !== true;
-      entries[rawKey] = normalized;
-      entriesChanged = true;
-      if (normalized.cleared === true) {
-        const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
-        const priorHost = activeHostItemOverride(entries, input.selfEnvId, parsed.itemKey);
-        if (priorHost !== undefined) {
-          entries[hostKey] = {
-            value: null,
-            cleared: true,
-            stamp: autoPinStamp(priorHost, input.selfEnvId),
-          };
-        }
-      } else if (activeHostItemOverride(entries, input.selfEnvId, parsed.itemKey) === undefined) {
-        const localItem = readSyncedItem(input.currentSettings, parsed.collection, parsed.itemId);
-        // Auto-pin an existing custom local item on first share (or re-share after stopping) instead of clobbering it.
-        if (!hadPriorActiveFleet && localItem !== undefined) {
-          const localSan = sanitizeSyncedItem(
-            parsed.collection,
-            parsed.itemId,
-            localItem,
-            input.options,
-          );
-          if (!jsonEqual(localSan, normalized.value)) {
-            const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
-            entries[hostKey] = {
-              value: localSan,
-              stamp: autoPinStamp(getEntry(entries, hostKey), input.selfEnvId),
-            };
-            continue;
-          }
-        }
-        // Incoming shared command items land disabled (pinned) until enabled or accepted locally.
-        if (normalized.stamp.envId !== input.selfEnvId) {
-          const safe = disableIncomingCommandTriggers(
-            parsed.collection,
-            normalized.value,
-            localItem,
-          );
-          if (
-            safe.disabled &&
-            input.options?.isItemAllowed?.(parsed.collection, parsed.itemId, safe.value) !== false
-          ) {
-            const hostKey = hostOverrideEntryKey(input.selfEnvId, parsed.itemKey);
-            entries[hostKey] = {
-              value: safe.value,
-              stamp: autoPinStamp(getEntry(entries, hostKey), input.selfEnvId),
-            };
-          }
-        }
-      }
-      itemsToApply.set(parsed.itemKey, {
-        collection: parsed.collection,
-        itemId: parsed.itemId,
-        itemKey: parsed.itemKey,
-        hadPriorActiveFleet,
-      });
-    } else if (parsed.kind === "hostItemOverride") {
-      entries[rawKey] = normalized;
-      entriesChanged = true;
-      if (parsed.envId === input.selfEnvId) {
-        const fleet = getEntry(entries, parsed.itemKey);
-        itemsToApply.set(parsed.itemKey, {
-          collection: parsed.collection,
-          itemId: parsed.itemId,
-          itemKey: parsed.itemKey,
-          hadPriorActiveFleet: fleet !== undefined && fleet.cleared !== true,
-        });
-      }
     } else {
       entries[rawKey] = normalized;
       entriesChanged = true;
@@ -1139,29 +1089,16 @@ export function mergeIncomingSyncedSettings(input: {
     input.options,
   ).settings;
 
-  for (const { collection, itemId, itemKey } of itemsToApply.values()) {
-    const hostOverride = activeHostItemOverride(entries, input.selfEnvId, itemKey);
-    const fleetEntry = getEntry(entries, itemKey);
-    // Stopping fleet sharing leaves peers' local copies intact instead of silently deleting them.
-    const desired =
-      hostOverride !== undefined
-        ? hostOverride.value === null
-          ? { kind: "noop" as const }
-          : { kind: "set" as const, value: hostOverride.value }
-        : fleetEntry !== undefined && fleetEntry.cleared !== true
-          ? { kind: "set" as const, value: fleetEntry.value }
-          : { kind: "noop" as const };
-
-    if (desired.kind === "noop") continue;
-    if (input.options?.isItemAllowed?.(collection, itemId, desired.value) === false) continue;
-    const localItem = readSyncedItem(nextSettings, collection, itemId);
-    const mergedValue =
-      localItem !== undefined && input.options?.mergeLocalItemSecrets
-        ? input.options.mergeLocalItemSecrets(collection, itemId, localItem, desired.value)
-        : desired.value;
-    if (!jsonEqual(localItem, mergedValue)) {
-      nextSettings = writeSyncedItem(nextSettings, collection, itemId, mergedValue);
-    }
+  for (const { item, template, firstShare } of itemsToApply) {
+    nextSettings = receiveSharedItem(
+      nextSettings,
+      entries,
+      input.selfEnvId,
+      item,
+      template,
+      firstShare,
+      input.options,
+    );
   }
 
   if (!entriesChanged && nextSettings === input.currentSettings) {

@@ -34,6 +34,17 @@ describe("SettingsSync client carrier", () => {
       Effect.gen(function* () {
         const entryA: SettingsSyncEntries = {
           threadGroupsEnabled: { value: true, stamp: { ms: 2000, counter: 0, envId: envA } },
+          "item:defaultProjectScripts:lint": {
+            value: {
+              id: "lint",
+              name: "Lint",
+              command: "pnpm lint",
+              icon: "play",
+              runOnWorktreeCreate: true,
+              previewUrl: "https://local.invalid",
+            },
+            stamp: { ms: 2000, counter: 1, envId: envA },
+          },
           "item:mcpServers:deadbolt": {
             value: {
               enabled: true,
@@ -159,7 +170,20 @@ describe("SettingsSync client carrier", () => {
           expect(pushes.get(envReadOnly)).toBeUndefined();
           expect(pushes.get(envB)).toHaveLength(2);
           expect(pushes.get(envB)?.[1]).toEqual({
-            mergeSyncedSettings: { threadGroupsEnabled: entryA.threadGroupsEnabled },
+            mergeSyncedSettings: {
+              threadGroupsEnabled: entryA.threadGroupsEnabled,
+              "item:defaultProjectScripts:lint": {
+                value: {
+                  id: "lint",
+                  name: "Lint",
+                  command: "pnpm lint",
+                  icon: "play",
+                  runOnWorktreeCreate: false,
+                  runOnSettle: false,
+                },
+                stamp: { ms: 2000, counter: 1, envId: envA },
+              },
+            },
           });
         }).pipe(Effect.provide(layer));
       }),

@@ -4,7 +4,11 @@ import {
   syncedItemCollectionForEntryKey,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { mergeSettingsSyncEntries, sameSettingsSyncEntries } from "@t3tools/shared/settingsSync";
+import {
+  mergeSettingsSyncEntries,
+  portableSyncedItemEntry,
+  sameSettingsSyncEntries,
+} from "@t3tools/shared/settingsSync";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -28,7 +32,6 @@ function filterEntriesForScopes(
   canManageProviders: boolean,
   canOperateScripts: boolean,
 ): SettingsSyncEntries {
-  if (canManageProviders && canOperateScripts) return entries;
   const filtered: Record<string, SettingsSyncEntries[string]> = {};
   for (const [key, entry] of Object.entries(entries)) {
     const collection = syncedItemCollectionForEntryKey(key);
@@ -41,7 +44,8 @@ function filterEntriesForScopes(
       continue;
     }
     if (!canOperateScripts && collection === "defaultProjectScripts") continue;
-    filtered[key] = entry;
+    const portable = collection === null ? entry : portableSyncedItemEntry(key, entry);
+    if (portable !== undefined) filtered[key] = portable;
   }
   return filtered;
 }

@@ -1,7 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
-  type McpServerConfig,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -21,7 +20,6 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
-  type SyncedItemCollection,
   type ManagedPolicySummary,
   globalIdleCompaction,
   isSecretReference,
@@ -75,6 +73,7 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { knownDriverLabels } from "./policy/managedProviders.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -1002,173 +1001,26 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   const isKeyLocked = (key: string) =>
     managedPolicy !== undefined && isManagedSettingPath(managedPolicy, key);
-  const sanitizeItem = (
-    collection: SyncedItemCollection,
-    itemId: string,
-    value: unknown,
-  ): unknown => {
-    if (collection !== "providerInstances" && collection !== "usageLimitSources") return value;
-    const probe = {
-      ...DEFAULT_SERVER_SETTINGS,
-      [collection]: { [itemId]: value },
-    } as ServerSettings;
-    const sanitized = mapSettingsSecrets(probe, (secret) =>
-      secret.sensitive ? { value: "", redacted: false } : { value: secret.value, redacted: false },
-    );
-    return (sanitized[collection] as Readonly<Record<string, unknown>>)[itemId];
-  };
-  const mergeLocalItemSecrets = (
-    collection: SyncedItemCollection,
-    itemId: string,
-    existing: unknown,
-    incoming: unknown,
-  ): unknown => {
-    if (collection === "usageLimitSources") {
-      const prev = existing as { readonly kind?: string; readonly url?: string };
-      const next = incoming as { readonly kind?: string; readonly url?: string };
-      // Drop kept secrets whenever an incoming edit retargets the destination URL or kind.
-      if (prev.kind !== next.kind || prev.url !== next.url) return incoming;
-    }
-    if (collection === "providerInstances") {
-      const prev = existing as ProviderInstanceConfig;
-      const next = incoming as ProviderInstanceConfig;
-      if (prev.driver !== next.driver) return incoming;
-    }
-    if (collection === "providerInstances" || collection === "usageLimitSources") {
-      const storedSlots = new Set<string>();
-      mapSettingsSecrets(
-        { ...DEFAULT_SERVER_SETTINGS, [collection]: { [itemId]: existing } } as ServerSettings,
-        (secret) => {
-          if (secret.sensitive && (secret.redacted || secret.value.length > 0)) {
-            storedSlots.add(secret.secretName);
-          }
-          return { value: secret.value, redacted: secret.redacted };
-        },
-      );
-      if (storedSlots.size === 0) return incoming;
-      const merged = mapSettingsSecrets(
-        { ...DEFAULT_SERVER_SETTINGS, [collection]: { [itemId]: incoming } } as ServerSettings,
-        (secret) =>
-          secret.sensitive &&
-          !secret.redacted &&
-          secret.value.length === 0 &&
-          storedSlots.has(secret.secretName)
-            ? { value: "", redacted: true }
-            : { value: secret.value, redacted: secret.redacted },
-      );
-      return (merged[collection] as Readonly<Record<string, unknown>>)[itemId];
-    }
-    if (collection === "mcpServers") {
-      const prev = existing as McpServerConfig;
-      const next = incoming as McpServerConfig;
-      if (prev.transport.type !== next.transport.type) return incoming;
-      const keepVars = (
-        prevVars: ReadonlyArray<{
-          readonly name: string;
-          readonly value: string;
-          readonly sensitive: boolean;
-          readonly valueRedacted?: boolean;
-        }>,
-        nextVars: ReadonlyArray<{
-          readonly name: string;
-          readonly value: string;
-          readonly sensitive: boolean;
-          readonly valueRedacted?: boolean;
-        }>,
-      ) => {
-        const prevRedacted = new Set(
-          prevVars
-            .filter((v) => v.sensitive && (v.valueRedacted === true || v.value.length > 0))
-            .map((v) => v.name),
-        );
-        return nextVars.map((v) =>
-          v.sensitive && v.value.length === 0 && prevRedacted.has(v.name)
-            ? { ...v, valueRedacted: true }
-            : v,
-        );
-      };
-      if (prev.transport.type === "stdio" && next.transport.type === "stdio") {
-        // Drop kept stdio env secrets if the command changes.
-        if (prev.transport.command !== next.transport.command) return incoming;
-        return {
-          ...next,
-          transport: { ...next.transport, env: keepVars(prev.transport.env, next.transport.env) },
-        };
-      }
-      if (prev.transport.type === "http" && next.transport.type === "http") {
-        // Drop kept HTTP header/OAuth secrets if the destination URL or OAuth endpoints change.
-        if (prev.transport.url !== next.transport.url) return incoming;
-        const oauthEndpointsMatch =
-          prev.transport.oauth?.issuer === next.transport.oauth?.issuer &&
-          prev.transport.oauth?.tokenEndpoint === next.transport.oauth?.tokenEndpoint;
-        const keepOauthSecret =
-          oauthEndpointsMatch &&
-          prev.transport.oauth?.clientSecret?.sensitive === true &&
-          (prev.transport.oauth.clientSecret.valueRedacted === true ||
-            prev.transport.oauth.clientSecret.value.length > 0) &&
-          next.transport.oauth?.clientSecret?.sensitive === true &&
-          next.transport.oauth.clientSecret.value.length === 0;
-        return {
-          ...next,
-          transport: {
-            ...next.transport,
-            headers: keepVars(prev.transport.headers, next.transport.headers),
-            ...(next.transport.oauth !== undefined
-              ? {
-                  oauth: {
-                    ...next.transport.oauth,
-                    ...(keepOauthSecret && next.transport.oauth.clientSecret !== undefined
-                      ? {
-                          clientSecret: {
-                            ...next.transport.oauth.clientSecret,
-                            valueRedacted: true,
-                          },
-                        }
-                      : {}),
-                  },
-                }
-              : {}),
-          },
-        };
-      }
-    }
-    return incoming;
-  };
-  const makeIsItemAllowed =
-    (currentSettings?: ServerSettings) =>
-    (collection: SyncedItemCollection, itemId: string, value: unknown): boolean => {
-      if (managedPolicy !== undefined && isManagedSettingPath(managedPolicy, collection)) {
+  const knownDrivers = new Set(knownDriverLabels().map(({ driver }) => driver));
+  const syncBaseOptions = (current: ServerSettings): SettingsSyncApplyOptions => ({
+    isKeyLocked,
+    isItemAllowed: (collection, itemId, value) => {
+      const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
+      if (isKeyLocked(path)) return false;
+      if (collection !== "providerInstances") return true;
+      const instance = value as ProviderInstanceConfig;
+      if (
+        !knownDrivers.has(instance.driver) ||
+        !managedProviders.isDriverAllowed(instance.driver)
+      ) {
         return false;
       }
-      if (collection === "providerInstances" && value !== null) {
-        const instance = value as ProviderInstanceConfig;
-        // Skip unknown drivers (cannot guarantee secret redaction) and disallowed/locked providers.
-        if (
-          !isProviderDriverKind(instance.driver) ||
-          !managedProviders.isDriverAllowed(instance.driver)
-        ) {
-          return false;
-        }
-        if (currentSettings !== undefined) {
-          const candidate: ServerSettings = {
-            ...currentSettings,
-            providerInstances: {
-              ...currentSettings.providerInstances,
-              [itemId]: instance,
-            },
-          };
-          if (managedProviders.vetWrite(currentSettings, candidate)._tag !== "Allowed") {
-            return false;
-          }
-        }
-      }
-      return true;
-    };
-  const syncBaseOptions = (currentSettings?: ServerSettings): SettingsSyncApplyOptions => ({
-    isKeyLocked,
-    isItemAllowed: makeIsItemAllowed(currentSettings),
-    sanitizeItem,
-    mergeLocalItemSecrets,
+      const candidate = {
+        ...current,
+        providerInstances: { ...current.providerInstances, [itemId]: instance },
+      };
+      return managedProviders.vetWrite(current, candidate)._tag === "Allowed";
+    },
   });
   const lastLoadedRef = yield* Ref.make<ServerSettings | null>(null);
   // Locks are laid over every settings value that leaves this service, never persisted.
