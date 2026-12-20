@@ -1490,6 +1490,19 @@ export const DiffPanelNoDeps = Html.component({
     ObservedTurns: ($, { turns }) => {
       const placed = placePendingRun({ ...$.model, turns });
       const step = $.evolve(withTurnOnlyScope($, placed));
+      // apps/web: a turn a revert discarded, with no turns left, goes back to the branch.
+      if (turns.length === 0 && (placed.pendingRun !== null || placed.scope.startsWith("turn:"))) {
+        const left = { scope: "branch", pendingRun: null, repository: "" };
+        return step
+          .evolve({
+            ...left,
+            error: null,
+            commentDraft: null,
+            patchLimit: INITIAL_PATCH_COUNT,
+            jump: anchorJump(placed, left.scope),
+          })
+          .run(persistSelection($.props, { ...placed, ...left }));
+      }
       return placed.pendingRun === $.model.pendingRun
         ? step
         : step.run(

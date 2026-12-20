@@ -426,6 +426,17 @@ it("a turn apps/web kept by its run shows once the turns load, else the latest t
   );
   // apps/web's reconcileTurnSelection: a run no longer checkpointed gives way to the latest.
   assert.strictEqual(opened([turns[0]!]).model.scope, "turn:3");
+  // A revert that discarded every turn leaves the turn for the branch, as apps/web.
+  const reverted = opened([]);
+  assert.strictEqual(reverted.model.scope, "branch");
+  assert.isNull(reverted.model.pendingRun);
+  const live = opened(turns);
+  live.keepPending("turnDiff");
+  for (const pending of live.current.pending) live.keepPending(pending.command);
+  live
+    .resolve(PersistStoredValue, Component.noop)
+    .send(DiffPanelMessage.ObservedTurns({ turns: [] }));
+  assert.strictEqual(live.model.scope, "branch");
 });
 
 it("the scope picked last in the menu opens threads without their own pick, as apps/web (#53158)", () => {
