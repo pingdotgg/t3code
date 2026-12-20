@@ -353,6 +353,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         );
         // No saved pull request: `noPullRequestRechecks` schedules it, not the spread.
         const unlinked = makeThread("gitlab-unlinked", { branch: "feature/unlinked" });
+        const selected = yield* Deferred.make<void>();
+        const paused = yield* Deferred.make<void>();
+        let resolvedHost = false;
         const sweeps = yield* Queue.unbounded<void>();
         const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const refreshed = yield* Deferred.make<void>();
@@ -364,14 +367,22 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
           backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
           resolveRepositoryIdentity: () =>
-            Effect.succeed({
-              ...acmeIdentity,
-              canonicalKey: "code.example.test/acme/project",
-              locator: {
-                ...acmeIdentity.locator,
-                remoteUrl: "git@code.example.test:acme/project.git",
-              },
-              provider: SourceControlProviderKind.make("gitlab"),
+            Effect.gen(function* () {
+              // Hold every branch after the sweep has checked the host and selected its lookups.
+              if (resolvedHost) {
+                yield* Deferred.succeed(selected, undefined);
+                yield* Deferred.await(paused);
+              }
+              resolvedHost = true;
+              return {
+                ...acmeIdentity,
+                canonicalKey: "code.example.test/acme/project",
+                locator: {
+                  ...acmeIdentity.locator,
+                  remoteUrl: "git@code.example.test:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("gitlab"),
+              };
             }),
           gitManager: {
             branchPullRequest: ({ branch }, options) =>
@@ -401,14 +412,16 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             provider: SourceControlProviderKind.make("gitlab"),
             host: "code.example.test",
           };
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Queue.take(sweeps);
+          yield* Deferred.await(selected);
           yield* limits.recordRateLimit({
             ...key,
             lease: yield* limits.check(key),
             retryAt: (yield* Clock.currentTimeMillis) + 90_000,
           });
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Queue.take(sweeps);
+          yield* Deferred.succeed(paused, undefined);
           yield* service.drain;
           yield* TestClock.adjust("1 minute");
           yield* Queue.take(sweeps);

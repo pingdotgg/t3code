@@ -306,7 +306,14 @@ export const make = Effect.gen(function* () {
     if (periodic) sweep++;
     // A sweep's branch lookups do not check the host's background pause themselves, and a host
     // that reads each branch separately spreads lookups that cannot find a new pull request.
-    const hosts = new Map<string, { readonly paused: boolean; readonly spread: number }>();
+    const hosts = new Map<
+      string,
+      {
+        readonly pausedAtStart: boolean;
+        readonly isPaused: Effect.Effect<boolean>;
+        readonly spread: number;
+      }
+    >();
     if (periodic) {
       yield* Effect.forEach(
         new Set(threads.map((thread) => thread.projectId)),
@@ -320,14 +327,15 @@ export const make = Effect.gen(function* () {
             )).project.repositoryIdentity;
             const provider = identity?.provider;
             if (identity == null || provider === undefined) return;
-            const lease = yield* Effect.option(
+            const isPaused = Effect.isFailure(
               rateLimits.check({
                 provider,
                 host: sourceControlDefinitions.changeRequestHost(identity, provider),
               }),
             );
             hosts.set(projectId, {
-              paused: Option.isNone(lease),
+              pausedAtStart: yield* isPaused,
+              isPaused,
               spread: sourceControlDefinitions.get(provider).linkedBranchRecheckSweeps ?? 1,
             });
           }),
@@ -341,7 +349,7 @@ export const make = Effect.gen(function* () {
         : [...groups].filter(
             ([, group]) =>
               group[0]!.branch !== null &&
-              hosts.get(group[0]!.projectId)?.paused !== true &&
+              hosts.get(group[0]!.projectId)?.pausedAtStart !== true &&
               group.every(
                 (thread) => thread.branchPullRequest == null && !pendingBackfill.has(thread.id),
               ),
@@ -365,7 +373,7 @@ export const make = Effect.gen(function* () {
           const host = hosts.get(first.projectId);
           if (periodic && first.branch !== null && host !== undefined) {
             // Backfill stays pending, so a paused host's groups are read on a later sweep.
-            if (host.paused) return;
+            if (host.pausedAtStart) return;
             // Branches that already have a pull request or are being backfilled take a share
             // of the sweeps; scheduled ones are paced by `noPullRequestRechecks`.
             if (
@@ -382,6 +390,11 @@ export const make = Effect.gen(function* () {
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
+          // Another read can pause the host while this group waits for a lookup slot.
+          if (first.branch !== null && host !== undefined && (yield* host.isPaused)) {
+            if (scheduledLookups.has(key)) noPullRequestRechecks.skip(key);
+            return;
+          }
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
@@ -478,6 +491,7 @@ export const make = Effect.gen(function* () {
           if (updates.length === 0) return;
 
           if (detected !== null && first.branch !== null) {
+            if (host !== undefined && (yield* host.isPaused)) return;
             const current = yield* git.branchPullRequest(
               { cwd, branch: first.branch },
               { freshGitState: true },
