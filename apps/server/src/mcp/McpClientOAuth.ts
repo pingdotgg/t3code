@@ -661,7 +661,7 @@ const make = Effect.gen(function* () {
         // A newer sign-in may have started while this one saved; leave its attempt alone.
         if (pending.get(key) === attempt) pending.delete(key);
         yield* keepFresh(key, server, grant);
-      }),
+      }).pipe(Effect.uninterruptible),
     );
   });
 
