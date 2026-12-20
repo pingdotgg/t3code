@@ -65,7 +65,7 @@ import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useAppForeground } from "../../lib/appState";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -1496,9 +1496,9 @@ function ThreadRouteContent(
     environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
   // A warm link can render before the active event starts the resume check.
-  const foreground = useAppForeground();
+  const appActive = useAppActive();
   const connectionConfirmed =
-    foreground && routeConnectionState === "connected" && !environmentUnconfirmed;
+    appActive && routeConnectionState === "connected" && !environmentUnconfirmed;
   const detailLive = connectionConfirmed && props.detailStatus === "live";
   const staleWork = creationState === null && composer.activeWorkStartedAt !== null && !detailLive;
   const syncError = props.detailError !== null;
@@ -1530,10 +1530,12 @@ function ThreadRouteContent(
   const threadStatusLabel = staleWork
     ? (connectionStatusLabel ?? threadSyncLabel)
     : (delayedConnectionLabel ?? delayedSyncLabel);
-  const syncingMessages =
-    (staleWork || (delayedConnectionLabel === null && delayedSyncLabel !== null)) &&
-    contentPresentation.kind === "ready" &&
-    !syncError;
+  const dimMessages =
+    staleWork ||
+    (delayedConnectionLabel === null &&
+      delayedSyncLabel !== null &&
+      contentPresentation.kind === "ready" &&
+      !syncError);
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const tasks = selectedThread?.pendingBackgroundTasks ?? [];
@@ -1641,7 +1643,7 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
-              statusAccent={syncingMessages}
+              statusAccent={dimMessages && !syncError}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
@@ -1662,7 +1664,7 @@ function ThreadRouteContent(
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
-        syncing={syncingMessages}
+        syncing={dimMessages}
         detailLive={detailLive}
         screenTone={connectionTone(
           routeConnectionState,

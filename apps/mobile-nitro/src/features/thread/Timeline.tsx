@@ -147,6 +147,7 @@ export interface TimelineActions {
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
+export const WorkingSinceContext = createContext<string | null>(null);
 
 function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
@@ -983,7 +984,9 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  const current = useContext(WorkingSinceContext) === workingSince;
+  const nowMs = useSecondClock(working && current);
+  if (working && !current) return null;
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true

@@ -67,7 +67,16 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -79,7 +88,6 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useAppForeground } from "../../lib/screenState.ts";
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
@@ -118,6 +126,7 @@ import {
 } from "../../state/threads.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
@@ -191,6 +200,7 @@ import {
   TimelineContext,
   TimelineEntry,
   type TimelineRow,
+  WorkingSinceContext,
 } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
@@ -428,8 +438,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     (shell) => shell.status === "live",
   );
   const connected = connection?.phase === "connected";
-  const foreground = useAppForeground();
-  const confirmed = foreground && connected && !unconfirmed;
+  const appActive = useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
+  const confirmed = appActive && connected && !unconfirmed;
   const checkingIn =
     hasDetail &&
     connected &&
@@ -1195,7 +1205,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const hideStop =
     staleWork &&
     (!sync.shellLive || shell?.runtime?.activeRunId !== runControls.interruptibleRunId);
-  const syncingMessages = (sync.checkingIn && sync.shown) || (staleWork && !sync.failed);
+  const dimMessages = staleWork || (sync.checkingIn && sync.shown);
   const staleLabel = (() => {
     if (!staleWork) return null;
     if (!sync.connection || sync.connection.phase === "available") {
@@ -1209,7 +1219,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const subtitle =
     gitMenu.busy ??
     staleLabel ??
-    (syncingMessages
+    (dimMessages
       ? m(msg("Syncing messages…"))
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
@@ -1409,7 +1419,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
           detailLive={sync.live}
-          syncingMessages={syncingMessages}
+          dimMessages={dimMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={staleWork ? null : activeWorkStartedAt}
@@ -1506,7 +1516,7 @@ interface ThreadTimelinePaneProps {
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
   readonly detailLive: boolean;
-  readonly syncingMessages: boolean;
+  readonly dimMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
@@ -1532,7 +1542,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     shellPreparing,
     hasWorktree,
     detailLive,
-    syncingMessages,
+    dimMessages,
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
@@ -1774,7 +1784,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           showAssistantMeta,
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
+          dimmed: dimMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1982,7 +1992,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    syncingMessages,
+    dimMessages,
     theme,
     threadId,
     toolCallVisibility,
@@ -2081,7 +2091,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
+      <WorkingSinceContext value={activeWorkStartedAt}>{timeline}</WorkingSinceContext>
       {showEmptyPlaceholder ? (
         <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
       ) : null}
