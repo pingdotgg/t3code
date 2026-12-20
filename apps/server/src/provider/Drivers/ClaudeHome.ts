@@ -9,10 +9,12 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { readLoginShellVariables } from "../../os-jank.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import { claudeLaunchArgParseOptions, readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
@@ -66,12 +68,121 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+// The cloud backends a shell profile can turn on, each with the settings only that backend reads.
+const CLAUDE_CLOUD_BACKENDS = {
+  CLAUDE_CODE_USE_BEDROCK: [
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_PROFILE",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION",
+    "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+  ],
+  CLAUDE_CODE_USE_VERTEX: [
+    "CLOUD_ML_REGION",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+  ],
+  CLAUDE_CODE_USE_FOUNDRY: [
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    // An Entra ID service principal, which Claude Code uses when no key is set.
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_CLIENT_CERTIFICATE_PATH",
+    "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+  ],
+} as const;
+type ClaudeCloudSwitch = keyof typeof CLAUDE_CLOUD_BACKENDS;
+const CLAUDE_CLOUD_SWITCHES = Object.keys(CLAUDE_CLOUD_BACKENDS) as Array<ClaudeCloudSwitch>;
+// On a cloud backend these name a deployment or inference profile, so they belong to its setup.
+const CLAUDE_MODEL_PINS = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_SMALL_FAST_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
+] as const;
+const CLAUDE_PROFILE_CLOUD_NAMES = [
+  ...CLAUDE_CLOUD_SWITCHES,
+  ...Object.values(CLAUDE_CLOUD_BACKENDS).flat(),
+  ...CLAUDE_MODEL_PINS,
+];
+
+/** Every variable that names the account Claude runs on: a backend, an endpoint, or a credential. */
+const CLAUDE_ACCOUNT_VARIABLES = [
+  ...CLAUDE_CLOUD_SWITCHES,
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+] as const;
+
+// Claude Code's own reading of a switch: "0" and "false" leave the backend off.
+const isClaudeSwitchOn = (value: string | undefined) =>
+  ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
+
+/**
+ * A desktop, WSL or service launch reads no shell profile, so a cloud backend exported there never
+ * reaches Claude, which then runs first-party and signed out. The profile's backend is taken only
+ * when nothing else names an account, so it can never move a configured account to another one.
+ */
+const withProfileCloudBackend = Effect.fn("withProfileCloudBackend")(function* (input: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly hostEnvironment: NodeJS.ProcessEnv;
+  readonly instanceEnvironment: ProviderInstanceEnvironment | undefined;
+  readonly settingsEnv: Partial<Record<(typeof CLAUDE_ACCOUNT_VARIABLES)[number], unknown>>;
+  readonly launchArgs: string | undefined;
+}) {
+  // A name the instance configures counts whatever its value: a secret has none until it resolves.
+  const instanceNames = new Set(input.instanceEnvironment?.map((variable) => variable.name));
+  const accountChosen =
+    CLAUDE_ACCOUNT_VARIABLES.some(
+      (name) =>
+        instanceNames.has(name) ||
+        Boolean(input.hostEnvironment[name]?.trim()) ||
+        input.settingsEnv[name] !== undefined,
+    ) ||
+    // A launch --settings file can name an account too, and may differ per project.
+    parseCliArgs(input.launchArgs ?? "", claudeLaunchArgParseOptions).flags.settings !== undefined;
+  if (accountChosen) return input.environment;
+  const profile = yield* readLoginShellVariables(CLAUDE_PROFILE_CLOUD_NAMES);
+  const selected = CLAUDE_CLOUD_SWITCHES.filter((name) => isClaudeSwitchOn(profile[name]));
+  if (selected.length === 0) return input.environment;
+  const next: NodeJS.ProcessEnv = { ...input.environment };
+  for (const name of [
+    ...selected,
+    ...selected.flatMap((name) => CLAUDE_CLOUD_BACKENDS[name]),
+    ...CLAUDE_MODEL_PINS,
+  ]) {
+    if (!instanceNames.has(name) && next[name] === undefined && profile[name] !== undefined) {
+      next[name] = profile[name];
+    }
+  }
+  return next;
+});
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
-  config: Pick<ClaudeSettings, "homePath" | "enabled">,
+  config: Pick<ClaudeSettings, "homePath" | "enabled"> &
+    Partial<Pick<ClaudeSettings, "launchArgs">>,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
@@ -88,11 +199,17 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   );
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
-  const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
-    .CLAUDE_CODE_ENTRYPOINT;
-  return settingsEntrypoint
-    ? { ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }
-    : environment;
+  const settingsEnv = yield* readClaudeSettingsEnv(config, undefined, environment);
+  const withBackend = yield* withProfileCloudBackend({
+    environment,
+    hostEnvironment,
+    instanceEnvironment,
+    settingsEnv,
+    launchArgs: config.launchArgs,
+  });
+  return settingsEnv.CLAUDE_CODE_ENTRYPOINT
+    ? { ...withBackend, CLAUDE_CODE_ENTRYPOINT: settingsEnv.CLAUDE_CODE_ENTRYPOINT }
+    : withBackend;
 });
 
 /** managed-mcp.json excludes other MCP config and forbids --strict-mcp-config; omit the flag when present. */

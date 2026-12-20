@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   makeClaudeCapabilitiesCacheKey,
@@ -97,6 +98,88 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           (yield* mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host))
             .CLAUDE_CODE_ENTRYPOINT,
         ).toBe("instance");
+        // The developer's own profile must not decide this test.
+      }).pipe(Effect.provideService(HostProcess.Environment, { SHELL: "/bin/false" })),
+  );
+
+  it.effect(
+    "takes a cloud backend from the login profile only when nothing else names an account",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        // Stands in for a login shell whose profile exports these.
+        const shell = path.join(homePath, "profile-shell");
+        const useProfile = Effect.fn(function* (exports: Record<string, string>) {
+          const lines = Object.entries(exports).map(([name, value]) => `export ${name}='${value}'`);
+          yield* fileSystem.writeFileString(
+            shell,
+            ["#!/bin/sh", ...lines, 'exec /bin/sh -c "$2"', ""].join("\n"),
+          );
+          yield* fileSystem.chmod(shell, 0o755);
+        });
+        const merge = (input: {
+          readonly instance?: Parameters<typeof mergeClaudeProcessEnvironment>[1];
+          readonly host?: NodeJS.ProcessEnv;
+          readonly launchArgs?: string;
+        }) =>
+          mergeClaudeProcessEnvironment(
+            { homePath, enabled: true, launchArgs: input.launchArgs ?? "" },
+            input.instance,
+            input.host ?? {},
+          ).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, { SHELL: shell }),
+          );
+        yield* useProfile({
+          CLAUDE_CODE_USE_FOUNDRY: "1",
+          ANTHROPIC_FOUNDRY_RESOURCE: "profile-resource",
+          ANTHROPIC_FOUNDRY_API_KEY: "profile-key",
+          ANTHROPIC_DEFAULT_SONNET_MODEL: "profile-sonnet",
+          AWS_PROFILE: "unrelated",
+          ANTHROPIC_API_KEY: "profile-anthropic-key",
+        });
+
+        // A desktop, WSL or service launch: nothing but the profile names an account.
+        expect(yield* merge({})).toEqual({
+          CLAUDE_CODE_ENTRYPOINT: "t3-code",
+          CLAUDE_CODE_USE_FOUNDRY: "1",
+          ANTHROPIC_FOUNDRY_RESOURCE: "profile-resource",
+          ANTHROPIC_FOUNDRY_API_KEY: "profile-key",
+          ANTHROPIC_DEFAULT_SONNET_MODEL: "profile-sonnet",
+        });
+
+        const untouched = (env: NodeJS.ProcessEnv) => {
+          expect(env.CLAUDE_CODE_USE_FOUNDRY).toBeUndefined();
+          expect(env.ANTHROPIC_FOUNDRY_API_KEY).toBeUndefined();
+          expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+        };
+        // Each of these is an account of its own, which the profile must not replace.
+        untouched(
+          yield* merge({
+            instance: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "oauth", sensitive: true }],
+          }),
+        );
+        untouched(
+          yield* merge({
+            // Set and left empty, as a router instance does to switch the key off.
+            instance: [{ name: "ANTHROPIC_API_KEY", value: "", sensitive: false }],
+          }),
+        );
+        untouched(yield* merge({ host: { ANTHROPIC_AUTH_TOKEN: "host-token" } }));
+        untouched(yield* merge({ host: { CLAUDE_CODE_USE_BEDROCK: "1" } }));
+        untouched(yield* merge({ launchArgs: "--settings /etc/claude/router.json" }));
+        yield* fileSystem.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify({ env: { CLAUDE_CODE_USE_VERTEX: 1 } }),
+        );
+        untouched(yield* merge({}));
+        yield* fileSystem.remove(path.join(homePath, "settings.json"));
+
+        // A switch the profile turns off selects nothing, and its settings stay behind.
+        yield* useProfile({ CLAUDE_CODE_USE_BEDROCK: "0", AWS_PROFILE: "work" });
+        expect(yield* merge({})).toEqual({ CLAUDE_CODE_ENTRYPOINT: "t3-code" });
       }),
   );
 });
