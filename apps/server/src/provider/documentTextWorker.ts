@@ -94,7 +94,7 @@ const WORD_DRAWING_NAMESPACES = new Set([
   "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
 ]);
 const IMAGE_PATH =
-  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 // Only a lone file name or path: prose can mention a path, like "Wiring is in diagrams/flow.png".
 const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 const INLINE_HIDDEN_STYLE =
