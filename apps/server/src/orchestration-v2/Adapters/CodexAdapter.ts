@@ -2870,7 +2870,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         const goalActivations = new Map<
           string,
-          { stopped: boolean; wakeObjective: string | undefined }
+          { stopped: boolean; limited: boolean; wakeObjective: string | undefined }
         >();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
@@ -8733,6 +8733,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
+            const activation = goalActivations.get(payload.threadId);
+            if (
+              activation !== undefined &&
+              payload.turn.error?.codexErrorInfo === "usageLimitExceeded"
+            ) {
+              activation.limited = true;
+            }
             const compacted = yield* Ref.modify(threadsAwaitingContextRestore, (current) => {
               if (!current.has(payload.threadId)) return [false, current] as const;
               const next = new Set(current);
@@ -9286,6 +9293,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Hold fast first turns until activation.
           const activation = {
             stopped: false,
+            limited: false,
             wakeObjective: goalsPausedForWake.delete(threadId)
               ? goalsByNativeThread.get(threadId)?.objective
               : undefined,
@@ -9300,6 +9308,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // A goal already blocked before `/goal resume` is the one the user asked to reactivate.
             const goalAfterStart = goalsByNativeThread.get(threadId);
             if (goalAfterStart !== goalBeforeStart && goalAfterStart?.status === "blocked") return;
+            // The limit refused this turn too. Left as it is, the goal resumes with the next retry.
+            if (activation.limited && goalAfterStart?.status === "usage_limited") return;
             const { goal } = yield* client.request("thread/goal/set", {
               threadId,
               status: "active",

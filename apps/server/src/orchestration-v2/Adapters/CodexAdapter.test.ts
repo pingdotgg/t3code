@@ -6971,13 +6971,21 @@ describe("CodexAdapter native goals", () => {
     { name: "worker wake", status: "paused", resumeOnWake: true, activates: true },
     { name: "operator pause", status: "paused", activates: false },
     { name: "limit auto-resume", status: "usage_limited", autoResume: true, activates: true },
+    {
+      name: "auto-resume refused again",
+      status: "usage_limited",
+      autoResume: true,
+      refused: true,
+      activates: false,
+    },
     { name: "message after a limit", status: "usage_limited", activates: false },
     { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
   ] as const)(
     "handles a persisted stopped goal after adapter restart ($name)",
     ({ name, status, activates, ...row }) =>
       Effect.gen(function* () {
-        const { harness, thread } = yield* openCodexHarness({
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `durable-goal-${name}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
@@ -6996,6 +7004,16 @@ describe("CodexAdapter native goals", () => {
                     }),
                   )
                   .pipe(Effect.as({ goal: codexGoal(p.threadId!, p.status!, 10) }));
+              }
+              if (method === "turn/start" && ++starts === 2 && "refused" in row) {
+                const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
+                const error = { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" };
+                return ctrl
+                  .emitTurnStarted(turn)
+                  .pipe(
+                    Effect.andThen(ctrl.completeTurn({ ...turn, status: "failed", error })),
+                    Effect.andThen(fallback()),
+                  );
               }
               return fallback();
             },
@@ -7031,7 +7049,10 @@ describe("CodexAdapter native goals", () => {
         if (activates) {
           assert.equal(providerGoals(harness).at(-1), "complete");
         } else {
-          assert.notInclude(providerGoals(harness), "active");
+          assert.notInclude(
+            controller.requests().map((r) => r.method),
+            "thread/goal/set",
+          );
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
