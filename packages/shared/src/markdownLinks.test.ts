@@ -182,7 +182,7 @@ describe("parseMarkdownFileLink", () => {
 
   it.each([
     "https://example.com/docs",
-    "/chat/settings#L3",
+    "/chat/settings#section",
     "TODO:12",
     "patches",
     "me@example.com",
@@ -641,6 +641,11 @@ describe("absoluteFilePathMatches", () => {
     ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
   ])("finds the Windows drive path in %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([":42", "#L42"])("links an extensionless script at %s in prose", (position) => {
+    const path = `/repo/me/project/scripts/deploy${position}`;
+    expect(absoluteFilePathMatches(`See ${path} now`).map((match) => match.path)).toEqual([path]);
   });
 
   it.each([
