@@ -90,27 +90,41 @@ it("clears a rotated credential after saving even when the redacted snapshot is 
   await expect.element(screen.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });
 
-it("allows checking a default Codex instance with implicit enabled state", async () => {
+it("allows checking a default Codex instance with implicit enabled state and switching protocol", async () => {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   state.save.mockReset();
   state.check.mockReset();
+  const instanceId = ProviderInstanceId.make("codex");
+  const instance: ProviderInstanceConfig = {
+    driver: ProviderDriverKind.make("codex"),
+    config: { connectionMode: "byok", customModels: ["test"] },
+    environment: [
+      { name: "T3_CODEX_BASE_URL", value: "https://api.test/v1", sensitive: false },
+      { name: "T3_CODEX_API_KEY", value: "", sensitive: true, valueRedacted: true },
+    ],
+  };
+  state.save.mockResolvedValue({
+    _tag: "Success",
+    value: { ...DEFAULT_SERVER_SETTINGS, providerInstances: { [instanceId]: instance } },
+  });
   await using screen = await render(
     <RegistryProvider>
       <ProviderByokSettings
-        instanceId={ProviderInstanceId.make("codex")}
+        instanceId={instanceId}
         environmentId={EnvironmentId.make("test-env")}
-        instance={{
-          driver: ProviderDriverKind.make("codex"),
-          config: { connectionMode: "byok", customModels: ["test"] },
-          environment: [
-            { name: "T3_CODEX_BASE_URL", value: "https://api.test/v1", sensitive: false },
-            { name: "T3_CODEX_API_KEY", value: "", sensitive: true, valueRedacted: true },
-          ],
-        }}
+        instance={instance}
         readOnly={false}
         secretSources={[]}
       />
     </RegistryProvider>,
   );
   await expect.element(screen.getByRole("button", { name: "Check connection" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("combobox", { name: "Protocol", exact: true }));
+  await userEvent.click(
+    screen.getByRole("option", { name: "OpenAI Chat Completions", exact: true }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  expect(
+    state.save.mock.calls[0]?.[0].input.providerInstanceMutation.instance.environment,
+  ).toContainEqual({ name: "T3_CODEX_API_FORMAT", value: "chatCompletions", sensitive: false });
 });

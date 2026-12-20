@@ -5,7 +5,20 @@ import type {
 import { parseUrl } from "./url.ts";
 
 export const CODEX_BYOK_LABEL = "Codex · BYOK";
-export const CODEX_BYOK_ENVIRONMENT_NAMES = new Set(["T3_CODEX_BASE_URL", "T3_CODEX_API_KEY"]);
+export const CODEX_BYOK_PROTOCOL_VARIABLE = "T3_CODEX_API_FORMAT";
+export const CODEX_BYOK_ENVIRONMENT_NAMES = new Set([
+  CODEX_BYOK_PROTOCOL_VARIABLE,
+  "T3_CODEX_BASE_URL",
+  "T3_CODEX_API_KEY",
+]);
+export type CodexByokProtocol = "responses" | "chatCompletions";
+export const readCodexByokProtocol = (
+  environment: ProviderInstanceEnvironment,
+): CodexByokProtocol =>
+  environment.find((entry) => entry.name === CODEX_BYOK_PROTOCOL_VARIABLE)?.value ===
+  "chatCompletions"
+    ? "chatCompletions"
+    : "responses";
 const field = (config: unknown, name: string): unknown =>
   typeof config === "object" && config !== null ? Reflect.get(config, name) : undefined;
 

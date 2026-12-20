@@ -1,7 +1,13 @@
 import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
-import { codexByokUrlError, withCodexByokVariable } from "@t3tools/shared/codexByok";
+import {
+  CODEX_BYOK_PROTOCOL_VARIABLE,
+  codexByokUrlError,
+  readCodexByokProtocol,
+  withCodexByokVariable,
+} from "@t3tools/shared/codexByok";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 
@@ -17,6 +23,7 @@ export function CodexByokFields({
   readonly disabled?: boolean;
 }) {
   const t = useUiTranslation();
+  const protocol = readCodexByokProtocol(environment);
   const base = environment.find((entry) => entry.name === "T3_CODEX_BASE_URL")?.value;
   const key = environment.find((entry) => entry.name === "T3_CODEX_API_KEY");
   const url = typeof base === "string" ? base : "";
@@ -24,8 +31,35 @@ export function CodexByokFields({
   return (
     <>
       <SettingsRow
+        title={t("Protocol")}
+        control={
+          <Select
+            value={protocol}
+            disabled={disabled}
+            onValueChange={(value) => {
+              if (value === "responses" || value === "chatCompletions")
+                onChange(withCodexByokVariable(environment, CODEX_BYOK_PROTOCOL_VARIABLE, value));
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={t("Protocol")}>
+              <SelectValue>
+                {t(protocol === "chatCompletions" ? "OpenAI Chat Completions" : "OpenAI Responses")}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="responses">{t("OpenAI Responses")}</SelectItem>
+              <SelectItem value="chatCompletions">{t("OpenAI Chat Completions")}</SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
         title={t("API base URL")}
-        description={t("Uses the Responses API. Include the API path, such as /v1.")}
+        description={t(
+          protocol === "chatCompletions"
+            ? "Uses Chat Completions through a local proxy. Include the API path, such as /v1."
+            : "Uses the Responses API. Include the API path, such as /v1.",
+        )}
         status={
           error ? (
             <span role="alert" className="text-destructive">

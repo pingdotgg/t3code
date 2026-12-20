@@ -229,6 +229,8 @@ const zhCN: Readonly<Record<string, string>> = {
     "沿用 Codex 配置目录中的登录与设置，可连接 ChatGPT 账户或 API 服务。",
   "Uses this connection's saved URL and key. The service must support the Responses API and bills its usage.":
     "使用此连接保存的地址与密钥。服务须支持 Responses API，用量由该服务计费。",
+  "Uses this connection's saved URL, key and protocol. Supports OpenAI Responses and OpenAI Chat Completions.":
+    "使用此连接保存的地址、密钥与协议，支持 OpenAI Responses 和 OpenAI Chat Completions。",
   "Uses your existing Claude Code login and configuration. Sign in through the CLI on this environment.":
     "沿用已有的 Claude Code 登录与配置；请在当前环境中使用 CLI 登录。",
   "Uses this connection's saved URL, key and protocol. Supports Anthropic Messages and OpenAI Chat Completions.":
@@ -340,6 +342,8 @@ const zhCN: Readonly<Record<string, string>> = {
     "API 返回 HTTP 403，请检查密钥与模型权限。",
   "API returned HTTP 404. Check the API path; this service may not support model listing.":
     "API 返回 HTTP 404，请检查 API 路径；此服务可能不支持模型目录。",
+  "API returned HTTP 404. Check the API path, model ID, and selected API protocol.":
+    "API 返回 HTTP 404，请检查 API 路径、模型 ID 以及所选的 API 协议。",
   "API returned HTTP 429. Check the quota and try again later.":
     "API 返回 HTTP 429，请检查额度并稍后重试。",
   "API request failed. Check service availability and try again.":
@@ -358,6 +362,8 @@ const zhCN: Readonly<Record<string, string>> = {
   "Connection method": "连接方式",
   "Uses the Responses API. Include the API path, such as /v1.":
     "使用 Responses API，请包含 /v1 等 API 路径。",
+  "Uses Chat Completions through a local proxy. Include the API path, such as /v1.":
+    "通过本地代理使用 Chat Completions 协议，请包含 /v1 等 API 路径。",
   "Runtime source": "运行时来源",
   "Shared runtime": "共享运行时",
   "Install / update": "安装或更新",
@@ -373,8 +379,12 @@ const zhCN: Readonly<Record<string, string>> = {
   "Model listing accepted the API key. Inference is unverified.":
     "模型目录已接受 API 密钥，尚未验证推理能力。",
   "The model completed a Responses API tool round trip.": "模型已完成 Responses API 工具调用验证。",
+  "The model completed a Chat Completions tool round trip.":
+    "模型已完成 Chat Completions 工具调用验证。",
   "API check failed. Check connectivity and Responses API compatibility.":
     "API 检查失败，请检查网络和 Responses API 兼容性。",
+  "API check failed. Check connectivity and Chat Completions compatibility.":
+    "API 检查失败，请检查网络和 Chat Completions 兼容性。",
   "Needs approval": "需要批准",
   "Needs your input": "需要你输入",
   Stopped: "已停止",
@@ -4719,6 +4729,7 @@ const zhCN: Readonly<Record<string, string>> = {
   "Ask an environment admin to download": "请环境管理员下载",
   "Customize in Voice settings": "在语音设置中自定义",
   "Start dictating": "开始语音输入",
+  "OpenAI Responses": "OpenAI Responses 协议",
   "OpenAI Chat Completions": "OpenAI Chat Completions 协议",
   "API Key (Bearer)": "API 密钥（Bearer）",
   "Anthropic Messages": "Anthropic Messages 协议",

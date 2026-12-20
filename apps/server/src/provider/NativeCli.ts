@@ -135,6 +135,7 @@ const make = Effect.gen(function* () {
       "OPENAI_ACCESS_TOKEN",
       "T3_CODEX_API_KEY",
       "T3_CODEX_BASE_URL",
+      "T3_CODEX_API_FORMAT",
       "CLAUDE_CONFIG_DIR",
       "CLAUDECODE",
       "CLAUDE_CODE_OAUTH_TOKEN",

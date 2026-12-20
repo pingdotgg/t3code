@@ -51,6 +51,7 @@ export const validateCodexEndpoint = Effect.fn("CodexEndpointValidation.validate
   if (error) return yield* fail(error);
   const key = environment.T3_CODEX_API_KEY;
   if (!key?.trim()) return yield* fail("Enter an API key.");
+  const chatCompletions = environment.T3_CODEX_API_FORMAT === "chatCompletions";
   const client = yield* HttpClient.HttpClient;
   const endpoint = base.trim().replace(/\/+$/, "");
   const request = Effect.fn("CodexEndpointValidation.request")(function* (
@@ -69,7 +70,9 @@ export const validateCodexEndpoint = Effect.fn("CodexEndpointValidation.validate
           : response.status === 403
             ? "API returned HTTP 403. Check the key and model permissions."
             : response.status === 404
-              ? "API returned HTTP 404. Check the API path; this service may not support model listing."
+              ? path === "/models"
+                ? "API returned HTTP 404. Check the API path; this service may not support model listing."
+                : "API returned HTTP 404. Check the API path, model ID, and selected API protocol."
               : response.status === 429
                 ? "API returned HTTP 429. Check the quota and try again later."
                 : "API request failed. Check service availability and try again.",
@@ -91,24 +94,31 @@ export const validateCodexEndpoint = Effect.fn("CodexEndpointValidation.validate
         !readCustomModelEntries(config.customModels).some((entry) => entry.slug === model))
     )
       return yield* fail("Select a configured model.");
+    const prompt = "Call t3_check with value t3-byok.";
+    const tools = [
+      {
+        type: "function",
+        name: "t3_check",
+        description: "Connection test",
+        parameters: {
+          type: "object",
+          properties: {
+            value: chatCompletions
+              ? { type: "string", enum: ["t3-byok"] }
+              : { type: "string", const: "t3-byok" },
+          },
+          required: ["value"],
+          additionalProperties: false,
+        },
+        ...(chatCompletions ? {} : { strict: true }),
+      },
+    ];
     const raw = yield* request("/responses", {
       model,
-      input: "Call t3_check with value t3-byok.",
-      tools: [
-        {
-          type: "function",
-          name: "t3_check",
-          description: "Connection test",
-          parameters: {
-            type: "object",
-            properties: { value: { type: "string", const: "t3-byok" } },
-            required: ["value"],
-            additionalProperties: false,
-          },
-          strict: true,
-        },
-      ],
-      tool_choice: { type: "function", name: "t3_check" },
+      input: prompt,
+      tools,
+      // OpenAI-compatible thinking models can reject forced tool choices.
+      tool_choice: chatCompletions ? "auto" : { type: "function", name: "t3_check" },
       store: false,
     });
     const response = yield* decodeResponse(raw);
@@ -122,21 +132,32 @@ export const validateCodexEndpoint = Effect.fn("CodexEndpointValidation.validate
     const followup = yield* request("/responses", {
       model,
       input: [
+        ...(chatCompletions ? [{ type: "message", role: "user", content: prompt }] : []),
         ...rawOutput.output,
         { type: "function_call_output", call_id: call.call_id, output: "ok" },
       ],
+      ...(chatCompletions ? { tools, tool_choice: "none" } : {}),
       store: false,
     }).pipe(Effect.flatMap(decodeResponse));
     if (!followup.output.some((item) => item.type === "message"))
       return yield* fail("The model did not complete the tool response.");
-    return { authenticated: true, message: "The model completed a Responses API tool round trip." };
+    return {
+      authenticated: true,
+      message: chatCompletions
+        ? "The model completed a Chat Completions tool round trip."
+        : "The model completed a Responses API tool round trip.",
+    };
   });
   return yield* program.pipe(
     Effect.timeout("30 seconds"),
     Effect.mapError((cause) =>
       isSetupError(cause)
         ? cause
-        : fail("API check failed. Check connectivity and Responses API compatibility."),
+        : fail(
+            chatCompletions
+              ? "API check failed. Check connectivity and Chat Completions compatibility."
+              : "API check failed. Check connectivity and Responses API compatibility.",
+          ),
     ),
   );
 });

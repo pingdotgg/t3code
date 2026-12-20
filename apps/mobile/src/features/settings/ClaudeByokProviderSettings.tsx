@@ -1,8 +1,10 @@
 import { useProviderDraftGuard, useRegisterProviderDraft } from "./ProviderDraftGuard";
 import {
+  CODEX_BYOK_PROTOCOL_VARIABLE,
   codexConnectionMode,
   codexRuntimeSource,
   codexByokUrlError,
+  readCodexByokProtocol,
   withCodexByokVariable,
   CODEX_BYOK_LABEL,
 } from "@t3tools/shared/codexByok";
@@ -247,6 +249,7 @@ export function ClaudeByokEditor({
     }),
   );
   const protocol = readClaudeByokProtocol(draft);
+  const codexProtocol = readCodexByokProtocol(draft);
   const mode = readClaudeByokAuthMode(draft);
   const credentialName = codex ? "T3_CODEX_API_KEY" : claudeByokAuthVariable(mode);
   const baseName = codex ? "T3_CODEX_BASE_URL" : "ANTHROPIC_BASE_URL";
@@ -491,7 +494,41 @@ export function ClaudeByokEditor({
               </Text>
             ) : null}
             {field("Display name", name, setName)}
-            {!codex ? (
+            {codex ? (
+              <Menu
+                actions={[
+                  {
+                    id: "responses",
+                    title: t("OpenAI Responses"),
+                    state: codexProtocol === "responses" ? "on" : "off",
+                  },
+                  {
+                    id: "chatCompletions",
+                    title: t("OpenAI Chat Completions"),
+                    state: codexProtocol === "chatCompletions" ? "on" : "off",
+                  },
+                ]}
+                onPressAction={(event) => {
+                  const value = event.nativeEvent.event;
+                  if (!disabled && (value === "responses" || value === "chatCompletions")) {
+                    setDraft(withCodexByokVariable(draft, CODEX_BYOK_PROTOCOL_VARIABLE, value));
+                    setFeedback(null);
+                  }
+                }}
+              >
+                <ControlPill
+                  label={
+                    codexProtocol === "chatCompletions"
+                      ? t("OpenAI Chat Completions")
+                      : t("OpenAI Responses")
+                  }
+                  variant="pill"
+                  disabled={disabled}
+                  autoHeight
+                  className="w-full"
+                />
+              </Menu>
+            ) : (
               <Menu
                 actions={[
                   {
@@ -523,7 +560,7 @@ export function ClaudeByokEditor({
                   className="w-full"
                 />
               </Menu>
-            ) : null}
+            )}
             {field("API base URL", url, (value) => setDraft(variable(draft, baseName, value)))}
             {!codex ? (
               <Menu

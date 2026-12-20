@@ -25,7 +25,7 @@ export function ProviderConnectionHelp({ codex }: { readonly codex: boolean }) {
           name: "API Key",
           route: ["T3", "Codex", "API base URL"],
           detail: t(
-            "Uses this connection's saved URL and key. The service must support the Responses API and bills its usage.",
+            "Uses this connection's saved URL, key and protocol. Supports OpenAI Responses and OpenAI Chat Completions.",
           ),
         },
       ]

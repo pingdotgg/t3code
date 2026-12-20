@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  CODEX_BYOK_PROTOCOL_VARIABLE,
   codexCanInstall,
   codexConnectionMode,
   codexRuntimeSource,
   codexByokUrlError,
+  readCodexByokProtocol,
   withCodexByokVariable,
   codexByokLaunchArgs,
 } from "./codexByok.ts";
@@ -57,6 +59,14 @@ describe("Codex connection configuration", () => {
       name: "T3_CODEX_API_KEY",
       value: "replacement",
       sensitive: true,
+    });
+    expect(readCodexByokProtocol(edited)).toBe("responses");
+    const chat = withCodexByokVariable(edited, CODEX_BYOK_PROTOCOL_VARIABLE, "chatCompletions");
+    expect(readCodexByokProtocol(chat)).toBe("chatCompletions");
+    expect(chat).toContainEqual({
+      name: CODEX_BYOK_PROTOCOL_VARIABLE,
+      value: "chatCompletions",
+      sensitive: false,
     });
   });
 });

@@ -123,3 +123,89 @@ it.effect("keeps the exact model and complete tool output through the Responses 
     }
   }),
 );
+
+it.effect(
+  "uses auto tool choice, full followup context, and distinct 404 detail in Chat Completions mode",
+  () =>
+    Effect.gen(function* () {
+      const requests: Array<Record<string, unknown>> = [];
+      const output = [
+        {
+          type: "function_call",
+          id: "call",
+          call_id: "call-1",
+          name: "t3_check",
+          arguments: '{"value":"t3-byok"}',
+        },
+      ];
+      const ok = yield* validateCodexEndpoint(
+        { instanceId, check: "model", model: "CaseSensitive" },
+        config,
+        {
+          T3_CODEX_BASE_URL: "http://127.0.0.1:4321/v1",
+          T3_CODEX_API_KEY: "proxy-token",
+          T3_CODEX_API_FORMAT: "chatCompletions",
+        },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            if (request.body._tag !== "Uint8Array") return Effect.die("Missing JSON body");
+            const body = JSON.parse(new TextDecoder().decode(request.body.body)) as Record<
+              string,
+              unknown
+            >;
+            requests.push(body);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  id: "resp",
+                  output:
+                    requests.length === 1
+                      ? output
+                      : [{ type: "message", content: [{ type: "output_text", text: "ok" }] }],
+                }),
+              ),
+            );
+          }),
+        ),
+      );
+      assert.isTrue(ok.authenticated);
+      assert.strictEqual(ok.message, "The model completed a Chat Completions tool round trip.");
+      assert.strictEqual(requests[0]?.tool_choice, "auto");
+      assert.strictEqual(requests[1]?.tool_choice, "none");
+      assert.isTrue(Array.isArray(requests[1]?.tools));
+      assert.deepEqual(requests[1]?.input, [
+        { type: "message", role: "user", content: "Call t3_check with value t3-byok." },
+        ...output,
+        { type: "function_call_output", call_id: "call-1", output: "ok" },
+      ]);
+
+      const notFound = yield* validateCodexEndpoint(
+        { instanceId, check: "model", model: "CaseSensitive" },
+        config,
+        {
+          T3_CODEX_BASE_URL: "https://api.test/v1",
+          T3_CODEX_API_KEY: "key",
+        },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+            ),
+          ),
+        ),
+        Effect.result,
+      );
+      assert.strictEqual(notFound._tag, "Failure");
+      if (notFound._tag === "Failure") {
+        assert.strictEqual(
+          notFound.failure.detail,
+          "API returned HTTP 404. Check the API path, model ID, and selected API protocol.",
+        );
+      }
+    }),
+);
