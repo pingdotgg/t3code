@@ -58,14 +58,17 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import {
   BOT_BUBBLE_ARRIVAL_STYLE,
   BOT_BUBBLE_WIDTH_RATIO,
   BotBubble,
   BotLongPressBubble,
-  type BotBubbleSide,
+  BotSwipeTimestampRow,
   BotTimestampSeparator,
+  BotTimestampSwipeHost,
+  type BotBubbleSide,
   botBubbleContentWidth,
 } from "./BotFeedBubbles";
 import { computeBotTimestampSeparators, filterBotCleanFeedEntries } from "./botCleanFeed";
@@ -5803,66 +5806,77 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               first={info.index === 0}
             />
           ) : null}
-          {renderFeedEntry(info, {
-            m,
-            detailRef: props.detailRef,
-            arriving: rowArrives(info.item),
-            bubbleMaxWidth,
-            revealedActionRowId,
-            onToggleActionRow,
-            formatMessageTime,
-            environmentId: props.environmentId,
-            dispatchingMessageId: props.dispatchingMessageId,
-            pendingFoldMessageId,
-            setupFoldRowId,
-            worktreeSetup: props.worktreeSetup,
-            setupDetailsOpen,
-            onOpenSetupDetails: openSetupDetails,
-            onEditPendingMessage: props.onEditPendingMessage,
-            rewindMessageIds: props.rewindMessageIds,
-            onRewindMessage: props.onRewindMessage,
-            onOpenAgents: props.onOpenAgents,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
-            threadId: props.threadId,
-            copiedRowId,
-            expandedWorkRows,
-            workRowSizing,
-            workGroupScrollPositions,
-            unsettledTurnId,
-            compactionLabelsByEntryId,
-            locale,
-            onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
-            onCopyWorkRow,
-            onToggleWorkGroup,
-            onToggleWorkRow,
-            onToggleToolRow,
-            onToggleUserMessage,
-            onToggleTurnFold,
-            onPressPreview,
-            onPlaybackStart: onInlinePlaybackStart,
-            markdownLinkHandlers,
-            renderMarkdownImage,
-            renderViewedImage,
-            renderReasoning,
-            iconSubtleColor,
-            replyActionSize,
-            screenColor,
-            userBubbleColor,
-            botUserBubbleColor,
-            markdownStyles,
-            reviewCommentColors,
-            reviewCommentBubbleWidth,
-            themeAppearance,
-            duoColumns,
-            userBubbleMaxWidth,
-            markdownContentWidth,
-            contentWidth,
-            threadTitle: props.threadTitle,
-            skills: props.skills,
-            workspaceRoot: props.workspaceRoot,
-            workflowOpening,
-          })}
+          <BotSwipeTimestampRow enabled={messagesOnly} entry={info.item}>
+            {renderFeedEntry(info, {
+              m,
+              detailRef: props.detailRef,
+              arriving: rowArrives(info.item),
+              bubbleMaxWidth,
+              revealedActionRowId,
+              onToggleActionRow,
+              formatMessageTime,
+              environmentId: props.environmentId,
+              dispatchingMessageId: props.dispatchingMessageId,
+              pendingFoldMessageId,
+              setupFoldRowId,
+              worktreeSetup: props.worktreeSetup,
+              setupDetailsOpen,
+              onOpenSetupDetails: openSetupDetails,
+              onEditPendingMessage: props.onEditPendingMessage,
+              rewindMessageIds: props.rewindMessageIds,
+              onRewindMessage: props.onRewindMessage,
+              onOpenAgents: props.onOpenAgents,
+              onUseArtifactTemplate: props.onUseArtifactTemplate,
+              onCiteAssistantText: props.onCiteAssistantText,
+              threadId: props.threadId,
+              copiedRowId,
+              expandedWorkRows,
+              workRowSizing,
+              workGroupScrollPositions,
+              unsettledTurnId,
+              compactionLabelsByEntryId,
+              locale,
+              onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
+              onCopyWorkRow,
+              onToggleWorkGroup,
+              onToggleWorkRow,
+              onToggleToolRow,
+              onToggleUserMessage,
+              onToggleTurnFold,
+              onPressPreview,
+              onPlaybackStart: onInlinePlaybackStart,
+              markdownLinkHandlers,
+              renderMarkdownImage,
+              renderViewedImage,
+              renderReasoning,
+              iconSubtleColor,
+              replyActionSize,
+              screenColor,
+              userBubbleColor,
+              botUserBubbleColor,
+              markdownStyles,
+              reviewCommentColors,
+              reviewCommentBubbleWidth,
+              themeAppearance,
+              duoColumns,
+              userBubbleMaxWidth,
+              markdownContentWidth,
+              contentWidth,
+              threadTitle: props.threadTitle,
+              skills: props.skills,
+              workspaceRoot: props.workspaceRoot,
+              workflowOpening,
+            })}
+          </BotSwipeTimestampRow>
+          <BotQuestionsUnderRow
+            itemId={
+              info.item.type === "sent-message"
+                ? info.item.itemId
+                : info.item.type === "message"
+                  ? info.item.message.projectedItem?.item.id
+                  : undefined
+            }
+          />
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard
               key={props.threadId}
@@ -5899,8 +5913,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
-        <View
-          className="flex-1"
+        <BotTimestampSwipeHost
+          enabled={messagesOnly}
           style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
@@ -6058,7 +6072,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           />
-        </View>
+        </BotTimestampSwipeHost>
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&

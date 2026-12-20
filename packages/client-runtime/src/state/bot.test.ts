@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   RunId,
   TurnItemId,
+  type BotSyncStatus,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -20,8 +21,10 @@ import {
   resolveBotAgentText,
   resolveBotComposerSendState,
   resolveBotTarget,
+  resolvePairedBotPeers,
   type BotTurnItemRow,
 } from "./bot.ts";
+import { botSyncAgeSeconds, deriveBotSyncPresentation } from "./botSync.ts";
 import type { ThreadStructure } from "./models.ts";
 
 describe("resolveBotTarget", () => {
@@ -58,6 +61,338 @@ describe("resolveBotTarget", () => {
       resolve({ chosen: EnvironmentId.make("environment-forgotten"), withBot: [desktop] }),
     ).toEqual(target(desktop));
     expect(resolve({ chosen: null, withBot: [] })).toBeNull();
+  });
+
+  it("automatically follows the promoted paired primary on outage, recovery, and failback while keeping unpaired machines independent", () => {
+    const mkStatus = (
+      overrides: Partial<BotSyncStatus> & { environmentId: EnvironmentId },
+    ): BotSyncStatus => ({
+      enabled: true,
+      peerEnvironmentId: null,
+      peerLabel: null,
+      role: "primary",
+      primaryEnvironmentId: overrides.environmentId,
+      preferredPrimaryId: laptop,
+      epoch: 1,
+      autoFailover: true,
+      autoFailback: false,
+      failoverTimeoutSeconds: 120,
+      heartbeatIntervalSeconds: 15,
+      gitAutoPush: true,
+      peerConnection: "connected",
+      lastHeartbeatAt: "2026-12-20T00:00:00.000Z",
+      lastSyncAt: "2026-12-20T00:00:00.000Z",
+      lastSyncError: null,
+      lastGitPushAt: null,
+      lastGitPushError: null,
+      gitAheadCount: 0,
+      takeoverAt: null,
+      fencing: false,
+      diverged: false,
+      pendingRunCount: 0,
+      scheduledTaskCount: 1,
+      stale: false,
+      serverTime: "2026-12-20T00:00:00.000Z",
+      ...overrides,
+    });
+
+    const botOfAll = (id: EnvironmentId) => ({
+      threadId: botThreadId(id),
+      workspaceRoot: "/bot",
+    });
+
+    // 1. Primary laptop dies (disconnected & no bot config yet on cold start), paired desktop promoted to epoch 2.
+    const statusAfterOutage = new Map<EnvironmentId, BotSyncStatus>([
+      [
+        desktop,
+        mkStatus({
+          environmentId: desktop,
+          peerEnvironmentId: laptop,
+          role: "primary",
+          primaryEnvironmentId: desktop,
+          epoch: 2,
+          peerConnection: "unreachable",
+        }),
+      ],
+    ]);
+    expect(
+      resolveBotTarget({
+        chosenEnvironmentId: laptop,
+        primaryEnvironmentId: laptop,
+        environmentIds: [laptop, desktop, server],
+        botOf: (id) => (id === laptop ? undefined : botOfAll(id)),
+        isConnectedOf: (id) => id !== laptop,
+        botSyncStatusOf: (id) => statusAfterOutage.get(id) ?? null,
+      }),
+    ).toEqual({ ...target(desktop), failoverFrom: laptop });
+
+    // 2. While laptop is down but desktop is still standby waiting on timeout, do not prematurely switch.
+    const statusBeforeTimeout = new Map<EnvironmentId, BotSyncStatus>([
+      [
+        laptop,
+        mkStatus({
+          environmentId: laptop,
+          peerEnvironmentId: desktop,
+          role: "primary",
+          epoch: 1,
+        }),
+      ],
+      [
+        desktop,
+        mkStatus({
+          environmentId: desktop,
+          peerEnvironmentId: laptop,
+          role: "standby",
+          primaryEnvironmentId: laptop,
+          epoch: 1,
+          peerConnection: "unreachable",
+        }),
+      ],
+    ]);
+    expect(
+      resolveBotTarget({
+        chosenEnvironmentId: laptop,
+        primaryEnvironmentId: laptop,
+        environmentIds: [laptop, desktop],
+        botOf: botOfAll,
+        isConnectedOf: (id) => id === desktop,
+        botSyncStatusOf: (id) => statusBeforeTimeout.get(id) ?? null,
+      }),
+    ).toEqual(target(laptop));
+
+    // 3. Returning laptop reconnects as standby at epoch 2 -> client stays on active primary desktop.
+    const statusAfterReturn = new Map<EnvironmentId, BotSyncStatus>([
+      [
+        laptop,
+        mkStatus({
+          environmentId: laptop,
+          peerEnvironmentId: desktop,
+          role: "standby",
+          primaryEnvironmentId: desktop,
+          epoch: 2,
+        }),
+      ],
+      [
+        desktop,
+        mkStatus({
+          environmentId: desktop,
+          peerEnvironmentId: laptop,
+          role: "primary",
+          primaryEnvironmentId: desktop,
+          epoch: 2,
+        }),
+      ],
+    ]);
+    expect(
+      resolveBotTarget({
+        chosenEnvironmentId: laptop,
+        primaryEnvironmentId: laptop,
+        environmentIds: [laptop, desktop, server],
+        botOf: botOfAll,
+        isConnectedOf: () => true,
+        botSyncStatusOf: (id) => statusAfterReturn.get(id) ?? null,
+      }),
+    ).toEqual({ ...target(desktop), failoverFrom: laptop });
+
+    // 4. Failback handover returns primary to laptop at epoch 3 -> client automatically switches back.
+    const statusAfterFailback = new Map<EnvironmentId, BotSyncStatus>([
+      [
+        laptop,
+        mkStatus({
+          environmentId: laptop,
+          peerEnvironmentId: desktop,
+          role: "primary",
+          primaryEnvironmentId: laptop,
+          epoch: 3,
+        }),
+      ],
+      [
+        desktop,
+        mkStatus({
+          environmentId: desktop,
+          peerEnvironmentId: laptop,
+          role: "standby",
+          primaryEnvironmentId: laptop,
+          epoch: 3,
+        }),
+      ],
+    ]);
+    expect(
+      resolveBotTarget({
+        chosenEnvironmentId: laptop,
+        primaryEnvironmentId: laptop,
+        environmentIds: [laptop, desktop, server],
+        botOf: botOfAll,
+        isConnectedOf: () => true,
+        botSyncStatusOf: (id) => statusAfterFailback.get(id) ?? null,
+      }),
+    ).toEqual(target(laptop));
+
+    // 5. Unpaired 3rd machine remains independent.
+    expect(
+      resolveBotTarget({
+        chosenEnvironmentId: server,
+        primaryEnvironmentId: laptop,
+        environmentIds: [laptop, desktop, server],
+        botOf: botOfAll,
+        isConnectedOf: () => true,
+        botSyncStatusOf: (id) => statusAfterReturn.get(id) ?? null,
+      }),
+    ).toEqual(target(server));
+  });
+});
+
+describe("deriveBotSyncPresentation", () => {
+  const hostA = EnvironmentId.make("environment-a");
+  const hostB = EnvironmentId.make("environment-b");
+  const baseStatus: BotSyncStatus = {
+    enabled: true,
+    environmentId: hostA,
+    peerEnvironmentId: hostB,
+    peerLabel: "mbp3",
+    role: "primary",
+    primaryEnvironmentId: hostA,
+    preferredPrimaryId: hostA,
+    epoch: 1,
+    autoFailover: true,
+    autoFailback: false,
+    failoverTimeoutSeconds: 120,
+    heartbeatIntervalSeconds: 15,
+    gitAutoPush: true,
+    peerConnection: "connected",
+    lastHeartbeatAt: "2026-12-20T00:00:00.000Z",
+    lastSyncAt: "2026-12-20T00:00:00.000Z",
+    lastSyncError: null,
+    lastGitPushAt: null,
+    lastGitPushError: null,
+    gitAheadCount: 0,
+    takeoverAt: null,
+    fencing: false,
+    diverged: false,
+    pendingRunCount: 0,
+    scheduledTaskCount: 5,
+    stale: false,
+    serverTime: "2026-12-20T00:00:10.000Z",
+  };
+
+  it("highlights off, stale, peer-offline, and failover-active states prominently", () => {
+    expect(deriveBotSyncPresentation(null)).toBeNull();
+    expect(deriveBotSyncPresentation({ ...baseStatus, enabled: false })).toEqual({
+      kind: "off",
+      tone: "warning",
+      prominent: true,
+    });
+    expect(deriveBotSyncPresentation({ ...baseStatus, role: null, autoFailover: false })).toEqual({
+      kind: "failover-off",
+      tone: "warning",
+      prominent: true,
+    });
+    expect(deriveBotSyncPresentation({ ...baseStatus, stale: true })).toEqual({
+      kind: "stale",
+      tone: "warning",
+      prominent: true,
+    });
+    expect(deriveBotSyncPresentation({ ...baseStatus, peerConnection: "unreachable" })).toEqual({
+      kind: "peer-offline",
+      tone: "error",
+      prominent: true,
+    });
+    expect(
+      deriveBotSyncPresentation({ ...baseStatus, preferredPrimaryId: hostB, role: "primary" }),
+    ).toEqual({
+      kind: "failover-active",
+      tone: "warning",
+      prominent: true,
+    });
+    expect(deriveBotSyncPresentation(baseStatus)).toEqual({
+      kind: "healthy-primary",
+      tone: "success",
+      prominent: false,
+    });
+    expect(
+      botSyncAgeSeconds("2026-12-20T00:00:00.000Z", Date.parse("2026-12-20T00:00:45.000Z")),
+    ).toBe(45);
+  });
+});
+
+describe("resolvePairedBotPeers", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const unrelated = EnvironmentId.make("environment-work");
+
+  const statusOf = (
+    environmentId: EnvironmentId,
+    peerEnvironmentId: EnvironmentId | null,
+    peerLabel: string | null = null,
+  ): BotSyncStatus => ({
+    enabled: peerEnvironmentId !== null,
+    environmentId,
+    peerEnvironmentId,
+    peerLabel,
+    role: peerEnvironmentId === null ? null : "primary",
+    primaryEnvironmentId: peerEnvironmentId === null ? null : environmentId,
+    preferredPrimaryId: peerEnvironmentId === null ? null : environmentId,
+    epoch: 1,
+    autoFailover: true,
+    autoFailback: false,
+    failoverTimeoutSeconds: 120,
+    heartbeatIntervalSeconds: 15,
+    gitAutoPush: true,
+    peerConnection: "connected",
+    lastHeartbeatAt: null,
+    lastSyncAt: null,
+    lastSyncError: null,
+    lastGitPushAt: null,
+    lastGitPushError: null,
+    gitAheadCount: null,
+    takeoverAt: null,
+    fencing: false,
+    diverged: false,
+    pendingRunCount: 0,
+    scheduledTaskCount: 0,
+    stale: false,
+    serverTime: "2026-12-20T12:00:00.000Z",
+  });
+
+  it("returns the current bot first followed by its paired peers, excluding unpaired bots", () => {
+    const statuses = new Map<EnvironmentId, BotSyncStatus>([
+      [mbp4, statusOf(mbp4, mbp3, "MBP3")],
+      [mbp3, statusOf(mbp3, mbp4, "MBP4")],
+      [unrelated, statusOf(unrelated, null)],
+    ]);
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: mbp3, threadId: botThreadId(mbp3) },
+      environmentIds: [mbp4, mbp3, unrelated],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => statuses.get(id) ?? null,
+    });
+    expect(peers).toEqual([
+      { environmentId: mbp3, threadId: botThreadId(mbp3), peerLabel: null },
+      { environmentId: mbp4, threadId: botThreadId(mbp4), peerLabel: "MBP4" },
+    ]);
+  });
+
+  it("discovers a pair in reverse when the viewed host is an older server without status", () => {
+    const statuses = new Map<EnvironmentId, BotSyncStatus>([[mbp3, statusOf(mbp3, mbp4, "MBP4")]]);
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: mbp4, threadId: botThreadId(mbp4) },
+      environmentIds: [mbp4, mbp3],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => statuses.get(id) ?? null,
+    });
+    expect(peers.map((peer) => peer.environmentId)).toEqual([mbp4, mbp3]);
+  });
+
+  it("keeps an unpaired bot isolated to itself", () => {
+    const peers = resolvePairedBotPeers({
+      target: { environmentId: unrelated, threadId: botThreadId(unrelated) },
+      environmentIds: [mbp4, mbp3, unrelated],
+      botOf: (id) => ({ threadId: botThreadId(id), workspaceRoot: "/bot" }),
+      botSyncStatusOf: (id) => (id === mbp4 ? statusOf(mbp4, mbp3) : null),
+    });
+    expect(peers).toEqual([
+      { environmentId: unrelated, threadId: botThreadId(unrelated), peerLabel: null },
+    ]);
   });
 });
 

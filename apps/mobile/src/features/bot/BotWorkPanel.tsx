@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   scopedThreadKey,
@@ -10,30 +10,23 @@ import {
   BOT_ACTIVITY_TURN_ITEM_TAIL,
   findLatestActiveBotAssistantItemId,
   resolveBotAgentText,
+  type PairedBotPeer,
 } from "@t3tools/client-runtime/state/bot";
 import {
-  BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
   applyPendingBotTodoDeletes,
-  botAnswersTurnInput,
   botMessageSourceId,
-  botQuestionAnswer,
-  botQuestionDraftsAtom,
-  botQuestionGroupsOf,
   botQuestionKey,
-  botQuestionsWaiting,
   botTodoPendingDeletesAtom,
-  withBotAnswersSent,
-  withoutBotAnswersSent,
   botTaskAgent,
   botThreadAgent,
   canDeleteBotTodo,
   collectReopenedRemoteTaskIds,
   countBotTodos,
   findBotQuestionMessage,
-  formatBotQuestionAnswers,
   isBotLaunchedThread,
+  isBotRemoteDelegatedThread,
   isBotTodoClosed,
   openBotTodoCount,
   parseBotTodoTree,
@@ -43,8 +36,6 @@ import {
   visibleBotTodoRows,
   type BotAgentGroup,
   type BotQuestion,
-  type BotQuestionDraft,
-  type BotQuestionDrafts,
   type BotTodo,
   type BotTodoCounts,
   type BotWorkTab,
@@ -54,7 +45,6 @@ import {
   resolveThreadWorkingStartedAt,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -126,10 +116,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -138,13 +126,15 @@ import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { botCleanViewAtom } from "../../state/bot";
+import {
+  botCleanViewAtom,
+  pairedBotTokensSupportedAtom,
+  pairedBotWorkSourcesAtom,
+} from "../../state/bot";
 import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { projectEnvironment } from "../../state/projects";
-import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -172,6 +162,14 @@ import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSetting
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
+import {
+  ClosedBotQuestionRow,
+  PendingBotQuestionRow,
+  SendBotAnswersButton,
+  useBotFolderFile,
+  useBotQuestionAnswers,
+  useBotQuestions,
+} from "./BotQuestions";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
@@ -428,6 +426,7 @@ type Agent =
       readonly settledAt: number | null;
       readonly settledAtIso: string | null;
       readonly remoteTitle: string | null;
+      readonly sourceBotRef: ScopedThreadRef;
       readonly row: ThreadSubagentOverviewRow;
     };
 
@@ -466,12 +465,14 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-bot-reopened-remote-tasks:${key}`));
 });
 
-/** What the bot started, newest first, in the groups the web sidebar uses. */
-function useBotAgents(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  botShell: EnvironmentThreadShell | null,
-) {
+/** Mounts a paired peer bot's lightweight thread-family shells so its settled local delegations load. */
+function PeerBotFamilyMount({ peer }: { readonly peer: PairedBotPeer }) {
+  useAtomMount(threadFamilies.mountAtom(peer.environmentId, peer.threadId, "sheet"));
+  return null;
+}
+
+/** What any paired bot started, newest first, in the groups the web sidebar uses. */
+function useBotAgents(environmentId: EnvironmentId, threadId: ThreadId) {
   const messages = useMessages();
   const botRef = scopeThreadRef(environmentId, threadId);
   const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
@@ -482,13 +483,96 @@ function useBotAgents(
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
   const reopenedRemoteTasks = useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(botRef)));
-  const botGroupId = botShell?.group?.id ?? null;
+  const pairedWork = useAtomValue(pairedBotWorkSourcesAtom({ environmentId, threadId }));
+  const { peers, botGroupIds, peerDelegations } = pairedWork;
+  const pairedBotKeys = new Set(peers.map((peer) => threadKey(peer)));
 
-  const agents: Agent[] = [];
   const shellsByScopedKey = new Map<string, EnvironmentThreadShell>();
   for (const shell of shells) {
-    shellsByScopedKey.set(`${shell.environmentId}:${shell.id}`, shell);
-    if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
+    shellsByScopedKey.set(
+      threadKey({ environmentId: shell.environmentId, threadId: shell.id }),
+      shell,
+    );
+  }
+
+  const agents: Agent[] = [];
+  const coveredThreadKeys = new Set<string>();
+
+  const addTaskRows = (
+    sourceBotRef: ScopedThreadRef,
+    rows: ReadonlyArray<ThreadSubagentOverviewRow>,
+  ) => {
+    for (const row of rows) {
+      if (row.depth !== 0) continue;
+      if (row.childThreadId !== null) {
+        coveredThreadKeys.add(
+          threadKey({ environmentId: sourceBotRef.environmentId, threadId: row.childThreadId }),
+        );
+      }
+      const remote = row.subagent?.remoteChild;
+      if (remote !== undefined) {
+        coveredThreadKeys.add(threadKey(remote));
+      }
+      const remoteShell =
+        remote === undefined ? undefined : shellsByScopedKey.get(threadKey(remote));
+      const taskShell = row.childShell ?? remoteShell?.source ?? null;
+      const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
+      const taskAgent = botTaskAgent({
+        active: row.active,
+        asksUser: asks,
+        settledOverride: taskShell?.settledOverride,
+        settledAt: isoOf(taskShell?.settledAt ?? null),
+      });
+      agents.push({
+        kind: "task",
+        key: `task:${sourceBotRef.environmentId}:${row.key}`,
+        group: taskAgent.group,
+        at: timeOf(
+          taskAgent.group === "settled"
+            ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
+            : row.active
+              ? (isoOf(row.startedAt) ??
+                (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+                isoOf(row.updatedAt))
+              : isoOf(row.completedAt ?? row.updatedAt),
+        ),
+        settledAt: parsedTimeOf(taskAgent.settledAt),
+        settledAtIso: taskAgent.settledAt,
+        remoteTitle: remoteShell?.title ?? null,
+        sourceBotRef,
+        row,
+      });
+    }
+  };
+
+  const { rows } = deriveThreadSubagentsOverview({
+    currentThreadId: threadId,
+    projection,
+    shells: subagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+    childShellsComplete: familyRead === "settled",
+    resolve: messages,
+  });
+  addTaskRows(botRef, rows);
+
+  for (const { peer, shells: peerShells } of peerDelegations) {
+    if (peerShells.length === 0) continue;
+    const peerOverview = deriveThreadSubagentsOverview({
+      currentThreadId: peer.threadId,
+      projection: null,
+      shells: peerShells,
+      resolve: messages,
+    });
+    addTaskRows(scopeThreadRef(peer.environmentId, peer.threadId), peerOverview.rows);
+  }
+
+  for (const shell of shells) {
+    const scopedKey = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
+    if (coveredThreadKeys.has(scopedKey)) continue;
+    const isLaunched = isBotLaunchedThread(shell.source, botGroupIds);
+    const isRemoteDelegated =
+      !isLaunched && isBotRemoteDelegatedThread(shell.source, pairedBotKeys);
+    if (!isLaunched && !isRemoteDelegated) continue;
     const { group } = botThreadAgent(shell);
     const settledAtIso = group === "settled" ? shell.settledAt : null;
     agents.push({
@@ -507,85 +591,9 @@ function useBotAgents(
       shell,
     });
   }
-  const { rows } = deriveThreadSubagentsOverview({
-    currentThreadId: threadId,
-    projection,
-    shells: subagentShells,
-    reopenedRemoteTaskIds: reopenedRemoteTasks,
-    childShellsComplete: familyRead === "settled",
-    resolve: messages,
-  });
-  for (const row of rows) {
-    if (row.depth !== 0) continue;
-    const remote = row.subagent?.remoteChild;
-    const remoteShell =
-      remote === undefined
-        ? undefined
-        : shellsByScopedKey.get(`${remote.environmentId}:${remote.threadId}`);
-    const taskShell = row.childShell ?? remoteShell?.source ?? null;
-    const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
-    const taskAgent = botTaskAgent({
-      active: row.active,
-      asksUser: asks,
-      settledOverride: taskShell?.settledOverride,
-      settledAt: isoOf(taskShell?.settledAt ?? null),
-    });
-    agents.push({
-      kind: "task",
-      key: `task:${row.key}`,
-      group: taskAgent.group,
-      at: timeOf(
-        taskAgent.group === "settled"
-          ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
-          : row.active
-            ? (isoOf(row.startedAt) ??
-              (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
-              isoOf(row.updatedAt))
-            : isoOf(row.completedAt ?? row.updatedAt),
-      ),
-      settledAt: parsedTimeOf(taskAgent.settledAt),
-      settledAtIso: taskAgent.settledAt,
-      remoteTitle: remoteShell?.title ?? null,
-      row,
-    });
-  }
+
   agents.sort((left, right) => right.at - left.at);
-  return { agents, botGroupId };
-}
-
-/** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
-function useBotFolderFile(
-  environmentId: EnvironmentId,
-  botShell: EnvironmentThreadShell | null,
-  relativePath: string,
-) {
-  const botFolder = useEnvironmentServerConfig(environmentId)?.bot?.workspaceRoot ?? null;
-  // A run that starts has no end yet, and keeps the last one.
-  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
-  const [revision, setRevision] = useState(runEndedAt);
-  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
-  return useEnvironmentQuery(
-    botFolder === null
-      ? null
-      : revisionedQuery(
-          projectEnvironment.readFile({
-            environmentId,
-            input: { cwd: botFolder, relativePath, allowMissing: true },
-          }),
-          revision,
-        ),
-  );
-}
-
-/** The bot's questions, and how many still wait on the owner here. */
-export function useBotQuestions(
-  environmentId: EnvironmentId,
-  botShell: EnvironmentThreadShell | null,
-) {
-  const file = useBotFolderFile(environmentId, botShell, BOT_QUESTIONS_FILE);
-  const drafts = useAtomValue(botQuestionDraftsAtom(environmentId));
-  const groups = file.data === null ? null : botQuestionGroupsOf(file.data);
-  return { file, groups, drafts, waiting: botQuestionsWaiting(groups, drafts) };
+  return { agents, botGroupIds, peers };
 }
 
 export function BotWorkContent(props: {
@@ -603,10 +611,14 @@ export function BotWorkContent(props: {
   const gt = useGT();
   const botRef = scopeThreadRef(props.environmentId, props.threadId);
   const botShell = useQuietThreadShell(botRef);
-  const { agents, botGroupId } = useBotAgents(props.environmentId, props.threadId, botShell);
+  const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
   const todoFile = useBotFolderFile(props.environmentId, botShell, BOT_TODO_FILE);
   const questions = useBotQuestions(props.environmentId, botShell);
   const { environments } = useEnvironments();
+  const showSettledMachine = peers.length > 1;
+  const remotePeers = peers.filter(
+    (peer) => peer.environmentId !== props.environmentId || peer.threadId !== props.threadId,
+  );
   const reach = useLinkedThreadReach(
     props.environmentId,
     agents.flatMap((agent) =>
@@ -615,9 +627,9 @@ export function BotWorkContent(props: {
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const servesTokens =
-    useEnvironmentServerConfig(props.environmentId)?.environment.capabilities.botTokenUsage ===
-    true;
+  const servesTokens = useAtomValue(
+    pairedBotTokensSupportedAtom({ environmentId: props.environmentId, threadId: props.threadId }),
+  );
   const tabs: ReadonlyArray<BotWorkTab> = servesTokens ? [...TAB_ORDER, "tokens"] : TAB_ORDER;
   const savedTab = AsyncResult.isSuccess(preferences)
     ? preferences.value.botWorkLastTab
@@ -645,7 +657,9 @@ export function BotWorkContent(props: {
   };
   const nowMs = useNowMinuteMs(tab === "coding");
   const machineOf = (environmentId: EnvironmentId) =>
-    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+    environments.find((environment) => environment.environmentId === environmentId)?.label ??
+    peers.find((peer) => peer.environmentId === environmentId)?.peerLabel ??
+    null;
   const file = todoFile.data;
   const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
   const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(props.environmentId));
@@ -694,9 +708,9 @@ export function BotWorkContent(props: {
         <TaskAgentRow
           row={agent.row}
           group={agent.group}
-          machine={machineOf(props.environmentId)}
-          environmentId={props.environmentId}
-          threadId={props.threadId}
+          machine={machineOf(agent.sourceBotRef.environmentId)}
+          environmentId={agent.sourceBotRef.environmentId}
+          threadId={agent.sourceBotRef.threadId}
           reach={reach}
         />
       ),
@@ -706,14 +720,24 @@ export function BotWorkContent(props: {
       agentRows,
       agent.key,
       agent.kind === "thread" ? (
-        <SettledThreadAgentRow shell={agent.shell} settledAt={agent.settledAtIso} />
+        <SettledThreadAgentRow
+          shell={agent.shell}
+          machine={showSettledMachine ? machineOf(agent.shell.environmentId) : null}
+          settledAt={agent.settledAtIso}
+        />
       ) : (
         <SettledTaskAgentRow
           row={agent.row}
           remoteTitle={agent.remoteTitle}
+          machine={
+            showSettledMachine
+              ? (agent.row.subagent?.remoteChild?.label ??
+                machineOf(agent.sourceBotRef.environmentId))
+              : null
+          }
           settledAt={agent.settledAtIso}
-          environmentId={props.environmentId}
-          threadId={props.threadId}
+          environmentId={agent.sourceBotRef.environmentId}
+          threadId={agent.sourceBotRef.threadId}
           reach={reach}
         />
       ),
@@ -891,7 +915,7 @@ export function BotWorkContent(props: {
       }
     }
   }
-  if (botShell !== null && botGroupId === null) {
+  if (botShell !== null && botGroupIds.size === 0) {
     add(
       agentRows,
       "note:agents",
@@ -905,6 +929,9 @@ export function BotWorkContent(props: {
 
   return (
     <View className="flex-1" style={props.topInset ? { paddingTop: props.topInset } : undefined}>
+      {remotePeers.map((peer) => (
+        <PeerBotFamilyMount key={`${peer.environmentId}:${peer.threadId}`} peer={peer} />
+      ))}
       <BotControlsHeader
         environmentId={props.environmentId}
         threadId={props.threadId}
@@ -1401,6 +1428,7 @@ const AGENT_DOT_CLASS = {
 
 function SettledAgentRow(props: {
   readonly title: string;
+  readonly machine: string | null;
   readonly settledAt: string | null;
   readonly hint: string;
   readonly onOpen: (() => void) | null;
@@ -1416,6 +1444,11 @@ function SettledAgentRow(props: {
       <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
         {props.title}
       </Text>
+      {props.machine === null ? null : (
+        <Text numberOfLines={1} className="max-w-24 shrink-0 text-xs text-foreground-muted">
+          {props.machine}
+        </Text>
+      )}
       {props.settledAt === null ? null : (
         <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
           <RelativeTime timestamp={props.settledAt} />
@@ -1427,6 +1460,7 @@ function SettledAgentRow(props: {
 
 function SettledThreadAgentRow(props: {
   readonly shell: EnvironmentThreadShell;
+  readonly machine: string | null;
   readonly settledAt: string | null;
 }) {
   const { shell } = props;
@@ -1435,6 +1469,7 @@ function SettledThreadAgentRow(props: {
   return (
     <SettledAgentRow
       title={shell.title}
+      machine={props.machine}
       settledAt={props.settledAt}
       hint={gt`Opens this agent's thread`}
       onOpen={() =>
@@ -1452,6 +1487,7 @@ function SettledThreadAgentRow(props: {
 function SettledTaskAgentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly remoteTitle: string | null;
+  readonly machine: string | null;
   readonly settledAt: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -1481,6 +1517,7 @@ function SettledTaskAgentRow(props: {
   return (
     <SettledAgentRow
       title={title}
+      machine={props.machine}
       settledAt={props.settledAt}
       hint={
         target === null
@@ -1717,28 +1754,24 @@ function BotQuestionsPage(props: {
   readonly questions: ReturnType<typeof useBotQuestions>;
 }) {
   const { environmentId, botShell } = props;
-  const { file, groups, drafts, waiting } = props.questions;
+  const { file, groups, waiting } = props.questions;
   const gt = useGT();
-  const messages = useMessages();
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
-  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const botRef = scopeThreadRef(environmentId, props.threadId);
+  const pending = groups?.pending ?? [];
+  const answers = useBotQuestionAnswers({ botRef, botShell, pending });
   const [closedShown, setClosedShown] = useState(0);
   // The drawer stays open while the message is looked up, so a miss shows under its question.
   const [locating, setLocating] = useState<string | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const showMessage = async (question: BotQuestion) => {
     const key = botQuestionKey(question);
-    const thread = scopeThreadRef(environmentId, props.threadId);
     setLocating(key);
     setMissing(null);
     const item = await findBotQuestionMessage({
       registry: appAtomRegistry,
       details: environmentThreadDetails,
       loadEarlier: threadEnvironment.loadEarlierHistory,
-      thread,
+      thread: botRef,
       question,
     });
     setLocating((current) => (current === key ? null : current));
@@ -1746,7 +1779,7 @@ function BotQuestionsPage(props: {
       setMissing(key);
       return;
     }
-    requestThreadMessageJump(scopedThreadKey(thread), MessageId.make(botMessageSourceId(item)));
+    requestThreadMessageJump(scopedThreadKey(botRef), MessageId.make(botMessageSourceId(item)));
     props.onCloseDrawer?.();
   };
   const showMessageOf = (question: BotQuestion) => {
@@ -1756,55 +1789,6 @@ function BotQuestionsPage(props: {
       missing: missing === key,
       onShowMessage: () => void showMessage(question),
     };
-  };
-  const pending = groups?.pending ?? [];
-  const isSent = (question: BotQuestion) =>
-    drafts.get(botQuestionKey(question))?.sent !== undefined;
-  const open = pending.filter((question) => !isSent(question));
-  const sent = pending.filter(isSent);
-  const answers = open.flatMap((question) => {
-    const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
-    return answer === null ? [] : [{ question, answer }];
-  });
-  const count = answers.length;
-
-  // Drafts of the questions the bot has closed go with the next change.
-  const editDrafts = (edit: (current: BotQuestionDrafts) => BotQuestionDrafts) => {
-    const pendingKeys = new Set(pending.map(botQuestionKey));
-    setDrafts((current) => edit(new Map([...current].filter(([key]) => pendingKeys.has(key)))));
-  };
-  const editDraft = (question: BotQuestion, change: BotQuestionDraft) =>
-    editDrafts((current) => {
-      const key = botQuestionKey(question);
-      return new Map(current).set(key, { ...current.get(key), ...change });
-    });
-  const unlock = (keys: ReadonlyArray<string>) =>
-    setDrafts((current) => withoutBotAnswersSent(current, keys));
-  const send = async () => {
-    if (botShell === null || count === 0) return;
-    Keyboard.dismiss();
-    const batch = answers;
-    // Locked before the request, so the drawer opened again meanwhile cannot send the batch twice.
-    editDrafts((current) => withBotAnswersSent(current, batch));
-    setSending(true);
-    setFailure(null);
-    const result = await startTurn({
-      environmentId,
-      input: botAnswersTurnInput({
-        shell: botShell,
-        messageId: MessageId.make(uuidv4()),
-        text: formatBotQuestionAnswers(batch),
-      }),
-    });
-    setSending(false);
-    if (result._tag === "Success") return;
-    unlock(batch.map(({ question }) => botQuestionKey(question)));
-    if (!isAtomCommandInterrupted(result)) {
-      setFailure(
-        errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
-          gt`Could not send the answers.`,
-      );
-    }
   };
 
   const rows: ReactElement[] = [];
@@ -1820,19 +1804,16 @@ function BotQuestionsPage(props: {
     for (const question of list) {
       add(
         `question:${botQuestionKey(question)}`,
-        <PendingQuestion
+        <PendingBotQuestionRow
           question={question}
-          {...showMessageOf(question)}
-          draft={drafts.get(botQuestionKey(question))}
-          disabled={!canOperate || sending}
-          onChange={(change) => editDraft(question, change)}
-          onAnswerAgain={() => unlock([botQuestionKey(question)])}
+          answers={answers}
+          messageLink={showMessageOf(question)}
         />,
       );
     }
   };
-  addPending("questions-open", gt`Waiting for your answer`, open);
-  addPending("questions-sent", gt`Sent to the bot`, sent);
+  addPending("questions-open", gt`Waiting for your answer`, answers.open);
+  addPending("questions-sent", gt`Sent to the bot`, answers.sent);
   const closed = groups?.closed ?? [];
   if (closed.length > 0) {
     add(
@@ -1847,7 +1828,7 @@ function BotQuestionsPage(props: {
     for (const question of closed.slice(0, closedShown)) {
       add(
         `closed-question:${botQuestionKey(question)}`,
-        <ClosedQuestion question={question} {...showMessageOf(question)} />,
+        <ClosedBotQuestionRow question={question} messageLink={showMessageOf(question)} />,
       );
     }
     const hidden = closed.length - closedShown;
@@ -1888,223 +1869,18 @@ function BotQuestionsPage(props: {
       footer={
         waiting === 0 ? null : (
           <>
-            {failure === null ? null : (
+            {answers.failure === null ? null : (
               <Text textRole="label" className="text-danger-foreground">
-                {failure}
+                {answers.failure}
               </Text>
             )}
-            <Button
-              tone="primary"
-              fullWidth
-              loading={sending}
-              disabled={!canOperate || botShell === null || count === 0}
-              label={
-                count === 0
-                  ? gt`Send answers`
-                  : gt`${plural(
-                      { count },
-                      {
-                        one: part`Send ${{ count }} answer`,
-                        other: part`Send ${{ count }} answers`,
-                      },
-                    )}`
-              }
-              onPress={() => void send()}
-            />
+            <SendBotAnswersButton answers={answers} />
           </>
         )
       }
     >
       {rows}
     </BotWorkPage>
-  );
-}
-
-function PendingQuestion(props: {
-  readonly question: BotQuestion;
-  readonly draft: BotQuestionDraft | undefined;
-  readonly locating: boolean;
-  readonly missing: boolean;
-  readonly onShowMessage: () => void;
-  readonly disabled: boolean;
-  readonly onChange: (change: BotQuestionDraft) => void;
-  readonly onAnswerAgain: () => void;
-}) {
-  const { question, draft } = props;
-  const gt = useGT();
-  const custom = draft?.custom ?? "";
-  const picked = custom.trim().length > 0 ? null : (draft?.choice ?? question.recommended);
-  const state = draft?.sent !== undefined ? "sent" : draft?.skipped ? "skipped" : "open";
-  const [icon, tint] = QUESTION_ICON[state];
-  return (
-    <View className="flex-row gap-3 py-2.5">
-      <View className="h-5 justify-center">
-        <SymbolView name={icon} size={16} tintColorClassName={tint} />
-      </View>
-      <View className="min-w-0 flex-1 gap-2">
-        <View className="flex-row items-start gap-2">
-          <Text
-            className={cn(
-              "min-w-0 flex-1 text-sm",
-              state === "open" ? "text-foreground" : "text-foreground-muted",
-            )}
-          >
-            {question.text}
-          </Text>
-          <ShowMessageButton locating={props.locating} onPress={props.onShowMessage} />
-        </View>
-        {props.missing ? <MessageMissing /> : null}
-        {question.reason === null ? null : (
-          <Text textRole="label" className="text-foreground-muted">
-            {question.reason}
-          </Text>
-        )}
-        {state === "sent" ? (
-          <>
-            <Text textRole="label" className="text-foreground-muted">
-              {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
-            </Text>
-            <Button
-              tone="text"
-              size="compact"
-              label={gt`Answer again`}
-              disabled={props.disabled}
-              onPress={props.onAnswerAgain}
-            />
-          </>
-        ) : state === "skipped" ? (
-          <>
-            <Text textRole="label" className="text-foreground-muted">
-              {gt`Left out of the next send`}
-            </Text>
-            <Button
-              tone="text"
-              size="compact"
-              label={gt`Put back`}
-              disabled={props.disabled}
-              onPress={() => props.onChange({ skipped: false })}
-            />
-          </>
-        ) : (
-          <>
-            <View className="overflow-hidden rounded-2xl">
-              {question.options.map((option, index) => (
-                <ListChoiceRow
-                  key={option}
-                  label={option}
-                  selected={option === picked}
-                  separated={index > 0}
-                  disabled={props.disabled}
-                  meta={
-                    option === question.recommended ? (
-                      <Text textRole="label" className="text-primary-text">
-                        {gt({ context: "the answer the bot suggests" })`Recommended`}
-                      </Text>
-                    ) : undefined
-                  }
-                  onPress={() => props.onChange({ choice: option, custom: "" })}
-                />
-              ))}
-            </View>
-            <AppTextInput
-              value={custom}
-              editable={!props.disabled}
-              placeholder={gt`Your own answer`}
-              accessibilityLabel={gt`Your own answer`}
-              onChangeText={(text) => props.onChange({ custom: text })}
-            />
-            <Button
-              tone="text"
-              size="compact"
-              label={gt`Answer later`}
-              disabled={props.disabled}
-              onPress={() => props.onChange({ skipped: true })}
-            />
-          </>
-        )}
-      </View>
-    </View>
-  );
-}
-
-const QUESTION_ICON = {
-  open: ["questionmark.circle.fill", "accent-adaptive-amber-700-300"],
-  sent: ["clock", "accent-adaptive-sky-600-400"],
-  skipped: ["circle", "accent-icon-subtle"],
-} as const;
-
-function ClosedQuestion(props: {
-  readonly question: BotQuestion;
-  readonly locating: boolean;
-  readonly missing: boolean;
-  readonly onShowMessage: () => void;
-}) {
-  const { question } = props;
-  const gt = useGT();
-  const cancelled = question.status === "cancelled";
-  return (
-    <View className="flex-row gap-3 py-2.5">
-      <View className="h-5 justify-center">
-        <SymbolView
-          name={cancelled ? "slash.circle" : "checkmark.circle.fill"}
-          size={16}
-          tintColorClassName={cancelled ? "accent-icon-subtle" : "accent-adaptive-emerald-600-400"}
-        />
-      </View>
-      <View className="min-w-0 flex-1 gap-1">
-        <View className="flex-row items-start gap-2">
-          <Text
-            numberOfLines={4}
-            className={cn(
-              "min-w-0 flex-1 text-sm text-foreground-muted",
-              cancelled && "line-through",
-            )}
-          >
-            {question.text}
-          </Text>
-          <ShowMessageButton locating={props.locating} onPress={props.onShowMessage} />
-        </View>
-        {props.missing ? <MessageMissing /> : null}
-        <Text textRole="label" className="text-foreground-muted">
-          {cancelled
-            ? question.closeReason === null
-              ? gt`Cancelled`
-              : gt`Cancelled: ${{ reason: question.closeReason }}`
-            : question.answer === null
-              ? gt`Answered`
-              : gt`Answer: ${{ answer: question.answer }}`}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
-/** Scrolls the bot's conversation to the message the question came from. */
-function ShowMessageButton(props: { readonly locating: boolean; readonly onPress: () => void }) {
-  const gt = useGT();
-  // A 48dp target whose negative margins keep the question's line as tall as its text.
-  return props.locating ? (
-    <View className="-my-3.5 -mr-2 size-12 items-center justify-center">
-      <AppActivityIndicator />
-    </View>
-  ) : (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`Show in conversation`}
-      onPress={props.onPress}
-      className="-my-3.5 -mr-2 size-12 items-center justify-center rounded-full active:opacity-60"
-    >
-      <SymbolView name="text.bubble" size={16} tintColorClassName="accent-icon-muted" />
-    </Pressable>
-  );
-}
-
-function MessageMissing() {
-  const gt = useGT();
-  return (
-    <Text textRole="label" className="text-danger-foreground">
-      {gt`Could not find the message for this question`}
-    </Text>
   );
 }
 

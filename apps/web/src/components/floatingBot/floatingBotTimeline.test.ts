@@ -457,4 +457,31 @@ describe("floatingBotTimeline", () => {
       }),
     ).toBeNull();
   });
+
+  it("carries completion timestamps on assistant replies and updates merged error timestamps", () => {
+    const startedAt = DateTime.makeUnsafe("2026-12-18T12:00:00.000Z");
+    const finishedAt = DateTime.makeUnsafe("2026-12-18T12:02:30.000Z");
+    const laterErrorAt = DateTime.makeUnsafe("2026-12-18T12:05:00.000Z");
+    const rows: OrchestrationV2TurnItem[] = [
+      userMessage({ ...baseFields("u1", 1), startedAt, updatedAt: startedAt }, "Check status"),
+      assistantMessage({ ...baseFields("a1", 2), startedAt, updatedAt: finishedAt }, "All good."),
+      providerError({ ...baseFields("e1", 3), startedAt, updatedAt: startedAt }, "Rate limited"),
+      providerError(
+        { ...baseFields("e2", 4), startedAt: laterErrorAt, updatedAt: laterErrorAt },
+        "Rate limited",
+      ),
+    ];
+
+    const bubbles = deriveFloatingBotBubbles({
+      visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
+      optimisticMessages: [],
+      unfinishedRunIds: new Set(),
+    });
+
+    expect(bubbles).toMatchObject([
+      { kind: "user", createdAt: "2026-12-18T12:00:00.000Z" },
+      { kind: "assistant", createdAt: "2026-12-18T12:02:30.000Z" },
+      { kind: "error", count: 2, createdAt: "2026-12-18T12:05:00.000Z" },
+    ]);
+  });
 });

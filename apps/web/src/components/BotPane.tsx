@@ -34,6 +34,7 @@ import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useRemoteOpenState } from "../remoteOpen";
 import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "../state/bot";
+import { botSync } from "../state/botSync";
 import { useQuietThreadShell } from "../state/entities";
 import {
   useEnvironmentIdentities,
@@ -45,6 +46,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { BotWorkSidebar, BotWorkSidebarRail } from "./BotWorkSidebar";
+import { BotSyncControl } from "./botWork/BotSyncControl";
 import { BotTokenStrip } from "./botWork/BotTokenStrip";
 import ChatView from "./ChatView";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -298,13 +300,12 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
             }
           >
             {botEnvironmentIds.map((id) => (
-              <MenuRadioItem key={id} value={id} closeOnClick>
-                <span className="flex items-center gap-2">
-                  <EnvironmentMachineIcon aria-hidden kind={machines.get(id) ?? "server"} />
-                  <span className="flex-1 truncate">{labelOf(id)}</span>
-                  <MenuRadioItemIndicator />
-                </span>
-              </MenuRadioItem>
+              <BotMachinePickerItem
+                key={id}
+                environmentId={id}
+                label={labelOf(id)}
+                kind={machines.get(id) ?? "server"}
+              />
             ))}
           </MenuRadioGroup>
           <MenuSeparator />
@@ -318,6 +319,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           </MenuItem>
         </MenuPopup>
       </Menu>
+      <BotSyncControl environmentId={environmentId} />
       {showOpenInPicker ? (
         <OpenInPicker
           environmentId={environmentId}
@@ -358,6 +360,41 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         <XIcon />
       </DialogPrimitive.Close>
     </WorkspacePageHeader>
+  );
+}
+
+function BotMachinePickerItem({
+  environmentId,
+  label,
+  kind,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly kind: Parameters<typeof EnvironmentMachineIcon>[0]["kind"];
+}) {
+  const gt = useGT();
+  const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
+  const roleLabel =
+    syncStatus?.enabled === true
+      ? syncStatus.role === "primary"
+        ? gt`Primary`
+        : gt`Standby`
+      : null;
+  const standbyWithConnectedPrimary =
+    syncStatus?.enabled === true &&
+    syncStatus.role === "standby" &&
+    syncStatus.peerConnection === "connected";
+  return (
+    <MenuRadioItem value={environmentId} disabled={standbyWithConnectedPrimary} closeOnClick>
+      <span className="flex items-center gap-2">
+        <EnvironmentMachineIcon aria-hidden kind={kind} />
+        <span className="flex-1 truncate">{label}</span>
+        {roleLabel !== null ? (
+          <span className="text-2xs text-muted-foreground">{roleLabel}</span>
+        ) : null}
+        <MenuRadioItemIndicator />
+      </span>
+    </MenuRadioItem>
   );
 }
 

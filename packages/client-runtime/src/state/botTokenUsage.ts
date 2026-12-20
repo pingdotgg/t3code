@@ -1,9 +1,12 @@
 import type {
   BotTokenUsage,
+  BotTokenUsageHour,
   BotTokenUsageItem,
+  BotTokenUsageRemoteDelegation,
   BotTokenUsageRunningTurn,
   BotTokenUsageSource,
   BotTokenUsageWindow,
+  EnvironmentId,
   UsageTokenTotals,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +14,11 @@ import * as DateTime from "effect/DateTime";
 export const BOT_TOKEN_USAGE_SOURCES = ["main", "routine", "delegation"] as const;
 export const BOT_TOKEN_USAGE_WINDOWS = ["24h", "7d", "30d"] as const;
 export const DEFAULT_BOT_TOKEN_USAGE_WINDOW: BotTokenUsageWindow = "24h";
+const WINDOW_HOURS: Record<BotTokenUsageWindow, number> = {
+  "24h": 24,
+  "7d": 7 * 24,
+  "30d": 30 * 24,
+};
 /** Unviewed threads persist running counts at most every 10 s, so polling faster finds nothing new. */
 export const BOT_TOKEN_USAGE_POLL_MS = 10_000;
 /** While nothing runs, a shown report still reads again so old work leaves the rolling window. */
@@ -108,53 +116,6 @@ const tally = (items: ReadonlyArray<BotTokenUsageItem>): BotTokenUsageTally =>
     },
   );
 
-export interface BotTokenUsageGroup extends BotTokenUsageTally {
-  readonly source: BotTokenUsageSource;
-  /** The most tokens first. */
-  readonly items: ReadonlyArray<BotTokenUsageItem>;
-}
-
-export interface BotTokenUsageRunningEntry extends BotTokenUsageRunningTurn {
-  readonly item: BotTokenUsageItem;
-}
-
-export interface BotTokenUsageSummary extends BotTokenUsageTally {
-  readonly groups: ReadonlyArray<BotTokenUsageGroup>;
-  readonly running: ReadonlyArray<BotTokenUsageRunningEntry>;
-  /** Settled tokens and cost plus what running turns reported so far: main asked for, the rest on its own. */
-  readonly live: { readonly asked: number; readonly own: number; readonly costUsd: number | null };
-}
-
-const byTokens = (left: BotTokenUsageItem, right: BotTokenUsageItem) =>
-  itemTokenTotal(right) - itemTokenTotal(left) || (right.costUsd ?? 0) - (left.costUsd ?? 0);
-
-/** Every item, the most tokens first. */
-export const botTokenUsageItemsByTokens = (usage: BotTokenUsage) => [...usage.items].sort(byTokens);
-
-export function summarizeBotTokenUsage(usage: BotTokenUsage): BotTokenUsageSummary {
-  const groups = BOT_TOKEN_USAGE_SOURCES.map((source) => {
-    const items = usage.items.filter((item) => item.source === source).sort(byTokens);
-    return { source, items, ...tally(items) };
-  });
-  const running = usage.items.flatMap((item) => item.running.map((turn) => ({ ...turn, item })));
-  const live: { asked: number; own: number; costUsd: number | null } = {
-    asked: 0,
-    own: 0,
-    costUsd: null,
-  };
-  for (const item of usage.items) {
-    let tokens = itemTokenTotal(item);
-    live.costUsd = addCost(live.costUsd, item.costUsd);
-    for (const turn of item.running) {
-      if (turn.totals !== null) tokens += tokenTotal(turn.totals);
-      live.costUsd = addCost(live.costUsd, turn.costUsd);
-    }
-    if (item.source === "main") live.asked += tokens;
-    else live.own += tokens;
-  }
-  return { groups, running, live, ...tally(usage.items) };
-}
-
 export interface BotTokenUsageBar {
   /** UTC hour start, or the local day (`YYYY-MM-DD`) for windows longer than a day. */
   readonly key: string;
@@ -183,7 +144,10 @@ const localDay = (epochMs: number, timeZone: string) => {
  * One bar per hour for the last day, otherwise one per local day, oldest first and without gaps.
  * Days follow `timeZone`, so a day across a DST change still holds its 23 or 25 hours.
  */
-export function botTokenUsageBars(usage: BotTokenUsage, timeZone: string): BotTokenUsageBar[] {
+export function botTokenUsageBars(
+  usage: Pick<BotTokenUsage, "window" | "since" | "readAt" | "hours">,
+  timeZone: string,
+): BotTokenUsageBar[] {
   const hourly = usage.window === "24h";
   const keyOf = (epochMs: number) => {
     const hourMs = Math.floor(epochMs / HOUR_MS) * HOUR_MS;
@@ -203,4 +167,237 @@ export function botTokenUsageBars(usage: BotTokenUsage, timeZone: string): BotTo
     bar.delegation += hour.delegation;
   }
   return [...bars].map(([key, bar]) => ({ key, ...bar }));
+}
+
+export interface BotMachineTokenUsageInput {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly usage: BotTokenUsage;
+  /** True when the usage came from a synced snapshot while the machine is offline. */
+  readonly offline?: boolean;
+  /** When the offline snapshot was captured, if `offline` is true. */
+  readonly snapshotAt?: string | null;
+}
+
+export interface BotMachineTokenUsageItem extends BotTokenUsageItem {
+  /** Unique across machines: `${environmentId}:${key}`. */
+  readonly machineKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly machineLabel: string;
+  readonly offline: boolean;
+}
+
+export interface BotMachineTokenUsageGroup extends BotTokenUsageTally {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly offline: boolean;
+  readonly snapshotAt: string | null;
+  readonly runningCount: number;
+  /** The machine's items, most tokens first. */
+  readonly items: ReadonlyArray<BotMachineTokenUsageItem>;
+}
+
+export interface BotMachineTokenUsageSourceGroup extends BotTokenUsageTally {
+  readonly source: BotTokenUsageSource;
+  /** The most tokens first. */
+  readonly items: ReadonlyArray<BotMachineTokenUsageItem>;
+}
+
+export interface BotMachineTokenUsageRunningEntry extends BotTokenUsageRunningTurn {
+  readonly item: BotMachineTokenUsageItem;
+  readonly environmentId: EnvironmentId;
+  readonly machineLabel: string;
+}
+
+export interface MergedBotTokenUsage extends BotTokenUsageTally {
+  readonly window: BotTokenUsageWindow;
+  readonly since: string;
+  readonly readAt: string;
+  readonly items: ReadonlyArray<BotMachineTokenUsageItem>;
+  readonly hours: ReadonlyArray<BotTokenUsageHour>;
+  readonly remoteDelegations: ReadonlyArray<BotTokenUsageRemoteDelegation>;
+  readonly pricing: BotTokenUsage["pricing"];
+  readonly groups: ReadonlyArray<BotMachineTokenUsageSourceGroup>;
+  readonly machines: ReadonlyArray<BotMachineTokenUsageGroup>;
+  readonly running: ReadonlyArray<BotMachineTokenUsageRunningEntry>;
+  readonly live: {
+    readonly asked: number;
+    readonly own: number;
+    readonly costUsd: number | null;
+  };
+  /** True when more than one paired machine contributed to the unfiltered source set. */
+  readonly multiMachine: boolean;
+}
+
+const byMachineItemTokens = (left: BotMachineTokenUsageItem, right: BotMachineTokenUsageItem) =>
+  itemTokenTotal(right) - itemTokenTotal(left) ||
+  (right.costUsd ?? 0) - (left.costUsd ?? 0) ||
+  left.machineKey.localeCompare(right.machineKey);
+
+const itemHasActivity = (item: BotTokenUsageItem) =>
+  itemTokenTotal(item) > 0 || item.running.length > 0 || item.unmeasuredTurns > 0;
+
+/**
+ * Merges token usage across one or more paired bot machines, optionally filtered to a single
+ * machine. Anchors rolling window bounds to the latest live read so an older offline snapshot
+ * never stretches the chart past the selected window.
+ */
+export function mergeBotTokenUsages(
+  sources: ReadonlyArray<BotMachineTokenUsageInput>,
+  machineFilter: EnvironmentId | "all" = "all",
+): MergedBotTokenUsage | null {
+  const filtered =
+    machineFilter === "all"
+      ? sources
+      : sources.filter((source) => source.environmentId === machineFilter);
+  if (filtered.length === 0) return null;
+
+  const window = filtered[0]!.usage.window;
+  const liveSources = filtered.filter((source) => source.offline !== true);
+  const anchorSources = liveSources.length > 0 ? liveSources : filtered;
+  const latestSource = anchorSources.reduce((best, current) =>
+    Date.parse(current.usage.readAt) > Date.parse(best.usage.readAt) ? current : best,
+  );
+  const readAt = latestSource.usage.readAt;
+  const since =
+    filtered.length === 1 && filtered[0]!.offline !== true
+      ? filtered[0]!.usage.since
+      : DateTime.formatIso(
+          DateTime.subtract(DateTime.makeUnsafe(Date.parse(readAt)), {
+            hours: WINDOW_HOURS[window],
+          }),
+        );
+
+  const allItems: BotMachineTokenUsageItem[] = [];
+  const coveredDelegationKeys = new Set<string>();
+  const machines: BotMachineTokenUsageGroup[] = [];
+
+  for (const source of filtered) {
+    const offline = source.offline === true;
+    const taggedItems: BotMachineTokenUsageItem[] = source.usage.items.map((item) => {
+      if (item.source === "delegation" && item.threadId !== null) {
+        coveredDelegationKeys.add(`${source.environmentId}:${item.threadId}`);
+      }
+      return {
+        ...item,
+        machineKey: `${source.environmentId}:${item.key}`,
+        environmentId: source.environmentId,
+        machineLabel: source.label,
+        offline,
+      };
+    });
+    allItems.push(...taggedItems);
+    const machineItems = [...taggedItems].sort(byMachineItemTokens);
+    const runningCount = machineItems.reduce((sum, item) => sum + item.running.length, 0);
+    machines.push({
+      environmentId: source.environmentId,
+      label: source.label,
+      offline,
+      snapshotAt: offline ? (source.snapshotAt ?? source.usage.readAt) : null,
+      runningCount,
+      items: machineItems,
+      ...tally(machineItems),
+    });
+  }
+
+  machines.sort(
+    (left, right) =>
+      right.tokens - left.tokens ||
+      right.runningCount - left.runningCount ||
+      left.label.localeCompare(right.label),
+  );
+
+  // Drop idle placeholder `main` rows from standby machines when another machine has main activity.
+  const mainItems = allItems.filter((item) => item.source === "main");
+  const anyActiveMain = mainItems.some(itemHasActivity);
+  const visibleItems = allItems.filter(
+    (item) =>
+      item.source !== "main" || filtered.length === 1 || !anyActiveMain || itemHasActivity(item),
+  );
+
+  const groups: BotMachineTokenUsageSourceGroup[] = BOT_TOKEN_USAGE_SOURCES.map((source) => {
+    const items = visibleItems.filter((item) => item.source === source).sort(byMachineItemTokens);
+    return { source, items, ...tally(items) };
+  });
+
+  const running: BotMachineTokenUsageRunningEntry[] = allItems.flatMap((item) =>
+    item.running.map((turn) => ({
+      ...turn,
+      item,
+      environmentId: item.environmentId,
+      machineLabel: item.machineLabel,
+    })),
+  );
+
+  const live: { asked: number; own: number; costUsd: number | null } = {
+    asked: 0,
+    own: 0,
+    costUsd: null,
+  };
+  for (const item of allItems) {
+    let tokens = itemTokenTotal(item);
+    live.costUsd = addCost(live.costUsd, item.costUsd);
+    for (const turn of item.running) {
+      if (turn.totals !== null) tokens += tokenTotal(turn.totals);
+      live.costUsd = addCost(live.costUsd, turn.costUsd);
+    }
+    if (item.source === "main") live.asked += tokens;
+    else live.own += tokens;
+  }
+
+  const hoursMap = new Map<string, { main: number; routine: number; delegation: number }>();
+  for (const source of filtered) {
+    for (const hour of source.usage.hours) {
+      const existing = hoursMap.get(hour.hourStart);
+      if (existing === undefined) {
+        hoursMap.set(hour.hourStart, {
+          main: hour.main,
+          routine: hour.routine,
+          delegation: hour.delegation,
+        });
+      } else {
+        existing.main += hour.main;
+        existing.routine += hour.routine;
+        existing.delegation += hour.delegation;
+      }
+    }
+  }
+  const hours: BotTokenUsageHour[] = [...hoursMap]
+    .map(([hourStart, counts]) => ({ hourStart, ...counts }))
+    .sort((left, right) => left.hourStart.localeCompare(right.hourStart));
+
+  const seenRemote = new Set<string>();
+  const remoteDelegations: BotTokenUsageRemoteDelegation[] = [];
+  for (const source of filtered) {
+    for (const remote of source.usage.remoteDelegations) {
+      const key = `${remote.environmentId}:${remote.threadId}`;
+      if (coveredDelegationKeys.has(key) || seenRemote.has(key)) continue;
+      seenRemote.add(key);
+      remoteDelegations.push(remote);
+    }
+  }
+
+  const pricing: BotTokenUsage["pricing"] = filtered.some(
+    (source) => source.usage.pricing === "unavailable",
+  )
+    ? "unavailable"
+    : filtered.some((source) => source.usage.pricing === "cached")
+      ? "cached"
+      : "fresh";
+
+  return {
+    window,
+    since,
+    readAt,
+    items: [...visibleItems].sort(byMachineItemTokens),
+    hours,
+    remoteDelegations,
+    pricing,
+    groups,
+    machines,
+    running,
+    live,
+    multiMachine: sources.length > 1,
+    ...tally(allItems),
+  };
 }

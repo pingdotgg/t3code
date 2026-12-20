@@ -39,6 +39,8 @@ import {
   isBotAnswersMessage,
   isBotDeletedTodosMessage,
   isBotHookMessage,
+  isBotLaunchedThread,
+  isBotRemoteDelegatedThread,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
   parseBotTodoRuns,
@@ -53,6 +55,7 @@ import {
   withBotAnswersSent,
   withoutBotAnswersSent,
 } from "./botWork.ts";
+import { threadKey } from "./entities.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
@@ -1061,5 +1064,64 @@ describe("bot to-do deletion", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("paired bot thread matching", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const other = EnvironmentId.make("environment-other");
+
+  it("matches launched threads belonging to any paired bot group and excludes delegations", () => {
+    const groups = new Set(["group-mbp4", "group-mbp3"]);
+    const base = {
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      lineage: {
+        rootThreadId: ThreadId.make("t-1"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      delegatedFrom: undefined,
+    };
+    expect(
+      isBotLaunchedThread({ ...base, group: { id: "group-mbp4", name: "Bot 4" } }, groups),
+    ).toBe(true);
+    expect(
+      isBotLaunchedThread({ ...base, group: { id: "group-mbp3", name: "Bot 3" } }, groups),
+    ).toBe(true);
+    expect(
+      isBotLaunchedThread({ ...base, group: { id: "group-other", name: "Other" } }, groups),
+    ).toBe(false);
+    expect(
+      isBotLaunchedThread(
+        {
+          ...base,
+          group: { id: "group-mbp4", name: "Bot 4" },
+          delegatedFrom: { environmentId: mbp4, threadId: botThreadId(mbp4), title: "Bot" },
+        },
+        groups,
+      ),
+    ).toBe(false);
+  });
+
+  it("matches threads remotely delegated by any paired bot", () => {
+    const pairedBotKeys = new Set([
+      threadKey({ environmentId: mbp4, threadId: botThreadId(mbp4) }),
+      threadKey({ environmentId: mbp3, threadId: botThreadId(mbp3) }),
+    ]);
+    expect(
+      isBotRemoteDelegatedThread(
+        { delegatedFrom: { environmentId: mbp4, threadId: botThreadId(mbp4), title: "Bot" } },
+        pairedBotKeys,
+      ),
+    ).toBe(true);
+    expect(
+      isBotRemoteDelegatedThread(
+        { delegatedFrom: { environmentId: other, threadId: botThreadId(other), title: "Other" } },
+        pairedBotKeys,
+      ),
+    ).toBe(false);
+    expect(isBotRemoteDelegatedThread({ delegatedFrom: undefined }, pairedBotKeys)).toBe(false);
   });
 });

@@ -3,11 +3,13 @@ import {
   BOT_ACTIVITY_TURN_ITEM_TAIL,
   resolveBotAgentText,
 } from "@t3tools/client-runtime/state/bot";
+import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
+  AlertTriangleIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   FolderCogIcon,
@@ -20,6 +22,7 @@ import { type ComponentProps, type ReactNode, useRef } from "react";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { botEnvironmentIdsAtom, botWorkspaceRootAtom } from "../../state/bot";
+import { botSync } from "../../state/botSync";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -99,6 +102,8 @@ export function FloatingBotMenu({
   const machines = useEnvironmentMachines();
   const botEnvironmentIds = useAtomValue(botEnvironmentIdsAtom);
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(environmentId));
+  const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
+  const syncPresentation = deriveBotSyncPresentation(syncStatus);
 
   const turnItems = useTimelineVisibleTurnItems(threadRef);
   const tail = turnItems.slice(-BOT_ACTIVITY_TURN_ITEM_TAIL);
@@ -132,6 +137,19 @@ export function FloatingBotMenu({
           )}
         />
         <span className="truncate text-2xs text-muted-foreground">{labelOf(environmentId)}</span>
+        {syncPresentation?.prominent ? (
+          <AlertTriangleIcon
+            aria-label={
+              syncPresentation.kind === "off" ? gt`Sync off` : gt`Bot sync needs attention`
+            }
+            className={cn(
+              "size-3 shrink-0",
+              syncPresentation.tone === "error"
+                ? "text-destructive-foreground"
+                : "text-warning-foreground",
+            )}
+          />
+        ) : null}
         <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
       <MenuPopup
@@ -160,6 +178,36 @@ export function FloatingBotMenu({
           ))}
         </MenuRadioGroup>
         <MenuSeparator />
+        {syncPresentation !== null ? (
+          <MenuItem onClick={onOpenMain}>
+            <AlertTriangleIcon
+              aria-hidden
+              className={cn(
+                "size-3.5",
+                syncPresentation.tone === "error"
+                  ? "text-destructive-foreground"
+                  : syncPresentation.tone === "warning"
+                    ? "text-warning-foreground"
+                    : "text-muted-foreground",
+              )}
+            />
+            <span className="truncate text-xs">
+              {syncPresentation.kind === "off"
+                ? gt`Bot sync off: configure in main window`
+                : syncPresentation.kind === "failover-off"
+                  ? gt`Bot failover off: configure in main window`
+                  : syncPresentation.kind === "peer-offline"
+                    ? gt`Bot sync peer offline`
+                    : syncPresentation.kind === "stale"
+                      ? gt`Bot sync stale`
+                      : syncPresentation.kind === "failover-active"
+                        ? gt`Failover primary active`
+                        : syncPresentation.kind === "healthy-primary"
+                          ? gt`Bot sync: Primary`
+                          : gt`Bot sync: Standby`}
+            </span>
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={() =>
             void router.navigate({
