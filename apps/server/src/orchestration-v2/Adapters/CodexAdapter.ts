@@ -10041,7 +10041,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 !continuation &&
                 nativeThreadId != null &&
                 ((projectedGoal?.status === "paused" && projectedGoal.resumeOnWake === true) ||
-                  (resumesLimitedGoal && projectedGoal?.status === "usage_limited")) &&
+                  // The stored status can miss an update that landed after its run ended.
+                  (resumesLimitedGoal && projectedGoal != null)) &&
                 !goalsByNativeThread.has(nativeThreadId)
               ) {
                 const { goal } = yield* client

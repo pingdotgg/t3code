@@ -6972,6 +6972,13 @@ describe("CodexAdapter native goals", () => {
     { name: "operator pause", status: "paused", activates: false },
     { name: "limit auto-resume", status: "usage_limited", autoResume: true, activates: true },
     {
+      name: "limit auto-resume, outdated stored goal",
+      status: "usage_limited",
+      stored: "active",
+      autoResume: true,
+      activates: true,
+    },
+    {
       name: "auto-resume refused again",
       status: "usage_limited",
       autoResume: true,
@@ -7054,7 +7061,7 @@ describe("CodexAdapter native goals", () => {
           ...thread.currentProviderThread(),
           goal: {
             objective,
-            status,
+            status: "stored" in row ? row.stored : status,
             tokensUsed: 10,
             tokenBudget: null,
             timeUsedSeconds: 3,
