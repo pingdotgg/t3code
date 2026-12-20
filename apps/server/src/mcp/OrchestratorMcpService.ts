@@ -1572,25 +1572,32 @@ function timelineItemsWithinBudget(
 }
 
 /**
- * How many leading rows of a thread list page fit THREAD_RESULT_MAX_BYTES. Never zero for a
+ * Leading rows of a thread list page that fit THREAD_RESULT_MAX_BYTES. Never empty for a
  * non-empty page, so paging always moves on.
  */
 function threadListRowsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadListResult, "threads" | "nextCursor">,
   rows: ReadonlyArray<OrchestratorMcpThreadListItem>,
-): number {
+): ReadonlyArray<OrchestratorMcpThreadListItem> {
   // The page ends with `null` or a cursor below `total`: count the wider of the two.
   let bytes = Math.max(
     jsonBytes({ ...envelope, threads: [], nextCursor: null }),
     jsonBytes({ ...envelope, threads: [], nextCursor: envelope.total }),
   );
-  let count = 0;
+  const kept: Array<OrchestratorMcpThreadListItem> = [];
   for (const row of rows) {
-    bytes += jsonBytes(row) + (count === 0 ? 0 : 1);
-    if (count > 0 && bytes > THREAD_RESULT_MAX_BYTES) break;
-    count += 1;
+    bytes += jsonBytes(row) + (kept.length === 0 ? 0 : 1);
+    if (bytes > THREAD_RESULT_MAX_BYTES) {
+      if (kept.length > 0) break;
+      // A provider can put an entire command in the description. Keep the task handles.
+      const pendingBackgroundTasks = row.pendingBackgroundTasks?.map(
+        ({ description: _description, ...task }) => task,
+      );
+      return [{ ...row, pendingBackgroundTasks }];
+    }
+    kept.push(row);
   }
-  return count;
+  return kept;
 }
 
 const make = Effect.gen(function* () {
@@ -4088,9 +4095,9 @@ const make = Effect.gen(function* () {
       }
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
-      const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
+      const threads = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
-      const leftOut = page.at(kept);
+      const leftOut = page.at(threads.length);
       const resumeAt =
         leftOut === undefined
           ? cursor + limit
@@ -4098,7 +4105,7 @@ const make = Effect.gen(function* () {
       return {
         projectId,
         currentThreadId,
-        threads: rows.slice(0, kept),
+        threads,
         nextCursor: resumeAt < total ? resumeAt : null,
         total,
       } satisfies OrchestratorMcpThreadListResult;
