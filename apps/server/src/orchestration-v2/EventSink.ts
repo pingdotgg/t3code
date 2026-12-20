@@ -1124,20 +1124,33 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          // Planning does not lock the source. Once deletion commits, maintenance
-          // can remove its checkpoints, so a new fork must not revive history no live fork shows.
-          if (input.commandType === "thread.fork") {
+          // Maintenance can purge a deleted source. Only a fork can reuse a run
+          // still shown by another live fork. A merge-back needs a live source.
+          if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
             for (const event of input.events) {
-              if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
-                continue;
-              const { threadId: sourceId, runId } = event.payload.forkedFrom;
+              let sourceId: ThreadId;
+              let forkRunId: RunId | undefined;
+              if (input.commandType === "thread.fork") {
+                if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
+                  continue;
+                sourceId = event.payload.forkedFrom.threadId;
+                forkRunId = event.payload.forkedFrom.runId;
+              } else {
+                if (
+                  event.type !== "context-transfer.created" ||
+                  event.payload.type !== "merge_back"
+                )
+                  continue;
+                sourceId = event.payload.sourceThreadId;
+              }
               const source = yield* sql`
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
               if (
                 source.length === 0 &&
-                !(yield* projectionStore.isRunShownByLiveFork(sourceId, runId))
+                (forkRunId === undefined ||
+                  !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
               ) {
                 const receipt: CommandReceiptStore.CommandReceiptV2 = {
                   commandId: input.commandId,
@@ -1146,7 +1159,10 @@ const layerBase: Layer.Layer<
                   acceptedAt: input.acceptedAt,
                   resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
                   status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
+                  error:
+                    input.commandType === "thread.fork"
+                      ? "Cannot fork a missing or deleted thread."
+                      : "Cannot merge back from a missing or deleted thread.",
                 };
                 yield* commandReceipts.upsert(receipt);
                 return {

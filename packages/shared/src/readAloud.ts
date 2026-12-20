@@ -10,6 +10,7 @@ import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
+  safeDecodeURIComponent,
 } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { fileBasename } from "./path.ts";
@@ -30,6 +31,8 @@ const SPACE = /\s/;
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
 const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
 const PAUSE = /[,.;:!?…]/;
+// A raw `<br>` (or `</br>`) renders as a line break, matching markdown hard breaks.
+const HTML_BREAK = /^<\/?br[\s/>]/i;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
 const ADDED = -1;
@@ -54,6 +57,12 @@ export interface ReadAloudSpeech {
    * emoji and key glyphs, and the opening mark of a file's path, where its added words sit.
    */
   readonly named: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+  /** Markdown ranges of escaped file names read decoded, each with the text renderers show. */
+  readonly escapes: ReadonlyArray<{
+    readonly start: number;
+    readonly end: number;
+    readonly text: string;
+  }>;
 }
 
 type Run = { text: string; sources: number[] };
@@ -83,7 +92,10 @@ function trim(run: Run): Run {
 function spread(value: string, node: Positioned): Run {
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return added(value);
+  return start === undefined || end === undefined ? added(value) : spreadOver(value, start, end);
+}
+
+function spreadOver(value: string, start: number, end: number): Run {
   const span = Math.max(end - start, 1);
   return {
     text: value,
@@ -266,18 +278,24 @@ const WEB_URL =
 // A host and one short path segment, such as `t3.codes/docs`, is read whole.
 const SHORT_URL = 32;
 
-/** A bare web address as words: a place on a code host, a short address, or else its host. */
-function spokenUrl(href: string) {
+/**
+ * A bare web address as words: a place on a code host, a short address, or else its host. A file
+ * on a code host is said as its name, still escaped in `file`, before `words`.
+ */
+function spokenUrl(href: string): { readonly file?: string; readonly words: string } {
   const match = WEB_URL.exec(href);
-  if (!match?.[1]) return href;
+  if (!match?.[1]) return { words: href };
   const host = match[1].toLowerCase().replace(/^www\./, "");
   const path = (match[2] ?? "").split("/").filter(Boolean);
   const short = [host, ...path].join("/");
   return (
-    sourceControlPlace(host, path) ??
-    (!match[3] && path.length <= 1 && short.length <= SHORT_URL ? short : host)
+    sourceControlPlace(host, path) ?? {
+      words: !match[3] && path.length <= 1 && short.length <= SHORT_URL ? short : host,
+    }
   );
 }
+
+const unescaped = (escaped: string) => safeDecodeURIComponent(escaped).replace(/\p{Cc}+/gu, " ");
 
 function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
   const site = host === "github.com" ? "GitHub" : host === "gitlab.com" ? "GitLab" : undefined;
@@ -287,12 +305,13 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
   const project = dash > 0 ? path.slice(0, dash) : site === "GitLab" ? path : path.slice(0, 2);
   const [kind, id, ...rest] = dash > 0 ? path.slice(dash + 1) : path.slice(project.length);
   const repo = project.at(-1);
-  if (kind === "pull" && id) return `${repo} pull request ${id}`;
-  if (kind === "merge_requests" && id) return `${repo} merge request ${id}`;
-  if (kind === "issues" && id) return `${repo} issue ${id}`;
-  if (kind === "commit" && id) return `${repo} commit ${id.slice(0, 7)}`;
-  if (kind === "blob" && rest.length) return `${rest.at(-1)} in ${repo}`;
-  return `${repo} on ${site}`;
+  if (kind === "pull" && id) return { words: `${repo} pull request ${id}` };
+  if (kind === "merge_requests" && id) return { words: `${repo} merge request ${id}` };
+  if (kind === "issues" && id) return { words: `${repo} issue ${id}` };
+  if (kind === "commit" && id) return { words: `${repo} commit ${id.slice(0, 7)}` };
+  const file = rest.at(-1);
+  if (kind === "blob" && file) return { file, words: ` in ${repo}` };
+  return { words: `${repo} on ${site}` };
 }
 
 const nodeText = (node: RootContent): string =>
@@ -344,6 +363,7 @@ export function readAloudSpeech(
   const blocks: ReadAloudBlock[] = [];
   const formulas: Array<{ start: number; end: number }> = [];
   const named: Array<{ start: number; end: number }> = [];
+  const escapes: Array<{ start: number; end: number; text: string }> = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -424,8 +444,23 @@ export function readAloudSpeech(
     });
     return run;
   };
+  // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
+  const sayUrl = (href: string, node: Positioned): Run => {
+    const { file, words } = spokenUrl(href);
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (!file) return spread(words, node);
+    const shown = start === undefined || end === undefined ? "" : markdown.slice(start, end);
+    const at = shown.lastIndexOf(file, shown.search(/[?#>]|$/));
+    if (start === undefined || at === -1) return spread(unescaped(file) + words, node);
+    const said = unescaped(file);
+    const from = start + at;
+    if (said !== file) escapes.push({ start: from, end: from + file.length, text: file });
+    return concat([spreadOver(said, from, from + file.length), spreadOver(words, start, from)]);
+  };
   const inline = (node: RootContent): Run => {
-    if (node.type === "break") return added("\n");
+    if (node.type === "break" || (node.type === "html" && HTML_BREAK.test(node.value)))
+      return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
       return added("");
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
@@ -441,7 +476,7 @@ export function readAloudSpeech(
       if (file) return sayFile(file, node);
       const bare =
         WEB_URL.test(node.url) && [label, `http://${label}`, `https://${label}`].includes(node.url);
-      if (bare) return padded(spread(spokenUrl(node.url), node));
+      if (bare) return padded(sayUrl(node.url, node));
     }
     if ("children" in node) return concat(node.children.map(inline));
     if (node.type === "text" || node.type === "inlineCode") {
@@ -481,7 +516,7 @@ export function readAloudSpeech(
   remarkGithubAlerts()(tree);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
-  return { text, sources, blocks, formulas, named };
+  return { text, sources, blocks, formulas, named, escapes };
 }
 
 export function readAloudText(markdown: string, skipCodeBlocks: boolean, words?: ReadAloudWords) {
@@ -496,8 +531,12 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
     const sentence = [
-      ...part.matchAll(/[.!?]["'”’)\]]*(?:\s|$)|[؟۔।॥](?:\s|$)|[。！？]["'”’）」』]?[”’）」』]*/gu),
-    ].at(-1);
+      ...rest
+        .slice(0, limit + 1)
+        .matchAll(/[.!?]["'”’)\]]*(?=\s)|[؟۔।॥](?=\s)|[。！？]["'”’）」』]?[”’）」』]*/gu),
+    ]
+      .filter((match) => match.index + match[0].length <= limit)
+      .at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -601,9 +640,19 @@ export function readAloudPosition(
     const source = speech.sources[index] ?? ADDED;
     return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
   };
+  const escapeAt = (index: number) => {
+    const source = speech.sources[index] ?? ADDED;
+    return speech.escapes.find((range) => source >= range.start && source < range.end);
+  };
+  // An escaped name shows once, at its first spoken character.
+  const shownText = (index: number) => {
+    const escape = escapeAt(index);
+    if (!escape) return speech.text[index] ?? "";
+    return index > block.spokenStart && escapeAt(index - 1) === escape ? "" : escape.text;
+  };
   const shown = (start: number, end: number) => {
     let result = "";
-    for (let index = start; index < end; index++) if (shownAt(index)) result += speech.text[index];
+    for (let index = start; index < end; index++) if (shownAt(index)) result += shownText(index);
     return result;
   };
   let cached = blockCues.get(block);
@@ -614,11 +663,15 @@ export function readAloudPosition(
     const before: number[] = [];
     for (let index = block.spokenStart; index < block.spokenEnd; index++) {
       before.push(blockShown.length);
-      if (shownAt(index)) blockShown += speech.text[index];
+      if (shownAt(index)) blockShown += shownText(index);
     }
     shownBefore = before;
   }
-  const cue = (start: number, end: number) => {
+  const cue = (from: number, end: number) => {
+    // A word in an escaped name is cued by the whole name, from where the name starts.
+    let start = from;
+    const escape = escapeAt(start);
+    while (escape && start > block.spokenStart && escapeAt(start - 1) === escape) start--;
     const text = shown(start, end);
     const before = blockShown.slice(0, shownBefore[start - block.spokenStart]);
     return text ? { text, occurrence: occurrences(before, text) } : undefined;
