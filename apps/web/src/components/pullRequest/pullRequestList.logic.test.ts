@@ -12,7 +12,7 @@ import type {
   PullRequestAction,
   PullRequestListEntry,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   pullRequestHostActions,
@@ -248,9 +248,10 @@ describe("sorting a large list", () => {
       updatedAt: index % 10 === 0 ? "" : `2026-07-0${1 + (index % 4)}T00:00:00Z`,
     }),
   );
-  // Rows with no counts yet are measured when their number is even: measured zero beats unknown.
+  // Rows with no counts yet are measured when their number is a multiple of three: measured zero
+  // beats unknown.
   const measured = (row: EnvironmentPullRequestEntry) =>
-    row.additions + row.deletions > 0 || row.number % 2 === 0;
+    row.additions + row.deletions > 0 || row.number % 3 === 0;
   const timestamp = (row: EnvironmentPullRequestEntry) =>
     toSortableTimestamp(row.updatedAt) ?? toSortableTimestamp(row.createdAt) ?? 0;
   const size = (row: EnvironmentPullRequestEntry) => row.additions + row.deletions;
@@ -289,9 +290,11 @@ describe("sorting a large list", () => {
     ),
   };
 
-  it("orders each sort like a pairwise comparison, reading each row's size once", () => {
+  it("orders each sort like a pairwise comparison, reading each row's keys once", () => {
+    const parse = vi.spyOn(Date, "parse");
     for (const sort of ["ready", "largest", "smallest", "newest", "oldest"] as const) {
       let reads = 0;
+      parse.mockClear();
       const [group] = sortPullRequestGroups(
         [{ key: "others", label: "Others", entries: rows }],
         sort,
@@ -301,12 +304,15 @@ describe("sorting a large list", () => {
           return measured(row);
         },
       );
+      const parses = parse.mock.calls.length;
       expect(
         group!.entries.every((row, index) => row === expected[sort][index]),
         sort,
       ).toBe(true);
       expect(reads, sort).toBe(sort === "newest" || sort === "oldest" ? 0 : rows.length);
+      expect(parses, sort).toBeLessThanOrEqual(rows.length * 2);
     }
+    parse.mockRestore();
   });
 });
 

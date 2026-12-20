@@ -27,7 +27,6 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import {
-  comparePullRequestsByRecency,
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
 } from "@t3tools/client-runtime/pull-request-list-merge";
@@ -531,6 +530,21 @@ export function retainVisiblePullRequestStatsBatches(
   });
 }
 
+/** Same order as `comparePullRequestsByRecency`, on update times parsed once per row. */
+function compareRecency(left: number | null, right: number | null): number {
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return right - left;
+}
+
+function sortByRecency<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+): Array<Entry> {
+  return entries
+    .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort((left, right) => compareRecency(left.updated, right.updated))
+    .map(({ entry }) => entry);
+}
+
 /** Recency pagination can introduce older priority rows; grouping pages would reorder read rows. */
 export function partitionPullRequestsWithPriority<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
@@ -559,11 +573,11 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
     [
       {
         key: "authored",
-        entries: [...authoredByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortByRecency([...authoredByKey.values()]),
       },
       {
         key: "reviewRequested",
-        entries: [...reviewByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortByRecency([...reviewByKey.values()]),
       },
       { key: "others", entries: others },
     ] as const
@@ -733,8 +747,12 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
 ): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
   return entries
-    .map((entry) => ({ entry, score: scorePullRequestMatch(entry, query) }))
-    .sort((a, b) => b.score - a.score || comparePullRequestsByRecency(a.entry, b.entry))
+    .map((entry) => ({
+      entry,
+      score: scorePullRequestMatch(entry, query),
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort((a, b) => b.score - a.score || compareRecency(a.updated, b.updated))
     .map(({ entry }) => entry);
 }
 
@@ -748,13 +766,14 @@ export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEn
       tier: pullRequestMergeReadinessTier(entry),
       measured: Number(hasMeasuredSize(entry)),
       size: entry.additions + entry.deletions,
+      updated: toSortableTimestamp(entry.updatedAt),
     }))
     .sort(
       (left, right) =>
         left.tier - right.tier ||
         right.measured - left.measured ||
         left.size - right.size ||
-        comparePullRequestsByRecency(left.entry, right.entry),
+        compareRecency(left.updated, right.updated),
     )
     .map(({ entry }) => entry);
 }
@@ -763,10 +782,10 @@ function rankByTierThenRecency<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   tier: (entry: Entry) => number,
 ): ReadonlyArray<Entry> {
-  return entries.toSorted((left, right) => {
-    const byTier = tier(left) - tier(right);
-    return byTier !== 0 ? byTier : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({ entry, tier: tier(entry), updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort((left, right) => left.tier - right.tier || compareRecency(left.updated, right.updated))
+    .map(({ entry }) => entry);
 }
 
 function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
@@ -812,29 +831,28 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   }
   if (sort === "updated") return groups;
 
-  const timestamp = (entry: Entry) =>
-    toSortableTimestamp(entry.updatedAt) ?? toSortableTimestamp(entry.createdAt) ?? 0;
   // Both modes rank by whether a row has a value, then the value; missing values go last.
   const byDate = sort === "newest" || sort === "oldest";
   const direction = sort === "newest" || sort === "largest" ? -1 : 1;
   return sortWithinGroups((entries) =>
     entries
       .map((entry) => {
+        const updated = toSortableTimestamp(entry.updatedAt);
         if (byDate) {
           const created = toSortableTimestamp(entry.createdAt);
-          return { entry, known: Number(created !== null), value: created ?? 0 };
+          const at = updated ?? created ?? 0;
+          return { entry, known: Number(created !== null), value: created ?? 0, at };
         }
         return {
           entry,
           known: Number(hasMeasuredSize(entry)),
           value: entry.additions + entry.deletions,
+          at: updated ?? toSortableTimestamp(entry.createdAt) ?? 0,
         };
       })
       .sort(
         (left, right) =>
-          right.known - left.known ||
-          direction * (left.value - right.value) ||
-          timestamp(right.entry) - timestamp(left.entry),
+          right.known - left.known || direction * (left.value - right.value) || right.at - left.at,
       )
       .map(({ entry }) => entry),
   );
