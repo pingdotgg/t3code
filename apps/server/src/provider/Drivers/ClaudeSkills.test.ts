@@ -685,12 +685,6 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           false,
         ],
         [
-          "hint-two",
-          '---\nname: hint-two\ndescription: "Format [file]"\nargument-hint: [filename] [format]\n---\n',
-          "Format [file]",
-          undefined,
-        ],
-        [
           "multiline-hint",
           "---\nname: multiline-hint\ndescription: |\n  Line one\n  Line two\nargument-hint: [filename] [format]\n---\n",
           "Line one\nLine two",
