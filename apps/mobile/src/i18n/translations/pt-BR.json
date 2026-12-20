@@ -3533,6 +3533,7 @@
   "dd49d96a064a7fc3": "Citar na resposta",
   "9291d0f6e8eeb956": "Biblioteca de Fotos",
   "bff221736dc3a885": "Escolher arquivos",
+  "bb79a7ca8beeecaf": "Adicionar segredo",
   "cfa7bb72203c70a8": "Adicionar anexo",
   "d6515e16e908a762": "Tirar foto ou gravar vídeo",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
@@ -3551,6 +3552,7 @@
   "d373676784a91203": "fechado",
   "24b2406e0c651daa": "mesclado",
   "4dd0ee6dfdf759be": "Trocar modelo",
+  "d081e3732b61a373": "Adicionar uma chave ou senha, mantida fora do chat",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
   "18617c48ad63b6fb": "Criar fork a partir da última resposta",
@@ -4034,6 +4036,17 @@
   "e83195b8efce45d6": "O chat paralelo não está mais disponível.",
   "9f2c6d51d49ab51c": "Não foi possível definir o modo de permissão do chat paralelo.",
   "ca4a81232e0343af": "Não foi possível enviar a mensagem do chat paralelo.",
+  "cc40fa7b1a0a2f5b": "Salvar esta chave de forma privada?",
+  "2cb9e12025a5b275": "Salvar estas chaves de forma privada?",
+  "be73d131bed13c80": [
+    ["names"],
+    " parece uma chave de API. Salve-a em um arquivo privado e o chat mostra apenas o nome. Os comandos do agente podem lê-la por 24 horas."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " parecem chaves de API. Salve-as em arquivos privados e o chat mostra apenas os nomes. Os comandos do agente podem lê-las por 24 horas."
+  ],
+  "701a74d85479226f": "Adicionar um segredo",
   "f79e35cb72c72980": "Enfileirar",
   "106be1e8dc6f2be8": "Direcionar",
   "c09ec4b564598a2f": "Reiniciar",
@@ -4978,6 +4991,14 @@
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
+  "2006d0a0a9f8ebcb": "Nome",
+  "8952c7b5414527c2": "Adicionar à mensagem",
+  "6ea1dcffff0db492": "Esta mensagem já tem uma chave com esse nome.",
+  "f5a4f5ff72463432": "Use letras, dígitos e sublinhados, começando com uma letra ou sublinhado.",
+  "045c9363e47784ef": "Não foi possível salvar o segredo. Tente novamente.",
+  "3e18133e696d7e8c": "Colar como texto",
+  "f68ff0d3f701cb10": "Salvar de forma privada",
+  "be8d454af1a073e6": "A chave foi removida do seu rascunho. Cole-a de novo para tentar outra vez.",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
@@ -10676,6 +10697,8 @@
   "fd9d2ae3840573a0": "Salvar e compartilhar arquivos não está disponível neste dispositivo.",
   "5190febb53736f24": "Não foi possível abrir o menu de compartilhamento. Tente novamente.",
   "b90994319a7ac242": "Nenhum app neste dispositivo consegue exibir este formato. Salve ou compartilhe para abri-lo em outro lugar.",
+  "624eea0e74492d5d": "Este arquivo abre no visualizador de arquivos.",
+  "6d55f7af5d5b5d2c": "Abrir",
   "cca98c0d56cffc58": "Não foi possível abrir o arquivo. Verifique a conexão e tente novamente.",
   "4d258e6c91caf3af": "Não foi possível baixar o anexo. Verifique a conexão e tente novamente.",
   "9767cd85f2cdc1fd": "Não foi possível preparar o anexo para compartilhamento.",
@@ -12513,6 +12536,7 @@
   ],
   "43c5fbd02c6f330a": "Mostrar menos",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
+  "8d152cc8a5489b5d": "Valor",
   "4be158f9c86c2b99": "Nenhuma menção correspondente.",
   "9202658afc17a39b": "Nenhuma skill encontrada.",
   "4381c94345c4140e": "Nenhum comando correspondente.",
@@ -14537,5 +14561,6 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "69b9a667f6add019": ["Referência em ", ["source"]]
 }
