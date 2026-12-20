@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Uses Node fs/child_process for ffmpeg MP4 encoding in scoped temp dirs.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses Node fs for ffmpeg MP4 encoding in scoped temp dirs.
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SURFACE_MEDIA_ENVELOPE_HEADER_BYTES,
@@ -14,7 +14,7 @@ import {
   type RecordingProofReference,
   type RecordingProofSurface,
 } from "@t3tools/shared/recordingProof";
-import * as NodeChildProcess from "node:child_process";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -22,6 +22,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -35,6 +36,7 @@ import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as SurfaceMediaHub from "./SurfaceMediaHub.ts";
 
@@ -44,7 +46,6 @@ const decodeMediaConfig = Schema.decodeUnknownSync(Schema.fromJsonString(Surface
 const MAX_RECORDED_FRAMES = 3_600;
 const MAX_RECORDING_TEMP_BYTES = 180 * 1024 * 1024;
 const MAX_RECORDING_DURATION_MS = 10 * 60 * 1000;
-const FFMPEG_TIMEOUT_MS = 90_000;
 const DEFAULT_POLL_INTERVAL_MS = 250;
 
 export class SurfaceProofRecordingError extends Schema.TaggedError<SurfaceProofRecordingError>()(
@@ -58,6 +59,7 @@ export class SurfaceProofRecordingError extends Schema.TaggedError<SurfaceProofR
       "encode_failed",
     ]),
     message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
@@ -98,6 +100,7 @@ interface ActiveSession {
   readonly startedAt: string;
   readonly startedAtMs: number;
   readonly tempDir: string;
+  readonly ffmpeg: string;
   readonly captureLock: Semaphore.Semaphore;
   title?: string;
   width?: number;
@@ -151,12 +154,11 @@ function detectImageExt(bytes: Uint8Array, mimeType?: string): "png" | "jpg" {
   return "jpg";
 }
 
-function runFfmpegEncode(
+function ffmpegArgs(
   concatPath: string,
   outputPath: string,
   targetDims?: { readonly width: number; readonly height: number },
-): Effect.Effect<void, SurfaceProofRecordingError> {
-  const ffmpegBin = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+) {
   const vf =
     targetDims && targetDims.width >= 2 && targetDims.height >= 2
       ? (() => {
@@ -166,81 +168,32 @@ function runFfmpegEncode(
         })()
       : "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
 
-  return Effect.callback<void, SurfaceProofRecordingError>((resume) => {
-    const child = NodeChildProcess.spawn(
-      ffmpegBin,
-      [
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        concatPath,
-        "-vf",
-        vf,
-        "-r",
-        "24",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "22",
-        "-movflags",
-        "+faststart",
-        outputPath,
-      ],
-      { stdio: ["ignore", "ignore", "pipe"] },
-    );
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (stderr.length < 4096) stderr += chunk.toString("utf8");
-    });
-    child.on("error", (error) => {
-      resume(
-        Effect.fail(
-          new SurfaceProofRecordingError({
-            code: "encode_failed",
-            message: `Could not encode proof video (is ffmpeg installed?): ${error.message}`,
-          }),
-        ),
-      );
-    });
-    child.on("close", (code) => {
-      if (code === 0) {
-        resume(Effect.void);
-      } else {
-        resume(
-          Effect.fail(
-            new SurfaceProofRecordingError({
-              code: "encode_failed",
-              message: `Could not encode proof video: ${stderr.trim() || `ffmpeg exited with code ${code ?? -1}`}`,
-            }),
-          ),
-        );
-      }
-    });
-    return Effect.sync(() => {
-      if (child.exitCode === null && !child.killed) {
-        child.kill("SIGKILL");
-      }
-    });
-  }).pipe(
-    Effect.timeoutOption(Duration.millis(FFMPEG_TIMEOUT_MS)),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.fail(
-            new SurfaceProofRecordingError({
-              code: "encode_failed",
-              message: "ffmpeg encoding timed out.",
-            }),
-          ),
-        onSome: () => Effect.void,
-      }),
-    ),
-  );
+  return [
+    "-nostdin",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+    "-f",
+    "concat",
+    "-safe",
+    "0",
+    "-i",
+    concatPath,
+    "-vf",
+    vf,
+    "-r",
+    "24",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "fast",
+    "-crf",
+    "22",
+    "-movflags",
+    "+faststart",
+    outputPath,
+  ];
 }
 
 /**
@@ -294,6 +247,51 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   const mediaHub = yield* SurfaceMediaHub.SurfaceMediaHub;
   const scope = yield* Effect.scope;
   const sessions = new Map<string, ActiveSession>();
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const starting = new Set<{
+    key: string;
+    threadId: ThreadId;
+    cancelled: Deferred.Deferred<void>;
+  }>();
+
+  const checkEncoder = Effect.fn("SurfaceProofRecorder.checkEncoder")(function* (
+    key: string,
+    threadId: ThreadId,
+    command: string,
+  ) {
+    // A turn can end while ffmpeg starts. Its late answer must never start watching again.
+    const pending = { key, threadId, cancelled: yield* Deferred.make<void>() };
+    starting.add(pending);
+    const encoders = yield* runner
+      .run({
+        command,
+        args: ["-hide_banner", "-encoders"],
+        timeout: "10 seconds",
+        maxOutputBytes: 128 * 1024,
+      })
+      .pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.raceFirst(Deferred.await(pending.cancelled)),
+        Effect.ensuring(Effect.sync(() => starting.delete(pending))),
+      );
+    if (yield* Deferred.isDone(pending.cancelled)) {
+      return yield* new SurfaceProofRecordingError({
+        code: "not_active",
+        message: "The recording was cancelled before it started.",
+      });
+    }
+    if (
+      !encoders ||
+      encoders.code !== 0 ||
+      !/^\s*V\S*[ \t]+libx264(?:[ \t]|$)/m.test(`${encoders.stdout}\n${encoders.stderr}`)
+    ) {
+      return yield* new SurfaceProofRecordingError({
+        code: "encode_failed",
+        message:
+          "Proof recording needs ffmpeg with the libx264 encoder on the T3 Code server. Install it on PATH or set SERVE_EMU_FFMPEG there and restart the server.",
+      });
+    }
+  });
 
   const runStopCleanupOnce = Effect.fn("SurfaceProofRecorder.runStopCleanupOnce")(function* (
     session: ActiveSession,
@@ -396,6 +394,8 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     readonly captureNow?: () => Effect.Effect<void>;
     readonly onStopCleanup?: () => Effect.Effect<void>;
   }) {
+    const ffmpeg = (yield* HostProcess.Environment).SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+    if (!sessions.has(input.key)) yield* checkEncoder(input.key, input.threadId, ffmpeg);
     const startedAt = DateTime.formatIso(yield* DateTime.now);
     const created = yield* Effect.try({
       try: () => {
@@ -410,6 +410,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           threadId: input.threadId,
           surface: input.surface,
           startedAt,
+          ffmpeg,
           startedAtMs: performance.now(),
           tempDir,
           captureLock: Semaphore.makeUnsafe(1),
@@ -609,8 +610,15 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     };
   });
 
+  const cancelStarts = (matches: (pending: { key: string; threadId: ThreadId }) => boolean) => {
+    for (const pending of starting) {
+      if (matches(pending)) Deferred.doneUnsafe(pending.cancelled, Effect.void);
+    }
+  };
+
   const stop: SurfaceProofRecorder["Service"]["stop"] = Effect.fn("SurfaceProofRecorder.stop")(
     function* (input) {
+      cancelStarts((pending) => pending.key === input.key);
       const session = sessions.get(input.key);
       if (!session) {
         return yield* new SurfaceProofRecordingError({
@@ -709,7 +717,36 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
               message: `Could not create attachment directory: ${String(cause)}`,
             }),
         });
-        yield* runFfmpegEncode(concatPath, finalPath, targetDims);
+        const result = yield* runner
+          .run({
+            command: session.ffmpeg,
+            args: ffmpegArgs(concatPath, finalPath, targetDims),
+            timeout: "90 seconds",
+            maxOutputBytes: 4096,
+            outputMode: "truncate",
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new SurfaceProofRecordingError({
+                  code: "encode_failed",
+                  message:
+                    cause._tag === "ProcessTimeoutError"
+                      ? "ffmpeg encoding timed out."
+                      : "Could not run ffmpeg to encode the proof video.",
+                  cause,
+                }),
+            ),
+          );
+        if (result.code !== 0) {
+          return yield* new SurfaceProofRecordingError({
+            code: "encode_failed",
+            message: /no space left on device/i.test(result.stderr)
+              ? "The T3 Code server ran out of disk space while saving the proof video."
+              : `Could not encode proof video (ffmpeg exited with code ${result.code}).`,
+            cause: result.stderr.trim(),
+          });
+        }
 
         const stat = yield* Effect.tryPromise({
           try: () => NodeFSP.stat(finalPath),
@@ -773,6 +810,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
 
   const abort: SurfaceProofRecorder["Service"]["abort"] = Effect.fn("SurfaceProofRecorder.abort")(
     function* (key) {
+      cancelStarts((pending) => pending.key === key);
       const session = sessions.get(key);
       if (!session) return;
       sessions.delete(key);
@@ -783,6 +821,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   const abortThread: SurfaceProofRecorder["Service"]["abortThread"] = Effect.fn(
     "SurfaceProofRecorder.abortThread",
   )(function* (threadId) {
+    cancelStarts((pending) => pending.threadId === threadId);
     const matching: ActiveSession[] = [];
     for (const [key, session] of sessions.entries()) {
       if (session.threadId === threadId) {
@@ -812,7 +851,9 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   } satisfies SurfaceProofRecorder["Service"];
 });
 
-export const layer = Layer.effect(SurfaceProofRecorder, make());
+export const layer = Layer.effect(SurfaceProofRecorder, make()).pipe(
+  Layer.provide(ProcessRunner.layer),
+);
 
 /** Aborts any forgotten surface proof recording when its owning thread ends a turn or is closed. */
 export const layerThreadReactor = Layer.effectDiscard(

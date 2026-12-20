@@ -384,6 +384,10 @@ function installFakeFfmpeg() {
     `#!${process.execPath}
 import fs from "node:fs";
 const args = process.argv;
+if (args.includes("-encoders")) {
+  console.log(" V....D libx264 H.264");
+  process.exit(0);
+}
 fs.writeFileSync(args.at(-1), fs.readFileSync(args[args.indexOf("-i") + 1]));
 `,
     { mode: 0o755 },
