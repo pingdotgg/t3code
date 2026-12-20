@@ -9650,6 +9650,8 @@
   "b0f02ddec2025ee5": "Opens over SSH. Needs your key on this machine",
   "c301d61dac5c8752": ["Opened in ", ["editor"]],
   "ebf33cbced16a7ed": "More panel tools",
+  "c60d2df8316dad49": "Auto-hide toolbar",
+  "bbae406d5f5194cd": "Show panel tools",
   "38e8614f6df6aa4e": "Restore panel size",
   "c49793ad30124210": "Maximize panel",
   "6235ffd3f9e6e53e": "Clipboard API is unavailable while copying plan.",

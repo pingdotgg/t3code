@@ -1,5 +1,6 @@
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import {
+  Bot,
   Globe2,
   TerminalSquare,
   Files,
@@ -4346,6 +4347,19 @@ export default function ChatView(props: ChatViewProps) {
         active: activeRightPanelSurface?.kind === "device",
         onClick: addDeviceSurfaceStable,
       },
+      ...(isServerThread
+        ? [
+            {
+              id: "subagents" as const,
+              label: gt`Subagents`,
+              icon: <Bot className="size-4" />,
+              shortcut: "A",
+              available: subagentsSurfaceAvailable,
+              active: activeRightPanelSurface?.kind === "subagents",
+              onClick: addSubagentsSurfaceStable,
+            },
+          ]
+        : []),
       ...(sideChatsOffered
         ? [
             {

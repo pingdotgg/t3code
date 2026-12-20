@@ -1,7 +1,7 @@
 import "~/index.css";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
-import { FileDiff, Files, Globe2, MessagesSquare, TerminalSquare } from "lucide-react";
+import { Bot, FileDiff, Files, Globe2, MessagesSquare, TerminalSquare } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -11,6 +11,7 @@ import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "../../lib/
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import {
   CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY,
+  CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY,
   PanelLayoutControls,
   type PanelLayoutControlsProps,
   type PanelShortcutAction,
@@ -44,6 +45,7 @@ const shortcutIcons: Record<PanelShortcutId, ReactNode> = {
   "pull-request": <Files className="size-4" />,
   "linked-items": <Files className="size-4" />,
   device: <Files className="size-4" />,
+  subagents: <Bot className="size-4" />,
   "side-chat": <MessagesSquare className="size-4" />,
 };
 
@@ -73,6 +75,7 @@ function defaultShortcuts(overrides: { onClick?: (name: string) => void } = {}) 
     { id: "terminal", label: "Terminal", shortcut: "T", onClick: click("terminal") },
     { id: "files", label: "Files", shortcut: "F", onClick: click("files") },
     { id: "diff", label: "Diff", shortcut: "D", onClick: click("diff") },
+    { id: "subagents", label: "Subagents", shortcut: "A", onClick: click("subagents") },
     { id: "side-chat", label: "Side chat", shortcut: "S", onClick: click("sides") },
   ]);
 }
@@ -90,18 +93,27 @@ function readPinnedShortcuts(): unknown {
   return raw === null ? null : JSON.parse(raw);
 }
 
+function readAutoHideDock(): unknown {
+  const raw = localStorage.getItem(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY);
+  return raw === null ? null : JSON.parse(raw);
+}
+
 /** English labels plus a clean pinned list, restored when the test disposes. */
 function prepareTest(): Disposable {
   const previousSettings = getClientSettings();
   const previousPinned = localStorage.getItem(CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY);
+  const previousAutoHide = localStorage.getItem(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY);
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   localStorage.removeItem(CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY);
+  localStorage.removeItem(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY);
   return {
     [Symbol.dispose]() {
       __setClientSettingsForTests(previousSettings);
       if (previousPinned === null)
         localStorage.removeItem(CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY);
       else localStorage.setItem(CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY, previousPinned);
+      if (previousAutoHide === null) localStorage.removeItem(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY);
+      else localStorage.setItem(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY, previousAutoHide);
     },
   };
 }
@@ -137,7 +149,7 @@ describe("panel shortcuts floating dock and header controls", () => {
 
     await trigger.click();
     await expect.element(page.getByRole("menu")).toBeVisible();
-    for (const label of ["Browser", "Terminal", "Files", "Diff", "Side chat"]) {
+    for (const label of ["Browser", "Terminal", "Files", "Diff", "Subagents", "Side chat"]) {
       await expect
         .element(page.getByRole("menuitem", { name: new RegExp(`^${label}`) }))
         .toBeVisible();
@@ -167,6 +179,7 @@ describe("panel shortcuts floating dock and header controls", () => {
     });
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     const menu = page.getByRole("menu").element();
     await act(() => {
       menu.dispatchEvent(
@@ -302,6 +315,7 @@ describe("panel shortcuts floating dock and header controls", () => {
       .toHaveAttribute("aria-pressed", "false");
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     const unpinIcon = page
       .getByRole("button", { name: "Unpin Browser" })
       .element()
@@ -422,6 +436,112 @@ describe("panel shortcuts floating dock and header controls", () => {
       expect(dock.style.top).toBe("");
       expect(dock.style.right).toBe("304px");
     });
+  });
+
+  it("stays visible by default, auto-hides when enabled in the menu, and reveals on pointer proximity", async () => {
+    using _prepare = prepareTest();
+    const shortcuts = defaultShortcuts();
+    await using screen = await render(
+      <div data-chat-canvas className="relative h-full w-full">
+        <div className="messages-timeline-scroll h-full w-full">
+          <div data-testid="timeline-content" className="h-24 w-full" />
+        </div>
+        <PanelShortcutsFloatingDock shortcuts={shortcuts} />
+      </div>,
+      { container: chatColumnContainer("44rem", "28rem") },
+    );
+
+    const canvas = screen.container.querySelector<HTMLElement>("[data-chat-canvas]")!;
+    const timelineContent = screen.getByTestId("timeline-content").element();
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]")!;
+    expect(dock.dataset.dockVisibility).toBe("always");
+    expect(dock.dataset.dockRevealed).toBe("true");
+    expect(screen.container.querySelector("[data-panel-shortcuts-handle]")).not.toBeInTheDocument();
+    // Always-visible dock leaves a clean visual gap from the timeline content.
+    expect(
+      dock.getBoundingClientRect().left - timelineContent.getBoundingClientRect().right,
+    ).toBeGreaterThanOrEqual(12);
+
+    // Enable auto-hide from the session overflow menu.
+    await screen.getByRole("button", { name: "More panel tools" }).click();
+    const autoHideToggle = page.getByRole("menuitemcheckbox", { name: "Auto-hide toolbar" });
+    await expect.element(autoHideToggle).toHaveAttribute("aria-checked", "false");
+    await autoHideToggle.click();
+    expect(readAutoHideDock()).toBe(true);
+    expect(dock.dataset.dockVisibility).toBe("auto-hide");
+    // Keeps the dock open while the menu itself is open.
+    expect(dock.dataset.dockRevealed).toBe("true");
+
+    // Closing the menu by clicking outside and moving pointer away hides the dock and shows the edge handle.
+    await userEvent.click(timelineContent, { force: true });
+    await act(() => {
+      dock.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+    });
+    await vi.waitFor(() => {
+      expect(dock.dataset.dockRevealed).toBe("false");
+    });
+    await expect.element(screen.getByRole("button", { name: "Show panel tools" })).toBeVisible();
+
+    // Approaching the right edge near the dock reveals it again.
+    const canvasRect = canvas.getBoundingClientRect();
+    const dockRect = dock.getBoundingClientRect();
+    const midY = (dockRect.top + dockRect.bottom) / 2;
+    await act(() => {
+      canvas.dispatchEvent(
+        new PointerEvent("pointermove", {
+          pointerType: "mouse",
+          clientX: canvasRect.right - 20,
+          clientY: midY,
+          bubbles: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(dock.dataset.dockRevealed).toBe("true");
+    });
+
+    // Clicking a tool button with the mouse must not pin the dock open after moving away.
+    await screen.getByRole("button", { name: "Browser" }).click();
+    await userEvent.hover(timelineContent, { position: { x: 40, y: 40 } });
+    await vi.waitFor(() => {
+      expect(dock.dataset.dockRevealed).toBe("false");
+    });
+
+    // Tapping the edge handle (touch/click fallback) reveals the dock until an outside tap.
+    const handle = screen.container.querySelector<HTMLButtonElement>(
+      "[data-panel-shortcuts-handle]",
+    )!;
+    await act(() => {
+      handle.click();
+    });
+    await vi.waitFor(() => {
+      expect(dock.dataset.dockRevealed).toBe("true");
+    });
+    await act(() => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(dock.dataset.dockRevealed).toBe("false");
+    });
+  });
+
+  it("supports pinning and triggering the subagents shortcut", async () => {
+    using _prepare = prepareTest();
+    const clicked: string[] = [];
+    const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
+    await using screen = await render(<PanelShortcutsFloatingDock shortcuts={shortcuts} />, {
+      container: chatColumnContainer("44rem"),
+    });
+
+    await screen.getByRole("button", { name: "More panel tools" }).click();
+    await page.getByRole("button", { name: "Pin Subagents" }).click();
+    expect(readPinnedShortcuts()).toEqual(["browser", "terminal", "side-chat", "subagents"]);
+
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: "Subagents" }).click();
+    expect(clicked).toEqual(["subagents"]);
   });
 });
 

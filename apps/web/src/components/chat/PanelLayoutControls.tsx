@@ -29,7 +29,15 @@ import { useUiTranslation } from "../../hooks/useUiTranslation";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -46,9 +54,16 @@ export type PanelShortcutId =
   | "pull-request"
   | "linked-items"
   | "device"
+  | "subagents"
   | "side-chat";
 
 export const CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY = "t3code:chat-header-pinned-shortcuts:v1";
+export const CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY = "t3code:chat-panel-dock-auto-hide:v1";
+
+const DOCK_PROXIMITY_REVEAL_PAD_X = 24;
+const DOCK_PROXIMITY_KEEP_PAD_X = 40;
+const DOCK_PROXIMITY_PAD_Y = 48;
+const DOCK_AUTO_HIDE_DELAY_MS = 180;
 
 const PINNED_SHORTCUTS_SCHEMA = ForwardCompatibleArray(
   Schema.Literals([
@@ -59,6 +74,7 @@ const PINNED_SHORTCUTS_SCHEMA = ForwardCompatibleArray(
     "pull-request",
     "linked-items",
     "device",
+    "subagents",
     "side-chat",
   ]),
 );
@@ -71,6 +87,11 @@ function usePinnedPanelShortcuts() {
     DEFAULT_PINNED_SHORTCUTS,
     PINNED_SHORTCUTS_SCHEMA,
   );
+}
+
+/** Whether the right-edge floating panel dock hides until the pointer approaches (default: always visible). */
+function usePanelDockAutoHide() {
+  return useLocalStorage(CHAT_PANEL_DOCK_AUTO_HIDE_STORAGE_KEY, false, Schema.Boolean);
 }
 
 export interface PanelShortcutAction {
@@ -112,9 +133,11 @@ export interface PanelLayoutControlsProps {
 function PanelShortcutsMenu({
   shortcuts,
   pinnedShortcutIds,
+  autoHideDock,
   open,
   onOpenChange,
   onTogglePin,
+  onAutoHideDockChange,
   buttonSize,
   tooltipSide,
   popupSide,
@@ -123,9 +146,11 @@ function PanelShortcutsMenu({
 }: {
   readonly shortcuts: readonly PanelShortcutAction[];
   readonly pinnedShortcutIds: readonly PanelShortcutId[];
+  readonly autoHideDock: boolean;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onTogglePin: (id: PanelShortcutId) => void;
+  readonly onAutoHideDockChange: (autoHide: boolean) => void;
   readonly buttonSize: "icon" | "icon-sm";
   readonly tooltipSide: "bottom" | "left";
   readonly popupSide: "bottom" | "left";
@@ -236,6 +261,15 @@ function PanelShortcutsMenu({
             </div>
           );
         })}
+        <MenuSeparator />
+        <MenuCheckboxItem
+          checked={autoHideDock}
+          variant="switch"
+          closeOnClick={false}
+          onCheckedChange={(checked) => onAutoHideDockChange(Boolean(checked))}
+        >
+          {gt`Auto-hide toolbar`}
+        </MenuCheckboxItem>
       </MenuPopup>
     </Menu>
   );
@@ -254,6 +288,11 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
   const dockRef = useRef<HTMLDivElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pinnedShortcutIds, setPinnedShortcutIds] = usePinnedPanelShortcuts();
+  const [autoHideDock, setAutoHideDock] = usePanelDockAutoHide();
+  const [proximityRevealed, setProximityRevealed] = useState(false);
+  const [dockHovered, setDockHovered] = useState(false);
+  const [dockFocused, setDockFocused] = useState(false);
+  const [touchRevealed, setTouchRevealed] = useState(false);
   const [detailsOffset, setDetailsOffset] = useState<{
     readonly top?: number;
     readonly right?: number;
@@ -263,6 +302,8 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
   const detailsTop = detailsPlacement?.y ?? null;
   const detailsRight = detailsPlacement?.right ?? null;
   const detailsWidth = detailsPlacement?.width ?? null;
+  const activeDetailsOffset =
+    detailsTop !== null && detailsRight !== null && detailsWidth !== null ? detailsOffset : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the inline details card via ResizeObserver to keep the floating dock clear of it along the right edge
   useEffect(() => {
@@ -324,6 +365,96 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
     };
   }, [hasShortcuts, detailsTop, detailsRight, detailsWidth]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks pointer proximity to the right-edge dock when auto-hide is enabled
+  useEffect(() => {
+    if (!hasShortcuts || !autoHideDock) return;
+    const dock = dockRef.current;
+    const hostEl = dock?.closest<HTMLElement>("[data-chat-canvas]") ?? dock?.parentElement;
+    if (!dock || !hostEl) return;
+
+    let hideTimer: number | null = null;
+    let isNear = false;
+    const ownerWindow = dock.ownerDocument.defaultView ?? window;
+
+    const clearHideTimer = () => {
+      if (hideTimer !== null) {
+        ownerWindow.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+    };
+
+    const scheduleHide = () => {
+      if (hideTimer !== null) return;
+      hideTimer = ownerWindow.setTimeout(() => {
+        hideTimer = null;
+        isNear = false;
+        setProximityRevealed(false);
+        setTouchRevealed(false);
+      }, DOCK_AUTO_HIDE_DELAY_MS);
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const hostRect = hostEl.getBoundingClientRect();
+      const shiftedFromRightEdge = dock.style.right !== "";
+      // Fast-path skip dock layout reads when the cursor is far from the right edge.
+      if (!isNear && !shiftedFromRightEdge && event.clientX < hostRect.right - 96) return;
+      const dockWidth = dock.offsetWidth;
+      const dockHeight = dock.offsetHeight;
+      if (dockWidth <= 0 || dockHeight <= 0) return;
+      const dockRect = dock.getBoundingClientRect();
+      // offsetLeft ignores the horizontal hide transform, giving the dock's resting left edge.
+      const anchorLeft = hostRect.left + dock.offsetLeft;
+      const anchorRight = shiftedFromRightEdge ? anchorLeft + dockWidth + 16 : hostRect.right;
+      const padX = isNear ? DOCK_PROXIMITY_KEEP_PAD_X : DOCK_PROXIMITY_REVEAL_PAD_X;
+      const nearX = event.clientX >= anchorLeft - padX && event.clientX <= anchorRight;
+      const nearY =
+        event.clientY >= dockRect.top - DOCK_PROXIMITY_PAD_Y &&
+        event.clientY <= dockRect.bottom + DOCK_PROXIMITY_PAD_Y;
+      if (nearX && nearY) {
+        clearHideTimer();
+        if (!isNear) {
+          isNear = true;
+          setProximityRevealed(true);
+        }
+      } else if (isNear) {
+        scheduleHide();
+      }
+    };
+
+    const handlePointerLeave = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      if (isNear) {
+        scheduleHide();
+      }
+    };
+
+    hostEl.addEventListener("pointermove", handlePointerMove, { passive: true });
+    hostEl.addEventListener("pointerleave", handlePointerLeave);
+    return () => {
+      clearHideTimer();
+      hostEl.removeEventListener("pointermove", handlePointerMove);
+      hostEl.removeEventListener("pointerleave", handlePointerLeave);
+    };
+  }, [hasShortcuts, autoHideDock]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismisses a touch-revealed auto-hidden dock when tapping outside it
+  useEffect(() => {
+    if (!autoHideDock || !touchRevealed) return;
+    const dock = dockRef.current;
+    if (!dock) return;
+    const ownerDocument = dock.ownerDocument;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && dock.contains(target)) return;
+      setTouchRevealed(false);
+    };
+    ownerDocument.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      ownerDocument.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [autoHideDock, touchRevealed]);
+
   if (!hasShortcuts) return null;
   const pinnedShortcuts = shortcuts.filter((action) => pinnedShortcutIds.includes(action.id));
   const togglePinnedShortcut = (id: PanelShortcutId) => {
@@ -331,9 +462,22 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
   };
+  const handleAutoHideChange = (next: boolean) => {
+    setAutoHideDock(next);
+    setProximityRevealed(false);
+    setTouchRevealed(false);
+    if (!next) {
+      setDockHovered(false);
+    }
+  };
   const engaged = shortcuts.some((action) => action.active) || shortcutsOpen;
-  const activeDetailsOffset =
-    detailsTop !== null && detailsRight !== null && detailsWidth !== null ? detailsOffset : null;
+  const revealed =
+    !autoHideDock ||
+    proximityRevealed ||
+    dockHovered ||
+    dockFocused ||
+    shortcutsOpen ||
+    touchRevealed;
   const dockStyle: CSSProperties | undefined =
     activeDetailsOffset !== null
       ? {
@@ -343,64 +487,108 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
       : undefined;
 
   return (
-    <div
-      ref={dockRef}
-      data-panel-shortcuts-dock=""
-      role="toolbar"
-      aria-orientation="vertical"
-      aria-label={gt`More panel tools`}
-      style={dockStyle}
-      className={cn(
-        "pointer-events-auto absolute right-1.5 z-30 hidden flex-col items-center gap-0.5 rounded-xl border border-border/80 bg-card/90 p-1 shadow-xs backdrop-blur-md transition-[opacity,top,right] duration-150 motion-reduce:transition-none @min-[28rem]/chat-column:flex @min-[42rem]/chat-column:right-3",
-        activeDetailsOffset?.top === undefined && "top-[46%] -translate-y-1/2",
-        engaged ? "opacity-100" : "opacity-75 hover:opacity-100 focus-within:opacity-100",
-      )}
-    >
-      {pinnedShortcuts.map((action) => {
-        const active = Boolean(action.active);
-        return (
-          <SharedTooltipTrigger
-            key={action.id}
-            label={action.label}
-            side="left"
-            render={<span className="relative flex shrink-0" />}
-          >
-            {active ? (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-2 bottom-2 -left-1 w-0.5 rounded-r bg-primary"
-              />
-            ) : null}
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="shrink-0"
-              disabled={!action.available}
-              aria-label={action.label}
-              aria-pressed={active}
-              data-pressed={active ? "" : undefined}
-              data-panel-shortcut={action.id}
-              onClick={action.onClick}
+    <>
+      {autoHideDock && !revealed ? (
+        <button
+          type="button"
+          data-panel-shortcuts-handle=""
+          aria-label={gt`Show panel tools`}
+          style={dockStyle}
+          onClick={() => setTouchRevealed(true)}
+          className={cn(
+            "pointer-events-auto absolute right-0 z-30 hidden h-14 w-3 cursor-pointer items-center justify-end pr-0.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[28rem]/chat-column:flex",
+            activeDetailsOffset?.top === undefined && "top-[46%] -translate-y-1/2",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className="h-8 w-1 rounded-full bg-muted-foreground/30 transition-colors hover:bg-muted-foreground/60"
+          />
+        </button>
+      ) : null}
+      <div
+        ref={dockRef}
+        data-panel-shortcuts-dock=""
+        data-dock-visibility={autoHideDock ? "auto-hide" : "always"}
+        data-dock-revealed={revealed ? "true" : "false"}
+        role="toolbar"
+        aria-orientation="vertical"
+        aria-label={gt`More panel tools`}
+        style={dockStyle}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "touch") setDockHovered(true);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") setDockHovered(false);
+        }}
+        onFocus={(event) => {
+          if (event.target instanceof HTMLElement && event.target.matches(":focus-visible")) {
+            setDockFocused(true);
+          }
+        }}
+        onBlur={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+          setDockFocused(false);
+        }}
+        className={cn(
+          "absolute right-2 z-30 hidden flex-col items-center gap-1 rounded-xl border border-border/80 bg-card/90 p-1 shadow-xs backdrop-blur-md transition-[transform,opacity,top,right] duration-150 ease-out motion-reduce:transition-none @min-[28rem]/chat-column:flex @min-[42rem]/chat-column:right-3",
+          activeDetailsOffset?.top === undefined && "top-[46%] -translate-y-1/2",
+          revealed
+            ? cn(
+                "pointer-events-auto translate-x-0",
+                engaged || autoHideDock
+                  ? "opacity-100"
+                  : "opacity-85 hover:opacity-100 focus-within:opacity-100",
+              )
+            : "pointer-events-none translate-x-[calc(100%+0.75rem)] opacity-0",
+        )}
+      >
+        {pinnedShortcuts.map((action) => {
+          const active = Boolean(action.active);
+          return (
+            <SharedTooltipTrigger
+              key={action.id}
+              label={action.label}
+              side="left"
+              render={<span className="flex shrink-0" />}
             >
-              {action.icon}
-            </Button>
-          </SharedTooltipTrigger>
-        );
-      })}
-      <PanelShortcutsMenu
-        shortcuts={shortcuts}
-        pinnedShortcutIds={pinnedShortcutIds}
-        open={shortcutsOpen}
-        onOpenChange={setShortcutsOpen}
-        onTogglePin={togglePinnedShortcut}
-        buttonSize="icon"
-        tooltipSide="left"
-        popupSide="left"
-        popupAlign="center"
-        popupSideOffset={10}
-      />
-    </div>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                className="shrink-0"
+                disabled={!action.available}
+                aria-label={action.label}
+                aria-pressed={active}
+                data-pressed={active ? "" : undefined}
+                data-panel-shortcut={action.id}
+                onClick={action.onClick}
+              >
+                {action.icon}
+              </Button>
+            </SharedTooltipTrigger>
+          );
+        })}
+        {pinnedShortcuts.length > 0 ? (
+          <div aria-hidden="true" className="my-0.5 h-px w-4 shrink-0 bg-border/60" />
+        ) : null}
+        <PanelShortcutsMenu
+          shortcuts={shortcuts}
+          pinnedShortcutIds={pinnedShortcutIds}
+          autoHideDock={autoHideDock}
+          open={shortcutsOpen}
+          onOpenChange={setShortcutsOpen}
+          onTogglePin={togglePinnedShortcut}
+          onAutoHideDockChange={handleAutoHideChange}
+          buttonSize="icon-sm"
+          tooltipSide="left"
+          popupSide="left"
+          popupAlign="center"
+          popupSideOffset={12}
+        />
+      </div>
+    </>
   );
 });
 
@@ -430,6 +618,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const closeFromPanelByPointer = useRef(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pinnedShortcutIds, setPinnedShortcutIds] = usePinnedPanelShortcuts();
+  const [autoHideDock, setAutoHideDock] = usePanelDockAutoHide();
   const hasShortcuts = shortcuts !== undefined && shortcuts.length > 0;
   if (!hasShortcuts && shortcutsOpen) {
     setShortcutsOpen(false);
@@ -498,9 +687,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           <PanelShortcutsMenu
             shortcuts={shortcuts}
             pinnedShortcutIds={pinnedShortcutIds}
+            autoHideDock={autoHideDock}
             open={shortcutsOpen}
             onOpenChange={setShortcutsOpen}
             onTogglePin={togglePinnedShortcut}
+            onAutoHideDockChange={setAutoHideDock}
             buttonSize="icon-sm"
             tooltipSide="bottom"
             popupSide="bottom"

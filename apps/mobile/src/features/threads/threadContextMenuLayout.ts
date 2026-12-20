@@ -118,7 +118,7 @@ export type StoredThreadContextMenuLayout = Readonly<Record<string, ReadonlyArra
 
 export const DEFAULT_THREAD_CONTEXT_MENU_LAYOUT: ThreadContextMenuLayout = {
   quick: ["pin", "rename", "copy-thread", "archive", "delete"],
-  primary: ["snooze", "new-thread-on-branch", "continue-elsewhere", "select", "mark-unread"],
+  primary: ["snooze", "new-thread-on-branch", "continue-elsewhere", "select", "bot"],
   secondary: [
     "settle",
     "share-guest",
@@ -129,7 +129,7 @@ export const DEFAULT_THREAD_CONTEXT_MENU_LAYOUT: ThreadContextMenuLayout = {
     "copy-thread-id",
     "arrange",
     "auto-settle",
-    "bot",
+    "mark-unread",
   ],
   hidden: [],
 };
