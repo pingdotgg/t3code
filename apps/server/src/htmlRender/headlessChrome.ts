@@ -156,6 +156,26 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
 // Wait for fonts and two paint frames to capture late layout.
 const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
+// A label hidden at preview width may appear in full screen. Follow local <use>
+// references instead of testing visibility or counting every definition.
+const PREVIEW_EXPRESSION = `${SETTLE_EXPRESSION}.then(() => {
+  const nodes = new Set(document.querySelectorAll(
+    'svg[viewBox][preserveAspectRatio~="none"] :is(text, use):not(defs *, symbol *)'
+  ));
+  for (const node of nodes) {
+    if (node instanceof SVGTextElement) return true;
+    if (node instanceof SVGUseElement) {
+      const href = node.href.baseVal;
+      const target = href.startsWith("#") && document.getElementById(href.slice(1));
+      if (target) nodes.add(target);
+      continue;
+    }
+    for (const child of node.children) {
+      if (!child.matches("defs, symbol")) nodes.add(child);
+    }
+  }
+  return false;
+})`;
 // scrollHeight is at least viewport height; use the root box for shorter pages.
 const MEASURE_EXPRESSION =
   "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
@@ -484,13 +504,13 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       sessionId,
     );
 
-    const load = Effect.fnUntraced(function* (body: Uint8Array, urlFragment: string) {
+    const load = Effect.fnUntraced(function* (body: Uint8Array, fragment: string, preview = false) {
       const loaded = yield* Deferred.make<void, BrowserFailure>();
       events.body = body;
       events.loaded = loaded;
       const navigation = yield* send(
         "Page.navigate",
-        { url: `${PAGE_URL}${urlFragment}` },
+        { url: `${PAGE_URL}${fragment}` },
         Navigation,
         sessionId,
       );
@@ -498,10 +518,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         return yield* new HtmlRenderBrowserError({ reason: "the page could not be opened" });
       }
       yield* Deferred.await(loaded);
-      yield* send(
+      const { result } = yield* send(
         "Runtime.evaluate",
-        { expression: SETTLE_EXPRESSION, awaitPromise: true },
-        Ignored,
+        { expression: preview ? PREVIEW_EXPRESSION : SETTLE_EXPRESSION, awaitPromise: true },
+        Schema.Struct({ result: RemoteObject }),
         sessionId,
       );
       const measured = yield* send(
@@ -510,17 +530,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Measured,
         sessionId,
       );
-      return Math.max(0, Math.ceil(measured.result.value));
+      return {
+        contentHeight: Math.max(0, Math.ceil(measured.result.value)),
+        hasStretchableSvgText: preview && result.value === true,
+      };
     });
-
-    const hasStretchableSvgText = send(
-      "Runtime.evaluate",
-      {
-        expression: `document.querySelector('svg[viewBox][preserveAspectRatio~="none"] text') !== null`,
-      },
-      Schema.Struct({ result: RemoteObject }),
-      sessionId,
-    );
 
     const screenshot = (height: number) =>
       send(
@@ -550,7 +564,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, hasStretchableSvgText, consoleMessages, close };
+    return { load, screenshot, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -595,12 +609,15 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       profileDirectory: path.join(directory, "profile"),
     });
     const page = yield* browser.openPage(input.width, input.appearance);
-    const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
+    const { contentHeight, hasStretchableSvgText } = yield* page.load(
+      pageBody(input.html),
+      input.urlFragment,
+      true,
+    );
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
-    const { result } = yield* page.hasStretchableSvgText;
     const png = yield* page.screenshot(capturedHeight);
     const consoleMessages = [...page.consoleMessages(), ...browser.fakeIpNote()];
-    if (result.value === true) {
+    if (hasStretchableSvgText) {
       consoleMessages.push({
         level: "warning",
         text: 'SVG preserveAspectRatio="none" can stretch text in full screen or squeeze it on phones. Omit the attribute for uniform scaling or position labels outside the SVG.',
@@ -643,7 +660,7 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
         Effect.flatMap((page) =>
           page.load(body, input.urlFragment).pipe(Effect.ensuring(page.close)),
         ),
-        Effect.map((height) => [width, height] as const),
+        Effect.map(({ contentHeight }) => [width, contentHeight] as const),
       ),
     { concurrency: MEASURE_CONCURRENCY },
   );
