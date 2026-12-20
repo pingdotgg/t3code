@@ -12,6 +12,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2LaunchHold,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -19,6 +20,7 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
+  type OrchestratorMcpBlockedModel,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
@@ -84,6 +86,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -102,6 +105,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1044,6 +1048,44 @@ function threadSnooze(
   };
 }
 
+function formatQuotaHoldConstraint(hold: OrchestrationV2LaunchHold): string {
+  return hold.resetAt === null
+    ? "Delegated launches are held by a usage limit (reset time unknown)."
+    : `Delegated launches are held by a usage limit until ${hold.resetAt}.`;
+}
+
+function heldTaskNext(hold: OrchestrationV2LaunchHold): string {
+  return hold.resetAt === null
+    ? "Launch is held by an account usage limit (reset time unknown). It will start if the limit clears; cancel it with task_cancel to switch providers or models instead."
+    : `Launch is held by an account usage limit until ${hold.resetAt}. It will not start before then unless the limit clears; cancel it with task_cancel to switch providers or models instead.`;
+}
+
+function mergeLaunchHold(
+  existing: OrchestrationV2LaunchHold | undefined,
+  candidate: OrchestrationV2LaunchHold | undefined,
+): OrchestrationV2LaunchHold | undefined {
+  if (candidate === undefined) return existing;
+  if (existing === undefined) return candidate;
+  const existingMs = existing.resetAt === null ? 0 : Date.parse(existing.resetAt) || 0;
+  const candidateMs = candidate.resetAt === null ? 0 : Date.parse(candidate.resetAt) || 0;
+  return candidateMs > existingMs ? candidate : existing;
+}
+
+function launchHoldFromWindow(
+  window: { readonly resetsAt?: string | undefined } | undefined,
+  nowMs: number,
+): OrchestrationV2LaunchHold | undefined {
+  if (window === undefined) return undefined;
+  const resetMs = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+  return {
+    reason: "usage_limit",
+    resetAt:
+      window.resetsAt !== undefined && Number.isFinite(resetMs) && resetMs > nowMs
+        ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
+        : null,
+  };
+}
+
 // Provider-internal links (parentTaskId, providerInstanceId) stay out of agent results.
 function threadBackgroundWork(
   thread: Pick<OrchestrationV2ThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
@@ -1058,6 +1100,9 @@ function threadBackgroundWork(
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
         ? { childThreadId: task.childThreadId }
+        : {}),
+      ...(task.kind === "subagent" && task.launchHold !== undefined
+        ? { launchHold: task.launchHold }
         : {}),
     })),
   };
@@ -1274,6 +1319,9 @@ function threadRun(
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+    ...(run.status === "starting" && run.launchHold !== undefined
+      ? { launchHold: run.launchHold }
+      : {}),
   };
 }
 
@@ -1606,6 +1654,9 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const delegateLaunches = Option.getOrUndefined(
+    yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2341,6 +2392,13 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const launchHold =
+      status === "starting"
+        ? (executionRun?.launchHold ??
+          (delegateLaunches
+            ? yield* delegateLaunches.launchHoldFor(modelSelection.instanceId, modelSelection.model)
+            : undefined))
+        : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2380,11 +2438,18 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(launchHold === undefined ? {} : { launchHold }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
         ? result
-        : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+        : {
+            ...result,
+            next:
+              launchHold === undefined
+                ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
+                : heldTaskNext(launchHold),
+          };
     if (
       acknowledgeTerminal &&
       isTerminalTaskStatus(status) &&
@@ -3255,6 +3320,8 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const nowMs = yield* Clock.currentTimeMillis;
+      const delegateBlocks = delegateLaunches ? yield* delegateLaunches.quotaBlockDetails : [];
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3275,6 +3342,53 @@ const make = Effect.gen(function* () {
             enabledForCaller(provider) ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
+          const checkQuota = constraints.length === 0 && provider.auth.status !== "unauthenticated";
+          let accountQuotaHold: OrchestrationV2LaunchHold | undefined;
+          const blockedModelsBySlug = new Map<string, OrchestrationV2LaunchHold>();
+          if (checkQuota) {
+            for (const block of delegateBlocks) {
+              if (block.instanceId !== provider.instanceId) continue;
+              const hold: OrchestrationV2LaunchHold = {
+                reason: block.reason,
+                resetAt: block.resetAt,
+              };
+              if (block.model === null) {
+                accountQuotaHold = mergeLaunchHold(accountQuotaHold, hold);
+              } else {
+                blockedModelsBySlug.set(
+                  block.model,
+                  mergeLaunchHold(blockedModelsBySlug.get(block.model), hold) ?? hold,
+                );
+              }
+            }
+            accountQuotaHold = mergeLaunchHold(
+              accountQuotaHold,
+              launchHoldFromWindow(exhaustedUsageWindow(provider, nowMs, null), nowMs),
+            );
+            if (accountQuotaHold === undefined) {
+              for (const model of provider.models) {
+                const hold = launchHoldFromWindow(
+                  exhaustedUsageWindow(provider, nowMs, model.slug),
+                  nowMs,
+                );
+                if (hold !== undefined) {
+                  blockedModelsBySlug.set(
+                    model.slug,
+                    mergeLaunchHold(blockedModelsBySlug.get(model.slug), hold) ?? hold,
+                  );
+                }
+              }
+            }
+          }
+          const blockedModels: ReadonlyArray<OrchestratorMcpBlockedModel> = [
+            ...blockedModelsBySlug.entries(),
+          ]
+            .map(([model, hold]) => ({ model, reason: hold.reason, resetAt: hold.resetAt }))
+            .toSorted((left, right) => left.model.localeCompare(right.model));
+          const capabilityConstraints =
+            accountQuotaHold === undefined
+              ? [...constraints]
+              : [...constraints, formatQuotaHoldConstraint(accountQuotaHold)];
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3296,6 +3410,10 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
+              const quotaHold = mergeLaunchHold(
+                accountQuotaHold,
+                blockedModelsBySlug.get(model.slug),
+              );
               return {
                 id: model.slug,
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
@@ -3303,6 +3421,7 @@ const make = Effect.gen(function* () {
                   : { label: model.name }),
                 ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                ...(quotaHold === undefined ? {} : { quotaHold }),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
@@ -3310,9 +3429,11 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
+            canRunChildTask: capabilityConstraints.length === 0,
+            canRunCrossProviderChildTask: capabilityConstraints.length === 0,
+            constraints: capabilityConstraints,
+            ...(accountQuotaHold === undefined ? {} : { quotaHold: accountQuotaHold }),
+            ...(blockedModels.length === 0 ? {} : { blockedModels }),
           };
         }),
         features: {

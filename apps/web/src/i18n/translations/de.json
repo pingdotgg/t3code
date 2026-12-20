@@ -23853,5 +23853,11 @@
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "f1c37bd77d70c21c": "Durch Nutzungslimit zurückgehalten",
+  "5cbad21d10e5ce45": ["Durch Nutzungslimit zurückgehalten bis ", ["resetAt"]],
+  "77526189a9ba3873": ["Durch Nutzungslimit zurückgehalten · ", ["label"]],
+  "a881d91de290b0a5": "Subagent durch Nutzungslimit zurückgehalten",
+  "887dc19583cde962": ["Durch Nutzungslimit zurückgehalten bis ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagent durch Nutzungslimit zurückgehalten bis ", ["resetAt"]]
 }

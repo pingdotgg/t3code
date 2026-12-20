@@ -14595,5 +14595,16 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "f1c37bd77d70c21c": "Bloqué par la limite d’utilisation",
+  "5cbad21d10e5ce45": ["Bloqué par la limite d’utilisation jusqu’à ", ["resetAt"]],
+  "77526189a9ba3873": ["Bloqué par la limite d’utilisation · ", ["label"]],
+  "a881d91de290b0a5": "Sous-agent bloqué par la limite d’utilisation",
+  "887dc19583cde962": [
+    "Bloqué par la limite d’utilisation jusqu’à ",
+    ["resetAt"],
+    " · ",
+    ["label"]
+  ],
+  "b99e8481143cd016": ["Sous-agent bloqué par la limite d’utilisation jusqu’à ", ["resetAt"]]
 }

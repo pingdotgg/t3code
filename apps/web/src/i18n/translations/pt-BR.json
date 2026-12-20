@@ -23791,5 +23791,11 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "f1c37bd77d70c21c": "Retido pelo limite de uso",
+  "5cbad21d10e5ce45": ["Retido pelo limite de uso até ", ["resetAt"]],
+  "77526189a9ba3873": ["Retido pelo limite de uso · ", ["label"]],
+  "a881d91de290b0a5": "Subagente retido pelo limite de uso",
+  "887dc19583cde962": ["Retido pelo limite de uso até ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagente retido pelo limite de uso até ", ["resetAt"]]
 }

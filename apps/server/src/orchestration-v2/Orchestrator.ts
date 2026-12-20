@@ -928,13 +928,26 @@ function withoutPreparationResult(
   return rest;
 }
 
+function withoutLaunchHold<T extends { readonly launchHold?: unknown }>(value: T): T {
+  if (value.launchHold === undefined) return value;
+  const { launchHold: _launchHold, ...rest } = value;
+  return rest as T;
+}
+
+function sameLaunchHold(
+  left: OrchestrationV2Subagent["launchHold"],
+  right: OrchestrationV2Subagent["launchHold"],
+): boolean {
+  return left?.reason === right?.reason && left?.resetAt === right?.resetAt;
+}
+
 /** Stop ended this task, so its result is not delivered to the parent agent. */
 function cancelledAppOwnedTask(
   task: OrchestrationV2Subagent,
   now: DateTime.Utc,
 ): OrchestrationV2Subagent {
   return {
-    ...task,
+    ...withoutLaunchHold(task),
     status: "cancelled",
     completedAt: now,
     updatedAt: now,
@@ -1473,7 +1486,12 @@ function queuedRunCancellationEvents(
       ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
-      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+      payload: {
+        ...withoutLaunchHold(run),
+        status: "cancelled",
+        queuePosition: null,
+        completedAt: now,
+      },
     },
   ];
   if (attempt !== undefined && rootNode !== undefined) {
@@ -6670,7 +6688,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const cancelledRuns = new Map<RunId, OrchestrationV2Run>();
       for (const run of runsToCancel) {
         const cancelled = {
-          ...run,
+          ...withoutLaunchHold(run),
           status: "cancelled" as const,
           queuePosition: null,
           completedAt: now,
@@ -11771,7 +11789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const task: OrchestrationV2Subagent = {
-      ...original,
+      ...withoutLaunchHold(original),
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,
@@ -14891,7 +14909,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodeId: state.rootNode.id,
       providerInstanceId: state.run.providerInstanceId,
       occurredAt: now,
-      payload: { ...state.run, status: "failed", completedAt: now },
+      payload: { ...withoutLaunchHold(state.run), status: "failed", completedAt: now },
     });
   });
 
@@ -15418,7 +15436,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...base,
       type: "run.updated",
       payload: {
-        ...runWithoutDelegatedCompletion,
+        ...withoutLaunchHold(runWithoutDelegatedCompletion),
         status: "interrupted",
         completedAt: input.now,
       },
@@ -16345,7 +16363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: rootNode.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, status: "interrupted", completedAt: now },
+        payload: { ...withoutLaunchHold(run), status: "interrupted", completedAt: now },
       });
       // Stop cancels a pending restart, so it must end the turn that restart could not stop.
       const supersededTurn = providerTurns.findLast(
@@ -16570,7 +16588,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: task.id,
         cleanup: true,
         occurredAt: now,
-        payload: { ...item, status: task.status, completedAt: task.completedAt, updatedAt: now },
+        payload: {
+          ...withoutLaunchHold(item),
+          status: task.status,
+          completedAt: task.completedAt,
+          updatedAt: now,
+        },
       });
     }
   });
@@ -17565,24 +17588,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const childRun =
         taskRuns.length === 0
           ? options.task.id === forkedFrom.nodeId
-            ? options.resultRun
+            ? (options.resultRun ??
+              (options.syncRunId === undefined
+                ? undefined
+                : childControls.runs.find((candidate) => candidate.id === options.syncRunId)))
             : undefined
           : delegatedTaskResultRun(taskRuns);
       if (childRun === undefined) return;
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
       if (terminalStatus === null) {
-        if (childRun.delegatedTaskId === undefined || childRun.id !== options.syncRunId) return;
+        const isFollowup = childRun.delegatedTaskId !== undefined;
+        const isOriginalSync =
+          !isFollowup &&
+          options.task.id === forkedFrom.nodeId &&
+          (childRun.id === options.resultRun?.id ||
+            childRun.launchHold !== undefined ||
+            options.task.launchHold !== undefined);
+        if ((!isFollowup && !isOriginalSync) || childRun.id !== options.syncRunId) return;
         const task = options.task;
-        const status: OrchestrationV2Subagent["status"] =
-          childRun.status === "queued"
+        const status: OrchestrationV2Subagent["status"] = isFollowup
+          ? childRun.status === "queued"
             ? childRun.queueHeld === true
               ? "idle"
               : "pending"
             : childRun.status === "waiting"
               ? "waiting"
-              : "running";
-        if (task.result !== null || task.status === status) return;
+              : "running"
+          : task.status;
+        const nextLaunchHold = childRun.status === "starting" ? childRun.launchHold : undefined;
+        const statusChanged = task.status !== status;
+        const holdChanged = !sameLaunchHold(task.launchHold, nextLaunchHold);
+        if (task.result !== null || (!statusChanged && !holdChanged)) return;
         const parent = yield* projectionStore.getThreadRecords(
           childControls.thread.lineage.parentThreadId,
           ["nodes", "turnItems"],
@@ -17596,15 +17633,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: task.providerInstanceId,
           occurredAt: now,
         };
-        const node = parent.nodes.find((row) => row.id === task.id);
+        const node = statusChanged ? parent.nodes.find((row) => row.id === task.id) : undefined;
         const item = parent.turnItems.find(
-          (row) => row.type === "subagent" && row.subagentId === task.id,
+          (row): row is Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> =>
+            row.type === "subagent" && row.subagentId === task.id,
         );
+        const launchHoldPatch = nextLaunchHold === undefined ? {} : { launchHold: nextLaunchHold };
         yield* writeSystemEvents([
           {
             ...scope,
             type: "subagent.updated",
-            payload: { ...task, status, completedAt: null, updatedAt: now },
+            payload: {
+              ...withoutLaunchHold(task),
+              ...launchHoldPatch,
+              status,
+              completedAt: null,
+              updatedAt: now,
+            },
           },
           ...(node === undefined
             ? []
@@ -17621,7 +17666,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 {
                   ...scope,
                   type: "turn-item.updated" as const,
-                  payload: { ...item, status, completedAt: null, updatedAt: now },
+                  payload: {
+                    ...withoutLaunchHold(item),
+                    ...launchHoldPatch,
+                    status,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
                 },
               ]),
         ]);
@@ -17754,10 +17805,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
       const parentTurnItem = parentTask.turnItems.find(
-        (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
+        (candidate): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> =>
+          candidate.type === "subagent" && candidate.subagentId === task.id,
       );
       const updatedTask: OrchestrationV2Subagent = {
-        ...task,
+        ...withoutLaunchHold(task),
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
@@ -17851,7 +17903,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 driver: task.driver,
                 occurredAt: now,
                 payload: {
-                  ...parentTurnItem,
+                  ...withoutLaunchHold(parentTurnItem),
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,
@@ -17928,15 +17980,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const task of openTasks) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
-      if (
+      const syncRun =
+        options?.syncRunId === undefined
+          ? undefined
+          : childControls.runs.find((candidate) => candidate.id === options.syncRunId);
+      const syncOriginalHold =
         task.id === forkedFrom.nodeId &&
-        (cancelled ? cancelAwaitsWork : progress.state !== "result_available")
-      )
-        continue;
+        task.result === null &&
+        syncRun !== undefined &&
+        syncRun.delegatedTaskId === undefined &&
+        delegatedTaskTerminalStatus(runOutcome(syncRun)) === null &&
+        (syncRun.launchHold !== undefined || task.launchHold !== undefined);
+      const canFinalizeOriginal = cancelled
+        ? !cancelAwaitsWork
+        : progress.state === "result_available";
+      if (task.id === forkedFrom.nodeId && !syncOriginalHold && !canFinalizeOriginal) continue;
       yield* finalizeAppOwnedSubagentTask(childControls, {
         ...options,
         task,
-        ...(progress.resultRun === undefined ? {} : { resultRun: progress.resultRun }),
+        ...(syncOriginalHold && !canFinalizeOriginal
+          ? { resultRun: syncRun }
+          : progress.resultRun === undefined
+            ? {}
+            : { resultRun: progress.resultRun }),
       });
     }
 
@@ -19959,8 +20025,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (String(stored.commandId).startsWith("command:runtime-reconcile:")) return held;
         return (
           held ||
+          run.status === "starting" ||
+          run.status === "running" ||
           (run.delegatedTaskId !== undefined &&
-            (run.status === "queued" || run.status === "starting" || run.status === "waiting")) ||
+            (run.status === "queued" || run.status === "waiting")) ||
           run.status === "completed" ||
           run.status === "interrupted" ||
           run.status === "failed" ||

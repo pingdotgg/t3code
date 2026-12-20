@@ -600,6 +600,29 @@ describe("deriveRunningSubagentCount", () => {
     expect(deriveRunningSubagentCount(input)).toBe(1);
   });
 
+  it("preserves launchHold on active subagent turn items", () => {
+    const launchHold = {
+      reason: "usage_limit" as const,
+      resetAt: "2026-12-25T03:00:00.000Z",
+    };
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        {
+          id: "subagent-item-1",
+          type: "subagent",
+          status: "running",
+          title: "Held delegate",
+          origin: "app_owned",
+          subagentId: "task-1",
+          launchHold,
+        },
+      ],
+    });
+    expect(tasks).toMatchObject([{ taskId: "task-1", kind: "subagent", launchHold }]);
+  });
+
   it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {
     expect(
       deriveRunningSubagentCount({

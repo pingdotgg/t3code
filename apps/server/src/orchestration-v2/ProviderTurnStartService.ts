@@ -1,4 +1,8 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  DELEGATE_QUOTA_HOLD_FAILURE_CODE,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+} from "@t3tools/contracts";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -250,6 +254,17 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
   }
   return undefined;
 });
+
+const withoutLaunchHold = (run: OrchestrationV2Run): OrchestrationV2Run => {
+  if (run.launchHold === undefined) return run;
+  const { launchHold: _launchHold, ...rest } = run;
+  return rest;
+};
+
+const sameLaunchHold = (
+  left: OrchestrationV2Run["launchHold"],
+  right: OrchestrationV2Run["launchHold"],
+): boolean => left?.reason === right?.reason && left?.resetAt === right?.resetAt;
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
 const RETRY_ADMISSION = "retry-admission";
@@ -711,7 +726,10 @@ export const layer: Layer.Layer<
           ...(status === "starting"
             ? []
             : ([
-                { type: "run.updated", payload: { ...run, status, ...started, completedAt: now } },
+                {
+                  type: "run.updated",
+                  payload: { ...withoutLaunchHold(run), status, ...started, completedAt: now },
+                },
                 {
                   type: "run-attempt.updated",
                   payload: { ...attempt, status, ...started, completedAt: now },
@@ -3044,7 +3062,7 @@ export const layer: Layer.Layer<
         updatedAt: now,
       };
       const runningRun: OrchestrationV2Run = {
-        ...run,
+        ...withoutLaunchHold(run),
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
@@ -3615,6 +3633,49 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
+        const failDelegateQuotaHold = Effect.fn("ProviderTurnStartService.failDelegateQuotaHold")(
+          function* (error: DelegateLaunches.DelegateLaunchQuotaHoldError) {
+            const projection = yield* projectionStore.getTurnStartContext(
+              input.threadId,
+              input.runId,
+            );
+            const run = projection.runs.find((candidate) => candidate.id === input.runId);
+            if (
+              run === undefined ||
+              run.status !== "starting" ||
+              run.activeAttemptId === null ||
+              run.rootNodeId === null
+            )
+              return;
+            const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+            const attempt = projection.attempts.find(
+              (candidate) => candidate.id === run.activeAttemptId,
+            );
+            if (rootNode === undefined || attempt === undefined) return;
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "delegate-quota-hold",
+              status: "failed",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: run.providerThreadId,
+              item: {
+                type: "error",
+                title: "Usage limit reached",
+                failure: makeProviderFailure({
+                  class: "usage_limit",
+                  code: DELEGATE_QUOTA_HOLD_FAILURE_CODE,
+                  message: error.message,
+                  retryable: false,
+                  resetAt: error.resetAt,
+                }),
+              },
+            });
+          },
+        );
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
@@ -3638,11 +3699,58 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              const attemptId = run.activeAttemptId;
+              const onHoldChange = Effect.fn("ProviderTurnStartService.onHoldChange")(
+                function* (hold: OrchestrationV2Run["launchHold"]) {
+                  const { runs: currentRuns } = yield* projectionStore.getThreadRecords(
+                    input.threadId,
+                    ["runs"],
+                    { runIds: [input.runId] },
+                  );
+                  const current = currentRuns[0];
+                  if (
+                    current?.status !== "starting" ||
+                    current.activeAttemptId !== attemptId ||
+                    sameLaunchHold(current.launchHold, hold)
+                  )
+                    return;
+                  const nextRun: OrchestrationV2Run = {
+                    ...withoutLaunchHold(current),
+                    ...(hold === undefined ? {} : { launchHold: hold }),
+                  };
+                  const now = yield* DateTime.now;
+                  yield* eventSink.writeIfRunCurrent({
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    activeAttemptId: attemptId,
+                    expectedStatus: "starting",
+                    events: [
+                      {
+                        id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+                        type: "run.updated",
+                        threadId: input.threadId,
+                        runId: input.runId,
+                        ...(current.rootNodeId === null ? {} : { nodeId: current.rootNodeId }),
+                        providerInstanceId: current.providerInstanceId,
+                        occurredAt: now,
+                        payload: nextRun,
+                      },
+                    ],
+                  });
+                },
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to update delegated run launch hold.", {
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    cause,
+                  }),
+                ),
+              );
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                run.activeAttemptId,
-                input.launchSlot,
+                attemptId,
+                { ...input.launchSlot, onHoldChange },
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
@@ -3707,6 +3815,9 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateLaunchQuotaHoldError: failDelegateQuotaHold,
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

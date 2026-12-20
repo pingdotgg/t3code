@@ -831,6 +831,93 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
+  it.live.skipIf(windowsHost)(
+    "keys Claude OAuth-token instances separately while preserving shared continuation and isolating default organization metadata",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixtures = yield* makeTildeProviderFixtures();
+        yield* fs.writeFileString(
+          path.join(fixtures.claudeHomePath, ".claude.json"),
+          JSON.stringify({ oauthAccount: { organizationUuid: "default-org-id" } }),
+        );
+        const tokenA = "synthetic-oauth-account-a";
+        const tokenB = "synthetic-oauth-account-b";
+        const sharedConfig = makeClaudeConfig({
+          enabled: true,
+          binaryPath: fixtures.claudeBinaryPath,
+          homePath: fixtures.claudeHomePath,
+        });
+        const defaultId = ProviderInstanceId.make("claude_default_pool");
+        const poolAId = ProviderInstanceId.make("claude_pool_a");
+        const poolBId = ProviderInstanceId.make("claude_pool_b");
+        const poolADupId = ProviderInstanceId.make("claude_pool_a_dup");
+
+        const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [defaultId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "allowed",
+              config: sharedConfig,
+            },
+            [poolAId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: tokenA, sensitive: true }],
+              config: sharedConfig,
+            },
+            [poolBId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: tokenB, sensitive: true }],
+              config: sharedConfig,
+            },
+            [poolADupId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              usageAccess: "allowed",
+              environment: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: tokenA, sensitive: true }],
+              config: sharedConfig,
+            },
+          },
+        });
+
+        const defaultInstance = (yield* registry.getInstance(defaultId))!;
+        const poolA = (yield* registry.getInstance(poolAId))!;
+        const poolB = (yield* registry.getInstance(poolBId))!;
+        const poolADup = (yield* registry.getInstance(poolADupId))!;
+
+        expect(poolA.continuationIdentity.continuationKey).toBe(
+          defaultInstance.continuationIdentity.continuationKey,
+        );
+        expect(poolB.continuationIdentity.continuationKey).toBe(
+          defaultInstance.continuationIdentity.continuationKey,
+        );
+        expect(poolA.usageLimitKeyIsCredential).toBe(true);
+        expect(poolB.usageLimitKeyIsCredential).toBe(true);
+        expect(defaultInstance.usageLimitKeyIsCredential).toBeUndefined();
+        expect(poolA.usageLimitKey).toBeDefined();
+        expect(poolB.usageLimitKey).toBeDefined();
+        expect(poolA.usageLimitKey).not.toBe(poolB.usageLimitKey);
+        expect(poolA.usageLimitKey).toBe(poolADup.usageLimitKey);
+        expect(poolA.usageLimitKey).not.toBe(defaultInstance.usageLimitKey);
+        expect(poolA.usageLimitKey).not.toContain(tokenA);
+        expect(poolB.usageLimitKey).not.toContain(tokenB);
+
+        const [defaultSnapshot, poolASnapshot] = yield* Effect.all(
+          [defaultInstance.snapshot.refresh, poolA.snapshot.refresh],
+          { concurrency: "unbounded" },
+        );
+        expect(defaultSnapshot.auth.workspaceId).toBe("default-org-id");
+        expect(poolASnapshot.auth.workspaceId).toBeUndefined();
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
+  );
+
   it.live.skipIf(windowsHost)("refreshes Claude usage after redeeming a reset", () =>
     Effect.gen(function* () {
       const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed");

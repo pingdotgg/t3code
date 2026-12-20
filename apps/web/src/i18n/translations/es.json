@@ -23782,5 +23782,11 @@
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
-  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "f1c37bd77d70c21c": "En espera por límite de uso",
+  "5cbad21d10e5ce45": ["En espera por límite de uso hasta ", ["resetAt"]],
+  "77526189a9ba3873": ["En espera por límite de uso · ", ["label"]],
+  "a881d91de290b0a5": "Subagente en espera por límite de uso",
+  "887dc19583cde962": ["En espera por límite de uso hasta ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagente en espera por límite de uso hasta ", ["resetAt"]]
 }

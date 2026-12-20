@@ -8,6 +8,7 @@ import type {
   EnvironmentId,
   MessageId,
   OrchestrationProjectShell,
+  OrchestrationV2LaunchHold,
   OrchestrationV2ProviderGoal,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
@@ -113,6 +114,7 @@ export interface ThreadRunSummary {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
   };
+  readonly launchHold?: OrchestrationV2LaunchHold;
 }
 
 export interface ThreadRuntimeSummary {

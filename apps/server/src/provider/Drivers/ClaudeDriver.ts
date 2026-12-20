@@ -1,11 +1,13 @@
 import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -89,6 +91,7 @@ export type ClaudeDriverEnv =
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
+  | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | HttpClient.HttpClient
@@ -157,6 +160,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const digest = yield* Digest.Digest;
+    const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() || undefined;
+    // Key injected OAuth tokens by a one-way digest so pool accounts do not share a gate queue,
+    // while keeping continuationGroupKey shared for session failover.
+    const usageLimitKey =
+      oauthToken !== undefined
+        ? `claude:oauth-token:${yield* digest
+            .digest(Digest.sha256, new TextEncoder().encode(`claude-oauth-token:\0${oauthToken}`))
+            .pipe(Effect.map(Hex.encode), Effect.orDie)}`
+        : (yield* HostProcess.Platform) === "darwin"
+          ? configDir
+          : undefined;
+    const usageLimitKeyIsCredential = oauthToken !== undefined;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
@@ -231,11 +247,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    const readOrganizationId = usageAccess.pipe(
-      Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
-      ),
-    );
+    const readOrganizationId =
+      oauthToken !== undefined
+        ? Effect.undefined
+        : usageAccess.pipe(
+            Effect.flatMap((allowed) =>
+              allowed
+                ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath)
+                : Effect.undefined,
+            ),
+          );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -246,7 +267,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
             _tag: "fresh" as const,
             capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
+              workspaceId !== undefined &&
+              Boolean(capabilities.subscriptionType) &&
+              !capabilities.apiKeySource &&
+              oauthToken === undefined
+                ? { ...capabilities, workspaceId }
+                : capabilities,
           })),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
@@ -312,16 +338,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               scopedLimitNames,
               // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
               (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-                      : Effect.undefined,
-                  ),
-                  Effect.provideService(HttpClient.HttpClient, httpClient),
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                ),
+                oauthToken !== undefined
+                  ? Effect.undefined
+                  : usageAccess.pipe(
+                      Effect.flatMap((allowed) =>
+                        allowed
+                          ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                          : Effect.undefined,
+                      ),
+                      Effect.provideService(HttpClient.HttpClient, httpClient),
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, path),
+                    ),
             ),
           ),
           Effect.tap((provider) =>
@@ -531,8 +559,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ...fallbackContinuationIdentity,
         continuationKey: continuationGroupKey,
       },
-      // macOS keys logins by the literal config directory, even across symlinks.
-      ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
+      // macOS keys logins by the literal config directory, even across symlinks;
+      // injected OAuth tokens key by their one-way digest.
+      ...(usageLimitKey !== undefined ? { usageLimitKey } : {}),
+      ...(usageLimitKeyIsCredential ? { usageLimitKeyIsCredential: true } : {}),
       displayName,
       accentColor,
       enabled,

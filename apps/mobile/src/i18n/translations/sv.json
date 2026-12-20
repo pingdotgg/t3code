@@ -14399,5 +14399,11 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "f1c37bd77d70c21c": "Pausad av användningsgräns",
+  "5cbad21d10e5ce45": ["Pausad av användningsgräns till ", ["resetAt"]],
+  "77526189a9ba3873": ["Pausad av användningsgräns · ", ["label"]],
+  "a881d91de290b0a5": "Subagent pausad av användningsgräns",
+  "887dc19583cde962": ["Pausad av användningsgräns till ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagent pausad av användningsgräns till ", ["resetAt"]]
 }

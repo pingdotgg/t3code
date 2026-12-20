@@ -68,6 +68,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -2272,6 +2273,297 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   getThreadRecords: () => Effect.succeed(parentProjection([])),
                 }),
             }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "surfaces DelegateLaunches model and account quota holds in orchestrator_capabilities, task_status, and thread reads",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const defaultId = ProviderInstanceId.make("claudeAgent");
+        const poolId = ProviderInstanceId.make("claude_pool");
+        const accountBlockedId = ProviderInstanceId.make("claude_spent");
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+        const accountResetAt = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
+        const parentThreadId = ThreadId.make("thread:quota-visibility-parent");
+        const childThreadId = ThreadId.make("thread:quota-visibility-child");
+        const parentRunId = RunId.make("run:quota-visibility-parent");
+        const childRunId = RunId.make("run:quota-visibility-child");
+        const taskId = NodeId.make("node:delegated-task:quota-visibility");
+        const launchHold = { reason: "usage_limit" as const, resetAt };
+
+        const providers: ReadonlyArray<ServerProvider> = [
+          {
+            ...providerSnapshot({ instanceId: defaultId, driver, model: "claude-fable-5-2" }),
+            models: [
+              {
+                slug: "claude-fable-5-2",
+                name: "Claude Fable 5.2",
+                isCustom: false,
+                capabilities: null,
+              },
+              {
+                slug: "claude-opus-5-5",
+                name: "Claude Opus 5.5",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+          },
+          {
+            ...providerSnapshot({ instanceId: poolId, driver, model: "claude-fable-5-2" }),
+            models: [
+              {
+                slug: "claude-fable-5-2",
+                name: "Claude Fable 5.2",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+          },
+          providerSnapshot({ instanceId: accountBlockedId, driver, model: "claude-opus-5-5" }),
+        ];
+
+        const childRun: OrchestrationV2Run = {
+          id: childRunId,
+          threadId: childThreadId,
+          ordinal: 1,
+          providerInstanceId: defaultId,
+          modelSelection: { instanceId: defaultId, model: "claude-fable-5-2" },
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:quota-child-user"),
+          rootNodeId: NodeId.make("node:quota-child-root"),
+          activeAttemptId: null,
+          status: "starting",
+          requestedAt: now,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          launchHold,
+        };
+        const parentSubagent: OrchestrationV2Subagent = {
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId: NodeId.make("node:quota-parent-root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId: defaultId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Review",
+          title: "Held review",
+          model: "claude-fable-5-2",
+          modelSelection: { instanceId: defaultId, model: "claude-fable-5-2" },
+          completionWake: "always",
+          status: "running",
+          launchHold,
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        };
+        const projectId = ProjectId.make("project:quota-visibility");
+        const parentShell: OrchestrationV2ThreadShell = {
+          ...liveThreadShell(parentThreadId),
+          projectId,
+          pendingBackgroundTasks: [
+            {
+              taskId,
+              kind: "subagent",
+              childThreadId,
+              description: "Held review",
+              launchHold,
+            },
+          ],
+        };
+        const childShell: OrchestrationV2ThreadShell = {
+          ...liveThreadShell(childThreadId, { activeRunId: childRunId }),
+          projectId,
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentThreadId,
+          },
+          latestRunId: childRunId,
+          status: "starting",
+        };
+        const fakeLaunches = DelegateLaunches.DelegateLaunches.of({
+          quotaBlocks: Effect.succeed([
+            [defaultId, "claude-fable-5-2"],
+            [accountBlockedId, null],
+          ]),
+          quotaBlockDetails: Effect.succeed([
+            { instanceId: defaultId, model: "claude-fable-5-2", reason: "usage_limit", resetAt },
+            {
+              instanceId: accountBlockedId,
+              model: null,
+              reason: "usage_limit",
+              resetAt: accountResetAt,
+            },
+          ]),
+          launchHoldFor: (instanceId, model) =>
+            Effect.succeed(
+              instanceId === defaultId && model === "claude-fable-5-2" ? launchHold : undefined,
+            ),
+          acquire: () => Effect.die("unused"),
+          accepted: () => Effect.void,
+          observe: () => Effect.void,
+          finish: () => Effect.void,
+        });
+
+        const scope: McpInvocationScope = {
+          environmentId: defaultEnvDescriptor.environmentId,
+          requestNamespace: "provider-session:quota-visibility",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:quota-visibility",
+            providerInstanceId: defaultId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const capabilities = yield* service.capabilities(scope);
+          const defaultCap = capabilities.providers.find(
+            (p) => p.providerInstanceId === defaultId,
+          )!;
+          const poolCap = capabilities.providers.find((p) => p.providerInstanceId === poolId)!;
+          const spentCap = capabilities.providers.find(
+            (p) => p.providerInstanceId === accountBlockedId,
+          )!;
+
+          assert.isTrue(defaultCap.canRunChildTask);
+          assert.isUndefined(defaultCap.quotaHold);
+          assert.deepEqual(defaultCap.blockedModels, [
+            { model: "claude-fable-5-2", reason: "usage_limit", resetAt },
+          ]);
+          assert.deepEqual(
+            defaultCap.models.find((m) => m.id === "claude-fable-5-2")?.quotaHold,
+            launchHold,
+          );
+          assert.isUndefined(defaultCap.models.find((m) => m.id === "claude-opus-5-5")?.quotaHold);
+
+          assert.isTrue(poolCap.canRunChildTask);
+          assert.isUndefined(poolCap.quotaHold);
+          assert.isUndefined(poolCap.blockedModels);
+
+          assert.isFalse(spentCap.canRunChildTask);
+          assert.deepEqual(spentCap.quotaHold, {
+            reason: "usage_limit",
+            resetAt: accountResetAt,
+          });
+          assert.include(spentCap.constraints.join(" "), accountResetAt);
+
+          const taskStatus = yield* service.taskStatus(scope, taskId);
+          assert.equal(taskStatus.status, "starting");
+          assert.deepEqual(taskStatus.launchHold, launchHold);
+          assert.include(taskStatus.next ?? "", resetAt);
+
+          const listed = yield* service.listThreads(scope, { allProjects: true });
+          assert.deepEqual(
+            listed.threads.find((t) => t.threadId === parentThreadId)?.pendingBackgroundTasks?.[0]
+              ?.launchHold,
+            launchHold,
+          );
+
+          const readChild = yield* service.readThread(scope, {
+            threadId: childThreadId,
+            runLimit: 1,
+          });
+          assert.deepEqual(readChild.recentRuns[0]?.launchHold, launchHold);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: {
+                providerInstances: {
+                  [poolId]: { driver, enabled: true },
+                  [accountBlockedId]: { driver, enabled: true },
+                },
+              },
+              providers,
+              adapterInstanceIds: [defaultId, poolId, accountBlockedId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  listProjectThreads: () => Effect.succeed([parentShell]),
+                  getShellSnapshot: () =>
+                    Effect.succeed({
+                      schemaVersion: 1,
+                      snapshotSequence: 1,
+                      threads: [parentShell, childShell],
+                      archivedThreads: [],
+                    }),
+                  getThreadShell: (id) =>
+                    Effect.succeed(
+                      id === parentThreadId
+                        ? parentShell
+                        : id === childThreadId
+                          ? childShell
+                          : null,
+                    ),
+                  getTimelinePage: () =>
+                    Effect.succeed({
+                      items: [],
+                      totalItems: 0,
+                      hasMore: false,
+                      hasEarlier: false,
+                    }),
+                  getThreadRecords: (id) =>
+                    Effect.succeed(
+                      id === childThreadId
+                        ? {
+                            ...idleThreadProjection(childShell),
+                            thread: {
+                              ...idleThreadProjection(childShell).thread,
+                              title: "Held review",
+                              modelSelection: { instanceId: defaultId, model: "claude-fable-5-2" },
+                            },
+                            runs: [childRun],
+                          }
+                        : {
+                            ...parentProjection([parentSubagent]),
+                            thread: {
+                              ...parentProjection([parentSubagent]).thread,
+                              projectId,
+                            },
+                          },
+                    ),
+                  getProjectThreadRecords: (input) =>
+                    Effect.succeed(
+                      input.threadId === childThreadId
+                        ? {
+                            ...idleThreadProjection(childShell),
+                            thread: {
+                              ...idleThreadProjection(childShell).thread,
+                              title: "Held review",
+                              modelSelection: { instanceId: defaultId, model: "claude-fable-5-2" },
+                            },
+                            runs: [childRun],
+                          }
+                        : {
+                            ...parentProjection([parentSubagent]),
+                            thread: {
+                              ...parentProjection([parentSubagent]).thread,
+                              projectId,
+                            },
+                          },
+                    ),
+                  getRunCount: () => Effect.succeed(1),
+                }),
+            }).pipe(
+              Layer.provideMerge(Layer.succeed(DelegateLaunches.DelegateLaunches, fakeLaunches)),
+            ),
           ),
         );
       }),

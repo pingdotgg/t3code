@@ -944,6 +944,15 @@ export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchWorkspaceStrategy.Type;
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
+export const DELEGATE_QUOTA_HOLD_FAILURE_CODE = "delegate_quota_hold";
+
+/** Why a starting delegated run is held by the launch gate instead of starting immediately. */
+export const OrchestrationV2LaunchHold = Schema.Struct({
+  reason: Schema.Literal("usage_limit"),
+  /** ISO timestamp when the blocking allowance window resets, or null if unknown. */
+  resetAt: Schema.NullOr(IsoDateTime),
+});
+export type OrchestrationV2LaunchHold = typeof OrchestrationV2LaunchHold.Type;
 
 /** What a run returned as data: a value the server accepted against the run's `outputSchema`. */
 export const OrchestrationV2RunOutput = Schema.Struct({
@@ -999,6 +1008,8 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /** Present while a starting delegated run is held by the launch gate for a usage limit. */
+  launchHold: Schema.optional(OrchestrationV2LaunchHold),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1212,6 +1223,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
    */
   parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
+  launchHold: Schema.optional(OrchestrationV2LaunchHold),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1367,6 +1379,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
       /** The owning provider thread's instance, populated in derived pending work. */
       providerInstanceId: Schema.optional(ProviderInstanceId),
       childThreadId: Schema.optional(ThreadId),
+      launchHold: Schema.optional(OrchestrationV2LaunchHold),
     }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("command") }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("monitor") }),
@@ -2433,6 +2446,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
+      launchHold: Schema.optional(OrchestrationV2LaunchHold),
       result: Schema.NullOr(Schema.String),
       /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
       promptOmitted: DedupedBodyMarker,

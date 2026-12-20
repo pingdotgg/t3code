@@ -3,14 +3,19 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  type OrchestrationV2LaunchHold,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,7 +31,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -184,6 +191,302 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "isolates Claude OAuth-token delegate launch keys, emits short holds, and fails holds over 15 minutes",
+  () => {
+    const startMs = Date.parse("2026-12-20T00:00:00.000Z");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const defaultId = ProviderInstanceId.make("claudeAgent");
+    const poolAId = ProviderInstanceId.make("claude_pool_a");
+    const poolBId = ProviderInstanceId.make("claude_pool_b");
+    const fable = "claude-fable-5-2";
+    const opus = "claude-opus-5-5";
+    const makeSnapshot = (
+      instanceId: ProviderInstanceId,
+      checkedAt: string,
+      opts?: {
+        readonly email?: string;
+        readonly workspaceId?: string;
+        readonly fableResetAt?: string;
+      },
+    ): ServerProvider => ({
+      instanceId,
+      driver,
+      displayName: instanceId,
+      enabled: true,
+      installed: true,
+      version: "2.1.219",
+      status: "ready",
+      checkedAt,
+      auth: {
+        status: "authenticated",
+        ...(opts?.email === undefined ? {} : { email: opts.email }),
+        ...(opts?.workspaceId === undefined ? {} : { workspaceId: opts.workspaceId }),
+      },
+      models: [
+        { slug: fable, name: "Claude Fable 5.2", isCustom: false, capabilities: null },
+        { slug: opus, name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+      ...(opts?.fableResetAt === undefined
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "seven_day_fable",
+                  kind: "weekly",
+                  label: "Fable",
+                  usedPercent: 100,
+                  resetsAt: opts.fableResetAt,
+                },
+                {
+                  id: "seven_day",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 65,
+                  resetsAt: opts.fableResetAt,
+                },
+              ],
+            },
+          }),
+    });
+
+    const initialIso = DateTime.formatIso(DateTime.makeUnsafe(startMs));
+    const snapshots = new Map<ProviderInstanceId, ServerProvider>([
+      [
+        defaultId,
+        makeSnapshot(defaultId, initialIso, {
+          email: "default@example.com",
+          workspaceId: "org-default",
+        }),
+      ],
+      [poolAId, makeSnapshot(poolAId, initialIso)],
+      [poolBId, makeSnapshot(poolBId, initialIso)],
+    ]);
+    const makeInstance = (
+      instanceId: ProviderInstanceId,
+      usageLimitKey?: string,
+    ): ProviderInstance =>
+      ({
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: {
+          driverKind: driver,
+          continuationKey: "claude:home:/shared",
+        },
+        ...(usageLimitKey === undefined ? {} : { usageLimitKey, usageLimitKeyIsCredential: true }),
+        enabled: true,
+        auth: {
+          credentialBinding: { owner: "provider", key: "claude:home:/shared" },
+          methods: Effect.succeed([]),
+          start: () => Effect.die("unused"),
+          logout: () => Effect.die("unused"),
+        },
+        snapshot: {
+          getSnapshot: Effect.sync(() => snapshots.get(instanceId)!),
+          refresh: Effect.sync(() => snapshots.get(instanceId)!),
+          streamChanges: Stream.empty,
+        },
+      }) as unknown as ProviderInstance;
+
+    const instancesList = [
+      makeInstance(defaultId),
+      makeInstance(poolAId, "claude:oauth-token:digest-a"),
+      makeInstance(poolBId, "claude:oauth-token:digest-b"),
+    ];
+    const instanceRegistryLayer = Layer.succeed(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        getInstance: (id) => Effect.succeed(instancesList.find((entry) => entry.instanceId === id)),
+        listInstances: Effect.succeed(instancesList),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.empty,
+        subscribeChanges: Effect.die("unused"),
+      }),
+    );
+    const providerRegistryLayer = ProviderRegistryMock.layer([...snapshots.values()]);
+    const layerTest = DelegateLaunches.layer.pipe(
+      Layer.provide(Layer.merge(instanceRegistryLayer, providerRegistryLayer)),
+    );
+
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(startMs);
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      const shortResetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      const longResetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+      const slot = { capacity: 4, release: Effect.void };
+
+      // Exhaust seven_day_fable for 10 minutes on default; pool A, pool B, and default Opus stay clear.
+      snapshots.set(
+        defaultId,
+        makeSnapshot(defaultId, initialIso, {
+          email: "default@example.com",
+          workspaceId: "org-default",
+          fableResetAt: shortResetAt,
+        }),
+      );
+      yield* launches.observe(
+        defaultId,
+        {
+          id: TurnItemId.make("fable-short-limit"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          updatedAt: now,
+          failure: {
+            class: "usage_limit",
+            message: "Fable limit reached",
+            code: null,
+            retryable: false,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: fable,
+          modelCooldown: { model: fable, resetAt: shortResetAt, windowId: "seven_day_fable" },
+        },
+      );
+
+      assert.deepEqual(yield* launches.quotaBlocks, [[defaultId, fable]]);
+      assert.deepEqual(yield* launches.quotaBlockDetails, [
+        { instanceId: defaultId, model: fable, reason: "usage_limit", resetAt: shortResetAt },
+      ]);
+      assert.deepEqual(yield* launches.launchHoldFor(defaultId, fable), {
+        reason: "usage_limit",
+        resetAt: shortResetAt,
+      });
+      assert.isUndefined(yield* launches.launchHoldFor(defaultId, opus));
+      assert.isUndefined(yield* launches.launchHoldFor(poolAId, fable));
+      assert.isUndefined(yield* launches.launchHoldFor(poolBId, fable));
+
+      const immediate = yield* Effect.all(
+        [
+          launches.acquire(poolAId, threadId, RunAttemptId.make("pool-a-fable"), slot, fable).pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+          ),
+          launches.acquire(poolBId, threadId, RunAttemptId.make("pool-b-fable"), slot, fable).pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+          ),
+          launches.acquire(defaultId, threadId, RunAttemptId.make("default-opus"), slot, opus).pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.deepEqual(immediate, [true, true, true]);
+
+      const holdEvents = yield* Queue.unbounded<OrchestrationV2LaunchHold | undefined>();
+      const shortHoldFiber = yield* launches
+        .acquire(
+          defaultId,
+          threadId,
+          RunAttemptId.make("default-fable-short"),
+          {
+            ...slot,
+            onHoldChange: (hold) => Queue.offer(holdEvents, hold).pipe(Effect.asVoid),
+          },
+          fable,
+        )
+        .pipe(
+          Effect.flatMap((a) => a.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+
+      assert.deepEqual(yield* Queue.take(holdEvents), {
+        reason: "usage_limit",
+        resetAt: shortResetAt,
+      });
+      yield* TestClock.adjust("10 minutes");
+      assert.isUndefined(yield* Queue.take(holdEvents));
+      assert.isTrue(yield* Fiber.join(shortHoldFiber));
+
+      // A hold longer than 15 minutes fails fast with DelegateLaunchQuotaHoldError.
+      const later = yield* DateTime.now;
+      snapshots.set(
+        defaultId,
+        makeSnapshot(defaultId, DateTime.formatIso(later), {
+          email: "default@example.com",
+          workspaceId: "org-default",
+          fableResetAt: longResetAt,
+        }),
+      );
+      yield* launches.observe(
+        defaultId,
+        {
+          id: TurnItemId.make("fable-long-limit"),
+          providerThreadId,
+          startedAt: later,
+          status: "failed",
+          updatedAt: later,
+          failure: {
+            class: "usage_limit",
+            message: "Weekly Fable limit reached",
+            code: null,
+            retryable: false,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: fable,
+          modelCooldown: { model: fable, resetAt: longResetAt, windowId: "seven_day_fable" },
+        },
+      );
+      const longExit = yield* launches
+        .acquire(defaultId, threadId, RunAttemptId.make("default-fable-long"), slot, fable)
+        .pipe(Effect.scoped, Effect.exit);
+      assert.isTrue(Exit.isFailure(longExit));
+      if (!Exit.isFailure(longExit)) return;
+      const err = Cause.squash(longExit.cause);
+      assert.isTrue(DelegateLaunches.isDelegateLaunchQuotaHoldError(err));
+      if (DelegateLaunches.isDelegateLaunchQuotaHoldError(err)) {
+        assert.equal(err.resetAt, longResetAt);
+        assert.equal(err.model, fable);
+      }
+
+      // Pool A hitting an account usage limit without email/workspaceId holds only Pool A.
+      yield* launches.observe(
+        poolAId,
+        {
+          id: TurnItemId.make("pool-a-account-limit"),
+          providerThreadId,
+          startedAt: later,
+          status: "failed",
+          updatedAt: later,
+          failure: {
+            class: "usage_limit",
+            message: "Usage limit reached",
+            code: null,
+            retryable: false,
+            resetAt: longResetAt,
+          },
+        },
+        { timedRetries: new Map(), model: fable },
+      );
+      const poolBStillFree = yield* launches
+        .acquire(poolBId, threadId, RunAttemptId.make("pool-b-after-a"), slot, fable)
+        .pipe(
+          Effect.flatMap((a) => a.valid),
+          Effect.scoped,
+        );
+      assert.isTrue(poolBStillFree);
+      const poolAHeld = yield* launches
+        .acquire(poolAId, threadId, RunAttemptId.make("pool-a-after-limit"), slot, fable)
+        .pipe(Effect.scoped, Effect.exit);
+      assert.isTrue(Exit.isFailure(poolAHeld));
+      if (!Exit.isFailure(poolAHeld)) return;
+      assert.isTrue(DelegateLaunches.isDelegateLaunchQuotaHoldError(Cause.squash(poolAHeld.cause)));
+    }).pipe(Effect.provide(layerTest));
+  },
 );
 
 const lockedIndexMessage =

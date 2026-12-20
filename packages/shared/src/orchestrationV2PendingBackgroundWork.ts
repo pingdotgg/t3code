@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2LaunchHold,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
@@ -179,6 +180,7 @@ type PendingBackgroundWorkTurnItem = {
   readonly remoteChild?: { readonly environmentId: string; readonly threadId: string } | undefined;
   readonly origin?: string;
   readonly subagentId?: string;
+  readonly launchHold?: OrchestrationV2LaunchHold | undefined;
 };
 
 /** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
@@ -248,6 +250,7 @@ function pendingTaskFromTurnItem(
           ? {}
           : { providerInstanceId: item.owningProviderInstanceId }),
         ...(item.childThreadId == null ? {} : { childThreadId: item.childThreadId }),
+        ...(item.launchHold === undefined ? {} : { launchHold: item.launchHold }),
       };
     case "command_execution":
       return { ...named, kind: item.monitor === true ? "monitor" : "command" };

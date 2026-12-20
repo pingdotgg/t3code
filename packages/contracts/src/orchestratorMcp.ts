@@ -43,6 +43,7 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
+  OrchestrationV2LaunchHold,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   isProviderNativeSubagentThread,
@@ -308,6 +309,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  launchHold: Schema.optional(OrchestrationV2LaunchHold).annotate({
+    description:
+      "Present when the child's launch is held waiting on an allowance window, with its reset time.",
+  }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -450,6 +455,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
   /** The agent waits on this command or monitor. Other kinds always hold the thread. */
   awaited: Schema.optional(Schema.Literal(true)),
   childThreadId: Schema.optional(ThreadId),
+  launchHold: Schema.optional(OrchestrationV2LaunchHold),
 });
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
@@ -583,6 +589,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  launchHold: Schema.optional(OrchestrationV2LaunchHold),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
@@ -754,6 +761,13 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+export const OrchestratorMcpBlockedModel = Schema.Struct({
+  model: Schema.String,
+  reason: Schema.Literal("usage_limit"),
+  resetAt: Schema.NullOr(IsoDateTime),
+});
+export type OrchestratorMcpBlockedModel = typeof OrchestratorMcpBlockedModel.Type;
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -766,6 +780,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      /** Present when delegated launches for this model are held by a usage limit. */
+      quotaHold: Schema.optional(OrchestrationV2LaunchHold),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
@@ -774,6 +790,13 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  quotaHold: Schema.optional(OrchestrationV2LaunchHold).annotate({
+    description:
+      "Present when delegated launches on this instance are held by an account-wide usage limit.",
+  }),
+  blockedModels: Schema.optional(Schema.Array(OrchestratorMcpBlockedModel)).annotate({
+    description: "Models on this instance whose delegated launches are held by a usage limit.",
+  }),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 

@@ -23,6 +23,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LaunchHold,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
   orchestrationV2RunWorkStartedAt,
@@ -219,6 +220,12 @@ function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
   );
 }
 
+function providerLaunchHoldLabel(hold: OrchestrationV2LaunchHold) {
+  return hold.resetAt === null
+    ? msg("Held by usage limit")
+    : msg`Held by usage limit until ${{ resetAt: hold.resetAt }}`;
+}
+
 function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -231,6 +238,25 @@ function summarizeThreadRun(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
   const phase = startupPhaseFor(projection, session);
+  const launchHold = run.status === "starting" ? run.launchHold : undefined;
+  const heldStarting =
+    launchHold === undefined
+      ? undefined
+      : (() => {
+          const provider = providers?.find(
+            (candidate) => candidate.instanceId === run.providerInstanceId,
+          );
+          const driver = session?.driver ?? provider?.driver;
+          const label = providerLaunchHoldLabel(launchHold);
+          return {
+            providerStartingLabel: markedTextEnglish([label]),
+            providerStartingLabelMsg: label,
+            ...(driver === undefined
+              ? {}
+              : { providerStarting: { instanceId: run.providerInstanceId, driver } }),
+            launchHold,
+          };
+        })();
   return {
     runId: run.id,
     status: run.status,
@@ -244,16 +270,18 @@ function summarizeThreadRun(
     // A run counts as running before its provider opens, which can take minutes. A live
     // session reaches its turn at once unless it reports a slow step, and some providers
     // keep reporting that step after their turn opens, until the first output.
-    ...(turnStatus === undefined
-      ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
-        (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
-        : {}
-      : turnStatus === "pending" || turnStatus === "running"
-        ? phase === undefined || runHasProviderOutput(projection, run.id)
-          ? {}
-          : providerStarting(run, session, phase, providers)
-        : { turnEnded: true }),
+    ...(heldStarting !== undefined
+      ? heldStarting
+      : turnStatus === undefined
+        ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
+          (phase !== undefined || sessionNeedsLaunch(session))
+          ? providerStarting(run, session, phase, providers)
+          : {}
+        : turnStatus === "pending" || turnStatus === "running"
+          ? phase === undefined || runHasProviderOutput(projection, run.id)
+            ? {}
+            : providerStarting(run, session, phase, providers)
+          : { turnEnded: true }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
 }
@@ -852,6 +880,7 @@ export interface PendingBackgroundWorkItem {
   readonly childThreadId: ThreadId | undefined;
   /** Only the user can finish it, such as unlocking a phone; listed first. */
   readonly needsUserAction: boolean;
+  readonly launchHold?: OrchestrationV2LaunchHold;
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -994,6 +1023,9 @@ export function presentPendingBackgroundWork(
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
         needsUserAction: task.needsUserAction === true,
+        ...(task.kind === "subagent" && task.launchHold !== undefined
+          ? { launchHold: task.launchHold }
+          : {}),
       };
     })
     // `map` returned a new array; Hermes has no `toSorted`.
@@ -1006,11 +1038,24 @@ export function presentPendingBackgroundWork(
   if (items.length === 1 && only !== undefined) {
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
-    const title = named
-      ? waiting
-        ? resolve(msg`Waiting · ${{ label: only.label }}`)
-        : resolve(msg`Running · ${{ label: only.label }}`)
-      : backgroundWorkSingleTitle(only.kind, waiting, resolve);
+    const title =
+      only.launchHold !== undefined
+        ? only.launchHold.resetAt === null
+          ? named
+            ? resolve(msg`Held by usage limit · ${{ label: only.label }}`)
+            : resolve(msg("Subagent held by usage limit"))
+          : named
+            ? resolve(
+                msg`Held by usage limit until ${{ resetAt: only.launchHold.resetAt }} · ${{ label: only.label }}`,
+              )
+            : resolve(
+                msg`Subagent held by usage limit until ${{ resetAt: only.launchHold.resetAt }}`,
+              )
+        : named
+          ? waiting
+            ? resolve(msg`Waiting · ${{ label: only.label }}`)
+            : resolve(msg`Running · ${{ label: only.label }}`)
+          : backgroundWorkSingleTitle(only.kind, waiting, resolve);
     return { title, items, waiting };
   }
   const counts = new Map<BackgroundWorkKind, number>();

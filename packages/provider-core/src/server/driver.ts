@@ -82,6 +82,8 @@ export interface ProviderInstance {
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
+  /** True when `usageLimitKey` identifies the credential itself (such as an injected OAuth token), even without probed account metadata. */
+  readonly usageLimitKeyIsCredential?: boolean;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

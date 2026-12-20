@@ -25487,5 +25487,11 @@
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
-  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "f1c37bd77d70c21c": "Wstrzymano przez limit użycia",
+  "5cbad21d10e5ce45": ["Wstrzymano przez limit użycia do ", ["resetAt"]],
+  "77526189a9ba3873": ["Wstrzymano przez limit użycia · ", ["label"]],
+  "a881d91de290b0a5": "Subagent wstrzymany przez limit użycia",
+  "887dc19583cde962": ["Wstrzymano przez limit użycia do ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagent wstrzymany przez limit użycia do ", ["resetAt"]]
 }

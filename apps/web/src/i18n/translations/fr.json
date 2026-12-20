@@ -23890,5 +23890,16 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "f1c37bd77d70c21c": "Bloqué par la limite d’utilisation",
+  "5cbad21d10e5ce45": ["Bloqué par la limite d’utilisation jusqu’à ", ["resetAt"]],
+  "77526189a9ba3873": ["Bloqué par la limite d’utilisation · ", ["label"]],
+  "a881d91de290b0a5": "Sous-agent bloqué par la limite d’utilisation",
+  "887dc19583cde962": [
+    "Bloqué par la limite d’utilisation jusqu’à ",
+    ["resetAt"],
+    " · ",
+    ["label"]
+  ],
+  "b99e8481143cd016": ["Sous-agent bloqué par la limite d’utilisation jusqu’à ", ["resetAt"]]
 }

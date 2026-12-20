@@ -23474,5 +23474,11 @@
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
-  "cd87cdd348f8dc82": "Could not load issues"
+  "cd87cdd348f8dc82": "Could not load issues",
+  "f1c37bd77d70c21c": "Held by usage limit",
+  "5cbad21d10e5ce45": ["Held by usage limit until ", ["resetAt"]],
+  "77526189a9ba3873": ["Held by usage limit · ", ["label"]],
+  "a881d91de290b0a5": "Subagent held by usage limit",
+  "887dc19583cde962": ["Held by usage limit until ", ["resetAt"], " · ", ["label"]],
+  "b99e8481143cd016": ["Subagent held by usage limit until ", ["resetAt"]]
 }
