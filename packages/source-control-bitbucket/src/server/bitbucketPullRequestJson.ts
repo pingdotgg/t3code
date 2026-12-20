@@ -469,6 +469,8 @@ export function buildReviewThreads(
         comments: [],
       });
     }
+    if (comment.deleted === true || comment.pending === true) continue;
+    if ((comment.content?.raw ?? "").trim().length === 0) continue;
     const bucket = replies.get(root.id);
     if (bucket === undefined) replies.set(root.id, [comment]);
     else bucket.push(comment);
@@ -499,10 +501,11 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
     const decodedComment = decodeCommentEntry(entry);
     if (Exit.isFailure(decodedComment)) continue;
     const comment = decodedComment.value;
-    if (comment.deleted === true || comment.pending === true) continue;
+    if (comment.pending === true) continue;
     const body = comment.content?.raw ?? "";
-    if (body.trim().length === 0) continue;
+    if (comment.deleted !== true && body.trim().length === 0) continue;
     kept.push(comment);
+    if (comment.deleted === true) continue;
     const path = comment.inline?.path || null;
     comments.push({
       id: String(comment.id),

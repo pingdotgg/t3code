@@ -2,6 +2,7 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildReviewThreads,
   decodeCommentsJson,
   decodePipelineJson,
   decodePullRequestJson,
@@ -178,6 +179,136 @@ describe("decodeCommentsJson", () => {
     );
 
     expect(decoded.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
+  });
+
+  it("keeps deleted comments in entries so review threads preserve their root, inline anchor, and resolution", () => {
+    const decoded = expectSuccess(
+      decodeCommentsJson(
+        page([
+          {
+            id: 100,
+            content: { raw: "" },
+            created_on: "2026-05-15T02:00:00+00:00",
+            deleted: true,
+            inline: { path: "src/app.ts", to: 10 },
+            resolution: { type: "resolution" },
+          },
+          {
+            id: 101,
+            content: { raw: "First reply." },
+            created_on: "2026-05-15T02:01:00+00:00",
+            parent: { id: 100 },
+          },
+          {
+            id: 102,
+            content: { raw: "Second reply." },
+            created_on: "2026-05-15T02:02:00+00:00",
+            parent: { id: 100 },
+          },
+          {
+            id: 103,
+            content: { raw: "" },
+            created_on: "2026-05-15T02:03:00+00:00",
+            deleted: true,
+            inline: { path: "src/orphan.ts", to: 5 },
+          },
+          {
+            id: 104,
+            content: { raw: "" },
+            created_on: "2026-05-15T02:04:00+00:00",
+            pending: true,
+            inline: { path: "src/pending.ts", to: 1 },
+          },
+        ]),
+      ),
+    );
+
+    expect(decoded.comments.map((comment) => comment.id)).toEqual(["101", "102"]);
+    expect(buildReviewThreads(decoded.entries)).toEqual([
+      expect.objectContaining({
+        id: "100",
+        path: "src/app.ts",
+        line: 10,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          expect.objectContaining({ id: "101", body: "First reply." }),
+          expect.objectContaining({ id: "102", body: "Second reply." }),
+        ],
+      }),
+    ]);
+  });
+
+  it("keeps reply chains intact across a deleted intermediate reply", () => {
+    const decoded = expectSuccess(
+      decodeCommentsJson(
+        page([
+          {
+            id: 200,
+            content: { raw: "Root comment." },
+            created_on: "2026-05-15T03:00:00+00:00",
+            inline: { path: "src/chain.ts", to: 20 },
+            resolution: { type: "resolution" },
+          },
+          {
+            id: 201,
+            content: { raw: "" },
+            created_on: "2026-05-15T03:01:00+00:00",
+            deleted: true,
+            parent: { id: 200 },
+          },
+          {
+            id: 202,
+            content: { raw: "Follow-up reply." },
+            created_on: "2026-05-15T03:02:00+00:00",
+            parent: { id: 201 },
+          },
+        ]),
+      ),
+    );
+
+    expect(decoded.comments.map((comment) => comment.id)).toEqual(["200", "202"]);
+    expect(buildReviewThreads(decoded.entries)).toEqual([
+      expect.objectContaining({
+        id: "200",
+        path: "src/chain.ts",
+        line: 20,
+        side: "right",
+        isResolved: true,
+        comments: [
+          expect.objectContaining({ id: "200", body: "Root comment." }),
+          expect.objectContaining({ id: "202", body: "Follow-up reply." }),
+        ],
+      }),
+    ]);
+  });
+
+  it("omits deleted, pending, and blank entries from thread comments and drops empty threads", () => {
+    const threads = buildReviewThreads([
+      {
+        id: 300,
+        content: { raw: "gone" },
+        created_on: "2026-05-15T04:00:00+00:00",
+        deleted: true,
+        inline: { path: "src/empty.ts", to: 3 },
+      },
+      {
+        id: 301,
+        content: { raw: "draft" },
+        created_on: "2026-05-15T04:01:00+00:00",
+        pending: true,
+        parent: { id: 300 },
+      },
+      {
+        id: 302,
+        content: { raw: "   " },
+        created_on: "2026-05-15T04:02:00+00:00",
+        parent: { id: 300 },
+      },
+    ]);
+
+    expect(threads).toEqual([]);
   });
 });
 
