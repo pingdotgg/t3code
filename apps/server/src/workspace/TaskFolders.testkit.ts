@@ -130,6 +130,7 @@ export const layerTaskFoldersWithGit = (
               ? null
               : ({
                   projectId: taskFoldersTestProjectId,
+                  deletedAt: null,
                   ...state.thread,
                 } as OrchestrationV2ThreadShell),
           ),

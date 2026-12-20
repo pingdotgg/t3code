@@ -12,9 +12,9 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
   applyFxEffortDefault,
@@ -49,6 +49,7 @@ import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel
 import { FxProviderCapabilities } from "./constants.ts";
 export { FX_DRIVER_KIND } from "./constants.ts";
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const decodeFxSteeringCapability = Schema.decodeUnknownOption(
   Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
 );
@@ -210,32 +211,36 @@ const FX_AUTH_FAILURE_MESSAGES = new Set([
   "Your saved Google sign-in is damaged. Run fx login google to sign in again.",
 ]);
 
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
-
 function isFxUncertainCompactionError(cause: unknown): boolean {
   return isAcpRequestError(cause) && cause.errorMessage === FX_UNCERTAIN_COMPACTION_MESSAGE;
 }
 
 export function fxPromptFailure(cause: unknown) {
-  if (isAcpRequestError(cause)) {
-    if (FX_AUTH_FAILURE_MESSAGES.has(cause.errorMessage)) {
-      return makeProviderFailure({
-        cause,
-        message: cause.errorMessage,
-        code: String(cause.code),
-        class: "permission_error",
-      });
-    }
-    if (FX_COMPACTION_FAILURE_MESSAGES.has(cause.errorMessage)) {
-      return makeProviderFailure({
-        cause,
-        message: cause.errorMessage,
-        code: String(cause.code),
-        class: cause.code === -32600 ? "validation_error" : "provider_error",
-      });
-    }
+  if (!isAcpRequestError(cause)) return undefined;
+  if (FX_AUTH_FAILURE_MESSAGES.has(cause.errorMessage)) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: "permission_error",
+    });
   }
-  return makeProviderFailure({ cause, class: "provider_error" });
+  if (FX_COMPACTION_FAILURE_MESSAGES.has(cause.errorMessage)) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: cause.code === -32600 ? "validation_error" : "provider_error",
+    });
+  }
+  if (cause.code === -32602) {
+    return makeProviderFailure({
+      class: "provider_error",
+      message: cause.errorMessage,
+      code: String(cause.code),
+    });
+  }
+  return undefined;
 }
 
 export interface FxAdapterOptions {
@@ -298,6 +303,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
     subagentsIdleOnTurnCompletion: true,
+    // fx's cancel only stops waiting for subagent reports; close stops their work.
+    closeSessionOnStop: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },

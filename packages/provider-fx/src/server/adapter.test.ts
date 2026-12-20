@@ -73,7 +73,7 @@ describe("fx subagent messages", () => {
 });
 
 describe("fxPromptFailure", () => {
-  it("preserves allowlisted compaction and credential messages while suppressing unknown errors", () => {
+  it("preserves allowlisted compaction, credential, and -32602 rejection messages while delegating unknown errors", () => {
     const noContext = fxPromptFailure(
       new EffectAcpErrors.AcpRequestError({
         code: -32600,
@@ -81,8 +81,8 @@ describe("fxPromptFailure", () => {
         method: "session/prompt",
       }),
     );
-    expect(noContext.class).toBe("validation_error");
-    expect(noContext.message).toBe("No context to compact.");
+    expect(noContext?.class).toBe("validation_error");
+    expect(noContext?.message).toBe("No context to compact.");
 
     const codexLogin = fxPromptFailure(
       new EffectAcpErrors.AcpRequestError({
@@ -91,8 +91,8 @@ describe("fxPromptFailure", () => {
         method: "session/prompt",
       }),
     );
-    expect(codexLogin.class).toBe("permission_error");
-    expect(codexLogin.message).toBe(
+    expect(codexLogin?.class).toBe("permission_error");
+    expect(codexLogin?.message).toBe(
       "fx needs a Codex subscription login for this model. Run fx login codex.",
     );
 
@@ -104,10 +104,21 @@ describe("fxPromptFailure", () => {
         method: "session/prompt",
       }),
     );
-    expect(googleLogin.class).toBe("permission_error");
-    expect(googleLogin.message).toBe(
+    expect(googleLogin?.class).toBe("permission_error");
+    expect(googleLogin?.message).toBe(
       "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
     );
+
+    const invalidParams = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32602,
+        errorMessage: "Image attachments are not supported by this model.",
+        method: "session/prompt",
+      }),
+    );
+    expect(invalidParams?.class).toBe("provider_error");
+    expect(invalidParams?.code).toBe("-32602");
+    expect(invalidParams?.message).toBe("Image attachments are not supported by this model.");
 
     const unknown = fxPromptFailure(
       new EffectAcpErrors.AcpRequestError({
@@ -116,7 +127,6 @@ describe("fxPromptFailure", () => {
         method: "session/prompt",
       }),
     );
-    expect(unknown.class).toBe("provider_error");
-    expect(unknown.message).not.toContain("Internal stack detail");
+    expect(unknown).toBeUndefined();
   });
 });
