@@ -75,6 +75,7 @@ const layerFixedPeerLink = (
           token: "fixture",
           capabilities: box.capabilities,
         }),
+      recordSessionOutcome: () => Effect.void,
       recordOutcome: () => Effect.void,
       recordExpiry: () => Effect.void,
       ...overrides,

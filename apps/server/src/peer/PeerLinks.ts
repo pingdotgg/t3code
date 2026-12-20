@@ -14,6 +14,7 @@ import {
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -125,6 +126,10 @@ export class PeerLinks extends Context.Service<
     readonly resolve: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<ResolvedPeerLink, PeerLinkError>;
+    readonly recordSessionOutcome: (
+      link: PeerLink,
+      outcome: "working" | "timed-out",
+    ) => Effect.Effect<void>;
     /** Records the outcome of a call, so listing shows whether the peer answered last time. */
     readonly recordOutcome: (
       environmentId: EnvironmentId,
@@ -653,6 +658,19 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
+  // Discovery cannot confirm session recovery. Keep timeouts off disk and scoped to this pairing.
+  const sessionTimeouts = yield* Cache.make<string, void>({
+    capacity: 128,
+    timeToLive: "5 minutes",
+    lookup: () => Effect.void,
+  });
+  const pairingKey = (link: PeerLink) =>
+    `${link.environmentId} ${DateTime.toEpochMillis(link.linkedAt)}`;
+  const recordSessionOutcome: PeerLinks["Service"]["recordSessionOutcome"] = (link, outcome) =>
+    outcome === "working"
+      ? Cache.invalidate(sessionTimeouts, pairingKey(link))
+      : Cache.set(sessionTimeouts, pairingKey(link), undefined);
+
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
@@ -666,7 +684,15 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    return {
+      ...(yield* withLabel(link, answered.value.label)),
+      status: "reachable",
+      lastError:
+        link.lastError ??
+        ((yield* Cache.has(sessionTimeouts, pairingKey(link)))
+          ? "The linked environment is reachable, but starting an MCP session timed out."
+          : null),
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
@@ -877,6 +903,7 @@ const make = Effect.gen(function* () {
     get,
     unlink,
     resolve,
+    recordSessionOutcome,
     recordOutcome,
     recordExpiry,
   });

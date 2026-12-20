@@ -239,9 +239,11 @@ const make = Effect.gen(function* () {
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
-    (effect, { url }) =>
+    (effect, { url, link }) =>
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
+        Effect.tapErrorTag("TimeoutError", () => links.recordSessionOutcome(link, "timed-out")),
+        Effect.tap(() => links.recordSessionOutcome(link, "working")),
         Effect.catchTags({
           HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
           TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
@@ -326,6 +328,8 @@ const make = Effect.gen(function* () {
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
+      // Another call may have timed out opening a session while this one was being cached.
+      yield* links.recordSessionOutcome(resolved.link, "working");
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
