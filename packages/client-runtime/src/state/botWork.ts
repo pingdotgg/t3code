@@ -294,70 +294,70 @@ export type BotQuestionMessageStep =
   | { readonly _tag: "load"; readonly gapSeamItemId?: string }
   | { readonly _tag: "missing" };
 
+type BotHistory = {
+  readonly hasMoreHistory: boolean;
+  readonly gaps?:
+    | ReadonlyArray<{
+        readonly seamItemId: string;
+        readonly ordinal: number;
+        readonly afterOrdinal: number;
+      }>
+    | undefined;
+};
+
+// The bot's hook lets a message ask only within two minutes of adding a question, or when it cites
+// the question's number. Only `질문 25` counts as a citation here: the bot writes pull requests as `#25`.
+const ASKING_MESSAGE_WINDOW_MS = 2 * 60_000;
+const QUESTION_CITATION = /질문\s*#?(\d+)/g;
+const citesQuestion = (text: string, question: BotQuestion) =>
+  [...text.matchAll(QUESTION_CITATION)].some((match) => match[1] === String(question.id));
+
 /**
- * The bot message a question came from: the `send_message` call its `messageToolUseId` names, or
- * the one nearest `askedAt` in the run of the last row at or before it. Rows name that run, since a
- * snapshot lists only its newest rows' runs. History and gaps load before the message is missing.
+ * The bot message a question shows under: the `send_message` call its `messageToolUseId` names, else
+ * the first one after it was asked, while it waited, sent within the hook's window or citing it, else
+ * the bot's last message before it was asked. History and gaps load before the message is missing.
  */
 export function botQuestionMessageStep(input: {
   readonly question: BotQuestion;
   readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
-  readonly history: {
-    readonly hasMoreHistory: boolean;
-    readonly gaps?:
-      | ReadonlyArray<{
-          readonly seamItemId: string;
-          readonly ordinal: number;
-          readonly afterOrdinal: number;
-        }>
-      | undefined;
-  };
+  readonly history: BotHistory;
 }): BotQuestionMessageStep {
   const { question, rows } = input;
   const askedAt = Date.parse(question.askedAt);
+  const closedAt = question.resolvedAt === null ? Infinity : Date.parse(question.resolvedAt);
   const toolUseId = question.messageToolUseId;
   const named =
     toolUseId == null
       ? undefined
       : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
           ?.item;
-  const askingIndex = rows.findLastIndex(
-    ({ item }) => item.runId !== null && itemTime(item) <= askedAt,
-  );
-  const asking = rows[askingIndex]?.item;
-  const afterAsking = rows[askingIndex + 1]?.item;
-  const reached =
-    !input.history.hasMoreHistory ||
-    Number.isNaN(askedAt) ||
-    rows.some(
-      ({ item }) =>
-        item.runId !== null && item.runId !== asking?.runId && itemTime(item) <= askedAt,
-    );
+  const askedIndex = rows.findLastIndex(({ item }) => itemTime(item) <= askedAt);
+  const asked = rows[askedIndex]?.item;
+  const afterAsked = rows[askedIndex + 1]?.item;
+  const reached = !input.history.hasMoreHistory || Number.isNaN(askedAt) || asked !== undefined;
   if (named === undefined && !reached) return { _tag: "load" };
   const gaps = input.history.gaps ?? [];
-  // Only two gaps can change the choice: one right after the asking row may hold the asking run,
-  // and one that ends inside the asking run holds its start.
+  // Only a gap that opens right after the last row before the ask can hold an earlier pick.
   const hiding =
-    asking === undefined
+    asked === undefined
       ? undefined
-      : gaps.find((gap) =>
-          gap.afterOrdinal >= asking.ordinal
-            ? afterAsking === undefined || gap.afterOrdinal < afterAsking.ordinal
-            : rows.find(({ item }) => item.ordinal >= gap.ordinal)?.item.runId === asking.runId,
+      : gaps.find(
+          (gap) =>
+            gap.afterOrdinal >= asked.ordinal &&
+            (afterAsked === undefined || gap.afterOrdinal < afterAsked.ordinal),
         );
-  const nearest = hiding
-    ? undefined
-    : rows
-        .filter(({ item }) => item.runId === asking?.runId && isSentMessage(item))
-        .reduce<OrchestrationV2TurnItem | undefined>(
-          (best, { item }) =>
-            best === undefined ||
-            Math.abs(itemTime(item) - askedAt) < Math.abs(itemTime(best) - askedAt)
-              ? item
-              : best,
-          undefined,
-        );
-  const sent = named ?? nearest;
+  const asking = rows.find(({ item }) => {
+    if (item.type !== "dynamic_tool" || !isSentMessage(item)) return false;
+    const at = itemTime(item);
+    return (
+      at >= askedAt &&
+      at <= closedAt &&
+      (at - askedAt <= ASKING_MESSAGE_WINDOW_MS ||
+        citesQuestion(sentMessageFromToolItem(item) ?? "", question))
+    );
+  })?.item;
+  const before = rows.findLast(({ item }) => isSentMessage(item) && itemTime(item) <= askedAt);
+  const sent = named ?? (hiding ? undefined : (asking ?? before?.item));
   if (sent === undefined) {
     const gap = hiding ?? gaps[0];
     return gap === undefined
@@ -371,10 +371,31 @@ export function botQuestionMessageStep(input: {
   };
 }
 
+/**
+ * The bot's questions by the turn item of the message each one shows under, from the loaded rows
+ * only. A question whose message needs more history waits for it, so a week of closed questions does
+ * not pile up at the top of the loaded conversation.
+ */
+export function botQuestionsByMessage(input: {
+  readonly questions: ReadonlyArray<BotQuestion>;
+  readonly rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>;
+  readonly history: BotHistory;
+}): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
+  const byMessage = new Map<string, BotQuestion[]>();
+  for (const question of input.questions) {
+    const step = botQuestionMessageStep({ question, rows: input.rows, history: input.history });
+    if (step._tag !== "found") continue;
+    const shown = byMessage.get(step.item.id);
+    if (shown === undefined) byMessage.set(step.item.id, [question]);
+    else shown.push(question);
+  }
+  return byMessage;
+}
+
 // ponytail: pages one older history page at a time; a question far back stops at this cap.
 const MAX_QUESTION_HISTORY_PAGES = 20;
 
-/** Loads the bot's history until the message a question came from is in it, or null. */
+/** Loads the bot's history until the message a question shows under is in it, or null. */
 export async function findBotQuestionMessage(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly details: Pick<

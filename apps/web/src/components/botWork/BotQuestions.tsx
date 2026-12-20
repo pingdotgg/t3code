@@ -10,6 +10,7 @@ import {
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
   botQuestionKey,
+  botQuestionsByMessage,
   botQuestionsWaiting,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
@@ -40,13 +41,17 @@ import {
   MessageSquareTextIcon,
   SendIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { jumpToBotMessage } from "../../botMessageJump";
 import { cn, newMessageId } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { botWorkspaceRootAtom } from "../../state/bot";
-import { useQuietThreadShell } from "../../state/entities";
+import {
+  useQuietThreadShell,
+  useThreadHistory,
+  useTimelineVisibleTurnItems,
+} from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -55,15 +60,16 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
-import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { BotQuestionsUnderRowContext } from "./BotQuestionsUnderRow";
 
 const NO_BOT_WORKSPACE_ROOT = Atom.make<string | null>(null);
 const NO_QUESTIONS: ReadonlyArray<BotQuestion> = [];
+const NO_QUESTIONS_BY_MESSAGE: ReadonlyMap<string, ReadonlyArray<BotQuestion>> = new Map();
 
 /** The bot is the only writer of its folder's files, so they are read again when one of its runs ends. */
 export function useBotFileRevision(botShell: EnvironmentThreadShell | null) {
@@ -109,9 +115,21 @@ export function useBotQuestions(botRef: ScopedThreadRef) {
   return { file, groups, waiting: botQuestionsWaiting(groups, drafts) };
 }
 
-/** Whether the bot's conversation shows question cards: while it has questions it has not closed. */
-export function useBotQuestionCardsShown(botRef: ScopedThreadRef | null): boolean {
-  return (useBotQuestionGroups(botRef).groups?.pending.length ?? 0) > 0;
+/** The bot's questions, open and closed, by the turn item of the message each one shows under. */
+export function useBotQuestionsByMessage(
+  botRef: ScopedThreadRef | null,
+): ReadonlyMap<string, ReadonlyArray<BotQuestion>> {
+  const { groups } = useBotQuestionGroups(botRef);
+  const rows = useTimelineVisibleTurnItems(botRef);
+  const history = useThreadHistory(botRef);
+  if (groups === null) return NO_QUESTIONS_BY_MESSAGE;
+  return botQuestionsByMessage({
+    questions: [...groups.pending, ...groups.closed].toSorted(
+      (left, right) => Date.parse(left.askedAt) - Date.parse(right.askedAt),
+    ),
+    rows,
+    history,
+  });
 }
 
 /**
@@ -121,9 +139,13 @@ export function useBotQuestionCardsShown(botRef: ScopedThreadRef | null): boolea
 export function useBotQuestionAnswers(input: {
   readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
+  /** Every question the bot still waits on, so picks of questions shown elsewhere stay. */
   readonly pending: ReadonlyArray<BotQuestion>;
+  /** The questions this view shows and sends, when it shows only some of `pending`. */
+  readonly shown?: ReadonlyArray<BotQuestion>;
 }) {
   const { botShell, pending } = input;
+  const shown = input.shown ?? pending;
   const { environmentId } = input.botRef;
   const gt = useGT();
   const m = useMessages();
@@ -136,7 +158,7 @@ export function useBotQuestionAnswers(input: {
   const [failure, setFailure] = useState<string | null>(null);
   const isSent = (question: BotQuestion) =>
     drafts.get(botQuestionKey(question))?.sent !== undefined;
-  const open = pending.filter((question) => !isSent(question));
+  const open = shown.filter((question) => !isSent(question));
   const answers = open.flatMap((question) => {
     const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
     return answer === null ? [] : [{ question, answer }];
@@ -177,7 +199,7 @@ export function useBotQuestionAnswers(input: {
   return {
     drafts,
     open,
-    sent: pending.filter(isSent),
+    sent: shown.filter(isSent),
     count: answers.length,
     sending,
     failure,
@@ -238,105 +260,96 @@ export function useBotQuestionMessageLinks(botRef: ScopedThreadRef, beforeJump?:
 }
 
 /**
- * The bot's open questions in its conversation, above the composer. They are the questions tab's
- * rows over the same answers, so answering here or there is one answer. A question leaves once
- * the bot's list closes it; the tab keeps it under its closed questions.
+ * The bot's questions under the message that asked them, answered there: the Questions tab's rows
+ * over the same picks and sent answers. A card sends only its own questions, and a closed one stays,
+ * answered, for as long as the bot's list keeps it.
  */
-export function BotQuestionCards({
+export function BotQuestionCard({
   botRef,
-  floating = false,
+  questions,
+  surface,
 }: {
   readonly botRef: ScopedThreadRef;
-  /** In the floating bot's dock: its type size, on a glass island, and no link to the message, since its feed takes no jump. */
-  readonly floating?: boolean;
+  readonly questions: ReadonlyArray<BotQuestion>;
+  /** Under a timeline row, as a bubble of the messages-only view, or on the floating bot's glass. */
+  readonly surface: "timeline" | "pane" | "floating";
 }) {
-  const gt = useGT();
   const botShell = useQuietThreadShell(botRef);
   const { groups } = useBotQuestionGroups(botRef);
   const answers = useBotQuestionAnswers({
     botRef,
     botShell,
     pending: groups?.pending ?? NO_QUESTIONS,
+    shown: questions.filter((question) => question.status === "pending"),
   });
-  const messageLinkOf = useBotQuestionMessageLinks(botRef);
-  // The floating bot's dock opens folded, so its conversation keeps the panel's room.
-  const [expanded, setExpanded] = useState(!floating);
-  const questions = [...answers.open, ...answers.sent];
-  if (questions.length === 0) return null;
-  const waiting = answers.open.length > 0;
-  const title = waiting ? gt`Waiting for your answer` : gt`Sent to the bot`;
-  const header = (
-    <CollapsibleSectionHeader
-      expanded={expanded}
-      variant="panel"
-      accessory={
-        <span className="shrink-0 text-2xs tabular-nums">
-          {waiting ? answers.open.length : answers.sent.length}
-        </span>
-      }
-      onClick={() => setExpanded(!expanded)}
-    >
-      {title}
-    </CollapsibleSectionHeader>
-  );
-  const rows = (
-    <ul
-      className={cn(
-        "m-0 flex min-h-0 list-none flex-col divide-y divide-border/60 p-0",
-        floating && "overflow-y-auto overscroll-contain",
-      )}
-    >
-      {questions.map((question) => (
-        <PendingQuestionRow
-          key={botQuestionKey(question)}
-          question={question}
-          compact={floating}
-          {...(floating ? {} : { messageLink: messageLinkOf(question) })}
-          answers={answers}
-        />
-      ))}
-    </ul>
-  );
-  const footer =
-    answers.open.length === 0 ? null : (
-      <div
-        className={cn(
-          "flex shrink-0 items-center gap-2 border-t border-border/60 px-2 pt-1",
-          // The messages-only view scrolls its footer, the cards with it, so the send stays in view.
-          !floating &&
-            "in-data-[slot=bot-clean-feed]:sticky in-data-[slot=bot-clean-feed]:bottom-0 in-data-[slot=bot-clean-feed]:bg-card in-data-[slot=bot-clean-feed]:pb-1",
+  const compact = surface === "floating";
+  const content = (
+    <>
+      <ul className="m-0 flex list-none flex-col divide-y divide-border/60 p-0">
+        {questions.map((question) =>
+          question.status === "pending" ? (
+            <PendingQuestionRow
+              key={botQuestionKey(question)}
+              question={question}
+              compact={compact}
+              answers={answers}
+            />
+          ) : (
+            <ClosedQuestionRow
+              key={botQuestionKey(question)}
+              question={question}
+              compact={compact}
+            />
+          ),
         )}
-      >
-        <span role="alert" className="min-w-0 flex-1 text-2xs text-destructive-foreground">
-          {answers.failure}
-        </span>
-        <SendAnswersButton answers={answers} size={floating ? "xs" : "sm"} />
-      </div>
-    );
-  if (floating) {
+      </ul>
+      {answers.open.length === 0 ? null : (
+        <div className="flex items-center gap-2 border-t border-border/60 px-2 pt-1">
+          <span role="alert" className="min-w-0 flex-1 text-2xs text-destructive-foreground">
+            {answers.failure}
+          </span>
+          <SendAnswersButton answers={answers} size={compact ? "xs" : "sm"} />
+        </div>
+      )}
+    </>
+  );
+  if (surface === "timeline") {
     return (
-      <section
-        aria-label={title}
-        data-floating-glass-rect="pending"
-        data-floating-glass-radius="12"
-        // A short panel takes its room from the questions before the composer.
-        className="floating-bot-glass-island floating-bot-pending-card pointer-events-auto flex max-h-56 min-h-0 shrink-[999] flex-col rounded-xl p-1 text-2xs"
-      >
-        {header}
-        {expanded ? rows : null}
-        {expanded ? footer : null}
-      </section>
+      <div className="mb-4 flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1">
+        {content}
+      </div>
     );
   }
   return (
-    <section aria-label={title} className="chat-content-lane my-1.5">
-      <div className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1">
-        {header}
-        {expanded ? rows : null}
-        {expanded ? footer : null}
-      </div>
-    </section>
+    <div
+      data-floating-glass-rect="bubble"
+      data-floating-glass-radius="16"
+      className="floating-bot-glass-island flex w-full max-w-[min(94%,calc(100%-1.5rem))] min-w-0 flex-col self-start rounded-2xl p-1"
+    >
+      {content}
+    </div>
   );
+}
+
+/** Lets the timeline's rows show the bot's questions under the messages that asked them. */
+export function BotQuestionsInTimeline({
+  botRef,
+  children,
+}: {
+  readonly botRef: ScopedThreadRef | null;
+  readonly children: ReactNode;
+}) {
+  const byMessage = useBotQuestionsByMessage(botRef);
+  const render =
+    botRef === null
+      ? null
+      : (itemId: string) => {
+          const questions = byMessage.get(itemId);
+          return questions === undefined ? null : (
+            <BotQuestionCard botRef={botRef} questions={questions} surface="timeline" />
+          );
+        };
+  return <BotQuestionsUnderRowContext value={render}>{children}</BotQuestionsUnderRowContext>;
 }
 
 export function SendAnswersButton({
@@ -544,30 +557,34 @@ export function PendingQuestionRow({
 
 export function ClosedQuestionRow({
   question,
+  compact = false,
   messageLink,
 }: {
   readonly question: BotQuestion;
-  readonly messageLink: QuestionMessageLink;
+  /** The floating bot's type size. */
+  readonly compact?: boolean;
+  readonly messageLink?: QuestionMessageLink;
 }) {
   const gt = useGT();
   const cancelled = question.status === "cancelled";
   const Icon = cancelled ? CircleXIcon : CircleCheckIcon;
   return (
     <li className="flex list-none items-start gap-2 px-2 py-1.5">
-      <span className="flex h-5 shrink-0 items-center">
+      <span className={cn("flex shrink-0 items-center", compact ? "h-4" : "h-5")}>
         <Icon aria-hidden className="size-3.5 text-muted-foreground/60" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-start gap-1">
           <span
             className={cn(
-              "min-w-0 flex-1 text-sm text-muted-foreground wrap-anywhere",
+              "min-w-0 flex-1 text-muted-foreground wrap-anywhere",
+              compact ? "text-xs" : "text-sm",
               cancelled && "line-through",
             )}
           >
             <QuestionText question={question} />
           </span>
-          <ShowMessageButton link={messageLink} />
+          {messageLink === undefined ? null : <ShowMessageButton link={messageLink} />}
         </span>
         <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1 wrap-anywhere">

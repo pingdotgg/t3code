@@ -103,6 +103,7 @@ import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useBotMessageJump } from "./useBotMessageJump";
 import { useBotMessageJumpStore } from "../../botMessageJump";
+import { BotQuestionsUnderRow } from "../botWork/BotQuestionsUnderRow";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
@@ -1862,6 +1863,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
+          <BotQuestionsUnderRow
+            itemId={
+              item.kind === "sent-message"
+                ? item.id
+                : item.kind === "message"
+                  ? item.projectedItem?.item.id
+                  : undefined
+            }
+          />
         </div>
       </div>
     </TimelineRowCtx>

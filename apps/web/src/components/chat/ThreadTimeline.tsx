@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isBotThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -9,6 +9,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
+import { BotQuestionsInTimeline } from "../botWork/BotQuestions";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**
@@ -60,6 +61,12 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <BotQuestionsInTimeline
+      botRef={
+        threadDetailRef !== null && isBotThreadId(threadDetailRef.threadId) ? threadDetailRef : null
+      }
+    >
+      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    </BotQuestionsInTimeline>
   );
 }
