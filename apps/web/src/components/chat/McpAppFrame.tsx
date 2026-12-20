@@ -67,11 +67,12 @@ const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
-// alone cannot exclude activation from input elsewhere in T3.
-let lastPageInputAt = Number.NEGATIVE_INFINITY;
+// alone cannot exclude activation from input elsewhere in T3. Kept per window
+// because a pop-out has its own focus and activation.
+const lastPageInputAt = new WeakMap<Window, number>();
 function observePageInput(win: Window, signal?: AbortSignal) {
   const note = () => {
-    lastPageInputAt = performance.now();
+    lastPageInputAt.set(win, performance.now());
   };
   if (win.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
@@ -385,7 +386,8 @@ export function McpAppFrame(props: {
           (!fullscreenSupported ||
             doc.activeElement !== frameRef.current ||
             !owner.navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            performance.now() - (lastPageInputAt.get(owner) ?? Number.NEGATIVE_INFINITY) <
+              PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
