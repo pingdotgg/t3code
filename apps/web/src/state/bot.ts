@@ -6,6 +6,7 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { botSync } from "./botSync";
 import { serverEnvironment } from "./server";
 
 const botEnvironmentIdAtom = Atom.make((get) => {
@@ -20,6 +21,8 @@ export const botTargetAtom = createBotTargetAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   botEnvironmentIdAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
+  botSyncStatusValueAtom: botSync.statusValueAtom,
 });
 
 /** The folder a machine's bot works in, or null while it offers no bot. */

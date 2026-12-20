@@ -42,40 +42,17 @@ The bot is one conversation with your agent that never ends, for quick questions
 
 ### Sync the bot between trusted machines
 
-This fork can copy bot conversations and documents between two hosts. Sync is off by default. Each host keeps its own thread and agent session. After syncing, choose the other host in the bot header to continue there even if the first host goes offline. When they reconnect, each host appends the messages it missed. The two branches can appear in a different order on each host.
+This fork can mirror your bot across two trusted machines and automatically fail over when the primary machine goes offline. Sync is off by default; while off, the bot header highlights **Sync off** so it is never left unnoticed.
 
-1. Open the bot on both hosts. Use dedicated folders on the same filesystem as each host's T3 Code data. Back up both folders first. Do not use a home directory, a repository or a folder with secrets.
-2. [Link the hosts](./remote-access.md) **once**, from A to B, with **Full access**. Only do this with machines you trust with all your work. Full access grants much more than bot sync. One link carries changes in both directions.
-3. For automatic handoffs, choose an [OpenRouter text generator](./text-generation.md) under **Settings → Threads → Text generation model** on each host. Use a model that supports structured output and zero data retention. Enabling sync with these models sends excerpts from both branches, bot thread IDs and draft handoffs to OpenRouter. Calls can incur charges on each host. No agent tools or files are passed to the models.
-4. Read each host's ID from `environment-id` beside `settings.json` (normally in `~/.t3/userdata`). On B, use `t3 auth session list --json` to identify the new link by creation time and client label. Use its `sessionId`, not a token or pairing code. Do not approve a session you cannot identify.
-5. Create `bot-sync.jsonc` beside each host's `settings.json`. Use the absolute physical path of its own bot folder. Replace the sample IDs and paths below.
+1. Open the bot on both hosts. Each host uses its own dedicated bot folder (`~/.t3/bot` by default).
+2. [Link the hosts](./remote-access.md) with **Full access** in both directions so either host can monitor the other and take over on outage. Only do this with machines you trust with all your work.
+3. Click **Sync off** in the bot header (or **Bot sync off — Set up failover…** from the machine menu on mobile), pick the linked peer, choose the preferred primary, and select **Enable sync & failover**. This configures `bot-sync.jsonc` on both hosts automatically.
+4. For automatic handoffs when both bots diverge offline, configure an [OpenRouter text generator](./text-generation.md) under **Settings → Threads → Text generation model** on each host.
 
-On A:
-
-```jsonc
-{
-  "folder": "/home/alex/.t3/bot",
-  "outbound": ["B-environment-id"],
-  "inbound": [],
-}
-```
-
-On B:
-
-```jsonc
-{
-  "folder": "/Users/alex/.t3/bot",
-  "outbound": [],
-  "inbound": [{ "environmentId": "A-environment-id", "sessionId": "link-session-id-on-B" }],
-}
-```
-
-The servers sync periodically while both bots are idle. Large histories can take several passes. Confirm a test message and a file arrived before going offline. Remove either policy file to stop syncing. To revoke access, also unlink the hosts. Existing copies remain. Pairing again requires approving the new session.
-
-- **Automatic handoff:** When each bot has messages missing from the other, A drafts a handoff and B checks it. They exchange revisions for up to three rounds, stopping as soon as one accepts the other’s draft. The same handoff appears on both hosts and is quoted before the imported messages on the next ordinary prompt. If a model is unavailable or the hosts disagree, the bots leave questions for you instead of claiming agreement. One-sided changes and document edits alone do not trigger model calls. A failed model call is not automatically repeated.
-- **Conversation:** The next ordinary prompt includes recent imported text as quotations with source thread IDs. Older messages stay readable in the thread. Messages matching common credential patterns stay on the source host, including any false matches. Attachments, tools, schedules, pending requests, agent-initiated turns and provider sessions stay local. Clearing context or rewinding on one host does not erase copies on the other.
-- **Documents:** Sync covers non-executable UTF-8 text (`.txt`, `.md`, `.markdown`, `.rst`, `.csv`, `.tsv`) up to 1 MiB per file. It skips hidden files, links, known instruction files, common credential patterns and machine state. Filters cannot recognize arbitrary secrets in prose or files. Keep sensitive content out of both bots and treat received documents as untrusted data.
-- **Conflicts:** A one-sided deletion propagates. An edit survives a concurrent deletion. If both hosts edit a file, B's version keeps the name and A's becomes a `.conflict-…txt` copy on both hosts. Copy what you need into the original. Conflict copies stay local after creation. Replaced and deleted originals remain in `bot-backups` beside the policy file, named by the SHA-256 hash of the relative path and a unique suffix. Review and prune these backups yourself.
+- **What syncs:** Completed bot messages, operational bot files (`TODO.json`, `QUESTIONS.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/` except `settings.local.json`, `prompts/`, `scripts/`, `workspace/{learn,tidy,tracking,state}`), consistent online `.backup` snapshots of `workspace/bot.sqlite`, bot scheduled tasks (kept paused on standby so schedules never double-fire), and unstarted queued runs. The primary also periodically runs `git push` when the bot folder is a git repo with an upstream remote (never force-pushing).
+- **Automatic failover and split-brain protection:** Paired hosts exchange lightweight heartbeats every 15 seconds. If the primary stops answering past the failover timeout (default 120 seconds, at least two failed probes), the standby promotes itself under a higher monotonic epoch, enables the mirrored bot schedules, dispatches unstarted queued runs, and surfaces any mid-flight interrupted turn as a handoff note. Web, desktop, and mobile clients automatically follow the active primary. When the old primary returns, startup and wake fencing pause its bot schedules and probe the peer so it steps down to standby and reconciles cleanly instead of running as a second primary.
+- **Manual handover and failback:** Open the bot header status popover (or **Bot sync & failover** on mobile) to see current primary, epoch, peer reachability, and last sync time, trigger **Sync now**, perform a zero-overlap **Hand over** to the peer, or **Disconnect pair** (existing bot files and conversations stay intact on both hosts).
+- **Safety and backups:** Local secrets (`.env*`, `.claude/settings.local.json`, machine-local watch/session files, symlinks, raw SQLite WAL files, and hard credential literals) never leave the host. Replaced, deleted, or diverged SQLite snapshots and files are kept under `bot-backups` beside `bot-sync.jsonc`.
 
 ### Start in the background and multi-model runs
 
