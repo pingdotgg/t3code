@@ -103,7 +103,7 @@ interface RenderedWordNode {
 export class VoicePreviewDomController {
   readonly element: HTMLSpanElement;
   private readonly leadingSpaceNode: Text;
-  private readonly caretNode: HTMLSpanElement;
+  readonly caretNode: HTMLSpanElement;
   private readonly trailingSpaceNode: Text;
   private rendered: RenderedWordNode[] = [];
 

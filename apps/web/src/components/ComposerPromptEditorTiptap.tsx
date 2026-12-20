@@ -1486,7 +1486,8 @@ function attachVoiceLivePreview(
     return clampInlinePos(doc, flatToPm(map, markdownToFlat(map, offset)));
   };
 
-  let anchorPos = resolveAnchorPos(editor.state.doc, editor.state.selection.to);
+  const initialSelection = editor.state.selection;
+  let anchorPos = resolveAnchorPos(editor.state.doc, initialSelection.to);
 
   const syncCaret = (): boolean => {
     if (!container || editor.isDestroyed) return false;
@@ -1496,7 +1497,11 @@ function attachVoiceLivePreview(
       return false;
     }
     const { selection } = editor.state;
-    const atAnchor = selection.empty && selection.from === pluginState.pos;
+    // A keyboard recording can start with a selection. Keep that selection intact
+    // while the preview grows at its end, until the user moves or edits it.
+    const atAnchor =
+      (selection.empty || selection.eq(initialSelection)) &&
+      clampInlinePos(editor.state.doc, selection.to) === pluginState.pos;
     if (!editor.view.hasFocus() || atAnchor) {
       container.dataset.voiceLiveCaret = "true";
       return true;
@@ -1517,7 +1522,13 @@ function attachVoiceLivePreview(
     anchorPos = currentPos;
     const boundary = voicePreviewBoundaryAt(editor.state.doc, currentPos, locale);
     const scroller = editor.view.dom;
-    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    // Follow a visible insertion point, even with more draft text below it.
+    // Once the user scrolls away, subsequent words must not pull them back.
+    const box = scroller.getBoundingClientRect();
+    const before = sameElement
+      ? controller.caretNode.getBoundingClientRect()
+      : editor.view.coordsAtPos(currentPos);
+    const wasVisible = before.bottom > box.top && before.top < box.bottom;
     const hasContent = controller.update(preview, boundary, animate);
 
     if (hasContent) {
@@ -1534,14 +1545,12 @@ function attachVoiceLivePreview(
         );
       }
       const liveCaretActive = syncCaret();
-      if (
-        liveCaretActive &&
-        nearBottom &&
-        scroller.scrollHeight > scroller.clientHeight &&
-        controller.element.getBoundingClientRect().bottom >
-          scroller.getBoundingClientRect().bottom - 48
-      ) {
-        scroller.scrollTop = scroller.scrollHeight;
+      if (liveCaretActive && wasVisible && scroller.scrollHeight > scroller.clientHeight) {
+        const bottom =
+          scroller.getBoundingClientRect().bottom -
+          parseFloat(getComputedStyle(scroller).paddingBottom);
+        const overflow = controller.caretNode.getBoundingClientRect().bottom - bottom;
+        if (overflow > 0) scroller.scrollTop += Math.ceil(overflow);
       }
     } else {
       clearContainerFlags();
