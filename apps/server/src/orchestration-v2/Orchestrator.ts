@@ -18933,51 +18933,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
-    // Pre-upgrade archive refusals left an accepted metadata-only receipt without rotating requestId.
+    // Archive refusal receipts outlive their events. A queued continuation already
+    // has a message even while the failed run is still the latest executed run.
     if (
       command.type === "message.dispatch" &&
-      command.usageLimitContinuationOfRunId !== undefined &&
-      storedEvents.length === 1
+      command.usageLimitContinuationOfRunId !== undefined
     ) {
-      const refusal = storedEvents[0]?.event;
+      const [candidate] = yield* projectionStore
+        .getLimitRecoveryCandidates({
+          threadId: command.threadId,
+          now: yield* DateTime.now,
+          autoResume: false,
+          snooze: false,
+        })
+        .pipe(mapDispatchError(command));
+      const recovery = candidate?.limitRecovery;
       if (
-        refusal?.type === "thread.metadata-updated" &&
-        refusal.payload.archivedAt !== null &&
-        refusal.payload.limitRecovery?.autoResume === true &&
-        refusal.payload.limitRecovery.runId === command.usageLimitContinuationOfRunId &&
-        refusal.payload.limitRecovery.requestId === command.usageLimitRecoveryRequestId
+        recovery?.autoResume &&
+        recovery.runId === command.usageLimitContinuationOfRunId &&
+        recovery.requestId === command.usageLimitRecoveryRequestId &&
+        !(yield* projectionStore
+          .getMessagesById(command.threadId, [command.messageId])
+          .pipe(mapDispatchError(command))).has(command.messageId)
       ) {
-        const current = yield* projectionStore
-          .getThread(command.threadId)
-          .pipe(
-            Effect.mapError(
-              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-            ),
-          );
-        const recovery = current.limitRecovery;
-        if (
-          current.archivedAt === null &&
-          current.deletedAt === null &&
-          current.settledOverride !== "settled" &&
-          recovery?.autoResume === true &&
-          recovery.runId === command.usageLimitContinuationOfRunId &&
-          recovery.requestId === command.usageLimitRecoveryRequestId
-        ) {
-          const rotateCommandId = yield* idAllocator.allocate
-            .command({ fixtureName: "usage-limit-recovery", commandName: "rotate-archive" })
-            .pipe(mapDispatchError(command));
-          yield* dispatchCommandWithReceipt({
-            type: "thread.metadata.update",
-            commandId: rotateCommandId,
-            threadId: command.threadId,
-            limitRecovery: {
-              runId: recovery.runId,
-              resetAt: recovery.resetAt,
-              autoResume: true,
-              snooze: false,
-            },
-          }).pipe(Effect.ignore);
-        }
+        const rotateCommandId = yield* idAllocator.allocate
+          .command({ fixtureName: "usage-limit-recovery", commandName: "rotate-archive" })
+          .pipe(mapDispatchError(command));
+        yield* dispatchCommandWithReceipt({
+          type: "thread.metadata.update",
+          commandId: rotateCommandId,
+          threadId: command.threadId,
+          limitRecovery: {
+            runId: recovery.runId,
+            resetAt: recovery.resetAt,
+            autoResume: true,
+            snooze: false,
+          },
+        }).pipe(Effect.ignore);
       }
     }
     return {
