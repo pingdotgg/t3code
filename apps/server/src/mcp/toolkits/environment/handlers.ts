@@ -1,6 +1,9 @@
 import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
+  type ExecutionEnvironmentDescriptor,
+  isManagedSettingPath,
+  type ManagedPolicySummary,
   type McpServerConfig,
   type McpServerProjectOverride,
   type McpServerVariable,
@@ -8,13 +11,17 @@ import {
   type ProjectId,
   type SecretRef,
   type ServerSettings,
+  SYNCED_SERVER_SETTING_KEYS,
+  type SyncedServerSettingKey,
 } from "@t3tools/contracts";
+import { getSyncedKeyState, touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -63,6 +70,24 @@ export function preferences(settings: ServerSettings) {
     },
   };
 }
+
+function syncStatus(
+  descriptor: ExecutionEnvironmentDescriptor,
+  current: ServerSettings,
+  policy: ManagedPolicySummary | undefined,
+) {
+  if (!descriptor.capabilities.settingsSync) return {};
+  const localOverrides: SyncedServerSettingKey[] = [];
+  const deferredKeys: SyncedServerSettingKey[] = [];
+  for (const key of SYNCED_SERVER_SETTING_KEYS) {
+    if (isManagedSettingPath(policy, key)) continue;
+    const state = getSyncedKeyState(current, descriptor.environmentId, key);
+    if (state.localOverride) localOverrides.push(key);
+    if (state.unapplied) deferredKeys.push(key);
+  }
+  return { settingsSync: { enabled: current.syncSettingsEnabled, localOverrides, deferredKeys } };
+}
+
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
 /** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
@@ -313,6 +338,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
+        ...syncStatus(descriptor, current, settings.managedPolicy),
         machine: yield* machine,
       };
     }),
@@ -324,12 +350,39 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const update = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
-        const { settings } = yield* access;
-        return preferences(
-          yield* settings
-            .updateSettings(patch, undefined, { local: true })
-            .pipe(Effect.mapError(unavailable)),
-        );
+        const { settings, descriptor } = yield* access;
+        const { rejoinKeys, ...edits } = patch;
+        const enrollment = edits.syncSettingsEnabled !== undefined;
+        if ((enrollment || rejoinKeys) && !descriptor.capabilities.settingsSync)
+          return yield* invalid("This environment does not support preference sync.");
+        if (enrollment && (rejoinKeys || Object.keys(edits).length > 1))
+          return yield* invalid("Change sync enrollment separately from editing preferences.");
+        if (rejoinKeys?.some((key) => Object.hasOwn(edits, key)))
+          return yield* invalid("Do not edit a preference you are rejoining.");
+        if (
+          (enrollment && isManagedSettingPath(settings.managedPolicy, "syncSettingsEnabled")) ||
+          rejoinKeys?.some((key) => isManagedSettingPath(settings.managedPolicy, key))
+        )
+          return yield* invalid("This preference is locked by policy.");
+        const providers = yield* ProviderRegistry.ProviderRegistry;
+        const saved = yield* settings
+          .updateSettings(
+            rejoinKeys
+              ? {
+                  ...edits,
+                  settingsSyncLocalOverrides: Object.fromEntries([
+                    ...touchedSyncedKeysForPatch(edits).map((key) => [key, true]),
+                    ...rejoinKeys.map((key) => [key, false]),
+                  ]),
+                }
+              : edits,
+            rejoinKeys ? (current) => current.syncSettingsEnabled : undefined,
+            { local: !rejoinKeys, providers: providers.getProviders },
+          )
+          .pipe(Effect.mapError(unavailable));
+        if (rejoinKeys && !saved.syncSettingsEnabled)
+          return yield* invalid("Turn on preference sync before rejoining a preference.");
+        return { ...preferences(saved), ...syncStatus(descriptor, saved, settings.managedPolicy) };
       });
       return yield* scope.thread === undefined
         ? update
