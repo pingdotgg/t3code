@@ -1,4 +1,5 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -1116,21 +1117,23 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         httpBaseUrl: "https://slow-ticket.example.test",
         dpopEnabled: true,
       });
+      const ticketPath = "/api/auth/websocket-ticket/rpc";
+      const ticketRequested = Deferred.makeUnsafe<void>();
 
       return Story.make({
         name: "direct-dpop-slow-ticket-fallback",
         connection: { directWebSocketHeaders: true },
         hosts: [direct],
       })(
-        Auth.seedDirectDpop(direct, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
         Story.do("reject header upgrades and answer the ticket after 4 seconds", (state) => {
           const host = state.host(direct);
           host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
-          host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
-            Effect.sleep("4 seconds").pipe(
+          host.setHttpHandler(ticketPath, () =>
+            Deferred.succeed(ticketRequested, undefined).pipe(
+              Effect.andThen(Effect.sleep("4 seconds")),
               Effect.map(() => {
                 host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
-                host.setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+                host.setHttpHandler(ticketPath, undefined);
                 return Response.json({
                   ticket: "slow-ws-ticket",
                   expiresAt: "2027-01-01T00:00:00.000Z",
@@ -1139,17 +1142,23 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             ),
           );
         }),
-        Story.Client.registerBearer(direct),
-        ...Array.from({ length: 5 }, () => Story.advance("1 second")),
+        Story.Client.pair(direct),
+        Story.do("wait for the fallback request", () => Deferred.await(ticketRequested)),
+        Story.advance("4 seconds"),
+        Story.do("verify the client waited for the ticket", (state) => {
+          const ticket = state
+            .host(direct)
+            .httpRequests.find((request) => request.pathname === ticketPath);
+          expect(ticket?.aborted).toBe(false);
+        }),
         Story.Client.awaitConnected(direct, { minGeneration: 1 }),
         Story.do("verify the fallback socket used the ticket", (state) => {
-          const socket = state.host(direct).sockets.at(-1)!;
-          expect(socket.url).toContain("wsTicket=slow-ws-ticket");
-          expect(socket.headers).toBeUndefined();
+          const [upgrade, fallback] = state.host(direct).sockets;
+          expect(upgrade?.headers?.dpop).toBeTruthy();
+          expect(fallback?.url).toContain("wsTicket=slow-ws-ticket");
+          expect(fallback?.headers).toBeUndefined();
         }),
-        Story.Host.dropSockets(direct, { code: 1012 }),
-        Story.advance("2 seconds"),
-        Story.Client.awaitConnected(direct, { minGeneration: 2 }),
+        Story.Client.reconnect(direct),
         Story.do("verify the reconnect went straight to a ticket", (state) => {
           const sockets = state.host(direct).sockets;
           expect(sockets.filter((socket) => socket.headers !== undefined)).toHaveLength(1);
