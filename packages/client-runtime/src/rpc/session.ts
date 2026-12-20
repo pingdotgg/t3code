@@ -526,6 +526,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     onOpen = Effect.void,
   ) {
     const serverConfigInput = serverConfigInputFor(connection.target);
+    const skippedDiscovery =
+      connection.socketHeaders !== undefined && connection.httpAuthorization?._tag === "Dpop";
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const cachedConfigFiber = Option.isSome(cacheStore)
       ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
@@ -766,8 +768,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                   // omit it from this reply, so request the full config on the same socket.
                   if (
                     unchangedBaseline === undefined ||
-                    (connection.socketHeaders &&
-                      wireEvent.environmentId !== connection.environmentId)
+                    (skippedDiscovery && wireEvent.environmentId !== connection.environmentId)
                   ) {
                     if (canFallbackToFull) {
                       needsFullFallback = true;
@@ -911,7 +912,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 actual: descriptor.environmentId,
               });
             }
-            if (connection.socketHeaders && connection.httpAuthorization?._tag === "Dpop") {
+            if (skippedDiscovery) {
               const incompatible = orchestrationProtocolCompatibilityError(descriptor);
               if (incompatible) return yield* incompatible;
             }
