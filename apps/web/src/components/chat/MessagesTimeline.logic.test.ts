@@ -2883,12 +2883,19 @@ describe("linked timeline resources", () => {
         : [];
     };
 
+    const disclosureOf = (rows: ReturnType<typeof rowsWith>, id: string) => {
+      const row = rows.find(
+        (candidate) =>
+          candidate.kind === "event" &&
+          (candidate.subagents ?? [candidate.projectedItem]).some((agent) => agent.item.id === id),
+      );
+      return row?.kind === "event" ? row.agentDisclosure : undefined;
+    };
+
     const before = rowsWith(new Set());
-    const disclosureRow = before.find(
-      (row) => row.kind === "event" && row.agentDisclosure !== undefined,
-    );
-    expect(disclosureRow?.kind === "event" && agentIds(before, "e")).toEqual(["e"]);
-    const disclosure = disclosureRow?.kind === "event" ? disclosureRow.agentDisclosure : undefined;
+    expect(agentIds(before, "e")).toEqual(["e"]);
+    expect(disclosureOf(before, "a")?.count).toBe(1);
+    const disclosure = disclosureOf(before, "e");
     // "Show N more" under E may only count what expanding reveals beside it.
     expect(disclosure?.count).toBe(3);
 

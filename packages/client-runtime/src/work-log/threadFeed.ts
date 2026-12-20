@@ -2319,13 +2319,14 @@ function isAgentGroup(entry: ThreadFeedEntry): entry is ThreadFeedActivityGroup 
 }
 
 function mobileAgentRows(
-  agents: ThreadFeedActivity[],
+  launches: ThreadFeedActivityGroup[],
   expanded: boolean,
   display: ThreadFeedDisplay,
-  groupId: string,
+  runId: RunId,
   expandedGroups: ReadonlySet<string>,
   resolve: M,
 ) {
+  const agents = launches.flatMap((launch) => launch.activities);
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
@@ -2350,22 +2351,31 @@ function mobileAgentRows(
   }
   // Select across the fold, then render at the original launch positions.
   const routine = [...running, ...settled];
-  const showAll = expandedGroups.has(groupId);
-  for (const activity of showAll ? routine : routine.slice(0, 2)) visible.add(activity);
-  const toggle =
-    routine.length > 2
-      ? {
-          groupId,
-          count: routine.length - 2,
-          expanded: showAll,
-          summary: subagentGroupSummary(
-            agents.map(({ projectedItem }) => projectedItem.item),
-            resolve,
-          ).label,
-        }
-      : undefined;
-  const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  for (const activity of routine.slice(0, 2)) visible.add(activity);
+  // Each launch renders apart, so its toggle counts and reveals only its own agents.
+  const toggles = new Map<string, NonNullable<ThreadFeedActivityGroup["agentToggle"]>>();
+  for (const launch of launches) {
+    const overflow = routine.slice(2).filter((activity) => launch.activities.includes(activity));
+    // A launch with every agent past the limit keeps one, so its toggle has a row.
+    const kept = launch.activities.some((activity) => visible.has(activity)) ? 0 : 1;
+    if (overflow.length <= kept) {
+      for (const activity of overflow) visible.add(activity);
+      continue;
+    }
+    const groupId = `agents:${runId}:${launch.id}`;
+    const showAll = expandedGroups.has(groupId);
+    for (const activity of showAll ? overflow : overflow.slice(0, kept)) visible.add(activity);
+    toggles.set(launch.id, {
+      groupId,
+      count: overflow.length - kept,
+      expanded: showAll,
+      summary: subagentGroupSummary(
+        agents.map(({ projectedItem }) => projectedItem.item),
+        resolve,
+      ).label,
+    });
+  }
+  return { counts: { active, total: agents.length }, visible, toggles };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2569,7 +2579,7 @@ export function deriveThreadFeedPresentation(
     const foldIds = new Set<RunId>();
     for (const fold of foldsByAnchorId.values()) foldIds.add(fold.runId);
     if (liveFold) foldIds.add(liveFold.runId);
-    const byFold = new Map<RunId, ThreadFeedActivity[]>();
+    const byFold = new Map<RunId, ThreadFeedActivityGroup[]>();
     for (const [runId, group] of groupsByRunId) {
       let fold: ThreadFeedRunFold | undefined;
       for (const entry of group.entries) {
@@ -2577,9 +2587,9 @@ export function deriveThreadFeedPresentation(
         if (!isAgentGroup(entry)) continue;
         const foldId = fold?.hiddenEntryIds.has(entry.id) ? fold.runId : runId;
         agentRunByEntry.set(entry.id, foldId);
-        const activities = byFold.get(foldId) ?? [];
-        activities.push(...entry.activities);
-        byFold.set(foldId, activities);
+        const launches = byFold.get(foldId) ?? [];
+        launches.push(entry);
+        byFold.set(foldId, launches);
       }
     }
     for (const [runId, agents] of byFold) {
@@ -2589,7 +2599,7 @@ export function deriveThreadFeedPresentation(
           agents,
           !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
-          `agents:${runId}`,
+          runId,
           expandedWorkGroupIds,
           resolve,
         ),
@@ -2686,8 +2696,9 @@ export function deriveThreadFeedPresentation(
       const agents = agentsByRun.get(agentRun)!;
       const activities = entry.activities.filter((activity) => agents.visible.has(activity));
       if (activities.length) {
-        if (agents.toggle && activities.at(-1) === agents.last) {
-          result.push({ ...entry, activities, agentToggle: agents.toggle });
+        const agentToggle = agents.toggles.get(entry.id);
+        if (agentToggle) {
+          result.push({ ...entry, activities, agentToggle });
         } else {
           result.push(
             activities.length === entry.activities.length ? entry : { ...entry, activities },

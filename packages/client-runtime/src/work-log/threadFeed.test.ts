@@ -1833,6 +1833,71 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  // regression: #61503 "Show N more" under a later launch counted and revealed an earlier one's agents
+  it("keeps an agent toggle local to the launch it sits under", () => {
+    const child = (id: string, ordinal: number, status: "running" | "completed") =>
+      projected(
+        {
+          ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+          status,
+          completedAt: null,
+          type: "subagent",
+          subagentId: NodeId.make(id),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          childThreadId: null,
+          prompt: id,
+          result: null,
+        },
+        ordinal,
+      );
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      child("a", 1, "completed"),
+      child("b", 2, "completed"),
+      child("c", 3, "completed"),
+      projected({ ...command(), id: TurnItemId.make("between"), ordinal: 4 }, 4),
+      child("d", 5, "completed"),
+      child("e", 6, "running"),
+      child("f", 7, "completed"),
+      child("g", 8, "completed"),
+    ]);
+    const present = (expandedWorkGroupIds: ReadonlySet<string>) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId, status: "running" as const, startedAt, completedAt: null },
+        new Set([runId]),
+        expandedWorkGroupIds,
+        startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      ).flatMap((entry) =>
+        entry.type === "activity-group" &&
+        entry.activities[0]?.projectedItem.item.type === "subagent"
+          ? [
+              {
+                ids: entry.activities.map((activity) => activity.projectedItem.item.id),
+                toggle: entry.agentToggle,
+              },
+            ]
+          : [],
+      );
+
+    const before = present(new Set());
+    expect(before).toMatchObject([
+      { ids: ["a"], toggle: { count: 2 } },
+      { ids: ["e"], toggle: { count: 3 } },
+    ]);
+    const after = present(new Set([before[1]!.toggle!.groupId]));
+    expect(after).toMatchObject([
+      { ids: ["a"], toggle: { count: 2, expanded: false } },
+      { ids: ["d", "e", "f", "g"], toggle: { count: 3, expanded: true } },
+    ]);
+  });
+
   // regression: #40551 a finished status after the children is the parent parking, not new work
   it("keeps waiting on running subagents after the parent's finished status", () => {
     const child = (
