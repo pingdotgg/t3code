@@ -4,7 +4,15 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { createStore, useStore } from "zustand";
 import { shallow } from "zustand/vanilla/shallow";
-import { memo, use, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  memo,
+  use,
+  useInsertionEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { flushSync } from "react-dom";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -243,14 +251,17 @@ function SlotContent({
   const [portals] = useState(() => document.createElement("div"));
   const [onShow] = useState(() => new Set<() => void>());
   // Embedded documents must stop on exit. A placeholder would change the list height.
-  const rows = useQuietThreadVisibleTurnItems(!active && chat.routeKind === "server" ? chat : null);
+  const retained = !active && chat.routeKind === "server" ? chat : null;
+  const rows = useQuietThreadVisibleTurnItems(retained);
+  // Read the paused snapshot. A hover can render this slot after the live run has finished.
+  const updated = useQuietThreadShellSelector(retained, (shell) => shell?.updatedAt);
   const drop = rows.some(
     ({ item }) =>
       item.type === "dynamic_tool" && (htmlRenderFromToolItem(item) || mcpAppFromToolItem(item)),
   );
   const inactive = !active || background;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- body portals must leave the document with their chat, including portals opened by a side chat
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     if (inactive || drop) return;
     document.body.append(portals);
     return () => portals.remove();
@@ -261,7 +272,6 @@ function SlotContent({
       ref={(element) => {
         if (!element) return;
         if (active || preparing) setResizePaused(element, false);
-        const updated = active ? undefined : readThreadShell(chat)?.updatedAt;
         preparedChats.set(element, {
           portals,
           show: () => {
