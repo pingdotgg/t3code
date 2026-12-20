@@ -154,9 +154,9 @@ const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
 );
 // Docutils (rst2html, rstcheck) names a reStructuredText file as given, with the level after the line,
 // e.g. `README.rst:4: (WARNING/2) Inline interpreted text ...`, and doc8 the same with its code,
-// e.g. `README.rst:4: D001 Line too long`.
+// e.g. `README.rst:4: D001 Line too long`. The path runs to the line, spaces included.
 const DOCUTILS_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
+  String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
@@ -878,6 +878,7 @@ function extractUnframedLinks(
   const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
+  const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
@@ -886,9 +887,10 @@ function extractUnframedLinks(
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
+    (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder or cpplint path or a Go frame
-  // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint or Docutils path or a
+  // Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -929,7 +931,6 @@ function extractUnframedLinks(
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
   const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
   const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
-  const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
@@ -959,7 +960,7 @@ function extractUnframedLinks(
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
       ...(pydocstyleFile ? [pydocstyleFile] : []),
-      ...(docutilsFile ? [docutilsFile] : []),
+      ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),

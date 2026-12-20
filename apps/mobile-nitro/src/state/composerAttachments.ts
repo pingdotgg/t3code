@@ -492,6 +492,7 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
+  signal?: AbortSignal,
 ): Promise<
   | {
       readonly _tag: "Ready";
@@ -528,6 +529,7 @@ export async function uploadAttachmentsForSend(
         }),
       }),
     ),
+    { signal },
   );
 }
 
@@ -790,6 +792,7 @@ async function importPickedAttachments(
     readonly key: string;
     readonly environmentId: EnvironmentId;
     readonly source: "media" | "camera" | "files";
+    readonly readExistingCount: () => number;
   },
   isCurrent: () => boolean,
 ): Promise<void> {
@@ -804,13 +807,19 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
+  const draftSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
+  const remaining = draftSlots - input.readExistingCount();
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
   picker ??= new T3UIKit();
-  const options = pickerOptions(remaining, clampFileAttachmentUploadBytes(maxUploadBytes ?? 0));
+  // Android truncates document URIs before size validation. Keep the draft's import limit so
+  // an oversized file doesn't hide a later valid pick.
+  const options = pickerOptions(
+    source === "files" ? draftSlots : remaining,
+    clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
+  );
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -831,6 +840,8 @@ async function importPickedAttachments(
     return;
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
+  const current = readDraftAttachments(key);
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
@@ -840,7 +851,7 @@ async function importPickedAttachments(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= remaining
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : kind === "video" && !options.includeVideos
           ? mNow(msg("Video attachments are unavailable here."))
@@ -858,7 +869,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(key, environmentId, [...readDraftAttachments(key), ...accepted]);
+    setDraft(key, environmentId, [...current, ...accepted]);
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
