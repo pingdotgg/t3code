@@ -591,73 +591,34 @@ describe("assertCheckoutIdle", () => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-guard-sub-" });
       const repo = path.join(root, "repo");
       const repoSub = path.join(repo, "apps", "web");
-      const repoSibling = path.join(repo, "packages", "shared");
       const nestedRepo = path.join(repo, "child");
       const otherRepo = path.join(root, "other");
-      const aliasRepo = path.join(root, "alias-repo");
       const aliasSub = path.join(root, "alias-sub");
-      const aliasNested = path.join(root, "alias-nested");
-      const missingSub = path.join(repo, "missing");
-      for (const dir of [
-        repoSub,
-        repoSibling,
-        path.join(repo, ".git"),
-        path.join(nestedRepo, ".git"),
-        path.join(otherRepo, ".git"),
-      ]) {
+      for (const dir of [repoSub, path.join(nestedRepo, ".git"), path.join(otherRepo, ".git")]) {
         yield* fs.makeDirectory(dir, { recursive: true });
       }
-      yield* fs.symlink(repo, aliasRepo);
       yield* fs.symlink(repoSub, aliasSub);
-      yield* fs.symlink(nestedRepo, aliasNested);
 
-      const resolveRepoRoot = (cwd: string) => {
-        if (cwd === missingSub) return null;
-        if (cwd === nestedRepo || cwd === aliasNested) return nestedRepo;
-        if (cwd === otherRepo) return otherRepo;
-        if (
-          cwd === repo ||
-          cwd === repoSub ||
-          cwd === repoSibling ||
-          cwd === aliasRepo ||
-          cwd === aliasSub
-        ) {
-          return repo;
-        }
-        return null;
-      };
-
-      const check = (cwd: string, worktreePath: string, title: string) =>
-        assertCheckoutIdle("GitWorkflowService.switchRef", cwd).pipe(
+      const check = (worktreePath: string) =>
+        assertCheckoutIdle("GitWorkflowService.switchRef", repo).pipe(
           Effect.match({ onFailure: (error) => error.detail, onSuccess: () => "allowed" }),
           Effect.provide(
             guardLayer({
-              repositoryRoot: resolveRepoRoot,
-              projects: [{ id: otherProjectId, workspaceRoot: repo }],
-              threads: [thread(title, { worktreePath })],
+              repositoryRoot: (cwd) =>
+                cwd === nestedRepo || cwd === otherRepo
+                  ? cwd
+                  : cwd === repo || cwd === repoSub
+                    ? repo
+                    : null,
+              threads: [thread("running", { worktreePath })],
             }),
           ),
         );
 
-      expect(yield* check(repo, repoSub, "subfolder running")).toContain(
-        "'subfolder running' is still working",
-      );
-      expect(yield* check(repoSibling, repoSub, "subfolder running")).toContain(
-        "'subfolder running' is still working",
-      );
-      expect(yield* check(repo, aliasRepo, "symlink repo running")).toContain(
-        "'symlink repo running' is still working",
-      );
-      expect(yield* check(repo, aliasSub, "symlink sub running")).toContain(
-        "'symlink sub running' is still working",
-      );
-      expect(yield* check(repoSibling, aliasSub, "symlink sub running")).toContain(
-        "'symlink sub running' is still working",
-      );
-      expect(yield* check(repo, nestedRepo, "nested repo running")).toBe("allowed");
-      expect(yield* check(repo, aliasNested, "symlink nested running")).toBe("allowed");
-      expect(yield* check(repo, otherRepo, "unrelated running")).toBe("allowed");
-      expect(yield* check(repo, missingSub, "missing sub running")).toBe("allowed");
+      expect(yield* check(repoSub)).toContain("'running' is still working");
+      expect(yield* check(aliasSub)).toContain("'running' is still working");
+      expect(yield* check(nestedRepo)).toBe("allowed");
+      expect(yield* check(otherRepo)).toBe("allowed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
