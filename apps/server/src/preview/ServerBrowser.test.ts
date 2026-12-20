@@ -3973,6 +3973,33 @@ it.effect("tabs nobody owns or views stop holding the server's budget once idle"
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a full server takes back the slot of an idle hidden desktop tab no agent owns", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      // Tabs opened from a chat link or a terminal command have no automation owner.
+      for (let index = 0; index < 32; index++) {
+        desktopRendersNext = true;
+        yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      }
+
+      now.mockReturnValue(31 * 60 * 1000);
+      desktopRendersNext = true;
+      const fresh = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("agent-new"),
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      expect(fresh.tabId).toBeDefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 const certificateError = {
   url: "https://device.local/",
   code: -202,
