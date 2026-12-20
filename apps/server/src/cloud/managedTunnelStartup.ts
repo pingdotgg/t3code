@@ -169,13 +169,16 @@ export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
 /**
  * Runs one recovery per request, one at a time: waits out the current
  * cooldown, then calls the relay, retrying it while it stays unavailable.
- * A request that returns `false` (ignored or superseded) leaves the cooldown unchanged.
+ * A request that returns `false` without contacting the relay leaves the cooldown unchanged.
  */
 export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")(function* <
   E,
   R,
 >(options: {
-  readonly recover: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<boolean, E, R>;
+  readonly recover: (
+    config: RelayManagedEndpointRuntimeConfig,
+    context: { readonly onRelayRequest: Effect.Effect<void> },
+  ) => Effect.Effect<boolean, E, R>;
   readonly isRetryable: (error: E) => boolean;
 }) {
   const lock = yield* Semaphore.make(1);
@@ -206,15 +209,23 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
     lock.withPermits(1)(
       waitForCooldown.pipe(
         Effect.flatMap((nextCooldown) =>
-          options.recover(config).pipe(
-            Effect.retry({
-              while: options.isRetryable,
-              schedule: managedTunnelRecoveryRetrySchedule,
-            }),
-            Effect.onExit((exit) =>
-              Exit.isSuccess(exit) && !exit.value ? Effect.void : recordRecovery(nextCooldown),
-            ),
-          ),
+          Effect.suspend(() => {
+            let contactedRelay = false;
+            const onRelayRequest = Effect.sync(() => {
+              contactedRelay = true;
+            });
+            return options.recover(config, { onRelayRequest }).pipe(
+              Effect.retry({
+                while: options.isRetryable,
+                schedule: managedTunnelRecoveryRetrySchedule,
+              }),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) && !exit.value && !contactedRelay
+                  ? Effect.void
+                  : recordRecovery(nextCooldown),
+              ),
+            );
+          }),
         ),
       ),
     );

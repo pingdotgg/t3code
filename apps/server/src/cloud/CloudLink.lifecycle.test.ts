@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -45,7 +46,7 @@ import {
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { consumeCloudReplayGuards } from "./CloudLink.ts";
-import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
+import { makeManagedTunnelRecovery, managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -865,6 +866,75 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(requests).toEqual([]);
       expect(applyConfigCalls).toEqual([]);
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+  });
+
+  it.effect("keeps the shared cooldown when a recovery POST is superseded by a relink", () => {
+    const first = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "first-token",
+      tunnelId: "first-tunnel",
+    } as const;
+    const relinked = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "relinked-token",
+      tunnelId: "relinked-tunnel",
+    } as const;
+    const recovered = {
+      providerKind: "cloudflare_tunnel",
+      connectorToken: "recovered-token",
+      tunnelId: "recovered-tunnel",
+    } as const;
+    const { store } = makeMemorySecretStore([
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(first)],
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const recover = yield* makeManagedTunnelRecovery({
+        recover: (config, { onRelayRequest }) =>
+          link.recoverManagedTunnel("http://127.0.0.1:3773", config, { onRelayRequest }),
+        isRetryable: () => false,
+      });
+      expect(yield* recover(first)).toBe(false);
+      expect(requests).toHaveLength(1);
+      expect(applyConfigCalls).toEqual([]);
+
+      const next = yield* Effect.forkChild(recover(relinked));
+      yield* TestClock.adjust("3 minutes");
+      expect(requests).toHaveLength(1);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Fiber.join(next)).toBe(true);
+      expect(requests).toHaveLength(2);
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls,
+        requests,
+        onRequest: () =>
+          Effect.suspend(() =>
+            requests.length === 1
+              ? store.set(
+                  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+                  new TextEncoder().encode(JSON.stringify(relinked)),
+                )
+              : Effect.void,
+          ),
+        respond: () =>
+          Response.json({
+            endpoint: {
+              httpBaseUrl: "https://environment.example.test/",
+              wsBaseUrl: "wss://environment.example.test/ws",
+              providerKind: "cloudflare_tunnel",
+            },
+            endpointRuntime: recovered,
+          }),
+      }),
+    );
   });
 
   it.effect.each([
