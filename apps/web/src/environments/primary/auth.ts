@@ -161,6 +161,8 @@ type ServerAuthGateState =
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
 let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
+let pendingUrlTokenFailureGateState: ServerAuthGateState | null = null;
+let bootstrapObservedByRouteGate = false;
 let explicitPairingRequested = false;
 const AUTH_SESSION_ESTABLISH_TIMEOUT_MS = 2_000;
 const AUTH_SESSION_ESTABLISH_STEP_MS = 100;
@@ -196,21 +198,23 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
+async function fetchSessionStateOnce(): Promise<AuthSessionState> {
+  try {
+    return await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(
+        Effect.flatMap((client) => client.auth.session({ headers: {} })),
+      ),
+    );
+  } catch (error) {
+    throw PrimaryEnvironmentRequestError.fromCause({
+      operation: "fetch-session-state",
+      cause: error,
+    });
+  }
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
-  return retryTransientBootstrap(async () => {
-    try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
-          Effect.flatMap((client) => client.auth.session({ headers: {} })),
-        ),
-      );
-    } catch (error) {
-      throw PrimaryEnvironmentRequestError.fromCause({
-        operation: "fetch-session-state",
-        cause: error,
-      });
-    }
-  });
+  return retryTransientBootstrap(fetchSessionStateOnce);
 }
 
 function readHttpApiStatus(error: unknown): number | null {
@@ -409,15 +413,17 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   }
 
   resolvedAuthenticatedGateState = null;
+  pendingUrlTokenFailureGateState = null;
   await exchangeBootstrapCredential(trimmedCredential);
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;
+  bootstrapObservedByRouteGate = false;
   explicitPairingRequested = false;
   stripPairingTokenFromUrl();
 }
 
-export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
+async function resolveServerAuthGateState(fromRouteGate: boolean): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
@@ -433,9 +439,19 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   const previousPromise = bootstrapPromise;
   if (urlCredential) {
     resolvedAuthenticatedGateState = null;
+    pendingUrlTokenFailureGateState = null;
   } else {
     if (previousPromise) {
+      if (fromRouteGate) {
+        bootstrapObservedByRouteGate = true;
+      }
       return previousPromise;
+    }
+
+    if (fromRouteGate && pendingUrlTokenFailureGateState !== null) {
+      const failure = pendingUrlTokenFailureGateState;
+      pendingUrlTokenFailureGateState = null;
+      return failure;
     }
 
     if (resolvedAuthenticatedGateState?.status === "authenticated") {
@@ -443,6 +459,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     }
   }
 
+  bootstrapObservedByRouteGate = fromRouteGate;
   const nextPromise = previousPromise
     ? previousPromise
         .catch(() => undefined)
@@ -454,8 +471,16 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
   bootstrapPromise = nextPromise;
   return nextPromise
     .then((result) => {
-      if (bootstrapPromise === nextPromise && result.status === "authenticated") {
-        resolvedAuthenticatedGateState = result;
+      if (bootstrapPromise === nextPromise) {
+        if (result.status === "authenticated") {
+          resolvedAuthenticatedGateState = result;
+        } else if (
+          urlCredential !== null &&
+          !bootstrapObservedByRouteGate &&
+          result.errorMessage !== undefined
+        ) {
+          pendingUrlTokenFailureGateState = result;
+        }
       }
       return result;
     })
@@ -466,8 +491,28 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     });
 }
 
+export function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
+  return resolveServerAuthGateState(true);
+}
+
+export async function readPrimaryBrowserSessionAuthenticated(): Promise<boolean> {
+  if (bootstrapPromise !== null) {
+    const gate = await bootstrapPromise;
+    return gate.status === "authenticated";
+  }
+  const pathname = window.location.pathname.replace(/\/+$/, "");
+  if (pathname !== "/pair" && peekPairingTokenFromUrl() !== null) {
+    const gate = await resolveServerAuthGateState(false);
+    return gate.status === "authenticated";
+  }
+  const session = await fetchSessionStateOnce();
+  return session.authenticated;
+}
+
 export function __resetServerAuthBootstrapForTests() {
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
+  pendingUrlTokenFailureGateState = null;
+  bootstrapObservedByRouteGate = false;
   explicitPairingRequested = false;
 }

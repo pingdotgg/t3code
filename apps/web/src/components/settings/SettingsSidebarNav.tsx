@@ -66,12 +66,12 @@ import {
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
-  SETTINGS_SUBTAB_PARENT_BY_PATH,
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
   useHasBotEnvironment,
   useHasMcpGatewayEnvironment,
+  useHasMeituanIntegrationEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -121,11 +121,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/archived": ArchiveIcon,
 };
 
-// Detail and sub-tab pages highlight the primary sidebar section that owns them.
+// Detail pages without a nav entry highlight the page that links to them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  ...SETTINGS_SUBTAB_PARENT_BY_PATH,
   "/settings/diagnostics": "/settings/maintenance",
-  "/settings/open-source-licenses": "/settings/maintenance",
+  "/settings/open-source-licenses": "/settings/about",
 };
 
 function scrollResultIntoView(row: HTMLElement | null) {
@@ -189,6 +188,7 @@ export function SettingsSidebarNav({
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
     useHasBotEnvironment(),
+    useHasMeituanIntegrationEnvironment(),
   );
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;

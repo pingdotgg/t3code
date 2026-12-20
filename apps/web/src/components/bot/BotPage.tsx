@@ -96,7 +96,7 @@ export function BotPage() {
 
   if (resolvedTarget === null) {
     return (
-      <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
+      <SidebarInset className="h-[min(100svh,var(--app-viewport-height))] min-h-0 overflow-hidden overscroll-y-none md:h-(--app-viewport-height)">
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <Empty className="flex-1">
           <EmptyHeader className="max-w-md">
@@ -348,7 +348,7 @@ function BotEnvironmentSession({
 
 function BotWorkspaceShell({ children }: { readonly children: React.ReactNode }) {
   return (
-    <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
+    <SidebarInset className="h-[min(100svh,var(--app-viewport-height))] min-h-0 overflow-hidden overscroll-y-none md:h-(--app-viewport-height)">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </SidebarInset>
   );

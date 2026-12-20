@@ -16,6 +16,7 @@ import {
   resolveThemeAppearance,
   resolveThemeHalf,
   subscribeToThemePreview,
+  themeColorToHex,
   THEME_PREVIEW_ID,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
@@ -297,15 +298,16 @@ export function syncBrowserChromeTheme() {
 
   document.documentElement.style.backgroundColor = backgroundColor;
   document.body.style.backgroundColor = backgroundColor;
+  const metaColor = themeColorToHex(backgroundColor) ?? backgroundColor;
   const themeColorMetas = document.querySelectorAll<HTMLMetaElement>(
     `meta[name="${THEME_COLOR_META_NAME}"]`,
   );
   if (themeColorMetas.length === 0) {
-    ensureThemeColorMetaTag().setAttribute("content", backgroundColor);
+    ensureThemeColorMetaTag().setAttribute("content", metaColor);
     return;
   }
   for (const element of themeColorMetas) {
-    element.setAttribute("content", backgroundColor);
+    element.setAttribute("content", metaColor);
   }
 }
 

@@ -3605,11 +3605,29 @@ describe("AntigravityAdapter fork customizations", () => {
       const turn = yield* agy.thread.startTurn("speed");
       yield* agy.awaitPromptSettled();
 
-      insertGenOutput(0, 180);
       yield* agy.send({ sessionUpdate: "usage_update", used: 12_000, size: 1_048_576 });
+      insertGenOutput(0, 180);
+      yield* TestClock.adjust("150 millis");
+      yield* agy.harness.awaitEventOf(
+        "provider_turn.updated",
+        (event) => event.providerTurn.tokenUsage?.turnOutputTokens === 180,
+        "delayed first output tokens",
+      );
       yield* agy.send({ sessionUpdate: "usage_update", used: 12_500, size: 1_048_576 });
       insertGenOutput(1, 220);
       yield* agy.send({ sessionUpdate: "usage_update", used: 18_000, size: 1_048_576 });
+      yield* agy.harness.awaitEventOf(
+        "provider_turn.updated",
+        (event) => event.providerTurn.tokenUsage?.turnOutputTokens === 400,
+        "sync catch-up of prior step",
+      );
+      insertGenOutput(2, 50);
+      yield* TestClock.adjust("150 millis");
+      yield* agy.harness.awaitEventOf(
+        "provider_turn.updated",
+        (event) => event.providerTurn.tokenUsage?.turnOutputTokens === 450,
+        "delayed current step after sync catch-up",
+      );
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.send({ sessionUpdate: "usage_update", used: 18_000, size: 1_048_576 });
       yield* TestClock.adjust("3 seconds");
@@ -3631,6 +3649,7 @@ describe("AntigravityAdapter fork customizations", () => {
         [
           { usedTokens: 12_000, maxTokens: 1_048_576, turnOutputTokens: 180 },
           { usedTokens: 18_000, maxTokens: 1_048_576, turnOutputTokens: 400 },
+          { usedTokens: 18_000, maxTokens: 1_048_576, turnOutputTokens: 450 },
         ],
       );
     }).pipe(Effect.provide(layerSession)),

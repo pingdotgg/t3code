@@ -1,11 +1,5 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import {
-  Outlet,
-  createFileRoute,
-  useLocation,
-  useNavigate,
-  useRouter,
-} from "@tanstack/react-router";
+import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
@@ -35,10 +29,8 @@ import {
 } from "../components/settings/settingsScopeNavigation";
 import {
   getSettingsSearchTargetScope,
-  getSettingsSubtabsForPath,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
-  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 import { useUiTranslation } from "../hooks/useUiTranslation";
 import { cn } from "../lib/utils";
@@ -119,47 +111,6 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   return children;
 }
 
-function SettingsSubTabs({ pathname }: { pathname: string }) {
-  const t = useUiTranslation();
-  const m = useMessages();
-  const navigate = useNavigate();
-  const tabs = getSettingsSubtabsForPath(pathname);
-  if (!tabs || tabs.length < 2) return null;
-  const normalized = pathname.replace(/\/+$/, "") || "/";
-  return (
-    <div
-      role="tablist"
-      aria-label={t("Settings")}
-      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-4 py-1.5 sm:px-6 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-    >
-      {tabs.map((tab) => {
-        const isActive = normalized === tab || normalized.startsWith(`${tab}/`);
-        return (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => {
-              if (!isActive) {
-                void navigate({ to: tab, hash: "", replace: true, hashScrollIntoView: false });
-              }
-            }}
-            className={cn(
-              "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              isActive
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-            )}
-          >
-            {t(m(SETTINGS_SECTION_LABELS[tab]))}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function SettingsContentLayout() {
   const gt = useGT();
   const t = useUiTranslation();
@@ -220,7 +171,6 @@ function SettingsContentLayout() {
             </div>
             <SettingsScopeSentence pathname={pathname} className="max-w-full" />
           </header>
-          <SettingsSubTabs pathname={pathname} />
           <div key={contentScopeKey} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />

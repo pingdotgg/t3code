@@ -434,4 +434,44 @@ describe("resolveInitialServerAuthGateState", () => {
     });
     expect(testApi.calls.browserSession).toEqual([]);
   });
+
+  it("checks browser session without stripping a /pair URL token", async () => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(LOOPBACK_AUTH),
+    });
+    const testWindow = installTestBrowser("http://localhost/pair#token=pair-route-token");
+    const { readPrimaryBrowserSessionAuthenticated } = await import("./environments/primary/auth");
+
+    await expect(readPrimaryBrowserSessionAuthenticated()).resolves.toBe(false);
+    expect(testWindow.location.hash).toBe("#token=pair-route-token");
+    expect(testApi.calls.session).toBe(1);
+    expect(testApi.calls.browserSession).toEqual([]);
+  });
+
+  it("reuses in-flight bootstrap and preserves rejected URL token errors for the route gate", async () => {
+    const cause = new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      traceId: "trace-race-invalid-url-credential",
+    });
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(LOOPBACK_AUTH),
+      browserSession: () => Effect.fail(cause),
+    });
+    installTestBrowser("http://localhost/?token=rejected-early-token");
+    const { readPrimaryBrowserSessionAuthenticated, resolveInitialServerAuthGateState } =
+      await import("./environments/primary/auth");
+
+    await expect(readPrimaryBrowserSessionAuthenticated()).resolves.toBe(false);
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "requires-auth",
+      auth: LOOPBACK_AUTH,
+      errorMessage: "Invalid pairing token. Check the token and try again.",
+    });
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "requires-auth",
+      auth: LOOPBACK_AUTH,
+    });
+    expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-early-token" }]);
+  });
 });
