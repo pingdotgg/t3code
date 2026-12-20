@@ -23,6 +23,7 @@ import {
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   CommandId,
   MessageId,
@@ -46,6 +47,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import {
   armLiveActivityForThread,
   isCurrentQueuedRunEdit,
@@ -89,8 +91,12 @@ export function useComposerLocalCommands(
     ? environmentThreadDetails.pendingRequestsAtom(threadRef)
     : NO_SHELL;
   const pending = useAtomValue(pendingAtom);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const handlesFork =
-    !editingQueuedMessage && !pending?.approvals.length && !pending?.userInputs.length;
+    canOperate &&
+    !editingQueuedMessage &&
+    !pending?.approvals.length &&
+    !pending?.userInputs.length;
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
     hasThread && handlesFork ? threadRef : null,
   );

@@ -138,6 +138,7 @@ import {
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
+  keptQueuedEditAttachments,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -823,7 +824,7 @@ export const Composer = memo(function Composer(props: {
     (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const audioModel =
     queuedEdit && !queuedEdit.followsThreadSelection
