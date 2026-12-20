@@ -88,11 +88,17 @@ function referenceAvailability(
 function randomCase(rng: () => number) {
   const rowCount = 1 + Math.floor(rng() * 9);
   const rows: OrderRow[] = [];
+  let group: OrderRow["group"];
   for (let index = 0; index < rowCount; index += 1) {
     const environment = rng() < 0.75 ? "env-w" : "env-x";
     const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
     const id = rng() < 0.4 ? `t:${index}` : `t${index}`;
-    rows.push(makeRow(id, environment, key, true));
+    // The list keeps a group's members together, so groups arrive as contiguous runs.
+    const roll = rng();
+    if (roll < 0.3) group = { id: `g${index}`, name: `Group ${index}` };
+    else if (roll < 0.6) group = undefined;
+    const row = makeRow(id, environment, key, true);
+    rows.push(group ? { ...row, group } : row);
   }
   const hidden: OrderRow[] = [];
   const hiddenCount = Math.floor(rng() * 4);
@@ -107,7 +113,7 @@ function randomCase(rng: () => number) {
 const WRITABLE = new Set<EnvironmentId>(["env-w" as EnvironmentId]);
 
 describe("computeThreadMoveAvailability matches the reference planner", () => {
-  it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys)", () => {
+  it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys, groups)", () => {
     for (let seed = 1; seed <= 4_000; seed += 1) {
       const rng = makeRng(seed);
       const { ordered, allThreads } = randomCase(rng);
