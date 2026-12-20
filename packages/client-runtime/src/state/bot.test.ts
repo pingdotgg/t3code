@@ -282,6 +282,11 @@ describe("deriveBotSyncPresentation", () => {
       tone: "warning",
       prominent: true,
     });
+    expect(deriveBotSyncPresentation({ ...baseStatus, role: null, autoFailover: false })).toEqual({
+      kind: "failover-off",
+      tone: "warning",
+      prominent: true,
+    });
     expect(deriveBotSyncPresentation({ ...baseStatus, stale: true })).toEqual({
       kind: "stale",
       tone: "warning",

@@ -44,6 +44,7 @@ class BotSyncClientError extends Schema.TaggedError<BotSyncClientError>()("BotSy
 
 export type BotSyncBadgeKind =
   | "off"
+  | "failover-off"
   | "fencing"
   | "peer-offline"
   | "error"
@@ -67,6 +68,9 @@ export function deriveBotSyncPresentation(
   if (status === null) return null;
   if (!status.enabled) {
     return { kind: "off", tone: "warning", prominent: true };
+  }
+  if (status.role === null || !status.autoFailover) {
+    return { kind: "failover-off", tone: "warning", prominent: true };
   }
   if (status.fencing) {
     return { kind: "fencing", tone: "warning", prominent: true };

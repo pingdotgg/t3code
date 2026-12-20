@@ -224,10 +224,14 @@ export function BotSyncSheet(props: {
               {gt`Loading bot sync status…`}
             </Text>
           </View>
-        ) : !status.enabled ? (
+        ) : !status.enabled || status.role === null ? (
           <>
             <Notice
-              message={gt`Automatic bot sync and failover are off. Pair this machine with a linked full-access machine so your bot continues automatically if this machine goes offline.`}
+              message={
+                status.enabled
+                  ? gt`File sync is active, but automatic failover is not configured yet. Choose a preferred primary below to enable bidirectional failover.`
+                  : gt`Automatic bot sync and failover are off. Pair this machine with a linked full-access machine so your bot continues automatically if this machine goes offline.`
+              }
             />
 
             {!canConfigurePair ? (

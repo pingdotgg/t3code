@@ -525,17 +525,19 @@ function BotMachineMenu(props: {
   const syncActionTitle =
     syncPresentation?.kind === "off"
       ? gt`Bot sync off: set up failover…`
-      : syncPresentation?.kind === "peer-offline"
-        ? gt`Bot sync (Peer offline)…`
-        : syncPresentation?.kind === "stale"
-          ? gt`Bot sync (Stale)…`
-          : syncPresentation?.kind === "failover-active"
-            ? gt`Bot sync (Failover primary)…`
-            : syncPresentation?.kind === "healthy-primary"
-              ? gt`Bot sync (Primary)…`
-              : syncPresentation?.kind === "healthy-standby"
-                ? gt`Bot sync (Standby)…`
-                : gt`Bot sync & failover…`;
+      : syncPresentation?.kind === "failover-off"
+        ? gt`Bot failover off: finish setup…`
+        : syncPresentation?.kind === "peer-offline"
+          ? gt`Bot sync (Peer offline)…`
+          : syncPresentation?.kind === "stale"
+            ? gt`Bot sync (Stale)…`
+            : syncPresentation?.kind === "failover-active"
+              ? gt`Bot sync (Failover primary)…`
+              : syncPresentation?.kind === "healthy-primary"
+                ? gt`Bot sync (Primary)…`
+                : syncPresentation?.kind === "healthy-standby"
+                  ? gt`Bot sync (Standby)…`
+                  : gt`Bot sync & failover…`;
 
   return (
     <Menu
