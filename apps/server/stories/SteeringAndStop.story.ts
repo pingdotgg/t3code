@@ -711,6 +711,56 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("keeps user and scheduled-task attribution separate across a restart", () => {
+    const scheduledOnly = Thread.ref("restart-scheduled-steer");
+    const agentThenScheduled = Thread.ref("restart-agent-then-scheduled-steer");
+    const scheduled = {
+      createdBy: "user",
+      creationSource: "mcp",
+      scheduledTaskId: ScheduledTaskId.make("task:check"),
+      deliveryIntent: "auto",
+    } as const;
+    const worker = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: Thread.ref("worker"),
+      deliveryIntent: "auto",
+    } as const;
+    const scheduledBanner =
+      '[T3 Code: scheduled task "task:check" sent this prompt, not the user typing in this chat.]';
+    return story(
+      Story.runningTurn(scheduledOnly, "first"),
+      Story.when(Thread.steer(scheduledOnly, "check in", scheduled)),
+      Story.call(Provider.steerTurn, { threadId: scheduledOnly, text: /check in$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(scheduledOnly, { status: "pending" })),
+      Story.when(Thread.restart(scheduledOnly, "replacement")),
+      Story.turnInterrupts(scheduledOnly),
+      Story.turnStarts(
+        scheduledOnly,
+        `${scheduledBanner}\n\ncheck in\n\nUser message:\nreplacement`,
+      ),
+
+      Story.runningTurn(agentThenScheduled, "first"),
+      Story.when(Thread.send(agentThenScheduled, "worker update", worker)),
+      Story.call(Provider.steerTurn, { threadId: agentThenScheduled, text: /worker update$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(agentThenScheduled, { status: "pending" })),
+      Story.when(Thread.steer(agentThenScheduled, "check in", scheduled)),
+      Story.call(Provider.steerTurn, { threadId: agentThenScheduled, text: /check in$/ }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(agentThenScheduled, { status: "pending" })),
+      Story.when(Thread.restart(agentThenScheduled, "replacement")),
+      Story.turnInterrupts(agentThenScheduled),
+      Story.turnStarts(
+        agentThenScheduled,
+        new RegExp(
+          `worker[^\\n]*\\n\\nworker update\\n\\n${scheduledBanner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\ncheck in\\n\\nUser message:\\nreplacement$`,
+        ),
+      ),
+    );
+  });
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(

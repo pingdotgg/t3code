@@ -54,6 +54,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
+    const isTypedUserMessage = (part: (typeof promptMessages)[number]) =>
+      part.createdBy === "user" && part.scheduledTaskId === undefined;
     const promptText = promptMessages
       .map((part, index) => {
         const text = withMessageSenderNote(
@@ -63,7 +65,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             records: part.context?.records ?? [],
           }),
         );
-        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
+        const previous = index > 0 ? promptMessages[index - 1] : undefined;
+        return previous !== undefined && isTypedUserMessage(part) && !isTypedUserMessage(previous)
           ? `User message:\n${text}`
           : text;
       })
