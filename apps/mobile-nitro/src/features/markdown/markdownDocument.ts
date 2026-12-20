@@ -12,6 +12,7 @@ import {
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -242,6 +243,26 @@ export type MarkdownPart =
       readonly slot?: number;
       readonly image: MarkdownImage;
     };
+
+export function markdownCitationRange(
+  parts: ReadonlyArray<MarkdownPart>,
+  selected: number,
+  rendered: (index: number) => string,
+  start: number,
+  end: number,
+) {
+  let text = "";
+  let offset = 0;
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "image") continue;
+    const block = rendered(index);
+    if (!block) continue;
+    if (text) text += "\n";
+    if (index === selected) offset = text.length;
+    text += block;
+  }
+  return { text, start: offset + start, end: offset + end };
+}
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
@@ -924,6 +945,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     aliases,
   };
 }
+
+/** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
+export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

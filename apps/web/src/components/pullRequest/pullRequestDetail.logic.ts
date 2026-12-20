@@ -4,12 +4,14 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
 
 import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
@@ -783,6 +785,16 @@ function markdownExcerpt(
         prose.push(value);
       }
     }
+    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
+    // vote on the direction.
+    if (
+      node.type === "element" &&
+      node.tagName === "input" &&
+      node.properties.type === "checkbox"
+    ) {
+      words.push(node.properties.checked ? "[x]" : "[ ]");
+      prose.push(node.properties.checked ? "[·]" : "[ ]");
+    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
@@ -795,6 +807,22 @@ function markdownExcerpt(
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        prose.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -896,7 +924,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -1017,10 +1045,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ]
-    .map((event) => ({ event, timestamp: instant(event.at) || 0 }))
-    .sort((left, right) => right.timestamp - left.timestamp)
-    .map(({ event }) => event);
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;

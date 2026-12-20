@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   ContextTransferId,
   EnvironmentId,
+  GitRefName,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -154,6 +156,19 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         label: "Linked laptop",
         threadId: ThreadId.make("linked-moved-source"),
       },
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          source: "agent",
+          reviewTarget: true,
+          linkedAt: "2026-06-10T12:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        },
+      ],
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -171,6 +186,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.pinOrderKey);
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
+    assert.equal(result.targetThread.pullRequests?.[0]?.number, 42);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.isUndefined(result.targetThread.handoff);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
@@ -194,6 +211,54 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
+  }),
+);
+
+it.effect("does not carry the source's rollback, limit recovery, move or title job state", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceThread: OrchestrationV2AppThread = {
+      ...makeSourceThread(),
+      rollbackRequestId: CommandId.make("command:source-rollback"),
+      rollbackFailure: {
+        requestId: CommandId.make("command:source-rollback-failed"),
+        message: "Rollback failed",
+      },
+      rollbackUnrestored: {
+        requestId: CommandId.make("command:source-rollback-unrestored"),
+        repositories: ["repo-a"],
+      },
+      limitRecovery: {
+        runId: sourceRunId,
+        resetAt: "2026-07-25T09:00:00.000Z",
+        autoResume: true,
+      },
+      movedSubagentBranches: [GitRefName.make("subagent/source-branch")],
+      unsettledAt: sourceCreatedAt,
+      lastTitleRegeneration: {
+        requestId: CommandId.make("command:source-title"),
+        completedAt: snoozedAt,
+        status: "renamed",
+      },
+    };
+    const result = yield* planFork(sourceRun, {
+      ...makeSourceProjection(sourceRun),
+      thread: sourceThread,
+    });
+
+    const sourceOnlyFields = [
+      "rollbackRequestId",
+      "rollbackFailure",
+      "rollbackUnrestored",
+      "limitRecovery",
+      "movedSubagentBranches",
+      "unsettledAt",
+      "lastTitleRegeneration",
+    ] as const;
+    assert.deepEqual(
+      sourceOnlyFields.filter((field) => result.targetThread[field] != null),
+      [],
+    );
   }),
 );
 
@@ -237,15 +302,23 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     }
 
     const sideChatSource = makeSourceProjection(sourceRun);
+    const contextThreadId = ThreadId.make("thread:context-source");
     const sideChatProjection = {
       ...sideChatSource,
       thread: {
         ...sideChatSource.thread,
-        lineage: { ...sideChatSource.thread.lineage, sideChat: true },
+        lineage: {
+          rootThreadId: ThreadId.make("thread:family-root"),
+          parentThreadId: contextThreadId,
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+        },
       },
     };
     const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
     assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
+    assert.equal(forkOfSideChat.targetThread.lineage.sideChatContextThreadId, contextThreadId);
+    assert.equal(forkOfSideChat.targetThread.lineage.parentThreadId, sourceThreadId);
     assert.equal(forkOfSideChat.targetThread.runtimeMode, "full-access");
 
     const nested = yield* planFork(sourceRun, sideChatProjection, { sideChat: true }).pipe(

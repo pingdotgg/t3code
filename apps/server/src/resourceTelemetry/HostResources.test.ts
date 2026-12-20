@@ -853,6 +853,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // WSL2 without systemd: no agents slice, the server in the root cgroup, and host PSI rising
+  // for a job outside T3 while most memory is available.
+  it.effect("does not report low memory from host PSI while most memory is available", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": ["some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 28311552 kB\nMemAvailable: 22020096 kB\n"],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   // systemd's hybrid layout mounts cgroup v2, and so the slice's PSI, beside the v1 controllers.
   it.effect("grades the agents' memory pressure, not the host's, on a hybrid cgroup host", () =>
     Effect.gen(function* () {
