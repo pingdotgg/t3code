@@ -5,7 +5,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  type OrchestratorMcpFailure,
+  OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
@@ -27,6 +27,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -49,6 +50,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -59,6 +61,7 @@ const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
@@ -646,7 +649,9 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
-    const result = yield* Effect.gen(function* () {
+    const original = handoff.sentBundle?.attachmentId;
+    const cached = recovery.upload?.bundle.attachmentId;
+    const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
           ? undefined
@@ -736,12 +741,9 @@ const make = Effect.gen(function* () {
         );
         scratch = yield* upload(scope, handoff.environmentId, archive);
       }
-      // After a restart the persisted bundle lacks the branch list. Only rebuild it if needed.
+      // After a source restart the persisted bundle lacks the branch list and LFS notice.
       const packed =
-        projectId === undefined ||
-        cwd === undefined ||
-        recovery.upload !== undefined ||
-        (handoff.sentBundle !== undefined && requested.length === 0)
+        projectId === undefined || cwd === undefined || recovery.upload !== undefined
           ? undefined
           : yield* git
               .pack({
@@ -837,6 +839,21 @@ const make = Effect.gen(function* () {
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
+    let result = yield* attempt;
+    // A receiver restart loses upload ownership. Only replace the original on its
+    // explicit refusal. A lost reply must keep retrying the same upload.
+    const refusal = result._tag === "Failure" ? result.failure.cause : undefined;
+    if (
+      cached !== undefined &&
+      cached === original &&
+      isOrchestratorMcpFailure(refusal) &&
+      (refusal.code === "thread_not_found" || refusal.code === "invalid_request") &&
+      refusal.message === UPLOAD_OWNER_REFUSAL
+    ) {
+      delete recovery.upload;
+      uncertain = true;
+      result = yield* attempt;
+    }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
       yield* failMove(threadId, "departing", {
@@ -858,9 +875,7 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
-    // Recovery after a restart can rebuild a bundle for subagent branches. Either upload
-    // may have landed before a reply was lost. Only now can we discard whichever is pending.
-    const original = handoff.sentBundle?.attachmentId;
+    // Either upload may have landed before a reply was lost. Only now can we discard the other.
     const rebuilt = recovery.upload?.bundle.attachmentId;
     if (original && rebuilt && original !== rebuilt) {
       for (const attachmentId of result.success.created ? [original] : [original, rebuilt]) {
