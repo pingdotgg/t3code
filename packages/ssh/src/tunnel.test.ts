@@ -133,7 +133,7 @@ describe("ssh tunnel scripts", () => {
     );
   });
 
-  it("names a mirror without its credentials when its download fails", () => {
+  it("keeps the mirror query on downloads and names the mirror without its credentials", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
       const bin = NodePath.join(root, "bin");
@@ -144,13 +144,19 @@ describe("ssh tunnel scripts", () => {
         `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
         { mode: 0o755 },
       );
-      NodeFS.writeFileSync(NodePath.join(bin, "curl"), "#!/bin/sh\nexit 22\n", { mode: 0o755 });
+      const requested = NodePath.join(root, "requested");
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh\nfor arg; do case "$arg" in http*) echo "$arg" >> "${requested}" ;; esac; done\nexit 22\n`,
+        { mode: 0o755 },
+      );
       const runner = NodePath.join(root, "run-t3.sh");
       NodeFS.writeFileSync(
         runner,
         SshTunnel.buildRemoteT3RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          releaseBaseUrl:
+            "https://mirror-user:mirror-secret@mirror.example/t3/?token=mirror-secret#release",
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -158,6 +164,10 @@ describe("ssh tunnel scripts", () => {
         env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
       });
       assert.notEqual(result.status, 0);
+      assert.equal(
+        NodeFS.readFileSync(requested, "utf8"),
+        `https://mirror-user:mirror-secret@mirror.example/t3/v${ARCHIVE.archiveVersion}/SHA256SUMS?token=mirror-secret#release\n`,
+      );
       assert.include(result.stderr, "mirror.example/t3");
       assert.notInclude(result.stderr, "mirror-secret");
     } finally {
