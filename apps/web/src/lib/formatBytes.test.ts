@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { formatBytes } from "./formatBytes";
+
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => runtime.formattingLocale }));
+
+afterEach(() => {
+  runtime.formattingLocale = "en";
+});
 
 describe("formatBytes", () => {
   it.each([
@@ -24,5 +31,10 @@ describe("formatBytes", () => {
     [1_073_217_536, "1.00 GB"],
   ])("moves %d bytes to the next unit when rounding reaches 1024", (value, label) => {
     expect(formatBytes(value)).toBe(label);
+  });
+
+  it("uses locale digits below one kilobyte", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatBytes(512)).toBe("٥١٢ B");
   });
 });
