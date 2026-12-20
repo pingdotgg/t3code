@@ -244,6 +244,20 @@ const fillCompactionRecent = (message: unknown) =>
     ? { ...message, recent: isLegacyMetadata(message.metadata) ? message.metadata.recent : "" }
     : message;
 
+const fillCompactionPage = (text: string): string | undefined => {
+  // Valid JSON may spell the type with escapes, so only skip decoding when it can't.
+  if (!text.includes('"compaction"') && !text.includes("\\u")) return undefined;
+  const page = decodePage(text);
+  if (Option.isNone(page)) return undefined;
+  let changed = false;
+  const data = page.value.data.map((message) => {
+    const next = fillCompactionRecent(message);
+    if (next !== message) changed = true;
+    return next;
+  });
+  return changed ? encodePage({ ...page.value, data }) : undefined;
+};
+
 /**
  * OpenCode 2.1 dropped a compaction's `recent`, which the bundled 2.0.28 schema requires.
  * Migrated pre-2.1 compactions keep it under `metadata.recent`; native 2.1 ones have none.
@@ -263,10 +277,9 @@ const fillCompactionRecents = HttpClient.transformResponse(
       return response;
     }
     const text = yield* response.text;
-    const page = decodePage(text);
+    const filled = fillCompactionPage(text);
     // The response caches its body, so the untouched one still decodes downstream.
-    if (Option.isNone(page)) return response;
-    const filled = encodePage({ ...page.value, data: page.value.data.map(fillCompactionRecent) });
+    if (filled === undefined) return response;
     // The filled body is longer than the one the server measured.
     const { "content-length": _, ...headers } = response.headers;
     return HttpClientResponse.fromWeb(
