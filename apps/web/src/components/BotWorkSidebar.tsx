@@ -123,6 +123,10 @@ import {
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
 import {
+  formatBotMessageTimestamp,
+  is24HourFromTimestampFormat,
+} from "./floatingBot/botMessageTimestamp";
+import {
   RelativeTimeLabel,
   resolveThreadStatusPresentation,
   TopStatusIcon,
@@ -1973,7 +1977,7 @@ function TodoRow(props: {
           onClick={() => setTextOpen(!textOpen)}
           onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className={cn("flex min-w-0 gap-2", textOpen ? "items-start" : "items-center")}>
             <span
               className={cn(
                 "min-w-0 flex-1",
@@ -1990,6 +1994,7 @@ function TodoRow(props: {
                 <TodoSummary counts={summary} />
               </span>
             ) : null}
+            {closed && todo.closedAt !== null ? <ClosedTodoTime closedAt={todo.closedAt} /> : null}
           </span>
           {showContent ? (
             <span
@@ -2021,6 +2026,30 @@ function TodoRow(props: {
         {props.children}
       </span>
     </div>
+  );
+}
+
+function ClosedTodoTime({ closedAt }: { readonly closedAt: string }) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const parts = formatBotMessageTimestamp(closedAt, {
+    nowMs: Number.isNaN(nowMs) ? undefined : nowMs,
+    is24Hour: is24HourFromTimestampFormat(timestampFormat),
+  });
+  if (parts === null) return null;
+  return (
+    <SharedTooltipTrigger
+      label={formatDateTimeTimestamp(closedAt, timestampFormat)}
+      render={
+        <time
+          dateTime={closedAt}
+          className="shrink-0 text-2xs leading-4 whitespace-nowrap text-muted-foreground/70 tabular-nums"
+        />
+      }
+    >
+      {parts.label}
+    </SharedTooltipTrigger>
   );
 }
 

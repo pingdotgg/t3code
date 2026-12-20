@@ -142,7 +142,7 @@ function readDeviceClockPreference() {
   };
 }
 
-function useBotDeviceTimestampPartsFormatter() {
+export function useBotDeviceTimestampPartsFormatter() {
   const [clockPref, setClockPref] = useState(readDeviceClockPreference);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes device language, 12h/24h preference, and local calendar day when returning to foreground
@@ -165,11 +165,11 @@ function useBotDeviceTimestampPartsFormatter() {
   }, []);
 
   return useMemo(
-    () => (iso: string) =>
+    () => (iso: string, nowMs?: number) =>
       formatBotSwipeTimestampParts(iso, {
         locale: clockPref.locale,
         is24Hour: clockPref.is24Hour,
-        nowMs: clockPref.dayStartMs,
+        nowMs: nowMs ?? clockPref.dayStartMs,
       }),
     [clockPref.dayStartMs, clockPref.is24Hour, clockPref.locale],
   );

@@ -157,7 +157,7 @@ import {
   useTimelineVisibleTurnItemsWithLiveReasoning,
 } from "../../state/use-thread-detail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { WorkingDots } from "../threads/BotFeedBubbles";
+import { useBotDeviceTimestampPartsFormatter, WorkingDots } from "../threads/BotFeedBubbles";
 import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
 import {
   useSubagentElapsed,
@@ -758,7 +758,8 @@ export function BotWorkContent(props: {
       return next;
     });
   };
-  const nowMs = useNowMinuteMs(tab === "coding");
+  const nowMs = useNowMinuteMs(tab === "coding" || tab === "todos");
+  const formatTimestamp = useBotDeviceTimestampPartsFormatter();
   const projectsByKey = new Map<string, EnvironmentProject>();
   const projectsByTitle = new Map<string, EnvironmentProject>();
   for (const project of projects) {
@@ -961,6 +962,10 @@ export function BotWorkContent(props: {
         continue;
       }
       const { todo, depth, parent } = row;
+      const closedTime =
+        isBotTodoClosed(todo.status) && todo.closedAt !== null
+          ? (formatTimestamp(todo.closedAt, nowMs)?.label ?? null)
+          : null;
       add(
         todoRows,
         `todo:${todo.id}`,
@@ -968,6 +973,7 @@ export function BotWorkContent(props: {
           todo={todo}
           depth={depth}
           under={depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : null}
+          closedTime={closedTime}
           collapsed={todo.children.length === 0 ? null : collapsedTodos.has(todo.id)}
           onToggle={() => toggleTodo(todo.id)}
           canDelete={canDeleteTodos}
@@ -1439,12 +1445,13 @@ function TodoRow(props: {
   readonly depth: number;
   /** The parent's title, for a to-do deeper than the indent goes, which sits level with it. */
   readonly under: string | null;
+  readonly closedTime: string | null;
   readonly collapsed: boolean | null;
   readonly onToggle: () => void;
   readonly canDelete: boolean;
   readonly onDelete?: (() => void) | undefined;
 }) {
-  const { todo, under, collapsed, canDelete, onDelete } = props;
+  const { todo, under, closedTime, collapsed, canDelete, onDelete } = props;
   const gt = useGT();
   const [textOpen, setTextOpen] = useState(false);
   const [icon, tint] = TODO_ICON[todo.status];
@@ -1502,6 +1509,7 @@ function TodoRow(props: {
         todo.title,
         showContent ? todo.content : null,
         showDue ? due : null,
+        closed ? closedTime : null,
         summaryLabel,
       ]
         .filter((part) => part !== null)
@@ -1513,7 +1521,7 @@ function TodoRow(props: {
         closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "-my-2.5 gap-1 py-2.5",
       )}
     >
-      <View className="flex-row items-center gap-2">
+      <View className={cn("flex-row gap-2", textOpen ? "items-start" : "items-center")}>
         <Text
           numberOfLines={textOpen ? undefined : 1}
           className={cn(
@@ -1529,6 +1537,15 @@ function TodoRow(props: {
           {todo.title}
         </Text>
         {inlineSummary ? <TodoSummary counts={summary} /> : null}
+        {closed && closedTime !== null ? (
+          <Text
+            textRole="label"
+            numberOfLines={1}
+            className="shrink-0 tabular-nums text-foreground-muted"
+          >
+            {closedTime}
+          </Text>
+        ) : null}
       </View>
       {showContent ? (
         <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">

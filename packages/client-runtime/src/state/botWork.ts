@@ -54,6 +54,10 @@ const BotTodoRecord = Schema.Struct({
   text: Schema.String,
   status: BotTodoStatus,
   dueAt: Schema.NullOr(Schema.String),
+  /** When a closed to-do was marked done or cancelled. Omitted or null on open or older records. */
+  closedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Last status-change timestamp when the export provides `statusAt` instead of `closedAt`. */
+  statusAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
 
@@ -68,6 +72,8 @@ export interface BotTodo {
   readonly content: string | null;
   readonly status: BotTodoStatus;
   readonly dueAt: string | null;
+  /** When a closed to-do was marked done or cancelled, or null when open or unrecorded. */
+  readonly closedAt: string | null;
   /** In the bot's order. */
   readonly children: ReadonlyArray<BotTodo>;
 }
@@ -75,7 +81,7 @@ export interface BotTodo {
 export interface BotTodoTree {
   /** Trees with a to-do left to do, in the bot's order. */
   readonly open: ReadonlyArray<BotTodo>;
-  /** Trees whose to-dos are all done or cancelled, the last added first. The file records no completion time. */
+  /** Trees whose to-dos are all done or cancelled, the last added first. */
   readonly closed: ReadonlyArray<BotTodo>;
 }
 
@@ -86,6 +92,14 @@ const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "c
   title === undefined
     ? { title: text, content: null }
     : { title, content: text === title ? null : text };
+
+const validTimestamp = (value: string | null | undefined): string | null =>
+  value != null && value.trim().length > 0 && !Number.isNaN(Date.parse(value)) ? value : null;
+
+const todoClosedAt = (record: BotTodoRecord): string | null =>
+  isBotTodoClosed(record.status)
+    ? (validTimestamp(record.closedAt) ?? validTimestamp(record.statusAt))
+    : null;
 
 const allBotTodosClosed = (todo: BotTodo): boolean =>
   isBotTodoClosed(todo.status) && todo.children.every(allBotTodosClosed);
@@ -130,6 +144,7 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
         ...todoHeading(record),
         status: record.status,
         dueAt: record.dueAt,
+        closedAt: todoClosedAt(record),
         children: (childrenOf.get(record.id) ?? []).flatMap(place),
       },
     ];

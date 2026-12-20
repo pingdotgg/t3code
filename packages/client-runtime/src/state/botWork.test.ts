@@ -75,7 +75,12 @@ const todo = (
   id: string,
   status: string,
   parentId: string | null = null,
-  extra: { readonly title?: string; readonly text?: string } = {},
+  extra: {
+    readonly title?: string;
+    readonly text?: string;
+    readonly closedAt?: string | null;
+    readonly statusAt?: string | null;
+  } = {},
 ) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
 const ids = (trees: ReadonlyArray<BotTodo>) => trees.map((tree) => tree.id);
@@ -208,6 +213,35 @@ describe("parseBotTodoTree", () => {
     });
     expect(heading({ title: "Same", text: "Same" })).toEqual({ title: "Same", content: null });
     expect(heading({ text: "First\nsecond" })).toEqual({ title: "First\nsecond", content: null });
+  });
+
+  it("reads closedAt on closed to-dos, falls back to statusAt, and leaves legacy or open items empty", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("open-with-times", "open", null, {
+          closedAt: "2026-12-21T03:00:00.000Z",
+          statusAt: "2026-12-21T02:00:00.000Z",
+        }),
+        todo("done-explicit", "done", null, {
+          closedAt: "2026-12-21T04:15:00.000Z",
+          statusAt: "2026-12-20T09:00:00.000Z",
+        }),
+        todo("cancelled-status-at", "cancelled", null, {
+          statusAt: "2026-12-20T09:30:00.000Z",
+        }),
+        todo("done-legacy", "done"),
+        todo("done-null", "done", null, { closedAt: null, statusAt: null }),
+        todo("done-invalid", "done", null, { closedAt: "not-a-date", statusAt: "" }),
+      ]),
+    );
+    expect(tree?.open.map((item) => [item.id, item.closedAt])).toEqual([["open-with-times", null]]);
+    expect(tree?.closed.map((item) => [item.id, item.closedAt])).toEqual([
+      ["done-invalid", null],
+      ["done-null", null],
+      ["done-legacy", null],
+      ["cancelled-status-at", "2026-12-20T09:30:00.000Z"],
+      ["done-explicit", "2026-12-21T04:15:00.000Z"],
+    ]);
   });
 
   it("reports contents it does not know as unreadable, never as an empty list", () => {
