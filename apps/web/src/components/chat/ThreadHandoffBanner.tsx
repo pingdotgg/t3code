@@ -268,7 +268,11 @@ function OpenOnDestination({ surface }: { readonly surface: LinkedThreadSurface 
         surface.environmentId,
       )
     ) {
-      void connection.connect({ unasked: true });
+      const attempt = new AbortController();
+      const stop = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (catalog) => {
+        if (environmentTurnedOff(catalog, surface.environmentId)) attempt.abort();
+      });
+      void connection.connect({ unasked: true, signal: attempt.signal }).finally(stop);
     }
     void navigate({
       to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",

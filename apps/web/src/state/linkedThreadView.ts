@@ -211,7 +211,11 @@ export function useConnectLinkedEnvironment(
     void navigate({ to: "/settings/connections" });
   };
   /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
-  const connect = async (options?: { readonly unasked?: boolean }) => {
+  const connect = async (options?: {
+    readonly unasked?: boolean;
+    readonly signal?: AbortSignal;
+  }) => {
+    const call = { signal: options?.signal };
     setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     let tabClosed = false;
@@ -235,25 +239,35 @@ export function useConnectLinkedEnvironment(
       requestPairing: async () => {
         // Without it the linking environment refuses; the user can still pair by hand.
         if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: surface.viaEnvironmentId,
-          input: { environmentId: surface.environmentId },
-        });
+        const result = await requestPairing(
+          {
+            environmentId: surface.viaEnvironmentId,
+            input: { environmentId: surface.environmentId },
+          },
+          call,
+        );
         return result._tag === "Success" ? result.value : null;
       },
       reaches: async (host) => {
-        const result = await reaches({ host, environmentId: surface.environmentId });
+        const result = await reaches({ host, environmentId: surface.environmentId }, call);
         return result._tag === "Success" && result.value;
       },
       pair: async ({ host, pairingCode }) => {
-        const result = await pair({
-          host,
-          pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
+        const result = await pair(
+          {
+            host,
+            pairingCode,
+            expectedEnvironmentId: surface.environmentId,
+          },
+          call,
+        );
         return result._tag === "Success";
       },
     }).finally(stopWatchingTab);
+    if (options?.signal?.aborted) {
+      setState({ phase: "idle" });
+      return outcome;
+    }
     if (outcome.type === "unreachable") {
       setState({ phase: "unreachable", label: outcome.label });
       return outcome;
