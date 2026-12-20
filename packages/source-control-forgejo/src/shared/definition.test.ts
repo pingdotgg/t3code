@@ -110,3 +110,12 @@ describe("Forgejo remotes", () => {
     expect(recognizeRemoteWith(definition, "https://git.example.test/team/repo")).toBeNull();
   });
 });
+
+describe("Forgejo draft pull requests", () => {
+  // Forgejo marks a draft by a `WIP:` or `[WIP]` title prefix, which T3 Code already reads.
+  it("offers ready for review and convert to draft", () => {
+    const actions: ReadonlySet<string> = definition.changeRequestActions;
+    expect(actions.has("ready")).toBe(true);
+    expect(actions.has("draft")).toBe(true);
+  });
+});

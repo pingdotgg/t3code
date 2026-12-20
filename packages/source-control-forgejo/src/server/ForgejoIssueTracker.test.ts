@@ -384,6 +384,28 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  it.effect("reads a linked pull request without a draft field as a draft by its WIP title", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((input) =>
+        input.path === "repos/acme/web/pulls/50"
+          ? {
+              stdout: encode({
+                number: 50,
+                title: "WIP: keep composer focus",
+                html_url: "https://forgejo.test:3000/acme/web/pulls/50",
+                state: "open",
+                merged: false,
+              }),
+            }
+          : answer(input.path),
+      );
+      const issue = yield* api.getIssue(TARGET);
+      expect(issue.linkedPullRequests.find((pull) => pull.repository === "acme/web")?.isDraft).toBe(
+        true,
+      );
+    }),
+  );
+
   it.effect("opens on the newest comments and walks older pages back to the first", () =>
     Effect.gen(function* () {
       for (const [count, sizes] of [
