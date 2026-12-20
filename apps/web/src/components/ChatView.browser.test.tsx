@@ -11,6 +11,11 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -22,8 +27,19 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerFileNeedsReattach,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { buildMessageContext } from "~/lib/composerContextRecords";
+import {
+  forgetVoiceRecording,
+  readVoiceRecording,
+  saveVoiceRecording,
+} from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -778,8 +794,36 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   );
 });
 
-it("copies the Markdown selected in a thread pop-out", async () => {
-  const thread = threadWithHistory("copy-popout", 1);
+it("copies selected Markdown and user context chips in a thread pop-out", async () => {
+  const baseThread = threadWithHistory("copy-popout", 1);
+  const messageContext = buildMessageContext({
+    terminalContexts: [
+      {
+        id: "term-popout-1",
+        threadId: baseThread.id,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 2,
+        text: "echo popout-context-ok",
+      },
+    ],
+    reviewComments: [],
+    previewAnnotations: [],
+  })!;
+  const terminalRecord = messageContext.records[0]!;
+  const userMessageText = `Check ${formatComposerContextReference(terminalRecord)} please`;
+  const firstUserItem = baseThread.items[0]!;
+  const thread = {
+    ...baseThread,
+    items: [
+      firstUserItem.type === "user_message"
+        ? { ...firstUserItem, text: userMessageText, context: messageContext }
+        : firstUserItem,
+      ...baseThread.items.slice(1),
+    ],
+  };
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -814,6 +858,34 @@ it("copies the Markdown selected in a thread pop-out", async () => {
 
   // The handler once read the main window's selection and left the copy to the browser.
   expect(clipboardData.getData("text/plain")).toBe(answer);
+
+  // Context chips were dropped because the handler read the main window's empty selection.
+  window.getSelection()?.removeAllRanges();
+  const userParagraph = await vi.waitFor(() => {
+    const match = [...popout.querySelectorAll("p")].find(
+      (p) => p.textContent?.includes("Check") && p.textContent?.includes("please"),
+    );
+    expect(match).toBeDefined();
+    return match!;
+  });
+  const userRange = popout.createRange();
+  userRange.selectNodeContents(userParagraph);
+  selection.removeAllRanges();
+  selection.addRange(userRange);
+  const userClipboardData = new DataTransfer();
+  userParagraph.dispatchEvent(
+    new ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: userClipboardData,
+    }),
+  );
+
+  expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  expect(
+    decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
+      ?.records,
+  ).toEqual([terminalRecord]);
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
@@ -1190,6 +1262,59 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+});
+
+it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {
+  const thread = threadWithHistory("thread-voice-reload", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const recording = new File([new Uint8Array(32_044)], "recording-1700000000000.wav", {
+    type: "audio/wav",
+  });
+  saveVoiceRecording(recording);
+  using _cleanup = { [Symbol.dispose]: () => forgetVoiceRecording(recording.name) };
+  await vi.waitFor(async () =>
+    expect(
+      await readVoiceRecording({ name: recording.name, sizeBytes: recording.size }),
+    ).not.toBeNull(),
+  );
+
+  useComposerDraftStore.getState().addFiles(threadRef, [
+    {
+      type: "file",
+      id: "voice-reload-1",
+      name: recording.name,
+      mimeType: "audio/wav",
+      sizeBytes: recording.size,
+      file: recording,
+    },
+  ]);
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await vi.waitFor(() => {
+    const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+    expect(recovered?.file).toBeInstanceOf(File);
+    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
+  });
+  await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row

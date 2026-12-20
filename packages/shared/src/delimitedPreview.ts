@@ -136,7 +136,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    if (recordSemicolons !== headerSemicolons) return ",";
+    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    if (recordSemicolons !== headerSemicolons)
+      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -150,7 +152,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       const remaining = '"sep=;"\n'.length - prefix.length;
       if (remaining > 0) {
         prefix += text.slice(start, start + remaining);
-        if (/^(?:sep=;|"sep=;")[\r\n]/.test(prefix)) return ";";
+        if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
       }
       for (let index = start; index < text.length; index++) {
         const char = text[index];
@@ -200,10 +202,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         if (delimiter !== undefined) return delimiter;
       }
       if (dataRecords > 0) return quotedDelimiter ?? ",";
-      if (inHeader) return ",";
+      if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
-      return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
+      return quotedDelimiter ?? (headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",");
     },
   };
 }

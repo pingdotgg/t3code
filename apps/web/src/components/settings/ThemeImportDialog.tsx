@@ -307,7 +307,8 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     const installed: ThemeDefinition[] = [];
     const conflicting: ThemeDefinition[] = [];
-    for (const parsedTheme of pairVsCodeThemes(resolveThemeLabelCollisions(parsed))) {
+    const paired = pairVsCodeThemes(resolveThemeLabelCollisions(parsed));
+    for (const parsedTheme of resolveThemeLabelCollisions(paired.map((theme) => ({ theme })))) {
       const theme = withInstalledThemeId(parsedTheme, getCustomThemes());
       if (isThemeIdTaken(theme.id)) {
         conflicting.push(theme);
