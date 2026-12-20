@@ -95,13 +95,15 @@ const withActionabilityReason = (message: string, cause: Error) => {
   const reason = NodeUtil.stripVTControlCharacters(cause.message)
     .split("\n")
     .map((line) => line.trim())
-    .findLast(
-      (line) =>
-        line.startsWith("- element is not ") ||
-        line.startsWith("- element is outside ") ||
-        (line.startsWith("- ") && line.endsWith(" intercepts pointer events")),
+    .flatMap((line) =>
+      line.startsWith("- element is not ") || line.startsWith("- element is outside ")
+        ? [line.slice(2)]
+        : // The interceptor's markup can carry page URLs; keep it only in the cause.
+          line.startsWith("- ") && line.endsWith(" intercepts pointer events")
+          ? ["another element intercepts pointer events"]
+          : [],
     )
-    ?.slice(2);
+    .at(-1);
   return reason === undefined ? message : `${message} Playwright last saw: ${reason}.`;
 };
 

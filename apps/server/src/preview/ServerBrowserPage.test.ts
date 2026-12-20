@@ -696,6 +696,7 @@ describe("server browser action timeout reasons", () => {
     expect((error as Error).message).toContain("check the page before retrying");
     expect((error as Error).message).toContain("intercepts pointer events");
     expect((error as Error).message).not.toContain("element is visible, enabled and stable");
+    expect((error as Error).message).not.toContain("<div");
   });
 });
 
