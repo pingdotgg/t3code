@@ -563,6 +563,7 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
+      modelCatalogMaxAge: Duration.minutes(5),
       consumeResetCredit,
       auth,
       invalidateCaches: codexHelper.invalidateAll,

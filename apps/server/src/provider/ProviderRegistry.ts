@@ -139,8 +139,8 @@ export class ProviderRegistry extends Context.Service<
     }) => Effect.Effect<void>;
 
     /**
-     * For an opened model picker: refetch a model manifest older than a few
-     * minutes. When it changed, recheck latest CLI versions and probe providers.
+     * On picker open, refresh stale provider catalogs. A manifest change also
+     * rechecks latest CLI versions and probes all providers.
      */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
@@ -1629,8 +1629,25 @@ export const layer = Layer.effect(
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 
+    const catalogSemaphore = yield* Semaphore.make(1);
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
+        const now = yield* DateTime.now;
+        return yield* Effect.forEach(
+          yield* instanceRegistry.listInstances,
+          (instance) =>
+            Effect.gen(function* () {
+              if (!instance.enabled || !instance.modelCatalogMaxAge) return;
+              const snapshot = yield* instance.snapshot.getSnapshot;
+              const cutoff = DateTime.subtractDuration(now, instance.modelCatalogMaxAge);
+              if (snapshot.status === "ready" && snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
+                yield* refreshOneSource(instance);
+              }
+            }),
+          { concurrency: "unbounded", discard: true },
+        );
+      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
@@ -1762,6 +1779,7 @@ export const layer = Layer.effect(
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
+        catalogSemaphore.withPermits(1),
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
       ),
