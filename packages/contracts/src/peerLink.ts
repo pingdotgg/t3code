@@ -86,6 +86,8 @@ export class PeerLinkError extends Schema.TaggedError<PeerLinkError>()("PeerLink
   message: Schema.String,
   /** The environment that answered at the addresses of the one the user picked, when one did. */
   answeredAs: Schema.optionalKey(Schema.String),
+  /** Set when the peer refused the pairing code itself, so a link card can stay open for retry. */
+  codeRejected: Schema.optionalKey(Schema.Boolean),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
@@ -278,6 +280,8 @@ const PEER_LINK_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the link request.",
   not_found: "This link request no longer exists.",
   already_answered: "This link request was already answered.",
+  pairing_code_rejected:
+    "That pairing code was rejected. Check the code, its access level, or create a new one, then try again.",
   record_failed: "Could not update the link request.",
 } as const;
 
@@ -289,8 +293,8 @@ export const PeerLinkRequestFailureReason = Schema.Literals(
 export type PeerLinkRequestFailureReason = typeof PeerLinkRequestFailureReason.Type;
 
 /**
- * Answering a link request failed before anything was linked. A link the
- * other environment refused is not this error: the card records it as failed.
+ * Answering a link request failed before closing the card. Non-code link
+ * failures are not this error: the card records them as failed.
  */
 export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestError>()(
   "PeerLinkRequestError",

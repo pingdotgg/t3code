@@ -398,7 +398,12 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             AuthMcpApprovalError: (error) =>
               Effect.fail(
-                new PeerLinkError({ reason: "pairing_rejected", message: error.message }),
+                new PeerLinkError({
+                  reason: "pairing_rejected",
+                  message: error.message,
+                  codeRejected: true,
+                  cause: error,
+                }),
               ),
           }),
         );
