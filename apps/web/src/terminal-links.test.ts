@@ -721,6 +721,27 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my dir/m.i:3: Error: Syntax error in input(1).", "my dir/m.i:3", ["dir/m.i:3"]],
+    ["./my dir/m.i:3: Error: Syntax error in input(1).", "./my dir/m.i:3", ["./my", "dir/m.i:3"]],
+    [
+      "/tmp/my dir/ex.i:2: Warning 401: Nothing known about base class 'Bar'. Ignored.",
+      "/tmp/my dir/ex.i:2",
+      ["/tmp/my", "dir/ex.i:2"],
+    ],
+  ])(
+    "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
