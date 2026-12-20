@@ -550,7 +550,6 @@ export interface OpenCodeAdapterOptions {
   readonly settings: OpenCodeSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
-  readonly sessionServers: OpenCodeSessionServers.OpenCodeSessionServers["Service"];
 }
 
 export interface OpenCodeProtocolLogEvent {
@@ -1162,6 +1161,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   options: OpenCodeAdapterOptions,
 ) {
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+  const sessionServers = yield* OpenCodeSessionServers.OpenCodeSessionServers;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1201,7 +1201,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         environment,
       });
     }
-    const server = yield* options.sessionServers.borrow({
+    const server = yield* sessionServers.borrow({
       directory,
       environmentKey: ProviderAdapter.runtimePolicyEnvironmentKey(policy),
       environment,
@@ -5419,14 +5419,13 @@ export const OpenCodeAdapterDriver: ProviderAdapterDriver<
               : {}),
           });
       return yield* makeOpenCodeAdapter({
-        sessionServers,
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),
-      });
+      }).pipe(Effect.provideService(OpenCodeSessionServers.OpenCodeSessionServers, sessionServers));
     },
     (effect, input) =>
       effect.pipe(

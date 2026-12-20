@@ -405,26 +405,28 @@ const openHarness = Effect.fn("openHarness")(function* (
     interactionMode: opts.interactionMode ?? "default",
   });
   const baseHost = yield* ProviderHost.ProviderHost;
+  const runtime = {
+    connectToOpenCodeServer: () =>
+      Effect.succeed({
+        url: "http://test.invalid",
+        version: "1.14.19",
+        external: opts.exitCode === undefined,
+        exitCode: opts.exitCode ?? null,
+      }),
+    createOpenCodeSdkClient: () => Effect.succeed(client),
+  } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
   const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: TEST_SETTINGS,
     environment: {},
-    // TEST_SETTINGS names a Server URL, so no session starts a server.
-    sessionServers: {
-      borrow: () => Effect.die("A session with a Server URL must not start a server."),
-      retire: Effect.void,
-    },
   }).pipe(
-    Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-      connectToOpenCodeServer: () =>
-        Effect.succeed({
-          url: "http://test.invalid",
-          version: "1.14.19",
-          external: opts.exitCode === undefined,
-          exitCode: opts.exitCode ?? null,
-        }),
-      createOpenCodeSdkClient: () => Effect.succeed(client),
-    } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
+    Effect.provideService(
+      OpenCodeSessionServers.OpenCodeSessionServers,
+      yield* OpenCodeSessionServers.make({ binaryPath: "opencode", directory: "/workspace" }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+      ),
+    ),
+    Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
     Effect.provideService(ProviderHost.ProviderHost, {
       ...baseHost,
       paths: { ...baseHost.paths, cwd: cwd ?? "/workspace" },
@@ -3139,11 +3141,16 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
         ...(external ? { serverPassword: password } : {}),
       }),
       environment: { OPENCODE_SERVER_PASSWORD: "environment-password" },
-      sessionServers: yield* OpenCodeSessionServers.make({
-        binaryPath: "opencode",
-        directory: process.cwd(),
-      }).pipe(Effect.provide(runtimeLayer)),
-    }).pipe(Effect.provide(runtimeLayer));
+    }).pipe(
+      Effect.provideService(
+        OpenCodeSessionServers.OpenCodeSessionServers,
+        yield* OpenCodeSessionServers.make({
+          binaryPath: "opencode",
+          directory: process.cwd(),
+        }).pipe(Effect.provide(runtimeLayer)),
+      ),
+      Effect.provide(runtimeLayer),
+    );
     const harness = yield* AdapterHarness.open(adapter, {
       threadId: ThreadId.make("thread-opencode-auth"),
       providerSessionId: ProviderSessionId.make("session-opencode-auth"),
@@ -3190,11 +3197,14 @@ it.effect(
         instanceId,
         settings: yield* decodeSettings({}),
         environment: {},
-        sessionServers: yield* OpenCodeSessionServers.make({
-          binaryPath: "opencode",
-          directory: "/workspace",
-        }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime)),
       }).pipe(
+        Effect.provideService(
+          OpenCodeSessionServers.OpenCodeSessionServers,
+          yield* OpenCodeSessionServers.make({
+            binaryPath: "opencode",
+            directory: "/workspace",
+          }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime)),
+        ),
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
         Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
           offer: () => Effect.void,
