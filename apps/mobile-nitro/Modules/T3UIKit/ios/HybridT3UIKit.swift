@@ -75,6 +75,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setComposeFabShown(shown: Bool) throws {}
+
   // The navigation chrome is Android's. iOS takes only the text input colors from the config:
   // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
   // The RN app tints search with its navigation tint, so that caret has its own color.
@@ -302,15 +304,17 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func prompt(title: String, initialValue: String, confirmTitle: String) throws
-    -> any Promise<String?>
-  {
+  func prompt(
+    title: String, message: String, placeholder: String, initialValue: String, confirmTitle: String
+  ) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
         alert.addTextField { field in
           field.text = initialValue
+          field.placeholder = placeholder.isEmpty ? nil : placeholder
           field.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: Self.cancelTitle, style: .cancel) { _ in
@@ -367,6 +371,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
             reveal.setImage(UIImage(systemName: "eye"), for: .normal)
+            reveal.tintColor = .secondaryLabel
             reveal.accessibilityLabel = "Show"
             reveal.addAction(
               UIAction { [weak textField, weak reveal] _ in
@@ -415,15 +420,16 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func showToast(
-    message: String, actionTitle: String, onAction: any Callback<(), Void>,
+    message: String, actionTitle: String, inSidebar: Bool, onAction: any Callback<(), Void>,
     onDismiss: any Callback<(), Void>
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let screen = top.view else { return }
+        let sidebar = inSidebar ? ToastView.sidebarScreenView(over: top) : nil
         ToastView.show(
-          in: host, message: message, actionTitle: actionTitle, onAction: onAction,
-          onDismiss: onDismiss)
+          in: sidebar ?? screen, clearingBottomSearch: sidebar != nil, message: message,
+          actionTitle: actionTitle, onAction: onAction, onDismiss: onDismiss)
       }
     }
   }
@@ -478,6 +484,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       input.selectedTextRange = input.textRange(from: from, to: to)
     }
   }
+
+  func androidBottomChromeLine() throws -> Double { 0 }
 
   func isListScrolling() throws -> Bool {
     MainActor.assumeIsolated { ListScrollActivity.phase != nil }
@@ -614,7 +622,7 @@ private final class DatePickerController: UIViewController,
     super.init(nibName: nil, bundle: nil)
     self.title = title
     picker.datePickerMode = .dateAndTime
-    picker.preferredDatePickerStyle = .inline
+    picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
   }
@@ -636,16 +644,18 @@ private final class DatePickerController: UIViewController,
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .cancel,
       primaryAction: UIAction { [weak self] _ in self?.finish(nil) })
-    navigationItem.rightBarButtonItem = UIBarButtonItem(
+    let done = UIBarButtonItem(
       title: confirmTitle, style: .done, target: self, action: #selector(confirm))
+    done.tintColor = SheetController.confirmTint
+    navigationItem.rightBarButtonItem = done
   }
 
   @objc private func confirm() { finish(picker.date) }
 
   private func finish(_ date: Date?) {
-    onFinish?(date)
-    onFinish = nil
-    dismiss(animated: true)
+    guard let onFinish else { return }
+    self.onFinish = nil
+    dismiss(animated: true) { onFinish(date) }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -678,9 +688,7 @@ private final class SheetNavigationController: UINavigationController {
   #endif
 }
 
-/// A page sheet around a Nitro view controller: system close button and search field in the
-/// navigation bar (iOS 26 moves them into its toolbars), medium and large detents. A sheet without
-/// a title has no bar: its content starts under the grabber.
+/// A page sheet around a Nitro view controller with an optional title bar and search field.
 @MainActor
 private final class SheetController: NSObject, UISearchResultsUpdating,
   UIAdaptivePresentationControllerDelegate
@@ -713,11 +721,13 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     super.init()
     root.title = title
     navigation.setNavigationBarHidden(title.isEmpty, animated: false)
-    // A sheet that applies its changes on confirm cancels them on close, as in apps/mobile. On
-    // iOS 26 the system draws Done as a prominent checkmark and Cancel as an X.
-    root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: onConfirm == nil ? .close : .cancel,
-      primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    if title.isEmpty {
+      root.navigationItem.leftBarButtonItem = nil
+    } else {
+      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        systemItem: onConfirm == nil ? .close : .cancel,
+        primaryAction: UIAction { [weak self] _ in self?.dismiss() })
+    }
     root.navigationItem.rightBarButtonItem = onConfirm.map { onConfirm in
       let done = UIBarButtonItem(
         systemItem: .done,
@@ -733,19 +743,31 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     if searchPlaceholder.isEmpty {
       root.navigationItem.searchController = nil
     } else {
-      let foldedDuo = ComposeTab.currentPosture() == "duo-folded"
+      let posture = ComposeTab.currentPosture()
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
       SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
-      // The folded iPhone Duo's sheet is as wide as a phone's but shorter, so the field goes
-      // under the title instead of into a bottom toolbar over the options. It stays there while
-      // searching: in the title's row its cancel button would reach the corner the rail's clock
-      // floats over.
-      root.navigationItem.preferredSearchBarPlacement = foldedDuo ? .stacked : .automatic
-      search.hidesNavigationBarDuringPresentation = !foldedDuo
+      if #available(iOS 26.0, *), posture != "pad", posture != "duo-folded" {
+        root.navigationItem.preferredSearchBarPlacement = .integrated
+        root.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+        root.toolbarItems = [root.navigationItem.searchBarPlacementBarButtonItem]
+        navigation.setToolbarHidden(false, animated: false)
+        root.additionalSafeAreaInsets.top = title.isEmpty ? 12 : 0 // Clear the grabber.
+      } else {
+        root.toolbarItems = nil
+        root.additionalSafeAreaInsets.top = 0
+        navigation.setNavigationBarHidden(false, animated: false)
+        if #available(iOS 26.0, *) {
+          root.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+          root.navigationItem.preferredSearchBarPlacement = .integrated
+        } else {
+          root.navigationItem.preferredSearchBarPlacement = .inline
+        }
+        search.hidesNavigationBarDuringPresentation = false
+      }
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
@@ -862,7 +884,7 @@ private final class WorkspaceTabBar: UITabBar {
 
 /// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
 /// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
-/// on compact phone tabs, and full-sidebar width without compose on iPad Split View.
+/// on phones and inside the sidebar on iPad Split View and the unfolded Duo in portrait.
 @MainActor
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
@@ -905,14 +927,6 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   static var isDuoDevice: Bool {
     UIDevice.current.userInterfaceIdiom != .pad && hasHinge
-  }
-
-  static var showsFloatingCompose: Bool {
-    if let current, let shows = current.appliedShowsCompose {
-      return shows
-    }
-    return !hasVerticalRail() && !isDuoDevice
-      && rootTraitCollection()?.horizontalSizeClass != .regular
   }
 
   static func rootTraitCollection() -> UITraitCollection? {
@@ -1043,7 +1057,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
-  private static let primaryTintColor = UIColor { traits in
+  static let primaryTintColor = UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
       : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
@@ -1196,8 +1210,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     guard controller.traitCollection.horizontalSizeClass == .regular,
       controller.view.bounds.width >= 640
     else { return nil }
-    let maxReasonable = min(440, controller.view.bounds.width * 0.5)
     let isDuoPortrait = posture == "duo-unfolded-portrait"
+    let maxReasonable = isDuoPortrait ? 440 : min(440, controller.view.bounds.width * 0.5)
     if let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
       !split.isCollapsed
@@ -1212,12 +1226,16 @@ final class ComposeTab: UIView, UITabBarDelegate {
       } else {
         measured = isDuoPortrait ? 350 : 336
       }
-      let columnWidth = max(280, min(maxReasonable, measured))
-      // apps/mobile's WorkspaceTabDock on Duo portrait: 280 wide from the sidebar's leading edge.
-      return (leading: 0, width: isDuoPortrait ? min(280, columnWidth) : columnWidth)
+      return (leading: 0, width: max(280, min(maxReasonable, measured)))
     }
     // Full-width tabs like Usage keep the dock where the sidebar tabs have it.
-    return (leading: 0, width: isDuoPortrait ? 280 : min(maxReasonable, 336))
+    return (leading: 0, width: min(maxReasonable, isDuoPortrait ? 350 : 336))
+  }
+
+  /// Compose sits beside the tab bar wherever this bar draws: full width on phones, in the
+  /// sidebar on iPad and the unfolded Duo in portrait. The Duo's rail postures place it elsewhere.
+  private func wantsCompose(compact: Bool, posture: String) -> Bool {
+    compact ? !Self.isDuoDevice : posture == "duo-unfolded-portrait" || posture == "pad"
   }
 
   /// The selected tab's sidebar column, which holds the bar on iPad and Duo unfolded portrait so
@@ -1281,13 +1299,12 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
     let sidebarWidth = sidebarPlacement?.width
     let isCompact = sidebarWidth == nil
-    let showsCompose = isCompact && !Self.isDuoDevice
-    let showsComposeChanged = appliedShowsCompose != showsCompose
+    let showsCompose = wantsCompose(compact: isCompact, posture: posture)
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
     composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = showsCompose ? -64 : 0
+    tabBarTrailing.constant = showsCompose ? (isCompact ? -64 : -74) : 0
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {
@@ -1317,16 +1334,18 @@ final class ComposeTab: UIView, UITabBarDelegate {
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
+    #if DEBUG
+    // Lets nitro-ui-dev's warning pill re-measure the bar (patches/nitro-ui-dev@0.4.0.patch).
+    NotificationCenter.default.post(name: Notification.Name("NitroUIDevBottomChromeDidChange"), object: nil)
+    #endif
 
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
     )
-    let wasNil = WorkspaceComposeAction.action == nil
+    let previous = WorkspaceComposeAction.action
     WorkspaceComposeAction.action = action
-    if wasNil {
+    if previous?.title != title || previous?.systemImage != systemImage {
       NotificationCenter.default.post(name: WorkspaceComposeAction.changed, object: nil)
-    } else if showsComposeChanged {
-      NotificationCenter.default.post(name: Self.chromePostureChanged, object: nil)
     }
   }
 
@@ -1453,7 +1472,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let posture = Self.currentPosture()
     Self.publishPostureIfNeeded()
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarPlacement(for: $0, posture: posture)?.width }
-    let expectedCompose = !rail && !Self.isDuoDevice && expectedSidebar == nil
+    let expectedCompose = !rail && wantsCompose(compact: expectedSidebar == nil, posture: posture)
     let expectedHost =
       controller.flatMap { expectedSidebar == nil ? nil : sidebarColumnView(in: $0) }
       ?? controller?.view
@@ -1490,7 +1509,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
 }
 
 /// Shared compose action provided by TabsScreen; NavigationBarItemsView places it per device posture
-/// (Duo folded list rail, Duo unfolded detail trailing bar, or iPad detail leading bar).
+/// (Duo folded list rail, Duo unfolded landscape sidebar toolbar or hidden-sidebar detail bar,
+/// or iPad detail leading bar).
 @MainActor
 enum WorkspaceComposeAction {
   typealias Action = (title: String, systemImage: String, run: () -> Void)

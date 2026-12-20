@@ -1,0 +1,32 @@
+import { expect, it } from "vite-plus/test";
+
+import { formatClockText } from "./clock.ts";
+import { ProtectedTerms } from "./safety.ts";
+
+const format = (text: string) => formatClockText(text, new ProtectedTerms());
+
+it("formats a dotted clock after meet at when more words follow", () => {
+  expect(format("meet at 2.30")).toBe("meet at 2:30");
+  expect(format("let's meet at 2.30 tomorrow")).toBe("let's meet at 2:30 tomorrow");
+});
+
+it("keeps amounts and ranges after meet at", () => {
+  expect(format("meet at 2.30 GB")).toBe("meet at 2.30 GB");
+  expect(format("meet at 3.10 to 3.11 later")).toBe("meet at 3.10 to 3.11 later");
+});
+
+it("does not leak a sentence-ending version lead into a military time", () => {
+  expect(format("Ship the release. At 1830 UTC.")).toBe("Ship the release. At 18:30 UTC.");
+  expect(format("Ship the release at 1830 UTC.")).toBe("Ship the release at 1830 UTC.");
+});
+
+it("does not leak a sentence-ending version lead into a split range", () => {
+  expect(format("Ship the release. From 18 to 20, 30.")).toBe(
+    "Ship the release. From 18:00 to 20:30.",
+  );
+  expect(format("Ship the release from 18 to 20, 30.")).toBe("Ship the release from 18 to 20, 30.");
+});
+
+it("does not leak meet across a sentence boundary into a dotted clock", () => {
+  expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
+});

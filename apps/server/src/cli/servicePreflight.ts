@@ -1,8 +1,55 @@
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import { Command, Flag } from "effect/cli";
 
-import { runServicePreflight } from "../cloud/servicePreflight.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import { installedLauncherVersion, runServicePreflight } from "../cloud/servicePreflight.ts";
+import {
+  decodeServiceLauncherContext,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+} from "../cloud/serviceProtocol.ts";
+import { resolveBaseDir } from "../os-jank.ts";
+import { databaseLiveBytes } from "../persistence/databaseMigrationHead.ts";
+import { migrationPrefetchBytes } from "../persistence/Migrations.ts";
+import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { hostShellWord } from "./invocation.ts";
+
+// Remote and local updates pass the same arguments. Only the server's own request runs here
+// with its launcher's context and no agent thread. T3 terminals and most agents name their thread.
+// CLIs that clear the context for a local update need no thread id; older ones pass it on.
+export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
+  databasePath: string,
+  launcherProtocol: number,
+) {
+  const environment = yield* HostProcess.Environment;
+  const launcher = decodeServiceLauncherContext(environment[SERVICE_LAUNCHER_CONTEXT_ENV] ?? "");
+  if (launcher === undefined || environment[AGENT_THREAD_ENV]) return undefined;
+  // Only the running launcher can say this. The installed unit can name a newer runtime than the
+  // one still running: a committed update repoints it without restarting the launcher.
+  if (launcher.waitsForMigrations) return undefined;
+  const available = yield* HostProcess.AvailableMemoryBytes;
+  // The server's database is in <T3 home>/userdata. A shell on the host may not have its T3CODE_HOME.
+  const path = yield* Path.Path;
+  const baseDir = path.dirname(path.dirname(databasePath));
+  return {
+    updateCommand:
+      baseDir === (yield* resolveBaseDir(undefined))
+        ? "t3 update --yes"
+        : `t3 update --yes --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
+    launcherVersion:
+      launcherProtocol === 3
+        ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
+        : undefined,
+    lastUpdate: launcher.update,
+    liveBytes: databaseLiveBytes(databasePath),
+    cacheBytes: migrationPrefetchBytes(available()),
+  };
+});
 
 export const servicePreflightCommand = Command.make("__service-preflight", {
   databasePath: Flag.String("database-path"),
@@ -10,8 +57,18 @@ export const servicePreflightCommand = Command.make("__service-preflight", {
 }).pipe(
   Command.unlisted,
   Command.withHandler(({ databasePath, launcherProtocol }) =>
-    Console.log(JSON.stringify(runServicePreflight({ databasePath, launcherProtocol }))).pipe(
+    trialUnderLauncher(databasePath, launcherProtocol).pipe(
+      Effect.flatMap((trial) =>
+        Console.log(JSON.stringify(runServicePreflight({ databasePath, launcherProtocol, trial }))),
+      ),
       Effect.asVoid,
     ),
   ),
 );
+
+export function runServicePreflightCli(args: ReadonlyArray<string>) {
+  Command.runWith(servicePreflightCommand, { version: packageJson.version })(args).pipe(
+    Effect.provide(NodeServices.layer),
+    NodeRuntime.runMain({ disableErrorReporting: true }),
+  );
+}
