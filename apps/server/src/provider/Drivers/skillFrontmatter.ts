@@ -8,8 +8,11 @@ export function quoteColonPlainScalars(frontmatter: string): string {
     (line, prefix: string, value: string) => {
       const comment = value.search(/[ \t]#/);
       const raw = comment === -1 ? value : value.slice(0, comment);
-      const scalar = raw.replace(/[ \t]+$/, "");
-      const scalarEnd = scalar.length;
+      let scalarEnd = raw.length;
+      while (scalarEnd > 0 && (raw[scalarEnd - 1] === " " || raw[scalarEnd - 1] === "\t")) {
+        scalarEnd -= 1;
+      }
+      const scalar = raw.slice(0, scalarEnd);
       if (!/:[ \t]/.test(raw) || /^(?:["'[\]{}|>&*!#%@`]|[-?:](?:[ \t]|$))/.test(scalar)) {
         return line;
       }
