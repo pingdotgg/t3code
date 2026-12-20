@@ -31,6 +31,7 @@ import {
   closeGuestShare,
   resolveGuestMessage,
   cancelQueuedRun,
+  confirmSideChatTurn,
   createThread,
   deleteThread,
   editQueuedRun,
@@ -399,6 +400,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-interaction-mode",
       execute: setThreadInteractionMode,
+      scheduler,
+      concurrency,
+    }),
+    confirmSideChatTurn: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:confirm-side-chat-turn",
+      execute: confirmSideChatTurn,
       scheduler,
       concurrency,
     }),

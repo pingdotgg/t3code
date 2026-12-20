@@ -10,6 +10,7 @@ import {
   type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
+  OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -44,6 +45,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * Holds back the unavailable failure of a query whose session went away. The
@@ -403,11 +405,16 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** The command may have been applied even though its reply was lost or replaced by a defect. */
+/** A transport failure or a failure after commit leaves the command unanswered. */
 export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
-  return (
-    result._tag === "Failure" && (isLostTransportCause(result.cause) || Cause.hasDies(result.cause))
-  );
+  if (result._tag !== "Failure") return false;
+  if (isLostTransportCause(result.cause) || Cause.hasDies(result.cause)) return true;
+  const error = Cause.squash(result.cause);
+  if (isDispatchError(error) && error.commandType === "message.dispatch") {
+    // The RPC carries the server's cause as a defect. Its name survives the wire, its tag does not.
+    return !(error.cause instanceof Error) || error.cause.name === "OrchestratorDispatchError";
+  }
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
 }
 
 export function squashAtomCommandFailure(result: {

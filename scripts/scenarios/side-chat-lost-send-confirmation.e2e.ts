@@ -11,7 +11,7 @@ declare global {
 }
 
 test(
-  "An accepted side chat does not come back as an unsent prompt after reconnecting",
+  "Sending a side chat question again after its reply was lost opens the accepted side chat",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
@@ -26,8 +26,7 @@ test(
       window.sideChatSendReply = sendReply.promise;
       window.sideChatReconnected = reconnected.promise;
       let firstSendSocket: WebSocket | undefined;
-      let firstCommandId: string | undefined;
-      let lostReplies = 0;
+      let replyLost = false;
       const NativeWebSocket = window.WebSocket;
       window.WebSocket = class extends NativeWebSocket {
         private sendRequestId: string | undefined;
@@ -43,7 +42,7 @@ test(
             if (!reply) return;
             this.sendRequestId = undefined;
             event.stopImmediatePropagation();
-            lostReplies += 1;
+            replyLost = true;
             this.close();
             sendReply.resolve(reply.exit._tag);
           });
@@ -52,14 +51,12 @@ test(
           if (typeof data === "string") {
             const request = JSON.parse(data);
             if (
-              lostReplies < 3 &&
+              !replyLost &&
               request.tag === "orchestration.dispatchCommand" &&
               request.payload?.type === "message.dispatch" &&
-              request.payload?.text === "What should we check?" &&
-              (firstCommandId === undefined || request.payload.commandId === firstCommandId)
+              request.payload?.text === "What should we check?"
             ) {
-              firstSendSocket ??= this;
-              firstCommandId ??= request.payload.commandId;
+              firstSendSocket = this;
               this.sendRequestId = String(request.id);
             }
             if (
@@ -86,31 +83,22 @@ test(
       throw new Error("The server did not accept the first side chat message");
     await browser.evaluate(() => window.sideChatReconnected.then(() => null));
 
-    const restored = await browser.evaluate(async (prompt) => {
-      const readOutcome = () => {
-        const parentComposer = [
-          ...document.querySelectorAll('[data-testid="composer-editor"]'),
-        ].find((editor) => !editor.closest("[data-side-chat-pane]"));
-        const question = prompt.replace("/side ", "");
-        if (parentComposer?.textContent?.includes(question)) return true;
-        const sentQuestion = [
-          ...document.querySelectorAll("[data-side-chat-pane] [data-user-message-bubble]"),
-        ].some((bubble) => bubble.textContent?.includes(question));
-        if (sentQuestion && parentComposer?.textContent === "") return false;
-      };
-      const outcome = readOutcome();
-      if (outcome !== undefined) return outcome;
-      return new Promise<boolean>((resolve) => {
-        const observer = new MutationObserver(() => {
-          const outcome = readOutcome();
-          if (outcome === undefined) return;
-          observer.disconnect();
-          resolve(outcome);
-        });
-        observer.observe(document.body, { childList: true, characterData: true, subtree: true });
-      });
-    }, prompt);
-    await app.screenshot("side-chat-after-reconnect");
-    expect(restored).toBe(false);
+    await composer.getByText(prompt, { exact: true }).waitFor();
+    await app.screenshot("unconfirmed-question-back-in-the-composer");
+    await composer.press("Enter");
+    const sidePane = browser.locator("[data-side-chat-pane]");
+    await browser
+      .locator("[data-side-chat-pane] [data-user-message-bubble]")
+      .getByText("What should we check?", { exact: true })
+      .waitFor();
+    await expect(composer).toHaveText("");
+    await sidePane.getByRole("button", "Close side chat", { exact: true }).tap();
+    await sidePane.waitFor({ state: "hidden" });
+    const sideChats = browser.locator("[data-thread-side-chats-panel]");
+    const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
+    if ((await details.getAttribute("aria-pressed")) !== "true") await details.tap();
+    await sideChats.waitFor();
+    await app.screenshot("one-side-chat-after-sending-again");
+    await expect(sideChats.getByRole("listitem")).toHaveCount(1);
   },
 );
