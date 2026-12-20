@@ -109,6 +109,13 @@ class ComposerPasteTest {
     editor.setSelection(caret)
     val connection = editor.onCreateInputConnection(EditorInfo())!!
 
+    editor.readOnly = true
+    assertTrue(connection.deleteSurroundingText("hello) words".length, 0))
+    assertEquals(draft, editor.text.toString())
+    assertEquals(caret, editor.selectionStart)
+    assertEquals(caret, editor.selectionEnd)
+
+    editor.readOnly = false
     assertTrue(connection.deleteSurroundingText("hello) words".length, 0))
 
     assertEquals("keep  after", editor.text.toString())

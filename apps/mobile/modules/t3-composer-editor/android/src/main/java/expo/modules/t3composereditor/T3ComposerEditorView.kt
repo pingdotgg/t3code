@@ -765,7 +765,7 @@ internal class SelectionAwareEditText(
     val spans = content.getSpans(from, to, ComposerChipSpan::class.java).filter {
       content.getSpanStart(it) < to && content.getSpanEnd(it) > from
     }
-    if (spans.isNotEmpty()) {
+    if (spans.isNotEmpty() && !readOnly) {
       val first = minOf(from, spans.minOf { content.getSpanStart(it) })
       val last = maxOf(to, spans.maxOf { content.getSpanEnd(it) })
       content.delete(first, last)
