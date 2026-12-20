@@ -62,7 +62,12 @@ const QueuedNewChat = Schema.Struct({
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(SavedDraftAttachment),
+  attachments: Schema.Array(
+    Schema.Struct({
+      ...SavedDraftAttachment.fields,
+      uploadedAttachmentId: Schema.optionalKey(ChatAttachmentId),
+    }),
+  ),
   /** Server ids survive an app restart between accepting the turn and receiving its reply. */
   pendingAttachmentIds: Schema.optional(Schema.Array(ChatAttachmentId)),
   title: Schema.String,
@@ -332,15 +337,22 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     let sending = chat;
-    if (uploaded.pendingAttachmentIds.length > 0) {
+    if (
+      (chat.pullRequestReference !== undefined || uploaded.pendingAttachmentIds.length > 0) &&
+      uploaded.references.some((ref, i) => ref.id !== chat.attachments[i]?.uploadedAttachmentId)
+    ) {
+      const attachments = chat.attachments.map((attachment, i) => ({
+        ...attachment,
+        uploadedAttachmentId: uploaded.references[i]!.id,
+      }));
       const pendingAttachmentIds = [
         ...new Set([...(chat.pendingAttachmentIds ?? []), ...uploaded.pendingAttachmentIds]),
       ];
-      sending = { ...chat, pendingAttachmentIds };
+      sending = { ...chat, attachments, pendingAttachmentIds };
       // A failed cache write still leaves the server sweep as a fallback.
       await replaceChat(chat.messageId, () => sending).catch(() => undefined);
-      if (!readOutbox().includes(sending)) return;
     }
+    if (!readOutbox().includes(sending)) return;
     const workspace = await pullRequestWorkspace(sending);
     if (workspace === null || !readOutbox().includes(sending)) return;
     const isWorktree = workspace.workspaceMode === "worktree";

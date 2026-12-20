@@ -69,7 +69,7 @@ type Draft = {
 };
 type UploadRequest = {
   readonly environmentId: EnvironmentId;
-  readonly attachment: DraftAttachment;
+  readonly attachment: DraftAttachment & { readonly uploadedAttachmentId?: string };
 };
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
@@ -472,9 +472,11 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   const queue = uploads();
   const key = uploadKey(request.environmentId, request.attachment.id);
   // An upload that finished earlier can outlive the server's pending-upload sweep.
-  const finishedEarlier = queue.status(key)?.status === "ready";
-  const uploadedId = yield* queue.upload(request);
-  if (!finishedEarlier) return uploadedId;
+  const savedId = request.attachment.uploadedAttachmentId;
+  if (savedId === undefined && queue.status(key)?.status !== "ready") {
+    return yield* queue.upload(request);
+  }
+  const uploadedId = savedId ?? (yield* queue.upload(request));
   const verification = yield* verifyPersistedAttachmentUpload({
     registry: appAtomRegistry,
     createAssetUrl: assetEnvironment.createUrl,
@@ -490,7 +492,7 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
 /** Uploads the attachments in order and resolves their message references, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
-  attachments: ReadonlyArray<DraftAttachment>,
+  attachments: ReadonlyArray<UploadRequest["attachment"]>,
 ): Promise<
   | {
       readonly _tag: "Ready";
