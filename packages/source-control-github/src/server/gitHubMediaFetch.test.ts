@@ -367,4 +367,86 @@ describe("GitHubMediaFetch", () => {
       );
     },
   );
+
+  it.effect.each([404, 401, 403, 500])(
+    "skips the Git LFS fallback when raw.githubusercontent.com returns %i text/plain",
+    (errorStatus) => {
+      const url = "https://raw.githubusercontent.com/owner/repo/main/missing.png";
+      const requests: Array<string> = [];
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+        const response = yield* fetchMedia({ url, headers: {} });
+        expect([response?.status, requests]).toEqual([errorStatus, [url]]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              get: (host) => Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+            }),
+          ),
+        ),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            requests.push(request.url);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response("error", {
+                  status: errorStatus,
+                  headers: { "content-type": "text/plain; charset=utf-8" },
+                }),
+              ),
+            );
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
+
+  it.effect(
+    "falls back to Git LFS when raw.githubusercontent.com returns 416 text/plain for a range",
+    () => {
+      const url = "https://raw.githubusercontent.com/owner/repo/main/video.png";
+      const lfsUrl = "https://media.githubusercontent.com/media/owner/repo/main/video.png";
+      const requests: Array<string> = [];
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+        const response = yield* fetchMedia({ url, headers: { range: "bytes=4096-" } });
+        expect([response?.status, response?.headers["content-type"], requests]).toEqual([
+          206,
+          "image/png",
+          [url, lfsUrl],
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              get: (host) => Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+            }),
+          ),
+        ),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            requests.push(request.url);
+            const isLfs = request.url === lfsUrl;
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(isLfs ? "png" : "Range Not Satisfiable", {
+                  status: isLfs ? 206 : 416,
+                  headers: { "content-type": isLfs ? "image/png" : "text/plain; charset=utf-8" },
+                }),
+              ),
+            );
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
 });

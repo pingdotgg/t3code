@@ -177,7 +177,12 @@ export const make = Effect.gen(function* () {
         signedIn?.token ?? null,
       );
       const lfsUrl = gitHubLfsMediaUrl(request.url);
-      if (lfsUrl !== null && response !== null && contentTypeOf(response) === "text/plain") {
+      if (
+        lfsUrl !== null &&
+        response !== null &&
+        (response.status === 200 || response.status === 206 || response.status === 416) &&
+        contentTypeOf(response) === "text/plain"
+      ) {
         const lfs = yield* fetchFollowingRedirects(
           lfsUrl,
           request.headers,
