@@ -50,6 +50,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { RepositoryIdentity } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { loneFileOperationPatch } from "./domain/patch.ts";
 import { asText, storedMessages } from "./i18n/messages.ts";
 
 /** Stands, in a linked-thread route, for the environment of the message a thread link was in. */
@@ -1009,7 +1010,7 @@ function projectTurnItem(
         status: item.status,
       });
     case "file_change": {
-      const diffStr = item.diffStr ?? "";
+      const diffStr = loneFileOperationPatch(item.diffStr ?? "", item.operation, item.changes);
       const oldStr = item.oldStr ?? "";
       const newStr = item.newStr ?? "";
       return TimelineItem.FileChange({

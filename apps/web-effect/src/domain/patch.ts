@@ -69,3 +69,40 @@ export function splitPatchByFile(diff: string): ReadonlyArray<PatchFile> {
   }
   return files;
 }
+
+const INDEX_PATCH_HEADER =
+  /^Index: [^\r\n]+\r?\n=+\r?\n--- ([^\r\n]+)\r?\n\+\+\+ ([^\r\n]+)(\r?\n|$)/;
+const NULL_SIDES = new Set(["/dev/null", '"/dev/null"', "'/dev/null'"]);
+
+/**
+ * apps/web's toolCallDiff: OpenCode records a lone file add or delete as a one-file `Index:` edit
+ * patch, so it would read as a modification; give it the git add/delete header its operation says.
+ */
+export function loneFileOperationPatch(
+  patch: string,
+  operation: string | undefined,
+  changes: ReadonlyArray<{ readonly operation: string }> | undefined,
+): string {
+  const added = operation === "create";
+  const op = added ? "added" : operation === "delete" ? "deleted" : "";
+  const change = changes?.[0];
+  // OpenCode 1 omits lone add/delete changes; OpenCode 2 keeps one `added`/`deleted` entry.
+  const loneChange = !change || (changes?.length === 1 && change.operation === op);
+  if (!op || !loneChange || patch.includes("\ndiff --git ")) return patch;
+  const header = INDEX_PATCH_HEADER.exec(patch);
+  if (!header) return patch;
+  const body = patch.slice(header[0].length);
+  const [before = "", after = ""] = [header[1]!, header[2]!].map((side) =>
+    side.split("\t")[0]!.trim(),
+  );
+  if (NULL_SIDES.has(before) || NULL_SIDES.has(after)) return patch;
+  const name = before.replace(/^a\//, "");
+  if (name !== after.replace(/^b\//, "")) return patch;
+  if (/^(?:Binary files .+ differ|GIT binary patch)\r?$/m.test(body)) return patch;
+  if (/^(?:Index: |--- [^\r\n]*\r?\n\+\+\+ )/m.test(body)) return patch;
+  const counts = countPatchLines(body.replaceAll("\r\n", "\n"));
+  if (added ? counts.deletions > 0 : counts.additions > 0) return patch;
+  const eol = header[3] || "\n";
+  const [a, b] = [JSON.stringify(`a/${name}`), JSON.stringify(`b/${name}`)];
+  return `diff --git ${a} ${b}${eol}${added ? "new" : "deleted"} file mode 100644${eol}--- ${added ? "/dev/null" : a}${eol}+++ ${added ? b : "/dev/null"}${eol}${body}`;
+}
