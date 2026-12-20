@@ -15,94 +15,44 @@ function remoteBranchName(ref: VcsRef): string {
   return ref.name;
 }
 
-interface RemoteRefBucket {
-  readonly origin: Array<VcsRef>;
-  originIndex: number;
-  readonly other: Array<VcsRef>;
-  otherIndex: number;
-}
-
-function takeUnusedRemote(bucket: RemoteRefBucket, usedRemoteRefs: Set<VcsRef>): VcsRef | null {
-  while (bucket.originIndex < bucket.origin.length) {
-    const candidate = bucket.origin[bucket.originIndex];
-    bucket.originIndex += 1;
-    if (candidate !== undefined && !usedRemoteRefs.has(candidate)) {
-      usedRemoteRefs.add(candidate);
-      return candidate;
-    }
-  }
-  while (bucket.otherIndex < bucket.other.length) {
-    const candidate = bucket.other[bucket.otherIndex];
-    bucket.otherIndex += 1;
-    if (candidate !== undefined && !usedRemoteRefs.has(candidate)) {
-      usedRemoteRefs.add(candidate);
-      return candidate;
-    }
-  }
-  return null;
-}
-
 export function buildBaseRefChoices(
   localRefs: ReadonlyArray<VcsRef>,
   remoteRefs: ReadonlyArray<VcsRef>,
 ): ReadonlyArray<BaseRefChoice> {
-  if (remoteRefs.length === 0) {
-    return localRefs.map((local) => ({
-      id: `local:${local.name}`,
-      label: local.name,
-      local,
-      remote: null,
-    }));
-  }
-  if (localRefs.length === 0) {
-    return remoteRefs.map((remote) => ({
-      id: `remote:${remote.name}`,
-      label: remote.name,
-      local: null,
-      remote,
-    }));
-  }
-
-  const remoteBucketsByBranchName = new Map<string, RemoteRefBucket>();
+  const remotesByBranchName = new Map<string, Array<VcsRef>>();
   for (const remote of remoteRefs) {
     const branchName = remoteBranchName(remote);
-    let bucket = remoteBucketsByBranchName.get(branchName);
-    if (!bucket) {
-      bucket = { origin: [], originIndex: 0, other: [], otherIndex: 0 };
-      remoteBucketsByBranchName.set(branchName, bucket);
-    }
-    if (remote.remoteName === "origin") {
-      bucket.origin.push(remote);
-    } else {
-      bucket.other.push(remote);
-    }
+    const remotes = remotesByBranchName.get(branchName);
+    if (remotes) remotes.push(remote);
+    else remotesByBranchName.set(branchName, [remote]);
   }
 
-  const usedRemoteRefs = new Set<VcsRef>();
-  const choices: Array<BaseRefChoice> = [];
-
-  for (const local of localRefs) {
-    const bucket = remoteBucketsByBranchName.get(local.name);
-    const remote = bucket ? takeUnusedRemote(bucket, usedRemoteRefs) : null;
-    choices.push({
+  const pairedRemoteRefs = new Set<VcsRef>();
+  const pairedChoices = localRefs.map((local) => {
+    const matches = (remotesByBranchName.get(local.name) ?? []).filter(
+      (remote) => !pairedRemoteRefs.has(remote),
+    );
+    const remote =
+      matches.find((candidate) => candidate.remoteName === "origin") ?? matches[0] ?? null;
+    if (remote) pairedRemoteRefs.add(remote);
+    return {
       id: `local:${local.name}`,
       label: local.name,
       local,
       remote,
-    });
-  }
+    };
+  });
 
-  for (const remote of remoteRefs) {
-    if (usedRemoteRefs.has(remote)) continue;
-    choices.push({
+  const remoteOnlyChoices = remoteRefs
+    .filter((remote) => !pairedRemoteRefs.has(remote))
+    .map((remote) => ({
       id: `remote:${remote.name}`,
       label: remote.name,
       local: null,
       remote,
-    });
-  }
+    }));
 
-  return choices;
+  return [...pairedChoices, ...remoteOnlyChoices];
 }
 
 export function filterBaseRefChoices(
