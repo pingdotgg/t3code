@@ -214,12 +214,19 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
     yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
-      Effect.onError(() =>
-        Option.isSome(previous)
-          ? Effect.ignore(secrets.set(secretName, previous.value))
-          : Effect.void,
-      ),
       Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
+      Effect.tapCause((bindingCause) => {
+        if (Option.isNone(previous)) return Effect.void;
+        const restoreFailed = secretFailure(
+          api.kind,
+          "Could not clear project bindings or restore the credential. Reconnect this account.",
+        );
+        return secrets
+          .set(secretName, previous.value)
+          .pipe(
+            Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+          );
+      }),
     );
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
