@@ -105,10 +105,11 @@ export function WorkflowsPage() {
       : null;
   const filter =
     search.allEnvironments === true || search.definitions === "all" ? null : (owner ?? savedFilter);
-  // A file needs its owner. A run opened from the combined list must not block other environments.
-  const asked = search.file === undefined ? filter : owner;
+  // An alert targets one server's definitions even when the breadcrumb returns to all runs.
+  const definitionFilter = search.definitions === true ? (owner ?? filter) : filter;
+  const asked = search.file === undefined ? definitionFilter : owner;
   const visible = (
-    filter === null ? connected : connected.filter((entry) => entry.environmentId === filter)
+    asked === null ? connected : connected.filter((entry) => entry.environmentId === asked)
   ).map((environment) => ({
     environmentId: environment.environmentId,
     label: settingsScopeEnvironmentLabel(environment, environments),
@@ -228,13 +229,15 @@ export function WorkflowsPage() {
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };
-  const openDefinitions = (file: string | null, environmentId?: EnvironmentId) =>
+  const openDefinitions = (file: string | null, environmentId = definitionFilter) => {
+    const list = file === null ? environmentId : definitionFilter;
     go({
-      ...(environmentId !== undefined && environmentId !== owner ? scope : runs),
-      definitions: true,
+      ...(environmentId !== null && environmentId !== owner ? scope : runs),
+      definitions: list === null ? "all" : true,
       ...(file === null ? {} : { file }),
-      ...(environmentId === undefined ? {} : { env: environmentId }),
+      ...(environmentId === null ? {} : { env: environmentId }),
     });
+  };
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
     !available || editing || search.pane === undefined
