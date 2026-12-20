@@ -2509,6 +2509,7 @@ export const layerWithOptions = (
             if (
               entry === undefined ||
               (input.runtime !== undefined && entry.runtime !== input.runtime) ||
+              !entry.attachedThreadIds.has(input.threadId) ||
               !entry.supportsMultipleProviderThreads ||
               entry.exposedRuntime.unloadThread === undefined
             ) {
