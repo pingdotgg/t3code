@@ -882,6 +882,40 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect.each(["win32", "linux"] as const)(
+    "keeps the Toggle Full Screen menu shortcut (F11) live in a focused tab on %s",
+    (platform) =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const preview = makeFaviconWebContents();
+            Object.assign(preview.webContents, {
+              hostWebContents: { isDestroyed: () => false, send: vi.fn(), focus: vi.fn() },
+            });
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_fullscreen_key");
+            yield* manager.registerWebview("tab_fullscreen_key", 42);
+
+            preview.listeners.get("before-input-event")!(
+              { preventDefault: vi.fn() } as never,
+              {
+                type: "keyDown",
+                key: "F11",
+                code: "F11",
+                meta: false,
+                control: false,
+                shift: false,
+                alt: false,
+              } as never,
+            );
+            expect(
+              (preview.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+            ).toHaveBeenLastCalledWith(false);
+          }),
+        platform,
+      ),
+  );
+
   effectIt.effect.each([["darwin", true]] as const)(
     "lets the page and its iframes claim the find and zoom shortcuts before the host acts on %s",
     ([platform, usesMeta]) =>
