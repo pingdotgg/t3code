@@ -6,11 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import {
-  isLocalSshDeviceHost,
-  LocalDeviceHostAddresses,
-  remoteSshDeviceHosts,
-} from "./localSshDeviceHost.ts";
+import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 const host = (target: string, port?: number) => ({
   kind: "ssh" as const,
@@ -54,21 +50,29 @@ const spawner = ChildProcessSpawner.make((command) =>
     });
   }),
 );
+const iface = (address: string): NodeOS.NetworkInterfaceInfo => ({
+  address,
+  netmask: "255.0.0.0",
+  family: "IPv4",
+  mac: "00:00:00:00:00:00",
+  internal: address.startsWith("127."),
+  cidr: `${address}/8`,
+});
+
+let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {};
 const provide = <A, E>(
   effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof isLocalSshDeviceHost>>>,
 ) =>
   effect.pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.provideService(
-      LocalDeviceHostAddresses,
-      new Set(["100.65.180.100", "fd7a:115c:a1e0::1"]),
-    ),
+    Effect.provideService(NetworkInterfaces, () => interfaces),
     Effect.provide(NodeServices.layer),
   );
 
 it.effect("removes only self targets from a fanned-out host list", () =>
   provide(
     Effect.gen(function* () {
+      interfaces = { tailscale0: [iface("100.65.180.100")] };
       const eas = {
         kind: "eas" as const,
         id: "eas",
@@ -85,34 +89,13 @@ it.effect("removes only self targets from a fanned-out host list", () =>
   ),
 );
 
-const iface = (address: string): NodeOS.NetworkInterfaceInfo => ({
-  address,
-  netmask: "255.0.0.0",
-  family: "IPv4",
-  mac: "00:00:00:00:00:00",
-  internal: address.startsWith("127."),
-  cidr: `${address}/8`,
-});
-
-it.effect("reads current network interfaces on each check unless overridden", () => {
-  let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo: [iface("127.0.0.1")] };
-  let reads = 0;
-  return Effect.gen(function* () {
-    expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(false);
-    interfaces = { lo: [iface("127.0.0.1")], tailscale0: [iface("100.65.180.100")] };
-    expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(true);
-    expect(
-      yield* isLocalSshDeviceHost(host("mac-mini")).pipe(
-        Effect.provideService(LocalDeviceHostAddresses, new Set()),
-      ),
-    ).toBe(false);
-    expect(reads).toBe(2);
-  }).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.provideService(NetworkInterfaces, () => {
-      reads += 1;
-      return interfaces;
+it.effect("sees an address added after the server started", () =>
+  provide(
+    Effect.gen(function* () {
+      interfaces = { lo: [iface("127.0.0.1")] };
+      expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(false);
+      interfaces = { lo: [iface("127.0.0.1")], tailscale0: [iface("100.65.180.100")] };
+      expect(yield* isLocalSshDeviceHost(host("mac-mini"))).toBe(true);
     }),
-    Effect.provide(NodeServices.layer),
-  );
-});
+  ),
+);

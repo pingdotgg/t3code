@@ -1,8 +1,6 @@
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 import type { DeviceHostConfig, SshDeviceHostConfig } from "@t3tools/contracts";
-import type * as NodeOS from "node:os";
-import * as Context from "effect/Context";
 import { runSshCommand } from "@t3tools/ssh/command";
 import * as Effect from "effect/Effect";
 import { HostnameLookupError, NetworkInterfaces } from "@t3tools/shared/HostProcess";
@@ -21,22 +19,6 @@ const normalizeIpAddress = (address: string) => {
   const [high, low] = [parseInt(match[1]!, 16), parseInt(match[2]!, 16)];
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
-
-const readLocalDeviceHostAddresses = (
-  networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
-) =>
-  new Set(
-    Object.values(networkInterfaces()).flatMap(
-      (entries) => entries?.map((entry) => normalizeIpAddress(entry.address)) ?? [],
-    ),
-  );
-
-export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string> | undefined>(
-  "LocalDeviceHostAddresses",
-  {
-    defaultValue: () => undefined,
-  },
-);
 
 export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* (
   host: SshDeviceHostConfig,
@@ -73,8 +55,11 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
         Effect.timeout("2 seconds"),
         Effect.orElseSucceed(() => [] as string[]),
       );
-  const localAddresses =
-    (yield* LocalDeviceHostAddresses) ?? readLocalDeviceHostAddresses(yield* NetworkInterfaces);
+  const localAddresses = new Set(
+    Object.values((yield* NetworkInterfaces)()).flatMap(
+      (entries) => entries?.map((entry) => normalizeIpAddress(entry.address)) ?? [],
+    ),
+  );
   return (
     addresses.length > 0 &&
     addresses
