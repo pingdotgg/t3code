@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
@@ -329,8 +330,14 @@ const make = Effect.gen(function* () {
               turnItemRunId: run.id,
               turnItemTypes: ["error"],
             })
-            .pipe(Effect.option);
-          const items = Option.getOrUndefined(records)?.turnItems ?? [];
+            .pipe(Effect.mapError(failed("Could not read the turn's failure")), Effect.result);
+          if (Result.isFailure(records)) {
+            // A stopped turn only needs the detail for display. A failed turn needs it to decide
+            // whether to start another turn.
+            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
+            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+          }
+          const items = records.success.turnItems;
           const error = items.findLast((item) => item.type === "error")?.failure.message;
           const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
           return {

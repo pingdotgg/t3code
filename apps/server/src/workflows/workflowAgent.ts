@@ -179,7 +179,11 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     };
   });
   return yield* settled.pipe(
-    Effect.map((result): TurnEnd => ({ result })),
+    Effect.map((result): TurnEnd =>
+      result.ending === "unreadable" && watch.onFailure === "pause"
+        ? { lost: result.detail }
+        : { result },
+    ),
     Effect.catch((error) => Effect.succeed<TurnEnd>({ lost: text(error) })),
   );
 });
