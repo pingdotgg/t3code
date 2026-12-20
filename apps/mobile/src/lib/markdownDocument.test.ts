@@ -8,6 +8,11 @@ const render = (markdown: string) =>
 describe("bare URLs", () => {
   it.each([
     [
+      "See (example-editor://open/Project(1)/src/main.ts#L75).",
+      "See (<example-editor://open/Project(1)/src/main.ts#L75>).",
+    ],
+    ["See example-notes://doc/a(b(c)).", "See <example-notes://doc/a(b(c))>."],
+    [
       "See example-editor://open/%2142%20review/src/main.ts?id=abc123#L75.",
       "See <example-editor://open/%2142%20review/src/main.ts?id=abc123#L75>.",
     ],

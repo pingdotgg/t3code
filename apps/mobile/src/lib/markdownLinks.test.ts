@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveMarkdownLinkPresentation } from "./markdownLinks";
+import { resolveMarkdownAppLink, resolveMarkdownLinkPresentation } from "./markdownLinks";
+
+it("confirms the normalized app destination and rejects disguised reserved schemes", () => {
+  const url = "example-editor://open/A%20B?id=abc#L9";
+  expect(resolveMarkdownAppLink(`  <${url}>\n`)).toBe(url);
+  expect(resolveMarkdownAppLink("  <javascript://host/run> ")).toBeNull();
+});
 
 describe("resolveMarkdownLinkPresentation", () => {
   it.each([

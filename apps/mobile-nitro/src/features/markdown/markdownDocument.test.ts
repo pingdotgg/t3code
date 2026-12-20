@@ -8,6 +8,7 @@ import {
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
+  markdownWithAndroidAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
@@ -27,6 +28,12 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
 });
 
 describe("markdownWithNativeAutolinks", () => {
+  it("wraps app links on Android while leaving web links to the native renderer", () => {
+    expect(markdownWithAndroidAutolinks("https://example.com and example-editor://open/a(1)")).toBe(
+      "https://example.com and <example-editor://open/a(1)>",
+    );
+  });
+
   it("wraps bare URLs whose host md4c rejects, like a preview-branch `--` host", () => {
     expect(
       markdownWithNativeAutolinks("The demo at (https://demo--app.labs.example.xyz/a_(b)) runs."),

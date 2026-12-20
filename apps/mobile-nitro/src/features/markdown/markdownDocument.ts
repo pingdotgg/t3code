@@ -948,6 +948,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
+export const markdownWithAndroidAutolinks = cached((markdown) =>
+  wrapNativeAutolinks(markdown, "apps"),
+);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

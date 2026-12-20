@@ -1,6 +1,7 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   inlineCodeFilePathCandidate,
+  isCustomAppLink,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -36,6 +37,11 @@ export { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 /** Native link and media APIs have no document scheme to inherit from protocol-relative URLs. */
 export function normalizeNativeMarkdownUrl(value: string): string {
   return value.startsWith("//") ? `https:${value}` : value;
+}
+
+export function resolveMarkdownAppLink(href: string): string | null {
+  const url = normalizeMarkdownLinkDestination(href);
+  return isCustomAppLink(url) ? url : null;
 }
 
 export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPresentation {

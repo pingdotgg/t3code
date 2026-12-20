@@ -88,10 +88,25 @@ export function nativeAutolinkEdit(
   return { start, end: to, content: `<${source.slice(start, to)}>` };
 }
 
-/** Writes bare URLs as native Markdown autolinks. */
-export function markdownWithNativeAutolinks(markdown: string): string {
+// Parentheses can belong to a path or query. Stop at the closing parenthesis of surrounding prose.
+function bareAppUrl(candidate: string): string {
+  let depth = 0;
+  let end = 0;
+  for (; end < candidate.length; end++) {
+    if (candidate[end] === "(") depth++;
+    if (candidate[end] === ")" && --depth < 0) break;
+  }
+  while (end > 0 && ".,;:!?".includes(candidate[end - 1]!)) end--;
+  return candidate.slice(0, end);
+}
+
+/** Writes bare URLs as native Markdown autolinks. Android already handles bare web links. */
+export function markdownWithNativeAutolinks(
+  markdown: string,
+  mode: "all" | "apps" = "all",
+): string {
   const hasAppLink = APP_LINK_PREFIX.test(markdown);
-  if (!hasAppLink && !/https?:\/\//i.test(markdown)) return markdown;
+  if (!hasAppLink && (mode === "apps" || !/https?:\/\//i.test(markdown))) return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
@@ -104,9 +119,9 @@ export function markdownWithNativeAutolinks(markdown: string): string {
       const start = node.position.start.offset!;
       const text = source.slice(start, node.position.end.offset);
       for (const match of text.matchAll(
-        /(?<![\w+./-])[a-z][a-z\d+.-]{1,31}:\/\/[^\s<>()[\]"'`|，。；：！？、]+/gi,
+        /(?<![\w+./-])[a-z][a-z\d+.-]{1,31}:\/\/[^\s<>[\]"'`|，。；：！？、]+/gi,
       )) {
-        const url = match[0].replace(/[.,;:!?]+$/, "");
+        const url = bareAppUrl(match[0]);
         const from = start + match.index;
         if (!isCustomAppLink(url) || inUnfinishedHtmlTag(source, from)) continue;
         parts.push(source.slice(cursor, from), `<${url}>`);
@@ -116,7 +131,9 @@ export function markdownWithNativeAutolinks(markdown: string): string {
     if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
     node.children.forEach((child, index) => {
       const edit =
-        child.type === "link" ? nativeAutolinkEdit(child, node.children[index + 1], source) : null;
+        mode === "all" && child.type === "link"
+          ? nativeAutolinkEdit(child, node.children[index + 1], source)
+          : null;
       if (edit) {
         parts.push(source.slice(cursor, edit.start), edit.content);
         cursor = edit.end;
