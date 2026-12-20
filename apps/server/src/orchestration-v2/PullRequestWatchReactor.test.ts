@@ -13,6 +13,8 @@ import {
   type PullRequestComment,
   type PullRequestDetail,
   PullRequestOperationError,
+  ProviderThreadId,
+  RunId,
   SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
@@ -38,6 +40,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
@@ -1429,6 +1437,91 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect.each(["active", "stopped"])(
+    "baselines a fork while the parent's watch is %s",
+    (state) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const {
+          threadId: parent,
+          key,
+          snapshotSyncedAt: at,
+        } = yield* createWatchedThread(`fork-${state}`);
+        const child = ThreadId.make(`${parent}-child`);
+        const projectId = ProjectId.make(`${parent}-project`);
+        yield* seedProject({
+          projectId,
+          title: parent,
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: null,
+          createdAt: at,
+        });
+        const now = yield* DateTime.now;
+        const projection = yield* ProjectionStore.ProjectionStoreV2;
+        const providerThreadId = ProviderThreadId.make(parent);
+        const provider = makeProviderThread(parent, providerThreadId, now, {
+          providerInstanceId: modelSelection.instanceId,
+          driver,
+          lastRunOrdinal: 1,
+        });
+        yield* projection.apply(providerThreadUpdatedEvent(`${parent}-provider`, provider, now));
+        const run = makeRun(parent, RunId.make(parent), now, {
+          providerThreadId,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+        });
+        yield* projection.apply(runEvent(parent, "run.updated", run));
+        const watch = (threadId: ThreadId, watching: boolean) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`${threadId}-watch-${watching}`),
+            threadId,
+            ...key,
+            watching,
+          });
+        const detail = watchedPullRequestDetail({ projectId, number: key.number, at });
+        let mergeability: PullRequestDetail["mergeability"] = "mergeable";
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                detail: () => Effect.sync(() => ({ ...detail, checks: [], mergeability })),
+              }),
+            ),
+          ),
+        );
+        yield* reactor.sweep;
+        const current = (id: ThreadId) =>
+          orchestrator
+            .getThreadShell(id)
+            .pipe(Effect.map((thread) => thread?.pullRequests?.[0]?.watch));
+        assert.equal((yield* current(parent))?.headSha, detail.headSha);
+        if (state === "stopped") yield* watch(parent, false);
+        mergeability = "conflicting";
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`${parent}-fork`),
+          sourceThreadId: parent,
+          targetThreadId: child,
+          sourcePoint: { type: "run", runId: run.id },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        if (state === "active") yield* watch(parent, false);
+        yield* watch(child, true);
+        yield* reactor.sweep;
+        assert.isTrue((yield* current(child))?.conflicting);
+        const { messages } = yield* orchestrator.getThreadRecords(child, ["messages"]);
+        yield* watch(child, false);
+        assert.deepEqual(
+          messages.flatMap((message) => message.notification?.summary ?? []),
+          [],
+        );
+      }),
+  );
 
   it.effect("holds a wake queued before a push until the watch reads the new head", () =>
     Effect.gen(function* () {
