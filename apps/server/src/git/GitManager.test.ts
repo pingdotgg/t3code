@@ -38,6 +38,10 @@ import type {
 } from "@t3tools/contracts";
 
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
   GitCommandError,
@@ -3448,7 +3452,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       readonly modelSelection: ModelSelection;
       readonly text: string;
       readonly status?: "rolled_back" | "queued";
-      readonly edits?: boolean | "declined";
+      readonly edits?: boolean | "declined" | "shell" | "read";
     }>;
   }) {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3488,6 +3492,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     for (const [index, spec] of input.runs.entries()) {
       const ordinal = index + 1;
       const runId = RunId.make(`run:${threadId}:${ordinal}`);
+      const shell = spec.edits === "shell" || spec.edits === "read";
+      const checkpointId = shell ? CheckpointId.make(`checkpoint:${ordinal}`) : null;
       const messageId = MessageId.make(`message:${threadId}:${ordinal}`);
       yield* store.apply({
         id: EventId.make(`event:${threadId}:run:${ordinal}`),
@@ -3509,7 +3515,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           requestedAt: createdAt,
           startedAt: spec.status === "queued" ? null : createdAt,
           completedAt: spec.status === "queued" ? null : createdAt,
-          checkpointId: null,
+          checkpointId,
           contextHandoffId: null,
         },
       });
@@ -3566,10 +3572,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           startedAt: createdAt,
           completedAt: createdAt,
           updatedAt: createdAt,
-          type: "file_change",
-          fileName: "commit-model.txt",
+          ...(shell
+            ? {
+                type: "command_execution" as const,
+                input: spec.edits === "shell" ? "echo model > commit-model.txt" : "ls",
+                exitCode: 0,
+              }
+            : { type: "file_change" as const, fileName: "commit-model.txt" }),
         },
       });
+      if (checkpointId)
+        yield* store.apply({
+          id: EventId.make(`event:checkpoint:${ordinal}`),
+          type: "checkpoint.captured",
+          threadId,
+          occurredAt: createdAt,
+          payload: {
+            id: checkpointId,
+            threadId,
+            scopeId: CheckpointScopeId.make("scope:root"),
+            runId,
+            nodeId: NodeId.make(`node:${ordinal}`),
+            parentCheckpointId: null,
+            ordinalWithinScope: ordinal,
+            appRunOrdinal: ordinal,
+            ref: CheckpointRef.make(`refs/t3/test/${ordinal}`),
+            status: "ready",
+            files:
+              spec.edits === "shell"
+                ? [{ path: "commit-model.txt", kind: "added", additions: 1, deletions: 0 }]
+                : [],
+            capturedAt: createdAt,
+          },
+        });
     }
   });
 
@@ -3660,6 +3695,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     readonly action: "commit" | "commit_push_pr";
     readonly threadId: ThreadId;
     readonly customInstructions?: string;
+    readonly generatedBody?: string;
     readonly claudeInstructions?: string;
     readonly seed: (
       worktreePath: string,
@@ -3685,7 +3721,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         request,
         "test",
         request.operation === "generateCommitMessage"
-          ? '{"subject":"Add commit model file","body":""}'
+          ? JSON.stringify({ subject: "Add commit model file", body: input.generatedBody ?? "" })
           : '{"title":"Add commit model file","body":"Body"}',
       );
     });
@@ -3787,6 +3823,42 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(prompts.message).toBe(
         "Add commit model file\n\nCo-authored-by: Claude <noreply@anthropic.com>",
       );
+    }),
+  );
+
+  it.effect("commit credits shell edits and preserves continued trailers", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-shell");
+      const generatedBody =
+        "Co-authored-by: Claude <noreply@anthropic.com>\nSigned-off-by: User\n <user@example.org>";
+      const { commit, message } = yield* commitPrompt({
+        action: "commit",
+        threadId,
+        generatedBody,
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Write",
+                edits: "shell",
+              },
+              {
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2" },
+                text: "List",
+                edits: "read",
+              },
+            ],
+          }),
+      });
+      expect(commit).toContain("  Co-authored-by: Claude <noreply@anthropic.com>");
+      expect(commit).not.toContain("gpt-6.2");
+      expect(message).toBe(`Add commit model file\n\n${generatedBody}`);
     }),
   );
 

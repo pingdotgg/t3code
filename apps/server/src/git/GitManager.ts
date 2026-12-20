@@ -809,18 +809,16 @@ const AGENT_CO_AUTHORS: Partial<Record<ProviderDriverKind, string>> = {
 
 function appendCoAuthors(body: string, coAuthors: ReadonlyArray<string>): string {
   const trimmed = body.trim();
-  const lastParagraph = trimmed.slice(trimmed.lastIndexOf("\n\n") + 1);
-  const endsWithTrailers = lastParagraph
-    .trim()
-    .split("\n")
-    .every((line) => /^[A-Za-z][\w-]*: \S/.test(line));
+  // Unfold continuation lines for matching only. Keep the original body intact.
+  const lines = (trimmed.split(/\r?\n\r?\n/).at(-1) ?? "")
+    .replace(/\r?\n[ \t]+/g, " ")
+    .split(/\r?\n/);
+  const endsWithTrailers = lines.every((line) => /^[A-Za-z][\w-]*: \S/.test(line));
   const emails = new Set(
     endsWithTrailers
-      ? lastParagraph
-          .split("\n")
-          .flatMap(
-            (line) => line.match(/^Co-authored-by: .*(<[^<>]+>)$/i)?.[1]?.toLowerCase() ?? [],
-          )
+      ? lines.flatMap(
+          (line) => line.match(/^Co-authored-by: .*(<[^<>]+>)$/i)?.[1]?.toLowerCase() ?? [],
+        )
       : [],
   );
   const missing = coAuthors.filter(
@@ -1080,6 +1078,39 @@ export const make = Effect.gen(function* () {
             : [],
         ),
       );
+      // Shell commands can edit files without emitting a file_change. A command alone
+      // is insufficient evidence: require a nonempty filesystem checkpoint for that run.
+      const commandRuns = new Set(
+        history.flatMap((item) =>
+          item.type === "command_execution" && item.status === "completed" && item.runId
+            ? [item.runId]
+            : [],
+        ),
+      );
+      const candidates = startedRuns.filter(
+        (run) => commandRuns.has(run.id) && !editingRunIds.has(run.id) && run.checkpointId !== null,
+      );
+      for (const source of new Set(candidates.map((run) => run.threadId))) {
+        const checkpointIds = candidates.flatMap((run) =>
+          run.threadId === source && run.checkpointId ? [run.checkpointId] : [],
+        );
+        const checkpoints = yield* threads
+          .getThreadRecords(source, ["checkpoints"], { checkpointIds })
+          .pipe(
+            Effect.map((records) => records.checkpoints),
+            Effect.orElseSucceed(() => []),
+          );
+        for (const checkpoint of checkpoints) {
+          if (
+            checkpoint.runId &&
+            checkpoint.status === "ready" &&
+            !checkpoint.conversationOnly &&
+            checkpoint.files.length > 0
+          ) {
+            editingRunIds.add(checkpoint.runId);
+          }
+        }
+      }
       const providers = yield* providerRegistry.getProviders;
       const driverOf = (instanceId: ModelSelection["instanceId"]) =>
         providers.find((provider) => provider.instanceId === instanceId)?.driver ??
