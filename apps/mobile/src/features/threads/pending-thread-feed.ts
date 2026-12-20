@@ -1,9 +1,14 @@
 import {
   isCompactionCommandMessage,
+  type RunId,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { LIVE_ACTIVITY_ROW_ID, type ThreadFeedEntry } from "../../lib/threadActivity";
+import {
+  LIVE_ACTIVITY_ROW_ID,
+  terminalAnswerIds,
+  type ThreadFeedEntry,
+} from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
@@ -69,6 +74,8 @@ export interface PendingFoldFeedEntry {
 export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
+  readonly terminalAssistant: boolean;
+  readonly failedRun: boolean;
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;
 };
 
@@ -77,8 +84,15 @@ export function createThreadFeedGrouping() {
   const ungrouped = resolveUserMessageGrouping(undefined, undefined, undefined);
   return (
     feed: ReadonlyArray<ThreadFeedRow>,
-    options: { readonly workflowOpeningMessageId?: string; readonly setupAnchorIndex?: number },
+    options: {
+      readonly workflowOpeningMessageId?: string;
+      readonly setupAnchorIndex?: number;
+      readonly unfoldedFeed?: ReadonlyArray<ThreadFeedEntry>;
+      readonly failedRunIds?: ReadonlySet<RunId>;
+    },
   ): ReadonlyArray<GroupedThreadFeedRow> => {
+    // Folding can hide the last answer. Only that answer owns the response's footer.
+    const answerIds = terminalAnswerIds(options.unfoldedFeed ?? feed);
     const groupingMessage = (index: number) => {
       const entry = feed[index];
       return entry?.type === "message" &&
@@ -98,14 +112,23 @@ export function createThreadFeedGrouping() {
               index - 1 === options.setupAnchorIndex ? undefined : groupingMessage(index - 1),
               index === options.setupAnchorIndex ? undefined : groupingMessage(index + 1),
             );
+      const assistant =
+        entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
+      const terminalAssistant = assistant !== null && answerIds.has(assistant.id);
+      const failedRun =
+        terminalAssistant &&
+        assistant.runId !== null &&
+        options.failedRunIds?.has(assistant.runId) === true;
       const previous = rows.get(entry);
       if (
-        previous?.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
+        previous?.terminalAssistant === terminalAssistant &&
+        previous.failedRun === failedRun &&
+        previous.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
         previous.userMessageGrouping.groupedWithNext === grouping.groupedWithNext &&
         previous.userMessageGrouping.continuesSteer === grouping.continuesSteer
       )
         return previous;
-      const row = { ...entry, userMessageGrouping: grouping };
+      const row = { ...entry, userMessageGrouping: grouping, terminalAssistant, failedRun };
       rows.set(entry, row);
       return row;
     });

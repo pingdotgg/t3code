@@ -1693,7 +1693,9 @@ function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
 }
 
 /** The last reply of each response. Replies with no run, as in imported threads, answer the prompt above them. */
-export function terminalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+export function terminalAnswerIds(
+  feed: ReadonlyArray<ThreadFeedEntry | { readonly type: "guest-pending" | "pending-fold" }>,
+): ReadonlySet<MessageId> {
   const lastAnswerByResponse = new Map<string, MessageId>();
   let runlessKey = "runless";
   for (const entry of feed) {
