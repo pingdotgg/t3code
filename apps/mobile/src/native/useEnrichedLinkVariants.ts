@@ -69,6 +69,7 @@ export function withChipIcon(
 function presentation(
   url: string,
   props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
+  authoredPath: boolean,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -103,7 +104,8 @@ function presentation(
   const link = resolveMarkdownLinkPresentation(url);
   if (link.kind === "file")
     return {
-      label: link.label,
+      // A path in inline code keeps its own text, which wraps behind the icon.
+      ...(authoredPath ? {} : { label: link.label }),
       icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
@@ -121,6 +123,8 @@ export function useEnrichedLinkVariants(
   urls: ReadonlyArray<string>,
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
+  /** Inline code file paths no link shares, shown as written. */
+  authoredPaths: ReadonlySet<string>,
 ) {
   const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
   const theme = useUniwindTheme();
@@ -136,11 +140,24 @@ export function useEnrichedLinkVariants(
             color: textStyle.fileTextColor,
             icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
           }
-        : presentation(url, { linkCustomization, skills, models, textStyle });
+        : presentation(
+            url,
+            { linkCustomization, skills, models, textStyle },
+            authoredPaths.has(url),
+          );
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel]);
+  }, [
+    urls,
+    linkCustomization,
+    skills,
+    models,
+    textStyle,
+    fileHrefs,
+    fileEmbedLabel,
+    authoredPaths,
+  ]);
   const chipForegrounds = useMemo(
     () =>
       new Map(

@@ -1,6 +1,7 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
+  authoredInlineCodeFileLinks,
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -196,10 +197,17 @@ function linkUrls(markdown: string): ReadonlySet<string> {
 /** The URLs of the document's markdown links and linked inline code spans. */
 export const markdownLinkUrls = cached(linkUrls);
 
+const authoredCodeUrls = cached((markdown) =>
+  authoredInlineCodeFileLinks(
+    markdownWithMultilineFileLinks(markdown),
+    INLINE_CODE_FILE_LINK_REGEX,
+  ),
+);
+
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
- * The document's file links as pills of their file name and icon, like apps/mobile's
+ * The document's file links as their icon and a pill of the file name, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
@@ -208,6 +216,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   if (compute === undefined) {
     compute = cached((text) => {
       const entries: MarkdownLinkEntry[] = [];
+      const authored = authoredCodeUrls(text);
       for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
@@ -219,7 +228,11 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           url,
           color: fileColor,
           icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+          // A path in inline code stays as written. A link to the same file shares its URL,
+          // and with it the variant, so both then keep the file name.
+          ...(authored.has(url)
+            ? {}
+            : { pill: markdownLinkPill(fileLinkLabel(target, new Map())) }),
         });
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);

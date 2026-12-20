@@ -1201,6 +1201,18 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+/**
+ * The inline code file paths that no Markdown link in `text` also points at. A renderer that
+ * styles links by URL can show these as written without relabelling a link to the same file.
+ */
+export function authoredInlineCodeFileLinks(text: string, fileLink: RegExp): ReadonlySet<string> {
+  const authored = new Set(
+    extractInlineCodeSpans(text).filter((span) => isInlineCodeFileLink(span, fileLink)),
+  );
+  if (authored.size > 0) for (const href of extractMarkdownLinkHrefs(text)) authored.delete(href);
+  return authored;
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

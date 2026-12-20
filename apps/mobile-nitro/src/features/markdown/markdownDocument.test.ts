@@ -278,7 +278,22 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
-  it("turns file links and file path code spans into pills, leaving web links alone", () => {
+  // regression: #29421 a path in inline code lost its folders to a file-name pill
+  it("keeps a path in inline code as written unless a link shares its URL", () => {
+    const labels = (markdown: string) =>
+      JSON.parse(markdownLinksJson(markdown, "#0096af")).map(
+        (entry: { url: string; pill?: { label: string } }) => [entry.url, entry.pill?.label],
+      );
+    expect(labels("`avatars/{userId}.webp` gives `avatars/u1.webp`.")).toEqual([
+      ["avatars/u1.webp", undefined],
+    ]);
+    // One URL is one variant on the native side, so the link's pill wins for both.
+    expect(labels("See `src/view.ts:12` and [ ](src/view.ts:12).")).toEqual([
+      ["src/view.ts:12", "view.ts · L12"],
+    ]);
+  });
+
+  it("turns file links into pills, leaving file path code spans and web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
         "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
@@ -286,19 +301,19 @@ describe("markdownLinksJson", () => {
       ),
     );
     expect(
-      entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
+      entries.map((entry: { url: string; pill?: { label: string } }) => entry.pill?.label),
+    ).toEqual(["View.tsx · L12", "report.md · L7", undefined]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
-  it("pills root file names with a line suffix, not URL schemes", () => {
+  it("links root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
     );
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
-      "Makefile · L3",
-      "index.ts · L3",
+    expect(entries.map((entry: { url: string }) => entry.url)).toEqual([
+      "Makefile:3",
+      "index.ts:3",
     ]);
   });
 
