@@ -255,8 +255,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           details.join("\n"),
         );
         // Hits outside the scope must leave before the run and item lookups, not after.
+        const eligibleLookup = details.findIndex((detail) => detail.startsWith("SEARCH eligible"));
+        assert.isAtLeast(eligibleLookup, 0, details.join("\n"));
         assert.isBelow(
-          details.findIndex((detail) => detail.startsWith("SEARCH eligible")),
+          eligibleLookup,
           details.findIndex((detail) => detail.startsWith("SEARCH runs")),
           details.join("\n"),
         );
