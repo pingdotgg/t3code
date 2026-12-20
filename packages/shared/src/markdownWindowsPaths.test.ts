@@ -25,3 +25,21 @@ it("decodes prose escapes after an escaped drive colon, as copied chat text writ
     children: [{ children: [{ value: String.raw`C:\proj\__init__.py and C:\me\.t3\shot.png` }] }],
   });
 });
+
+it("keeps a parenthesized folder in a drive path destination, as Words reads it", () => {
+  const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+  const markdown = String.raw`[page](C:\app\(group)\page.tsx:4) ![shot](C:\a\(b)\s.png) next`;
+  const tree = parser.runSync(parser.parse(markdown), markdown);
+  expect(tree).toMatchObject({
+    children: [
+      {
+        children: [
+          { type: "link", url: String.raw`C:\app\(group)\page.tsx:4` },
+          { type: "text", value: " " },
+          { type: "image", url: String.raw`C:\a\(b)\s.png` },
+          { type: "text", value: " next" },
+        ],
+      },
+    ],
+  });
+});

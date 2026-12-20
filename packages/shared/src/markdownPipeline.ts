@@ -601,7 +601,7 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     node.children?.forEach(visit);
   };
   const processor = (imageSourceProcessor ??= createImageSourceProcessor());
-  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
+  visit(processor.runSync(processor.parse(markdown), markdown) as ImageSourceNode);
   return sources;
 }
 

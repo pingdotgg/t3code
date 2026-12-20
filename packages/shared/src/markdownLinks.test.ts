@@ -223,6 +223,7 @@ describe("extractMarkdownLinkHrefs", () => {
       "[a](/x/app/(a)/page.tsx) [b](/x/app/(b)/page.tsx)",
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
+    [String.raw`[a](C:\app\(a)\page.tsx) [b](C:\b\)`, [String.raw`C:\app\(a)\page.tsx`]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });

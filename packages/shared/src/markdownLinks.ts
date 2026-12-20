@@ -1050,16 +1050,21 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
+  // As Words' `windowsPaths` reads it, a drive path's backslash is a separator that escapes no
+  // parenthesis, so `C:\app\(group)\a.ts` stays whole. A `\)` with none open is still an escape.
+  const drive = isWindowsDrivePath(markdown.slice(start, start + 3));
   let depth = 0;
   while (true) {
     const index = delimiter.exec(markdown)?.index ?? markdown.length;
     const char = markdown[index];
     if (char === "\\") {
-      if (/[()\\]/.test(markdown[index + 1] ?? "")) delimiter.lastIndex = index + 2;
+      const next = markdown[index + 1] ?? "";
+      const separator = drive && (next === "(" || (next === ")" && depth > 0));
+      if (!separator && /[()\\]/.test(next)) delimiter.lastIndex = index + 2;
     } else if (char === "(") {
       if (depth === MAX_BARE_DESTINATION_PAREN_DEPTH) return null;
       depth += 1;

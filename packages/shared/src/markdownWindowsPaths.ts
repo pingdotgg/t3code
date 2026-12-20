@@ -1,22 +1,74 @@
+import type { Nodes, Root } from "mdast";
 import type { Processor } from "unified";
 import { decodeString } from "micromark-util-decode-string";
-import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
-import { isWindowsAbsolutePath } from "./path.ts";
+import { bareMarkdownLinkDestinationEnd, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
+
+interface DestinationToken {
+  readonly start: { readonly offset: number };
+  readonly end: { readonly offset: number };
+}
 
 interface DestinationCompileContext {
   readonly stack: ReadonlyArray<{ readonly type: string; url?: string }>;
   resume(): string;
-  sliceSerialize(token: unknown): string;
+  sliceSerialize(token: DestinationToken): string;
 }
 
-function keepWindowsPathDestination(this: DestinationCompileContext, token: unknown) {
+const windowsDestinationUrl = (authored: string) => decodeString(authored.replaceAll("\\", "\\\\"));
+
+// Link and image destinations micromark may have ended at the `)` of a `\(` in a drive path.
+const groupedDestinations = new WeakMap<object, DestinationToken>();
+
+function keepWindowsPathDestination(this: DestinationCompileContext, token: DestinationToken) {
   const decoded = this.resume();
   const authored = this.sliceSerialize(token);
   const node = this.stack.at(-1);
-  if (node)
-    node.url = isWindowsAbsolutePath(authored)
-      ? decodeString(authored.replaceAll("\\", "\\\\"))
-      : decoded;
+  if (!node) return;
+  node.url = isWindowsAbsolutePath(authored) ? windowsDestinationUrl(authored) : decoded;
+  if (node.type !== "definition" && isWindowsDrivePath(authored) && authored.includes("\\("))
+    groupedDestinations.set(node, token);
+}
+
+/**
+ * micromark reads the `\(` in `[a](C:\app\(group)\a.ts)` as an escape, so the link ends at the
+ * `)` after `group` and the rest of the path shows as text. Words, the web renderer, and
+ * `bareMarkdownLinkDestinationEnd` keep the whole path, so such a link takes the text back.
+ */
+function joinGroupedDestinations(tree: Root, source: string) {
+  const visit = (parent: Nodes) => {
+    if (!("children" in parent)) return;
+    const children: Nodes[] = parent.children;
+    for (let index = 0; index < children.length; index++) {
+      const node = children[index]!;
+      visit(node);
+      const token = groupedDestinations.get(node);
+      const next = children[index + 1];
+      if (!token || (node.type !== "link" && node.type !== "image") || next?.type !== "text")
+        continue;
+      // Only a destination without a title, ended by the link's own `)`, can have been cut.
+      const close = token.end.offset;
+      const start = next.position?.start;
+      if (source[token.start.offset - 1] === "<" || node.position?.end.offset !== close + 1)
+        continue;
+      const end = bareMarkdownLinkDestinationEnd(source, token.start.offset);
+      const rest = end === null ? "" : source.slice(close + 1, end + 1);
+      if (
+        end === null ||
+        source[end] !== ")" ||
+        start?.offset !== close + 1 ||
+        !next.value.startsWith(rest)
+      )
+        continue;
+      node.url = windowsDestinationUrl(source.slice(token.start.offset, end));
+      const joined = { line: start.line, column: start.column + rest.length, offset: end + 1 };
+      node.position.end = joined;
+      next.value = next.value.slice(rest.length);
+      if (next.value) next.position!.start = joined;
+      else children.splice(index + 1, 1);
+    }
+  };
+  visit(tree);
 }
 
 interface EscapeCompileContext {
@@ -77,4 +129,9 @@ export function remarkKeepWindowsPaths(this: Processor) {
       characterEscape: keepWindowsPathEscape,
     },
   });
+  return (tree: Root, file: { value: unknown }) => {
+    // Positions skip the one leading BOM the parser consumes.
+    const source = String(file.value).replace(/^\uFEFF/, "");
+    if (source.includes("\\(")) joinGroupedDestinations(tree, source);
+  };
 }
