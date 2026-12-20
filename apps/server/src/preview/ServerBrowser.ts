@@ -526,6 +526,8 @@ interface ServerTab {
   copyKeyedUntil: number;
   readonly createdAt: number;
   usedAt: number;
+  /** When the last streamed viewer left, which no agent request records. */
+  viewedAt: number;
   readonly viewers: Set<ViewerState>;
   viewerAttached: PromiseWithResolvers<void> | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
@@ -1417,6 +1419,8 @@ const make = Effect.gen(function* () {
     opened: Array<() => Promise<void>>,
     crashedUrl: string | undefined,
   ): Promise<ServerTab> => {
+    // Connecting to the desktop's page can take seconds, which are not use of the tab.
+    const startedAt = Date.now();
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
     const desktop =
@@ -1467,7 +1471,8 @@ const make = Effect.gen(function* () {
       copyReads: Promise.resolve(),
       copyKeyedUntil: 0,
       createdAt: Date.now(),
-      usedAt: Date.now(),
+      usedAt: startedAt,
+      viewedAt: 0,
       viewers: new Set(),
       viewerAttached: null,
       consoleEntries: [],
@@ -2167,24 +2172,30 @@ const make = Effect.gen(function* () {
   const isVisible = (tab: ServerTab) =>
     tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
 
+  // A person looking at a tab uses it without the server seeing a request, so the end of
+  // their last look counts as use: a viewer leaving, or a desktop window hiding the tab.
+  const lastUsedAt = (tab: ServerTab) =>
+    Math.max(tab.usedAt, tab.viewedAt, desktopChannel.hiddenAt(tab) ?? 0);
+
+  const dropViewer = (tab: ServerTab, viewer: ViewerState) => {
+    tab.viewers.delete(viewer);
+    tab.viewedAt = Date.now();
+  };
+
   const reclaimingTabs = new Set<ServerTab>();
-  const idleAgentTabs = () => {
+  const idleTabs = () => {
     const cutoff = Date.now() - AGENT_TAB_IDLE_MS;
     return [...tabs.values()].filter(
-      (tab) =>
-        tab.control.agentId !== null &&
-        !reclaimingTabs.has(tab) &&
-        !isVisible(tab) &&
-        tab.usedAt < cutoff,
+      (tab) => !reclaimingTabs.has(tab) && !isVisible(tab) && lastUsedAt(tab) < cutoff,
     );
   };
 
-  // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
-  // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
-  // only when an agent needs one and has room for it.
-  const freeIdleAgentSlot = async (agentSessionId: string) => {
+  // Tabs no agent owns and tabs the desktop app renders are never swept, so idle ones would
+  // otherwise hold the server's budget forever. Hidden ones give up their slots, longest idle
+  // first, only when an agent needs one and has room for it.
+  const freeIdleSlot = async (agentSessionId: string) => {
     if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
-    const longestIdle = idleAgentTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
+    const longestIdle = idleTabs().sort((left, right) => lastUsedAt(left) - lastUsedAt(right))[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
       try {
@@ -2213,9 +2224,9 @@ const make = Effect.gen(function* () {
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
               !agentAtTabLimit(input.automationOwner) &&
-              idleAgentTabs().length > 0
+              idleTabs().length > 0
             ) {
-              await freeIdleAgentSlot(input.automationOwner);
+              await freeIdleSlot(input.automationOwner);
             }
             assertTabCapacity(input.automationOwner);
           }
@@ -2258,7 +2269,8 @@ const make = Effect.gen(function* () {
   // Desktop browsing bypasses streamed viewers and server input tracking,
   // so these idle signals only apply to headless tabs.
   const closeIdleAgentTabs = () => {
-    for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
+    for (const tab of idleTabs())
+      if (tab.control.agentId !== null && tab.desktop === null) dropTab(tab, true);
   };
 
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
@@ -4022,7 +4034,7 @@ const make = Effect.gen(function* () {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
-          tab.viewers.delete(viewer);
+          dropViewer(tab, viewer);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();

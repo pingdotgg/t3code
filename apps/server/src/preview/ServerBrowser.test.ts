@@ -398,6 +398,7 @@ const shownDesktopTabs = new (class extends Set<string> {
     return this;
   }
 })();
+const desktopHiddenAt = new Map<string, number>();
 const releasedDesktopTabs: Array<string> = [];
 const desktopConnections: Array<{
   endpoint: string;
@@ -457,6 +458,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
+    hiddenAt: (key) => desktopHiddenAt.get(key.tabId),
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
         ? Effect.succeed(true)
@@ -548,6 +550,7 @@ beforeEach(() => {
   keyCopy = "";
   desktopTabs.clear();
   shownDesktopTabs.clear();
+  desktopHiddenAt.clear();
   desktopRendersNext = false;
   desktopPageUrl = "about:blank";
   desktopSizeAnswer = null;
@@ -3996,6 +3999,46 @@ it.effect("a full server takes back the slot of an idle hidden desktop tab no ag
         input: { reuseExistingTab: false, open: false },
       });
       expect(fresh.tabId).toBeDefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop tab a person just looked at keeps its slot over an older idle agent tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const open = (providerSessionId: string) => {
+        desktopRendersNext = true;
+        return broker.invoke<PreviewAutomationStatus>({
+          scope: asSession(providerSessionId),
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+      };
+      desktopRendersNext = true;
+      const visited = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      now.mockReturnValue(20 * 60 * 1000);
+      const unused = (yield* open("agent-idle")).tabId!;
+      now.mockReturnValue(50 * 60 * 1000);
+      for (let index = 0; index < 30; index++) yield* open(`agent-${Math.floor(index / 8)}`);
+
+      // Shown and hidden again with nothing reading the tab's visibility in between.
+      shownDesktopTabs.add(visited.tabId);
+      now.mockReturnValue(59 * 60 * 1000);
+      shownDesktopTabs.delete(visited.tabId);
+      desktopHiddenAt.set(visited.tabId, 59 * 60 * 1000);
+
+      now.mockReturnValue(60 * 60 * 1000);
+      expect((yield* open("agent-new")).tabId).toBeDefined();
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const open32 = sessions.map((session) => session.tabId);
+      expect(open32).toContain(visited.tabId);
+      expect(open32).not.toContain(unused);
     }),
   ).pipe(Effect.provide(layer)),
 );

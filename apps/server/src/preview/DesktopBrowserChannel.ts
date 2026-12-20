@@ -8,6 +8,7 @@ import {
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -47,6 +48,8 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
     readonly isShown: (key: DesktopTabKey) => boolean;
+    /** When a desktop window last stopped drawing the tab, in epoch ms, if it has reported one. */
+    readonly hiddenAt: (key: DesktopTabKey) => number | undefined;
     /** Resolves true once the tab is shown, or false on timeout. */
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
@@ -73,6 +76,9 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const attachedTabs = new Set<string>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
+  // Only the latest shown report is kept, so a visit that starts and ends between two reads
+  // would leave no trace without the time of the hide.
+  const hiddenTimes = new Map<string, number>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
@@ -114,21 +120,29 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         case "detached": {
           attachedTabs.delete(id);
           shownTabs.delete(id);
+          hiddenTimes.delete(id);
           loadFailures.delete(id);
           const queue = inbound.get(id);
           return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
             Effect.andThen(PubSub.publish(changes, { key, attached: false })),
           );
         }
-        case "shown":
+        case "shown": {
+          // A first hidden report counts too: until it arrives the tab is taken to be on screen.
+          const hides = !event.shown && shownTabs.get(id) !== false;
           shownTabs.set(id, event.shown);
-          return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
+          if (event.shown) return PubSub.publish(shownReports, id);
+          return hides
+            ? Clock.currentTimeMillis.pipe(Effect.map((now) => void hiddenTimes.set(id, now)))
+            : Effect.void;
+        }
       }
     }),
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
       Effect.sync(() => {
         shownTabs.clear();
+        hiddenTimes.clear();
         loadFailures.clear();
       }),
     ),
@@ -228,6 +242,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       return Effect.sync(() => attachedTabs.has(keyOf(key)));
     }),
     isShown,
+    hiddenAt: (key) => hiddenTimes.get(keyOf(key)),
     awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout) {
       return Effect.scoped(
         Effect.gen(function* () {
@@ -286,6 +301,7 @@ const make = Effect.gen(function* () {
         return Effect.void;
       }),
       isShown: () => false,
+      hiddenAt: () => undefined,
       awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function () {
         return Effect.succeed(false);
       }),
