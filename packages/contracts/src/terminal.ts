@@ -331,6 +331,16 @@ export function terminalWritePhase(index: number, count: number) {
   return index === 0 ? "start" : index === count - 1 ? "end" : "continue";
 }
 
+const KITTY_INTERRUPT = /\x1b\[(?:99|100)(?::[\d:]*)?;(\d+)(?::1)?(?:;[\d:]*)?u/g;
+/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
+export function isTerminalInterrupt(data: string) {
+  if (/[\x03\x04]/.test(data)) return true;
+  for (const [, modifiers] of data.matchAll(KITTY_INTERRUPT)) {
+    if (((Number(modifiers) - 1) & ~(64 | 128)) === 4) return true;
+  }
+  return false;
+}
+
 export const TerminalResizeInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   cols: TerminalColsSchema,

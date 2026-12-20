@@ -1011,8 +1011,17 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["prompt", "quiet", "busy", "close", "interrupt"] as const)(
-    "holds scripts during startup but passes through user input (%s)",
+  const startupCases = [
+    "prompt",
+    "quiet",
+    "busy",
+    "close",
+    { interrupt: "\x03" },
+    { interrupt: "\x1b[99;5u" },
+    { interrupt: "\x1b[100;5u" },
+  ] as const;
+  it.effect.each(startupCases)(
+    "holds scripts during startup but passes through user input (%j)",
     (outcome) =>
       Effect.gen(function* () {
         let busy = false;
@@ -1032,14 +1041,17 @@ it.layer(
         const pending = yield* script.pipe(Effect.forkScoped({ startImmediately: true }));
         yield* manager.write({ ...target, data: "y\r" });
         expect(shell.writes).toEqual(["y\r"]);
-        if (outcome === "close" || outcome === "interrupt") {
+        if (outcome === "close" || typeof outcome === "object") {
           if (outcome === "close") yield* manager.close(target);
-          else yield* manager.write({ ...target, data: "\x03" });
+          else {
+            yield* manager.write({ ...target, data: outcome.interrupt });
+            shell.emitData("\x1b[?2004h");
+          }
           const error = yield* Fiber.join(pending).pipe(Effect.flip);
           expect(error._tag).toBe(
             outcome === "close" ? "TerminalNotRunningError" : "TerminalWriteError",
           );
-          expect(shell.writes).toEqual(outcome === "close" ? ["y\r"] : ["y\r", "\x03"]);
+          expect(shell.writes).toEqual(outcome === "close" ? ["y\r"] : ["y\r", outcome.interrupt]);
           return;
         }
         yield* manager.closeIdle(target);

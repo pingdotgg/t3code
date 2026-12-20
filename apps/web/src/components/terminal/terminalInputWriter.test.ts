@@ -51,13 +51,13 @@ describe("createTerminalInputWriter", () => {
     expect(sent.join("")).toBe(data);
   });
 
-  it("sends one chunk per round trip and holds later input behind a split write", async () => {
+  it.each(["key", "script"])("orders a paste and later keys after a %s", async (kind) => {
     const write = createTerminalInputWriter();
     const { sent, chunks, sends, send } = heldSend();
     const large = `\x1b[200~${"p".repeat(70_000)}\x1b[201~`;
     const [first, second] = [large.slice(0, 65_536), large.slice(65_536)];
 
-    void write("a", send);
+    void write(kind === "script" ? { script: "a" } : "a", send);
     const pasted = write(large, send);
     void write("b", send);
     void write("c", send);

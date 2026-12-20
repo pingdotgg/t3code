@@ -1,6 +1,7 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   chunkTerminalWrite,
+  isTerminalInterrupt,
   terminalWritePhase,
   type TerminalWriteInput,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ type SendTerminalChunk = (
  */
 export function createTerminalInputWriter(onIdle = () => {}) {
   let pending: Promise<void> | null = null;
+  let queuedInput: Promise<void> | null = null;
   const immediate = new Set<Promise<void>>();
   let interrupts = 0;
   let startingScripts = 0;
@@ -115,7 +117,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     const script = typeof input !== "string";
     const data = script ? input.script : input;
     const chunks = chunkTerminalWrite(data);
-    const interrupt = chunks.length === 1 && isInterrupt(data);
+    const interrupt = chunks.length === 1 && isTerminalInterrupt(data);
     if (interrupt) interrupts += 1;
     const generation = interrupts;
     const run = () =>
@@ -129,7 +131,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
       );
     // Let keystrokes answer a startup prompt. Once the first chunk reaches the PTY,
     // the server holds any racing input until the split write ends.
-    const promptInput = !script && startingScripts > 0;
+    const promptInput = !script && startingScripts > 0 && queuedInput === null;
     if (
       (pending === null || interrupt || promptInput) &&
       closeInterruptedPaste === null &&
@@ -152,23 +154,15 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     const previous = pending ?? (immediate.size > 0 ? Promise.allSettled(immediate) : null);
     const current = previous === null ? run() : previous.then(run, run);
     pending = current;
+    if (!script) queuedInput = current;
     const reset = () => {
       if (pending === current) pending = null;
+      if (queuedInput === current) queuedInput = null;
       idle();
     };
     void current.then(reset, reset);
     return current;
   };
-}
-
-const KITTY_INTERRUPT = /\x1b\[(?:99|100)(?::[\d:]*)?;(\d+)(?::1)?(?:;[\d:]*)?u/g;
-/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
-function isInterrupt(data: string) {
-  if (/[\x03\x04]/.test(data)) return true;
-  for (const [, modifiers] of data.matchAll(KITTY_INTERRUPT)) {
-    if (((Number(modifiers) - 1) & ~(64 | 128)) === 4) return true;
-  }
-  return false;
 }
 
 const writers = new Map<string, ReturnType<typeof createTerminalInputWriter>>();

@@ -7,6 +7,7 @@ import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  isTerminalInterrupt,
   retainTerminalSnapshotHistory,
   TERMINAL_SEQUENCE_GROUND,
   TERMINAL_BRACKETED_PASTE_END,
@@ -4878,7 +4879,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (result === "closed" || session.process !== process || session.status !== "running") {
         return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
       }
-    } else if (startup?.waiting && !input.reply && /[\x03\x04]/.test(input.data)) {
+    } else if (startup?.waiting && !input.reply && isTerminalInterrupt(input.data)) {
       finishShellStartup(session, "cancelled");
     }
 
@@ -4895,7 +4896,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
-      if (held && /[\x03\x04]/.test(input.data)) {
+      if (held && isTerminalInterrupt(input.data)) {
         if (heldLines.get(process) === held) heldLines.delete(process);
         held.cancelled = true;
         Deferred.doneUnsafe(held.written, Effect.succeed(false));

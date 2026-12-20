@@ -1,5 +1,6 @@
 import {
   chunkTerminalWrite,
+  isTerminalInterrupt,
   terminalWritePhase,
   type ExecutionEnvironmentPlatformOs,
   type TerminalWriteInput,
@@ -102,7 +103,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
   ) => {
     const chunks = chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
-    const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
+    const interrupt = !queueSingle && chunks.length === 1 && isTerminalInterrupt(data);
     if (interrupt) {
       interrupts += 1;
       // Also drop a paste whose clipboard read is still pending.
