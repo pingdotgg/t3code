@@ -142,6 +142,11 @@ const ROFF_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
   "u",
 );
+// GNU m4 names its input file as given, after the program, e.g. `m4:my dir/macros.m4:3: cannot open ...`.
+const M4_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^m4:)(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  "u",
+);
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
 const CHKTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=^(?:Warning|Error|Message) \d+ in )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+: )`,
@@ -935,6 +940,7 @@ function extractUnframedLinks(
     ? ROFF_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
@@ -969,6 +975,7 @@ function extractUnframedLinks(
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
@@ -978,7 +985,7 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
   // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
@@ -1082,6 +1089,7 @@ function extractUnframedLinks(
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
+      ...(m4File && m4File !== spaced ? [m4File] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),

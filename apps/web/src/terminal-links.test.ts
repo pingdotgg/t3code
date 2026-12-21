@@ -1184,6 +1184,33 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "m4:my dir/a.m4:3: cannot open `nope.m4': No such file or directory",
+      "my dir/a.m4:3",
+      ["dir/a.m4:3"],
+    ],
+    [
+      "m4:/tmp/my dir/a.m4:4: non-numeric argument to builtin `divert'",
+      "/tmp/my dir/a.m4:4",
+      ["/tmp/my", "dir/a.m4:4"],
+    ],
+  ])("opens the spaced m4 input in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
+  it("leaves m4's standard input unlinked", () => {
+    expect(extractTerminalLinks("m4:stdin:1: non-numeric argument to builtin `divert'")).toEqual(
+      [],
+    );
+  });
+
+  it.each([
     ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
     ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
     ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
