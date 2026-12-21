@@ -275,6 +275,8 @@ export function ComposerEditor({
           const text =
             range.current.slice(0, range.start) + source + range.current.slice(range.end);
           changeText(text);
+          const caret = range.start + source.length;
+          props.onSelectionChange?.({ start: caret, end: caret });
           // One thread left is a plain thread chip again, so the group sheet has nothing to show.
           setOpened(
             collectComposerContextReferences(source).length > 1

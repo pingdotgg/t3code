@@ -44,6 +44,7 @@ import {
   collectComposerContextReferences,
   isInsideMarkdownCode,
   restoreAttachmentOnlyBootstrapPrompt,
+  withoutThreadGroupMember,
 } from "@t3tools/shared/composerContextReferences";
 import { threadGroupMembers } from "@t3tools/client-runtime/user-message";
 import {
@@ -1668,22 +1669,55 @@ export const Composer = memo(function Composer(props: {
     // Only a group chip spans more than one reference.
     if (references.length > 1) {
       const records = readComposerDraft(draftKey).records;
-      const members = threadGroupMembers(source, records).flatMap((member) =>
-        member.thread ? [{ ...member, thread: member.thread }] : [],
-      );
+      const members = threadGroupMembers(source, records);
       const first = references[0]!;
+      const original = draftRef.current;
+      const removeMember = (contextId: string) => {
+        if (
+          !editable ||
+          hasQueuedDictationSend(composerKey) ||
+          draftLoaders.get(composerKey)?.selection !== selection
+        )
+          return;
+        const range = resolveComposerChipRange(original, draftRef.current, { source, start, end });
+        const kept = range && withoutThreadGroupMember(source, contextId);
+        if (!range || !kept) return;
+        replaceDraft(
+          range.current.slice(0, range.start) + kept + range.current.slice(range.end),
+          range.start + kept.length,
+        );
+      };
       void chooseOption(
         readContextThreadGroups(records).get(first.contextId)?.name ?? first.label,
         members.map((member) => ({ title: member.title, selected: false })),
-      ).then((index) => {
+      ).then(async (index) => {
         const member = members[index];
         if (member === undefined) return;
-        navigation.push("Thread", {
-          environmentId: member.thread.environmentId,
-          threadId: member.thread.threadId,
-          title: member.title,
-          subtitle: "",
-        });
+        const actions = [
+          ...(member.thread ? [{ title: m(msg("Open thread")) }] : []),
+          ...(editable
+            ? [{ title: m(msg("Remove from draft")), style: "destructive" as const }]
+            : []),
+        ];
+        if (actions.length === 0) return;
+        const action = await showAlert(member.title, "", [
+          ...actions,
+          { title: m(msg("Cancel")), style: "cancel" },
+        ]);
+        const chosen = actions[action];
+        if (chosen === undefined) return;
+        if (chosen.style === "destructive") {
+          removeMember(member.contextId);
+          return;
+        }
+        if (member.thread) {
+          navigation.push("Thread", {
+            environmentId: member.thread.environmentId,
+            threadId: member.thread.threadId,
+            title: member.title,
+            subtitle: "",
+          });
+        }
       });
       return;
     }

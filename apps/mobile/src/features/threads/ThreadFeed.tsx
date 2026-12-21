@@ -245,6 +245,7 @@ import {
   type MarkdownLinkCustomization,
   type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
+  type SelectableMarkdownTextProps,
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -3126,6 +3127,7 @@ function renderFeedEntry(
 
 type UserMessageContentProps = {
   readonly text: string;
+  readonly expandContextReference?: SelectableMarkdownTextProps["expandContextReference"];
   readonly environmentId: EnvironmentId;
   readonly context?: OrchestrationMessageContext;
   readonly markdownStyles: MarkdownStyleSet;
@@ -3193,12 +3195,16 @@ function UserMessageContent(props: UserMessageContentProps) {
   };
   const [selectedGroup, setSelectedGroup] = useState<UserMessageThreadGroup | null>(null);
   const contextThreadGroups = useContextThreadGroups(props.context?.records);
-  const body = splitUserMessageFileQuotes(liveText, props.context?.records);
-  const threadGroups = collapseThreadGroupReferences(
-    body.text,
-    new Map(props.context?.records.map((record) => [record.contextId, record])),
-    (record) => contextThreadGroups.get(record.contextId),
-  );
+  // Before file quotes leave the text: a quote between two references keeps them apart.
+  const threadGroups =
+    contextThreadGroups.size > 1
+      ? collapseThreadGroupReferences(
+          liveText,
+          new Map(props.context?.records.map((record) => [record.contextId, record])),
+          (record) => contextThreadGroups.get(record.contextId),
+        )
+      : { text: liveText, groups: new Map<string, UserMessageThreadGroup>() };
+  const body = splitUserMessageFileQuotes(threadGroups.text, props.context?.records);
   const groupOf = (href: string) => {
     const reference = parseComposerContextHref(href);
     return reference?.kind === THREAD_GROUP_CONTEXT_KIND
@@ -3206,7 +3212,7 @@ function UserMessageContent(props: UserMessageContentProps) {
       : undefined;
   };
   const { text, secrets } = linkPastedSecretReferences(
-    replaceComposerContextReferences(threadGroups.text, (ref) => {
+    replaceComposerContextReferences(body.text, (ref) => {
       const available =
         ref.kind === THREAD_GROUP_CONTEXT_KIND
           ? threadGroups.groups.has(ref.contextId)
@@ -3264,6 +3270,11 @@ function UserMessageContent(props: UserMessageContentProps) {
       <UserMessageMarkdownContent
         {...props}
         text={text}
+        expandContextReference={(reference) =>
+          reference.kind === THREAD_GROUP_CONTEXT_KIND
+            ? threadGroups.groups.get(reference.contextId)?.source
+            : undefined
+        }
         linkHandlers={{
           ...props.linkHandlers,
           onLinkPress,
@@ -3419,6 +3430,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         markdown={text}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
+        expandContextReference={props.expandContextReference}
         skills={props.skills}
         models={models}
         textStyle={props.markdownStyles.nativeTextStyle}
@@ -3453,6 +3465,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
             markdown={text}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
+            expandContextReference={props.expandContextReference}
             skills={props.skills}
             models={models}
             textStyle={props.markdownStyles.nativeTextStyle}

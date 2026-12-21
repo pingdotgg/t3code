@@ -382,6 +382,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         event,
         contextClipboardFragment,
         attachComposerContextClipboard,
+        props.expandContextReference,
       );
     }
   };

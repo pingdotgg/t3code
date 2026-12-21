@@ -18,11 +18,18 @@ export function writeCopiedSelectionComposerContext(
     fragment: ComposerContextClipboardFragment,
     expectedText: string,
   ) => Promise<void>,
+  expand?: (reference: { readonly kind: string; readonly contextId: string }) => string | undefined,
 ): boolean {
   if (event.format === "imageUrls") return false;
   const recordById = new Map(fragment.records.map((record) => [record.contextId, record]));
   let matched = false;
-  const canonical = replaceComposerContextReferences(event.text, (reference) => {
+  const expanded = expand
+    ? replaceComposerContextReferences(
+        event.text,
+        (reference) => expand(reference) ?? reference.source,
+      )
+    : event.text;
+  const canonical = replaceComposerContextReferences(expanded, (reference) => {
     const record = recordById.get(reference.contextId);
     if (!record) return reference.source;
     matched = true;

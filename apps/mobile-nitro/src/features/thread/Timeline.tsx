@@ -738,24 +738,26 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const split = splitUserMessageFileQuotes(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
-    message.context?.records,
+  const source = withSecretNames(
+    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
   );
-  // Adjacent threads of one group read as the group's name and size, like a group chip.
-  const collapsed = collapseThreadGroupReferences(
-    split.text,
-    new Map(message.context?.records.map((record) => [record.contextId, record])),
-    (record) => threadGroups.get(record.contextId),
-  );
+  // Adjacent threads of one group read as the group's name and size, like a group chip. Before
+  // file quotes leave the text: a quote between two references keeps them apart.
+  const collapsed =
+    threadGroups.size > 1
+      ? collapseThreadGroupReferences(
+          source,
+          new Map(message.context?.records.map((record) => [record.contextId, record])),
+          (record) => threadGroups.get(record.contextId),
+        )
+      : null;
+  const split = splitUserMessageFileQuotes(collapsed?.text ?? source, message.context?.records);
   const body =
-    collapsed.groups.size === 0
+    collapsed === null || collapsed.groups.size === 0
       ? split
       : {
           ...split,
-          text: replaceComposerContextReferences(collapsed.text, (reference) => {
+          text: replaceComposerContextReferences(split.text, (reference) => {
             const group =
               reference.kind === THREAD_GROUP_CONTEXT_KIND
                 ? collapsed.groups.get(reference.contextId)

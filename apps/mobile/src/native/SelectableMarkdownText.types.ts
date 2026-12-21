@@ -90,6 +90,11 @@ export interface SelectableMarkdownTextProps {
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
   readonly contextClipboardFragment?: string;
+  /** The text a shown-only reference (a thread group) stood for, so a copy carries that instead. */
+  readonly expandContextReference?: (reference: {
+    readonly kind: string;
+    readonly contextId: string;
+  }) => string | undefined;
   readonly renderImage?: MarkdownImageRenderer;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */

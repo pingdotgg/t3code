@@ -41,4 +41,21 @@ describe("writeCopiedSelectionComposerContext", () => {
     expect(attach).toHaveBeenNthCalledWith(1, canonical, fragment, copied);
     expect(attach).toHaveBeenNthCalledWith(2, canonical, fragment, copied);
   });
+
+  it("copies a shown group chip as the references it stood for", () => {
+    const attach = vi.fn().mockResolvedValue(undefined);
+    const copied = "See [Release](t3-context://v1/thread-group/group-0)";
+    const source = "[short](t3-context://v1/file/file_1) [x](t3-context://v1/file/file_1)";
+    writeCopiedSelectionComposerContext(
+      { format: "markdown", text: copied },
+      fragment,
+      attach,
+      (ref) => (ref.kind === "thread-group" ? source : undefined),
+    );
+    expect(attach).toHaveBeenCalledWith(
+      "See [index.ts](t3-context://v1/file/file_1) [index.ts](t3-context://v1/file/file_1)",
+      fragment,
+      copied,
+    );
+  });
 });
