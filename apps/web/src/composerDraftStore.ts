@@ -175,6 +175,11 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
   }
 }
 
+/** Drafts saved by every tab, including ones this tab never loaded into memory. */
+export function readStoredComposerDrafts() {
+  return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
+}
+
 function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
@@ -788,6 +793,7 @@ interface ComposerDraftStoreState {
     options?: { allowDuplicates?: boolean; appendReference?: boolean },
   ) => { addedIds: string[]; committedIds: string[] };
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
+  restoreFileBytes: (threadRef: ComposerThreadTarget, fileId: string, file: File) => void;
   /** Drops attachments another draft now holds: previews stay live, text and contexts stay put. */
   removeMovedAttachments: (threadRef: ComposerThreadTarget, ids: ReadonlySet<string>) => void;
   setFileUpload: (
@@ -4102,6 +4108,36 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        restoreFileBytes: (threadRef, fileId, file) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey];
+            const existing = current?.files.find((entry) => entry.id === fileId);
+            if (
+              !current ||
+              !existing ||
+              !composerFileNeedsReattach(existing) ||
+              existing.name !== file.name ||
+              existing.sizeBytes !== file.size
+            ) {
+              return state;
+            }
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...current,
+                  files: current.files.map((entry) =>
+                    entry.id === fileId ? { ...entry, file } : entry,
+                  ),
+                },
+              },
+            };
           });
         },
         setFileUpload: (threadRef, fileId, environmentId, attachmentId) => {

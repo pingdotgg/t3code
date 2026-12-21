@@ -8,7 +8,6 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
-  isDelegatedAppThread,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -49,12 +48,18 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  canSuggestPrompt,
   makeLatestPromptSampler,
   offerablePromptSuggestion,
+  promptSuggestionSource,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
-import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import {
+  extractStreamedToolField,
+  mcpToolPresentation,
+  STREAMED_TOOL_JSON_SCAN_LIMIT,
+} from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -311,12 +316,19 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly streamedToolCalls: Map<string, string>;
+  readonly streamToolBlocks: Map<
+    number,
+    { readonly toolCallId: string; readonly toolName: string; partialJson: string }
+  >;
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  hasModelPrompt: boolean;
+  lastAcceptedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -392,7 +404,7 @@ interface PiPromptSend {
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
-  readonly messageId?: MessageId;
+  readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
 }
 
 interface PiThreadState {
@@ -1465,7 +1477,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
-        phase: "start" | "update" | "end",
+        phase: "stream" | "start" | "update" | "end",
       ) {
         const toolCallId = recordString(event, "toolCallId");
         const toolName = recordString(event, "toolName") ?? "tool";
@@ -1473,15 +1485,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
         if (phase === "end") {
+          turn.streamedToolCalls.delete(toolCallId);
           openTools.delete(toolCallId);
-        } else if (!openTools.has(toolCallId)) {
-          openTools.set(toolCallId, turn);
+        } else if (phase !== "stream") {
+          turn.streamedToolCalls.delete(toolCallId);
+          if (!openTools.has(toolCallId)) {
+            openTools.set(toolCallId, turn);
+          }
         }
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
           yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
           return;
         }
-        if (phase === "start") {
+        if (phase === "start" || phase === "stream") {
           turn.toolArgs.set(toolCallId, event["args"]);
         }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
@@ -1494,7 +1510,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const outputText = contentText(recordField(resultRecord, "content"));
         const status = completed
           ? isError
-            ? turn.interrupted
+            ? turn.interrupted || turn.nativeAborted || event["aborted"] === true
               ? "interrupted"
               : "failed"
             : "completed"
@@ -1536,10 +1552,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (toolName === "edit" || toolName === "write") {
           // Pi strips one leading @ before opening the file but echoes it in both patch headers.
           const rawPath = recordString(args, "path") ?? recordString(args, "file_path");
-          const fileName = rawPath?.replace(/^@/, "");
-          if (fileName?.trim()) {
+          const strippedPath = rawPath?.replace(/^@/, "");
+          const fileName = strippedPath?.trim()
+            ? strippedPath
+            : phase === "stream"
+              ? "file"
+              : undefined;
+          if (fileName) {
             const patch = recordString(recordField(resultRecord, "details"), "patch");
-            const header = rawPath !== fileName ? `--- ${rawPath}\n+++ ${rawPath}\n` : undefined;
+            const header =
+              rawPath !== undefined && rawPath !== fileName
+                ? `--- ${rawPath}\n+++ ${rawPath}\n`
+                : undefined;
             const diffStr =
               header && patch?.startsWith(header)
                 ? `--- ${fileName}\n+++ ${fileName}\n${patch.slice(header.length)}`
@@ -2229,6 +2253,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const interrupted = turn.interrupted || turn.nativeAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
+        for (const [toolCallId, toolName] of turn.streamedToolCalls) {
+          yield* emitToolItem(turn, { toolCallId, toolName, isError: true }, "end");
+        }
+        turn.streamedToolCalls.clear();
+        turn.streamToolBlocks.clear();
         if (turn.activeCompaction !== null) {
           const status = interrupted ? "cancelled" : turn.failure === null ? "completed" : "failed";
           yield* emitCompaction(turn, turn.activeCompaction, status);
@@ -2350,18 +2379,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             threadDisposition: "reusable",
           });
           const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
-          const message = turn.turnInput.message;
-          // Continuations and commands such as /compact are not conversation the user continues.
-          if (
-            !interrupted &&
-            sessionFile != null &&
-            !(message.createdBy === "agent" && message.creationSource === "provider") &&
-            !isDelegatedAppThread(turn.turnInput.appThread) &&
-            !message.text.trim().startsWith("/")
-          ) {
+          if (!interrupted && sessionFile != null) {
+            const source = promptSuggestionSource(turn.turnInput, turn.lastAcceptedSteer);
+            const predict =
+              turn.hasModelPrompt &&
+              canSuggestPrompt(source) &&
+              !source.message.text.trim().startsWith("/");
             yield* runPromptSampler(
               turn.turnInput.threadId,
-              samplePromptSuggestion(sessionFile, turn.turnInput),
+              predict ? samplePromptSuggestion(sessionFile, source) : null,
             );
           }
         }
@@ -2587,6 +2613,39 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               );
               return;
             }
+            if (deltaType === "toolcall_start") {
+              const toolCallId = recordString(delta, "id");
+              const toolName = recordString(delta, "toolName");
+              if (!toolCallId || !toolName || toolName === "subagent") return;
+              turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
+              turn.streamedToolCalls.set(toolCallId, toolName);
+              yield* emitToolItem(turn, { toolCallId, toolName, args: {} }, "stream");
+              return;
+            }
+            if (deltaType === "toolcall_delta") {
+              const block = turn.streamToolBlocks.get(contentIndex);
+              if (block === undefined) return;
+              const chunk = recordString(delta, "delta") ?? "";
+              block.partialJson += chunk;
+              const fields = chunk.includes('"')
+                ? extractStreamedToolField(block.partialJson)
+                : null;
+              if (fields !== null) {
+                turn.streamToolBlocks.delete(contentIndex);
+                yield* emitToolItem(
+                  turn,
+                  { toolCallId: block.toolCallId, toolName: block.toolName, args: fields },
+                  "stream",
+                );
+              } else if (block.partialJson.length >= STREAMED_TOOL_JSON_SCAN_LIMIT) {
+                turn.streamToolBlocks.delete(contentIndex);
+              }
+              return;
+            }
+            if (deltaType === "toolcall_end") {
+              turn.streamToolBlocks.delete(contentIndex);
+              return;
+            }
             return;
           }
           case "message_end": {
@@ -2610,12 +2669,23 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
             yield* completeOpenStreamItems(turn);
+            turn.streamToolBlocks.clear();
             const reportedProvider = recordString(message, "provider");
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {
               turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
             }
-            if (recordString(message, "stopReason") === "error" && turn.failure === null) {
+            const stopReason = recordString(message, "stopReason");
+            if (stopReason !== undefined && stopReason !== "toolUse") {
+              for (const [toolCallId, toolName] of turn.streamedToolCalls) {
+                yield* emitToolItem(
+                  turn,
+                  { toolCallId, toolName, isError: true, aborted: stopReason === "aborted" },
+                  "end",
+                );
+              }
+            }
+            if (stopReason === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
@@ -2895,13 +2965,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
               return;
             }
-            if (
-              event["success"] === true &&
-              pendingPrompt?.kind === "turn_start" &&
-              responseTurn !== null &&
-              recordString(event["data"], "disposition") === "handled"
-            ) {
-              responseTurn.promptMayBeCommandOnly = true;
+            const disposition = recordString(event["data"], "disposition");
+            if (event["success"] === true && responseTurn !== null) {
+              // Agent activity does not prove the model saw this turn's input: a buffered wake runs
+              // without it, and an accepted steer can follow an initial prompt handled locally.
+              if (disposition !== "handled") {
+                responseTurn.hasModelPrompt = true;
+                if (pendingPrompt?.steer !== undefined)
+                  responseTurn.lastAcceptedSteer = pendingPrompt.steer;
+              } else if (pendingPrompt?.kind === "turn_start")
+                responseTurn.promptMayBeCommandOnly = true;
             }
             const consumedInputIsIdleCandidate =
               responseTurn !== null &&
@@ -2912,12 +2985,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               );
             if (event["success"] === true) {
               if (
-                pendingPrompt?.messageId !== undefined &&
+                pendingPrompt?.steer !== undefined &&
                 responseTurn !== null &&
-                recordString(recordField(event, "data"), "disposition") === "queued"
+                disposition === "queued"
               ) {
-                responseTurn.unreadSteers.push(pendingPrompt.messageId);
-                yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending");
+                responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
               if (
@@ -4273,11 +4346,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               streamItems: new Map(),
               toolArgs: new Map(),
               toolStartedAt: new Map(),
+              streamedToolCalls: new Map(),
+              streamToolBlocks: new Map(),
               commandOutputBytes: new Map(),
               interrupted: false,
               nativeAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
+              hasModelPrompt: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,
@@ -4430,7 +4506,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
-                    messageId: steerInput.message.messageId,
+                    steer: steerInput.message,
                     record: {
                       type: "prompt",
                       message: payload.message,

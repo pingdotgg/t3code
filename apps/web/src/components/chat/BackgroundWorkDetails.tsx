@@ -18,6 +18,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -154,6 +155,7 @@ function PendingSubagentRow({
     childThreadId ? scopeThreadRef(environmentId, childThreadId) : null,
   )?.source;
   const status = child?.activityRunStatus ?? child?.status ?? null;
+  const displayTitle = formatSubagentDisplayTitle(title);
   return (
     <ThreadDetailsControl
       part="backgroundAgent"
@@ -163,8 +165,11 @@ function PendingSubagentRow({
           })
         : { render: <div /> })}
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground">
-        {formatSubagentDisplayTitle(title)}
+      <span
+        dir={textDirection(displayTitle)}
+        className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+      >
+        {displayTitle}
       </span>
       {action ?? (
         <span className="shrink-0 text-xs font-normal text-muted-foreground/70">
@@ -317,17 +322,18 @@ function BackgroundWorkDetailsContent(
             >
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
+                const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
                   <BackgroundWorkStatus
                     label={
-                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                      waiting
                         ? gt({ context: "status of background work" })`Waiting`
                         : gt({ context: "status of background work" })`Running`
                     }
                     timing={
                       item?.startedAt
                         ? {
-                            status: item.status,
+                            status: waiting && item.status === "running" ? "waiting" : item.status,
                             startedAt: DateTime.formatIso(item.startedAt),
                             completedAt: null,
                           }
