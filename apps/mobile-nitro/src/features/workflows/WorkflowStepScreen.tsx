@@ -21,7 +21,7 @@ import {
   Card,
   Facts,
   useWorkflowSessionId,
-  useWorkflowThreadTarget,
+  useWorkflowStepThreadTarget,
   workflowQueryError,
   workflowRunFeedOf,
   workflowRunTitle,
@@ -59,7 +59,6 @@ export function WorkflowStepScreen() {
   );
   const quickSteps = quick?.kind === "quick" ? quick.steps : [];
   // A thread or a run replaces the leaf sheet so back navigation still works.
-  const threadTarget = useWorkflowThreadTarget(environmentId);
   const openThread = useOpenWorkflowThread("replace");
   const openRun = (childRunId: string) =>
     navigation.replace("WorkflowRun", {
@@ -78,7 +77,7 @@ export function WorkflowStepScreen() {
       : liveResult._tag === "Failure"
         ? workflowQueryError(liveResult.cause, m)
         : null;
-  const thread = beat?.thread == null ? null : threadTarget(beat.thread);
+  const thread = useWorkflowStepThreadTarget(environmentId, beat?.thread);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>

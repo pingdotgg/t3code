@@ -197,24 +197,80 @@ export function useWorkflowThreadTarget(environmentId: EnvironmentId) {
   );
   const links = AsyncResult.getOrElse(names, () => null)?.links ?? [];
   return (thread: NonNullable<WorkflowBeat["thread"]>): WorkflowThreadOpen | null => {
-    const ref = scopeThreadRef(
-      thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
-      ThreadId.make(thread.threadId),
-    );
+    const ref = workflowThreadRef(environmentId, thread);
     const own = presentations.get(ref.environmentId);
-    const link = links.find((candidate) => candidate.environmentId === ref.environmentId);
-    const how = resolveLinkedThreadOpen({
-      environmentId: ref.environmentId,
-      viaEnvironmentId: environmentId,
-      own: own && { connected: own.connection.phase === "connected" },
-      linked: link !== undefined,
-    });
-    if (how === "unavailable") return null;
-    if (how === "linked" && link !== undefined) {
-      return { kind: "linked", ref, viaEnvironmentId: environmentId, label: link.label };
-    }
-    return { kind: "direct", ref };
+    return workflowThreadOpen(
+      environmentId,
+      ref,
+      own && { connected: own.connection.phase === "connected" },
+      links.find((candidate) => candidate.environmentId === ref.environmentId)?.label,
+    );
   };
+}
+
+const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
+const NO_PRESENTATION_ATOM = Atom.make<undefined>(undefined);
+
+/**
+ * `useWorkflowThreadTarget` for the one thread a step shows. It watches only that thread's
+ * environment, and none when the thread is on the run's own environment.
+ */
+export function useWorkflowStepThreadTarget(
+  environmentId: EnvironmentId,
+  thread: WorkflowBeat["thread"] | undefined,
+): WorkflowThreadOpen | null {
+  const ref = thread == null ? null : workflowThreadRef(environmentId, thread);
+  const other = ref === null || ref.environmentId === environmentId ? null : ref.environmentId;
+  const connected = useAtomValue(
+    other === null ? NO_CONNECTION_PHASE_ATOM : environmentPresentations.connectionPhaseAtom(other),
+    (phase) => (phase === undefined ? undefined : phase === "connected"),
+  );
+  const offered = useAtomValue(
+    other === null || connected === true
+      ? NO_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) => offersLinkedEnvironments(presentation?.serverConfig),
+  );
+  const names = useAtomValue(
+    offered ? peerLinkEnvironment.names({ environmentId, input: {} }) : NO_LINK_NAMES,
+  );
+  if (ref === null) return null;
+  const links = AsyncResult.getOrElse(names, () => null)?.links ?? [];
+  return workflowThreadOpen(
+    environmentId,
+    ref,
+    connected === undefined ? undefined : { connected },
+    links.find((candidate) => candidate.environmentId === ref.environmentId)?.label,
+  );
+}
+
+function workflowThreadRef(
+  environmentId: EnvironmentId,
+  thread: NonNullable<WorkflowBeat["thread"]>,
+): ScopedThreadRef {
+  return scopeThreadRef(
+    thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
+    ThreadId.make(thread.threadId),
+  );
+}
+
+function workflowThreadOpen(
+  viaEnvironmentId: EnvironmentId,
+  ref: ScopedThreadRef,
+  own: { readonly connected: boolean } | undefined,
+  label: string | undefined,
+): WorkflowThreadOpen | null {
+  const how = resolveLinkedThreadOpen({
+    environmentId: ref.environmentId,
+    viaEnvironmentId,
+    own,
+    linked: label !== undefined,
+  });
+  if (how === "unavailable") return null;
+  if (how === "linked" && label !== undefined) {
+    return { kind: "linked", ref, viaEnvironmentId, label };
+  }
+  return { kind: "direct", ref };
 }
 
 /** apps/mobile's BeatCard: all of one step, as its sheet shows it. */

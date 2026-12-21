@@ -28,6 +28,8 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { getMessages, useGT } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -38,6 +40,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { environmentPresentations } from "../../state/presentation";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -96,24 +99,85 @@ export function useWorkflowThreadOpener(
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const openLinkedRead = useOpenLinkedThreadRead();
   return (thread: NonNullable<WorkflowBeat["thread"]>): (() => void) | null => {
-    const ref = scopeThreadRef(
-      thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
-      ThreadId.make(thread.threadId),
-    );
+    const ref = workflowThreadRef(environmentId, thread);
     const own = presentationById.get(ref.environmentId);
-    const label = linkedEnvironments.get(ref.environmentId);
-    const open = resolveLinkedThreadOpen({
-      environmentId: ref.environmentId,
+    return workflowThreadAction({
       viaEnvironmentId: environmentId,
+      ref,
       own: own && { connected: own.connection.phase === "connected" },
-      linked: label !== undefined,
+      label: linkedEnvironments.get(ref.environmentId),
+      openDirect,
+      openLinkedRead,
+      options,
     });
-    if (open === "unavailable") return null;
-    if (open === "linked" && label !== undefined) {
-      return () => openLinkedRead(ref, { viaEnvironmentId: environmentId, label }, null, options);
-    }
-    return () => openDirect(ref);
   };
+}
+
+const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
+
+/**
+ * `useWorkflowThreadOpener` for the one thread a step shows. It watches only that thread's
+ * environment, and none when the thread is on the run's own environment.
+ */
+export function useWorkflowStepThreadOpener(
+  environmentId: EnvironmentId,
+  thread: WorkflowBeat["thread"],
+  openDirect: (thread: ScopedThreadRef) => void,
+  options?: { readonly replace?: boolean },
+): (() => void) | null {
+  const ref = thread === null ? null : workflowThreadRef(environmentId, thread);
+  const other = ref === null || ref.environmentId === environmentId ? null : ref.environmentId;
+  const connected = useAtomValue(
+    other === null ? NO_CONNECTION_PHASE_ATOM : environmentPresentations.connectionPhaseAtom(other),
+    (phase) => (phase === undefined ? undefined : phase === "connected"),
+  );
+  const linkedEnvironments = useLinkedEnvironments(
+    other === null || connected === true ? null : environmentId,
+  );
+  const openLinkedRead = useOpenLinkedThreadRead();
+  if (ref === null) return null;
+  return workflowThreadAction({
+    viaEnvironmentId: environmentId,
+    ref,
+    own: connected === undefined ? undefined : { connected },
+    label: linkedEnvironments.get(ref.environmentId),
+    openDirect,
+    openLinkedRead,
+    options,
+  });
+}
+
+function workflowThreadRef(
+  environmentId: EnvironmentId,
+  thread: NonNullable<WorkflowBeat["thread"]>,
+): ScopedThreadRef {
+  return scopeThreadRef(
+    thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
+    ThreadId.make(thread.threadId),
+  );
+}
+
+function workflowThreadAction(input: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly ref: ScopedThreadRef;
+  readonly own: { readonly connected: boolean } | undefined;
+  readonly label: string | undefined;
+  readonly openDirect: (thread: ScopedThreadRef) => void;
+  readonly openLinkedRead: ReturnType<typeof useOpenLinkedThreadRead>;
+  readonly options: { readonly replace?: boolean } | undefined;
+}): (() => void) | null {
+  const { viaEnvironmentId, ref, label } = input;
+  const open = resolveLinkedThreadOpen({
+    environmentId: ref.environmentId,
+    viaEnvironmentId,
+    own: input.own,
+    linked: label !== undefined,
+  });
+  if (open === "unavailable") return null;
+  if (open === "linked" && label !== undefined) {
+    return () => input.openLinkedRead(ref, { viaEnvironmentId, label }, null, input.options);
+  }
+  return () => input.openDirect(ref);
 }
 
 /** All of one step, as its sheet shows it: what it said, its facts, and where to read more. */
