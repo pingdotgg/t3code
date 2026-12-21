@@ -487,7 +487,8 @@ const Usage = z
       .nullish()
       .catch(undefined),
   })
-  .nullish();
+  .nullish()
+  .catch(undefined);
 
 const ToolCall = z.object({
   id: z.string().min(1),
@@ -498,7 +499,7 @@ const ToolCall = z.object({
 });
 
 const ChatCompletion = z.object({
-  id: z.string().optional(),
+  id: z.string().nullish(),
   usage: Usage,
   choices: z
     .array(
@@ -516,38 +517,45 @@ const ChatCompletion = z.object({
     .min(1),
 });
 
-export const ChatChunk = z.object({
-  id: z.string().optional(),
-  usage: Usage,
-  choices: z.array(
-    z.object({
-      index: z.number().default(0),
-      finish_reason: z.string().nullish(),
-      delta: z
-        .object({
-          content: z.string().nullish(),
-          refusal: z.string().nullish(),
-          reasoning_content: z.string().nullish(),
-          reasoning: z.string().nullish(),
-          tool_calls: z
-            .array(
-              z.object({
-                index: z.number().int().nonnegative().optional(),
-                id: z.string().nullish(),
-                function: z
-                  .object({
-                    name: z.string().nullish(),
-                    arguments: z.string().nullish(),
-                  })
-                  .nullish(),
-              }),
-            )
+export const ChatChunk = z
+  .object({
+    id: z.string().nullish(),
+    usage: Usage,
+    choices: z
+      .array(
+        z.object({
+          index: z.number().nullish(),
+          finish_reason: z.string().nullish(),
+          delta: z
+            .object({
+              content: z.string().nullish(),
+              refusal: z.string().nullish(),
+              reasoning_content: z.string().nullish(),
+              reasoning: z.string().nullish(),
+              tool_calls: z
+                .array(
+                  z.object({
+                    index: z.number().int().nonnegative().nullish(),
+                    id: z.string().nullish(),
+                    function: z
+                      .object({
+                        name: z.string().nullish(),
+                        arguments: z.string().nullish(),
+                      })
+                      .nullish(),
+                  }),
+                )
+                .nullish(),
+            })
             .nullish(),
-        })
-        .nullish(),
-    }),
-  ),
-});
+        }),
+      )
+      .nullish(),
+  })
+  .refine(
+    (chunk) => chunk.choices !== undefined || chunk.usage !== undefined || chunk.id !== undefined,
+    { message: "Empty chat chunk" },
+  );
 
 export function toResponsesUsage(value: Zod.infer<typeof Usage>) {
   const inputTokens = value?.prompt_tokens ?? 0;
@@ -578,9 +586,9 @@ export function buildResponsesToolCallItem(
 ) {
   if (!call.id || !call.name) throw new Error("Incomplete tool call");
   const normalizedArgs = call.arguments.trim() || "{}";
-  const parsedArgs = z.record(z.string(), z.unknown()).parse(JSON.parse(normalizedArgs));
   const target = toolMap.byWireName.get(call.name);
   if (target?.kind === "custom") {
+    const parsedArgs = z.record(z.string(), z.unknown()).parse(JSON.parse(normalizedArgs));
     const customInput =
       typeof parsedArgs.input === "string" ? parsedArgs.input : JSON.stringify(parsedArgs);
     return {
