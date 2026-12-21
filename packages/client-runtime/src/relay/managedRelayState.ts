@@ -19,8 +19,6 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
-// Allow for the host's two-minute provisioning timeout without starting a second timer.
-const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
@@ -440,7 +438,7 @@ export function createManagedRelayQueryManager(
   const rejectedRequests = new Set<string>();
   const hostRequestListAtom = Atom.family((accountId: string) => {
     let lastListed: ReadonlyArray<RelayHostRequest> = [];
-    const pollsLeft = new Map<EnvironmentId, number>();
+    const followUpUntil = new Map<EnvironmentId, number>();
 
     return runtime
       .atom((get) =>
@@ -455,23 +453,22 @@ export function createManagedRelayQueryManager(
             { ...base, stage: "relay-request" },
             relay.listHostRequests({ clerkToken }),
           );
+          const now = yield* Clock.currentTimeMillis;
           const ids = new Set(requests.map((request) => request.requestId));
           // A claim removes the request before provisioning finishes, sometimes between polls.
           // A cancellation on another device looks the same, so bound the extra reads.
           for (const request of lastListed) {
             if (!ids.has(request.requestId) && !rejectedRequests.delete(request.requestId)) {
-              pollsLeft.set(request.environmentId, HOST_LINK_FOLLOW_UP_POLLS + 1);
+              followUpUntil.set(request.environmentId, now + 120_000);
             }
           }
           lastListed = requests;
-          if (pollsLeft.size > 0) {
+          if (followUpUntil.size > 0) {
             const environments = environmentsAtom(accountId);
             const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
-            for (const [id, remaining] of pollsLeft) {
-              if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
-                pollsLeft.delete(id);
-              } else {
-                pollsLeft.set(id, remaining - 1);
+            for (const [id, deadline] of followUpUntil) {
+              if (now >= deadline || listed.some((env) => env.environmentId === id)) {
+                followUpUntil.delete(id);
               }
             }
             get.registry.refresh(environments);
