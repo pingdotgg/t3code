@@ -308,11 +308,26 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
+    ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
   ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it.each([
+    ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
+    ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+  ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    const row = line.slice(-1);
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:${row}`,
+      start,
+      end: start + path.length,
+    });
   });
 
   it.each([
@@ -787,6 +802,35 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [
+      "possible bashism in my dir/b.sh line 3 ('function' is useless):",
+      "my dir/b.sh",
+      ["dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in ./my dir/b.sh line 3 ($RANDOM):",
+      "./my dir/b.sh",
+      ["./my", "dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in /tmp/my dir/b.sh line 3 ('function' is useless):",
+      "/tmp/my dir/b.sh",
+      ["/tmp/my", "dir/b.sh:3"],
+    ],
+  ])(
+    "opens the spaced script of the checkbashisms warning %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, 20, inner]]);
+    },
+  );
+
   it("opens the source file of a flawfinder hit at its line", () => {
     expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
       { kind: "path", text: "bad.c:2", start: 0, end: 7 },
@@ -874,6 +918,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.", "my dir/a.groovy"],
+    [
+      "/home/dev/my app/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.",
+      "/home/dev/my app/a.groovy",
+    ],
+  ])("opens the spaced script of the groovyc error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:3`,
+      start: 0,
+      end: path.length,
+    });
+  });
+
   it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {
     expect(extractTerminalLinks("notes.txt: 3: meet @ line 4, column 1.")).toEqual([]);
   });
@@ -882,6 +941,14 @@ describe("extractTerminalLinks", () => {
     ["fatal: bad config line 10 in file .git/config", ".git/config", "10"],
     ["fatal: bad config line 2 in file .gitmodules", ".gitmodules", "2"],
     ["fatal: bad config line 1 in file /home/dev/.gitconfig", "/home/dev/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file my dir/cfg", "my dir/cfg", "1"],
+    ["fatal: bad config line 1 in file /home/my home/.gitconfig", "/home/my home/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file C:/Users/A B/.gitconfig", "C:/Users/A B/.gitconfig", "1"],
+    [
+      String.raw`fatal: bad config line 1 in file C:\Users\A B\.gitconfig`,
+      String.raw`C:\Users\A B\.gitconfig`,
+      "1",
+    ],
   ])("opens the file of the Git config error %j at its line", (line, path, row) => {
     const start = line.length - path.length;
     expect(extractTerminalLinks(line)).toEqual([
