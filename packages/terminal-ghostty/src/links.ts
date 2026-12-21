@@ -73,7 +73,7 @@ const LOCATION =
   /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
 const LINE_WORD = String.raw`(?:,|:| on)? line \d+\b(?![\\/])`;
 const WORD_LOCATION = new RegExp(
-  String.raw`${LINE_WORD}|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$`,
+  String.raw`${LINE_WORD}| \(line \d+\): |: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$`,
   "u",
 );
 const LATER_LINE_LOCATION_PATTERN = new RegExp(LINE_WORD, "gu");
