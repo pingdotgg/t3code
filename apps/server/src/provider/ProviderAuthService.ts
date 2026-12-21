@@ -81,7 +81,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
   const credentialChanges = yield* Semaphore.make(1);
   const lastAttempts = new Map<
     ProviderInstanceId,
-    { readonly flowId: string | null; readonly signedInBefore: boolean }
+    { readonly flowId: string | null; readonly signedOutBefore: boolean }
   >();
 
   const getAuthInstance = Effect.fn("ProviderAuthService.getAuthInstance")(function* (
@@ -112,7 +112,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
   ): Stream.Stream<ProviderAuthState> => {
     if (
       (state.phase !== "failed" && state.phase !== "cancelled") ||
-      lastAttempts.get(state.instanceId)?.signedInBefore !== false
+      !lastAttempts.get(state.instanceId)?.signedOutBefore
     )
       return Stream.succeed(state);
     // The yield lets the change subscription start before the read, so no check is missed.
@@ -282,7 +282,8 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
           if (lastAttempts.get(input.instanceId)?.flowId !== state.flowId)
             lastAttempts.set(input.instanceId, {
               flowId: state.flowId,
-              signedInBefore: before.auth.status === "authenticated",
+              // Unknown is no proof: until the first check, the account may well be signed in.
+              signedOutBefore: before.auth.status === "unauthenticated",
             });
           return state;
         }),

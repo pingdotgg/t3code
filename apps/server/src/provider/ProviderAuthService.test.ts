@@ -569,6 +569,14 @@ describe("ProviderAuthService", () => {
       yield* service.start({ instanceId }, owner);
       const changeFailed = yield* fail;
       assert.deepStrictEqual(yield* latest, [changeFailed]);
+
+      // Before the first check, the attempt may be an account change too.
+      yield* SubscriptionRef.set(provider, makeProvider("unknown"));
+      nextAttempt = attempt("unchecked-attempt");
+      yield* service.start({ instanceId }, owner);
+      const uncheckedFailed = yield* fail;
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      assert.deepStrictEqual(yield* latest, [uncheckedFailed]);
     }),
   );
 
