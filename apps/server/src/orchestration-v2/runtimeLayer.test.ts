@@ -4391,8 +4391,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.deepEqual(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map((link) => link.number),
-        [2, 3, 4],
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(({ number, source }) => [
+          number,
+          source,
+        ]),
+        [
+          [1, "stack-dismissed"],
+          [2, "manual"],
+          [3, "manual"],
+          [4, "manual"],
+        ],
       );
       for (const [index, route] of ["pull", "pulls"].entries()) {
         yield* orchestrator.dispatch({
@@ -4548,7 +4556,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           number,
           source,
         })),
-        [{ number: 2, source: "stack-dismissed" }],
+        [
+          { number: 1, source: "stack-dismissed" },
+          { number: 2, source: "stack-dismissed" },
+        ],
       );
       yield* orchestrator.dispatch({
         type: "thread.pull-request.link",
@@ -4560,12 +4571,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "stack",
       });
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[1]?.source,
         "stack-dismissed",
       );
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[1]?.source,
         "stack-dismissed",
       );
       yield* orchestrator.dispatch({
@@ -4578,7 +4589,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "manual",
       });
       assert.equal(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[1]?.source,
         "manual",
       );
     }),
@@ -8071,8 +8082,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const finalNotice =
         mode === "closed notice" || mode === "closed notice unlinked and relinked";
       const deliverable =
+        finalNotice ||
         mode === "still watching" ||
-        mode === "closed notice" ||
         mode === "reopened" ||
         mode === "comments then newer head" ||
         mode === "comment limit";
@@ -15157,6 +15168,35 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests,
         after?.pullRequests,
       );
+
+      // Unlinking any PR leaves a lean tombstone (no snapshot or stack) so discovery does not
+      // bring it back.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-1"),
+        threadId,
+        ...key,
+        number: 1,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-2"),
+        threadId,
+        ...key,
+        number: 2,
+      });
+      const afterUnlink = yield* orchestrator.getThreadShell(threadId);
+      const unlinked1 = afterUnlink?.pullRequests?.find((link) => link.number === 1);
+      const unlinked2 = afterUnlink?.pullRequests?.find((link) => link.number === 2);
+      assert.equal(unlinked1?.source, "stack-dismissed");
+      assert.equal(unlinked1?.snapshot, null);
+      assert.equal(unlinked1?.stack, null);
+      assert.equal(unlinked2?.source, "stack-dismissed");
+      assert.equal(unlinked2?.snapshot, null);
+      assert.equal(unlinked2?.stack, null);
+      assert.isUndefined(unlinked2?.watch);
+      assert.isDefined(unlinked2?.endedWatch);
+      assert.isTrue((yield* maintenance.rebuild).valid);
     }),
   );
 

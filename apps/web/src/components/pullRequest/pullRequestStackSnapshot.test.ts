@@ -67,6 +67,17 @@ describe("saved stack navigation", () => {
       ),
     ).toBeNull();
   });
+  it("ignores dismissed tombstones so they neither revive a stack nor shadow a live link", () => {
+    const dismissed: ThreadPullRequestLink = { ...link, source: "stack-dismissed" };
+    expect(savedPullRequestStack([dismissed], reference)).toBeNull();
+    const newerDismissed: ThreadPullRequestLink = {
+      ...dismissed,
+      linkedAt: "2026-10-08T12:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    expect(savedPullRequestStack([link, newerDismissed], reference)?.number).toBe(3);
+  });
   it("shows saved data during loading and marks a failed refresh stale", () => {
     const saved = savedPullRequestStack([link], reference);
     const query = { data: null, isSuccess: false, isPending: true, error: null };

@@ -167,4 +167,15 @@ describe("mobile saved stack navigation", () => {
     };
     expect(savedPullRequestStack([link, removed], reference)).toBeNull();
   });
+  it("ignores dismissed tombstones so they neither revive a stack nor shadow a live link", () => {
+    const dismissed: ThreadPullRequestLink = { ...link, source: "stack-dismissed" };
+    expect(savedPullRequestStack([dismissed], reference)).toBeNull();
+    const newerDismissed: ThreadPullRequestLink = {
+      ...dismissed,
+      linkedAt: "2026-10-08T12:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    expect(savedPullRequestStack([link, newerDismissed], reference)?.number).toBe(10);
+  });
 });

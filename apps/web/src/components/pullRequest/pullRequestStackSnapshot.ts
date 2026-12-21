@@ -12,6 +12,7 @@ export function savedPullRequestStack(
   if (!host) return null;
   const matching = links.filter(
     (link) =>
+      link.source !== "stack-dismissed" &&
       link.host.toLowerCase() === host &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );
