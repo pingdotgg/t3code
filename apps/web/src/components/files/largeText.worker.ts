@@ -2,6 +2,8 @@ import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   createLegacyTextEncodingDetector,
+  FILE_TEXT_SAMPLE_BYTES,
+  filePreviewEncoding,
   type LegacyTextEncoding,
 } from "@t3tools/shared/filePreview";
 import {
@@ -18,6 +20,7 @@ const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Float64Array[] = [new Float64Array(65536)];
 let entries = 1;
 let size = 0;
+let downloaded = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
@@ -37,7 +40,7 @@ function meta() {
     columns: Math.min(LARGE_TEXT_MAX_COLUMNS, columns),
     columnsTruncated: columns > LARGE_TEXT_MAX_COLUMNS,
     complete,
-    sizeBytes: size,
+    sizeBytes: downloaded,
   });
 }
 function at(index: number) {
@@ -90,6 +93,54 @@ async function page(index: number) {
         .map((line) => [line]);
   reply({ type: "page", index, rows });
 }
+
+function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>) {
+  try {
+    return decoder.decode(bytes, { stream: bytes !== undefined });
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
+}
+
+// The row index scans single-byte delimiters. Transcode UTF-16 before CSV detection
+// and indexing, keeping the original byte count for transfer limits and completeness.
+async function* textChunks(
+  reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>,
+  limit: number,
+) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  while (length < FILE_TEXT_SAMPLE_BYTES) {
+    const next = await reader.read();
+    if (next.done) break;
+    parts.push(next.value);
+    length += next.value.length;
+  }
+  if (!parts.length) return;
+  const prefix =
+    parts.length === 1 ? parts[0]! : new Uint8Array(await new Blob(parts).arrayBuffer());
+  parts.length = 0;
+  const detected = filePreviewEncoding(prefix);
+  if (detected === "binary") throw new PreviewError({ code: "text-binary" });
+  // Keep the BOM here. The first page and Copy each strip it when reading the index.
+  const decoder =
+    detected === "utf-8" ? null : new TextDecoder(detected, { fatal: true, ignoreBOM: true });
+  const encoder = new TextEncoder();
+  let chunk = prefix;
+  while (true) {
+    downloaded += chunk.length;
+    if (downloaded > limit) throw new PreviewError({ code: "document-too-large" });
+    if (decoder) {
+      const text = decodeUtf16Chunk(decoder, chunk);
+      if (text) yield encoder.encode(text);
+    } else if (chunk.length) yield chunk;
+    const next = await reader.read();
+    if (next.done) break;
+    chunk = next.value;
+  }
+  if (decoder) decodeUtf16Chunk(decoder);
+}
+
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
   const limit = input.allowLargeFile ? Infinity : LARGE_TEXT_MAX_BYTES;
@@ -104,18 +155,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             headers: input.allowLargeFile ? {} : { Range: `bytes=0-${limit}` },
             cache: "no-store",
           });
+  if (!response.ok) void response.body?.cancel().catch(() => undefined);
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
-    await response.body?.cancel();
     response = new Response(new Blob([]));
   }
   if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
   if (!response.ok || !response.body) throw new PreviewError({ code: "document-unavailable" });
   const total = filePreviewResponseSize(response);
   if (total !== undefined && total > limit) {
-    await response.body.cancel();
+    void response.body.cancel().catch(() => undefined);
     throw new PreviewError({ code: "document-too-large", sizeBytes: total });
   }
   const reader = response.body.getReader();
+  const stream = textChunks(reader, limit);
   let state = 0;
   let fieldStart = true;
   let cr = false;
@@ -150,7 +202,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       let length = 0;
       let detected: "," | ";" | undefined;
       while (length <= 1024 * 1024 && detected === undefined) {
-        const next = await reader.read();
+        const next = await stream.next();
         if (next.done) {
           detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
           break;
@@ -162,14 +214,55 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = detected ?? detector.finish(false);
     }
+    const separator = delimiter?.charCodeAt(0);
     while (true) {
-      const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
+      const next = prefix ? { value: prefix, done: false as const } : await stream.next();
       prefix = undefined;
-      if (done) break;
-      if (size + value.length > limit) throw new PreviewError({ code: "document-too-large" });
+      if (next.done) break;
+      const value = next.value;
       chunks.push({ start: size, blob: new Blob([value]) });
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
+        // Past the BOM, check the record limit once per run of ordinary bytes.
+        if (
+          !cr &&
+          state < 2 &&
+          size + i >= 3 &&
+          (state === 1 || value[i]! > 13 || value[i] === separator)
+        ) {
+          const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
+          if (state === 1) {
+            for (;;) {
+              while (i < value.length && value[i] !== 34 && value[i] !== 0) i++;
+              if (i + 2 >= value.length || value[i] !== 34) break;
+              if (value[i + 1] === 34) i += 2;
+              else if (value[i + 1] === separator && value[i + 2] === 34) {
+                rowColumns++;
+                i += 3;
+              } else break;
+            }
+          } else if (separator === undefined) {
+            while (i < value.length && value[i]! > 13) i++;
+          } else {
+            const len = value.length;
+            const sep = separator;
+            for (;;) {
+              const start = i;
+              let b = 0;
+              while (i < len && (b = value[i]!) > 13 && b !== sep && b !== 34) i++;
+              if (i < len && b === sep) {
+                rowColumns++;
+                fieldStart = true;
+                i++;
+                continue;
+              }
+              if (i > start) fieldStart = false;
+              break;
+            }
+          }
+          if (i - 1 > lastAllowed) throw new PreviewError({ code: "text-line-too-long" });
+          if (i === value.length) break;
+        }
         const byte = value[i]!;
         const pos = size + i;
         if (pos === bom && byte === [239, 187, 191][pos]) {
@@ -208,7 +301,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             fieldStart = false;
             continue;
           }
-          if (byte === delimiter.charCodeAt(0)) {
+          if (byte === separator) {
             rowColumns++;
             fieldStart = true;
             continue;
@@ -237,7 +330,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       }
     }
     await checkEncoding();
-    if (total !== undefined && size !== total)
+    if (total !== undefined && downloaded !== total)
       throw new PreviewError({ code: "text-download-incomplete" });
     if (size > at(entries - 1)) {
       if (size - at(entries - 1) > MAX_RECORD_BYTES)
@@ -250,7 +343,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     meta();
     await page(0);
   } finally {
-    await reader.cancel();
+    void reader.cancel().catch(() => undefined);
   }
 }
 self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {

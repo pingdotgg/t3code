@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -46,6 +46,7 @@ export function ProviderAuthenticationSection({
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
@@ -86,15 +87,16 @@ export function ProviderAuthenticationSection({
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
-      : auth?.phase === "verifying"
-        ? usesCredentials
-          ? gt`Checking credentials and loading models…`
-          : gt`Checking your account…`
-        : interaction?.type === "terminal"
-          ? gt`Complete sign-in in the terminal below.`
-          : interaction?.type === "credentials"
-            ? gt`Enter your credentials below.`
-            : gt`Finish signing in in your browser.`
+      : ((interaction ? null : auth?.message) ??
+        (auth?.phase === "verifying"
+          ? usesCredentials
+            ? gt`Checking credentials and loading models…`
+            : gt`Checking your account…`
+          : interaction?.type === "terminal"
+            ? gt`Complete sign-in in the terminal below.`
+            : interaction?.type === "credentials"
+              ? gt`Enter your credentials below.`
+              : gt`Finish signing in in your browser.`))
     : signedIn
       ? gt`Signed in.`
       : isDiscovering
@@ -213,7 +215,7 @@ export function ProviderAuthenticationSection({
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
-              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
+              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-auto min-w-44!">
                 <SelectValue>
                   {auth?.methods?.find((method) => method.id === methodId)?.name ??
                     gt`Provider default`}

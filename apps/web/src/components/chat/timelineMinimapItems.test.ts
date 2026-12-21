@@ -50,7 +50,7 @@ describe("resolveTimelineMinimapPreview", () => {
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
-      userText: "> [!NOTE]\n> Run the tests first.",
+      userText: "> [!NOTE]  \n> Run the tests first.",
       assistantText: "Done.\n\n> [!warning]\n> The cache is cold.\n\n> [!TIP] Keep this.",
     });
     expect(preview?.userText).toBe("Run the tests first.");
@@ -80,5 +80,79 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.assistantText).toBe(
       "See app.ts and run vp test. Hello World (Document template)",
     );
+  });
+
+  it("runs the text inside u, mark and small together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+    });
+    expect(preview?.assistantText).toBe("Note: run vp test. See docs.");
+  });
+
+  it("runs the text inside a details summary together, as the reply shows it", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText:
+        "<details>\n<summary>Test output (<code>vp test</code>)</summary>\n\nAll 12 tests passed.\n\n</details>",
+    });
+    expect(preview?.assistantText).toBe("Test output (vp test) All 12 tests passed.");
+  });
+
+  it("runs the text inside a definition list's terms and details together", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText:
+        "<dl>\n<dt><code>--force</code>:</dt>\n<dd>Skips the <b>check</b>.</dd>\n</dl>",
+    });
+    expect(preview?.assistantText).toBe("--force: Skips the check.");
+  });
+
+  it("keeps raised and lowered numbers apart from the digits before them", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "Capacity is 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
+    });
+    expect(preview?.assistantText).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
+  });
+
+  it("keeps paragraphs inside a definition's details apart", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
+    });
+    expect(preview?.assistantText).toBe("Term One. Two.");
+  });
+
+  it("keeps task list markers, as copied text does", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: "- [x] Ship it\n- [ ] Tell people",
+      assistantText: "- [x] Tests\n\n- [ ] Docs",
+    });
+    expect(preview?.userText).toBe("[x] Ship it [ ] Tell people");
+    expect(preview?.assistantText).toBe("[x] Tests [ ] Docs");
+  });
+
+  it("keeps adjacent badge labels apart, linked or not", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText:
+        "[![build](https://x/b.svg)](https://x/ci)[![coverage](https://x/c.svg)](https://x/cov)![](https://x/e.svg)![license](https://x/l.svg)",
+    });
+    expect(preview?.assistantText).toBe("build coverage license");
   });
 });

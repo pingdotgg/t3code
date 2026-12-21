@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - worker parallelism comes from the host's CPU count.
 import * as NodeOS from "node:os";
 import {
   SpeechSynthesisError,
@@ -13,6 +12,7 @@ import {
   audioCppRuntime,
   type AudioCppRuntime,
 } from "@t3tools/audio-cpp";
+import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -1284,6 +1284,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
+  const environment = yield* HostProcess.Environment;
   const { runtime, error: unavailable } = localSynthesisRuntime({
     platform,
     architecture,
@@ -1324,11 +1325,15 @@ const make = Effect.gen(function* () {
     yield* fs.makeDirectory(staging, { recursive: true });
     yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
-        ChildProcess.make("tar", ["-xf", archivePath, "-C", staging], {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-        }),
+        ChildProcess.make(
+          cliArchiveTarCommand(platform, environment),
+          ["-xf", archivePath, "-C", staging],
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+          },
+        ),
       );
       const exitCode = yield* child.exitCode;
       if (exitCode !== 0 || !(yield* fs.exists(path.join(staging, library))))
@@ -1548,7 +1553,7 @@ const make = Effect.gen(function* () {
   // One native request at a time; the worker process holds a single loaded model.
   const permit = yield* Semaphore.make(1);
   let worker: { readonly modelId: string; readonly model: LocalSynthesisModel } | undefined;
-  // @effect-diagnostics-next-line abortControllerInEffect:off - The cached worker must also stop on service shutdown.
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The cached worker must also stop on service shutdown.
   const lifetime = new AbortController();
   const unloadWorker = Effect.promise(async () => {
     const current = worker;

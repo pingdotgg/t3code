@@ -1,6 +1,6 @@
 // The effectful half the benchmarks share: alternating A/B rounds, the machine watcher that
 // records what competed with each run, and the process helpers they build on.
-// @effect-diagnostics nodeBuiltinImport:off - NodeHttpServer takes a node:http server.
+// oxlint-disable effecttsgo/node-builtin-import -- NodeHttpServer takes a node:http server.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";

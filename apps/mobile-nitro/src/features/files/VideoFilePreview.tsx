@@ -1,13 +1,17 @@
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { mediaLibraryKind, videoPoster } from "../../ui/uikit.ts";
@@ -274,6 +278,18 @@ function MaybeMediaMenu(props: {
   );
 }
 
+export function VideoPreviewScreen() {
+  const { url, name, mimeType } = useRoute().params as DetailRoutes["VideoPreview"];
+  const { top } = useSafeArea("top");
+  const theme = useTheme();
+  return (
+    <View layout={{ flex: 1, paddingTop: top }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: name }} />
+      <VideoFilePreview url={url} media={{ name, mimeType }} autoplay />
+    </View>
+  );
+}
+
 /** Native video player for workspace files, attachments, and inline markdown/forge videos. */
 export function VideoFilePreview(props: {
   readonly url: string | null;
@@ -285,7 +301,8 @@ export function VideoFilePreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
@@ -415,7 +432,7 @@ export function VideoFilePreview(props: {
         <View
           layout={{
             paddingTop: 12,
-            paddingBottom: insets.bottom + 12,
+            paddingBottom: controlsBottom,
             paddingLeft: insets.left + 16,
             paddingRight: insets.right + 16,
           }}

@@ -1,4 +1,8 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  type ComposerModelMentionOccurrence,
+} from "@t3tools/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import {
@@ -63,6 +67,7 @@ const PRESENTATIONS = {
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
+  secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 
@@ -150,6 +155,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's model mentions, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -161,6 +168,7 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -171,6 +179,10 @@ export function composerChips(input: ComposerChipInputs): {
   });
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
+  const secrets = pastedSecretReferenceFiles(text).map((secret) => ({
+    ...secret,
+    source: text.slice(secret.start, secret.end),
+  }));
   const overlaps = (
     range: { readonly start: number; readonly end: number },
     others: ReadonlyArray<{ readonly start: number; readonly end: number }>,
@@ -180,19 +192,25 @@ export function composerChips(input: ComposerChipInputs): {
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || input.skillLabels.has(token.value)) &&
       !overlaps(token, references) &&
-      !overlaps(token, citations),
+      !overlaps(token, citations) &&
+      !overlaps(token, secrets),
   );
   const taken = [
     ...inline,
     ...references,
     ...citations,
+    ...secrets,
     ...(findMath ? composerMathRanges(text, findMath) : []),
   ];
-  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`.
+  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
+  // and a chip already shown stays one when backspace removes the space after it.
   const models = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      /\s/u.test(text[mention.end] ?? "") &&
+      (/\s/u.test(text[mention.end] ?? "") ||
+        input.previousModels.some(
+          (token) => token.start === mention.start && token.source === mention.source,
+        )) &&
       !overlaps(mention, taken),
   );
   const chip = (
@@ -257,6 +275,7 @@ export function composerChips(input: ComposerChipInputs): {
     ...citations.map((citation) =>
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
+    ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }
