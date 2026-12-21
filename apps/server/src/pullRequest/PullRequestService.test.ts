@@ -249,7 +249,8 @@ it.effect(
         project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
       const identities: Record<string, ReturnType<typeof identityOf>> = {
         "/ws/web": identityOf("acme/web"),
-        "/ws/api": identityOf("acme/api"),
+        "/ws/api": { ...identityOf("acme/api"), rootPath: "/ws/api" },
+        "/ws/api/src": { ...identityOf("acme/api"), rootPath: "/ws/api" },
       };
       const detailCwds: Array<string> = [];
       const service = yield* makeService({
@@ -259,6 +260,7 @@ it.effect(
             trackedFolders: [
               { name: "web", path: "/ws/web", discovered: true },
               { name: "api", path: "/ws/api", discovered: true },
+              { name: "src", path: "/ws/api/src" },
               { name: "notes", path: "/ws/notes" },
             ],
           },

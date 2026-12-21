@@ -1536,13 +1536,22 @@ const make = Effect.gen(function* () {
     "PullRequestService.creationCheckouts",
   )(function* ({ projectId, repository, host }) {
     const { checkouts } = yield* listWorkspaceProjects({ projectId, host });
-    return checkouts
-      .filter(
-        (candidate) =>
-          repository === undefined ||
-          candidate.repository.toLowerCase() === repository.toLowerCase(),
-      )
-      .map(refinedProject);
+    const roots = new Set<string>();
+    const matches: OrchestrationProjectShell[] = [];
+    for (const candidate of checkouts) {
+      if (
+        repository !== undefined &&
+        candidate.repository.toLowerCase() !== repository.toLowerCase()
+      ) {
+        continue;
+      }
+      const project = refinedProject(candidate);
+      const root = project.repositoryIdentity?.rootPath ?? project.workspaceRoot;
+      if (roots.has(root)) continue;
+      roots.add(root);
+      matches.push(project);
+    }
+    return matches;
   });
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>

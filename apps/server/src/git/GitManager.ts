@@ -2857,9 +2857,9 @@ export const make = Effect.gen(function* () {
     }
 
     if (upstreamRef && !headContext.isCrossRepository) {
-      const upstreamBranch = extractBranchNameFromRemoteRef(upstreamRef, {
-        remoteName: headContext.remoteName,
-      });
+      const upstreamBranch = upstreamRef.startsWith("refs/heads/")
+        ? upstreamRef.slice("refs/heads/".length)
+        : extractBranchNameFromRemoteRef(upstreamRef, { remoteName: headContext.remoteName });
       if (upstreamBranch.length > 0 && upstreamBranch !== branch) {
         return { baseBranch: upstreamBranch, baseRef: upstreamBranch };
       }
@@ -3192,7 +3192,7 @@ export const make = Effect.gen(function* () {
       readonly baseRef: string;
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
-    head?: string | { readonly publishedBranch: string },
+    head?: string | { readonly publishedBranch: string; readonly upstreamRef: string | null },
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
@@ -3205,7 +3205,8 @@ export const make = Effect.gen(function* () {
     }
     const branch =
       typeof head === "object" ? head.publishedBranch : (details?.branch ?? fallbackBranch);
-    const upstreamRef = details?.upstreamRef ?? null;
+    const upstreamRef =
+      typeof head === "object" ? head.upstreamRef : (details?.upstreamRef ?? null);
     if (!branch) {
       return yield* new GitManagerError({
         operation: "runPrStep",
@@ -3617,25 +3618,27 @@ export const make = Effect.gen(function* () {
           detail: `Pushed ${status.branch} to ${push.upstreamBranch}, but could not record it as the branch's upstream. Set the upstream, then try again.`,
         });
       }
-      const headRef =
-        input.targetRemote && input.headBranch
-          ? yield* verifyPublishedPrHead(input.cwd, input.headBranch, {
-              remoteName: input.targetRemote.remoteName,
-              branchName: input.headBranch,
-            })
-          : push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
-            ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
-            : undefined;
-      const opened = openPrFromBranch(
-        input.cwd,
-        null,
-        () => Effect.void,
-        headRef,
-        input.baseBranch,
-        input.draft === true,
-        () => Effect.succeed({ title: input.title, body: input.body }),
-        input.headBranch,
-      );
+      const opened = Effect.gen(function* () {
+        const headRef =
+          input.targetRemote && input.headBranch
+            ? yield* verifyPublishedPrHead(input.cwd, input.headBranch, {
+                remoteName: input.targetRemote.remoteName,
+                branchName: input.headBranch,
+              })
+            : push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
+              ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
+              : undefined;
+        return yield* openPrFromBranch(
+          input.cwd,
+          null,
+          () => Effect.void,
+          headRef,
+          input.baseBranch,
+          input.draft === true,
+          () => Effect.succeed({ title: input.title, body: input.body }),
+          input.headBranch,
+        );
+      });
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(
         notOpenedAfter({
@@ -3668,15 +3671,22 @@ export const make = Effect.gen(function* () {
     const listed = yield* gitCore.execute({
       operation: "GitManager.worktreeOfBranch",
       cwd,
-      args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
+      args: [
+        "for-each-ref",
+        "--format=%(refname)%00%(worktreepath)%00%(upstream:remoteref)%00",
+        refName,
+      ],
     });
     // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
     if (listed.stdoutTruncated)
       return yield* fail("branch-missing", "Could not determine the branch worktree.");
     const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
-    const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
+    const index = fields.findIndex((field, at) => at % 3 === 0 && field === refName);
     const worktree = index === -1 ? "" : (fields[index + 1] ?? "");
-    if (!worktree) return { cwd, unchecked: { branch, local: index !== -1 } };
+    if (!worktree) {
+      const upstreamRef = index === -1 ? null : fields[index + 2] || null;
+      return { cwd, unchecked: { branch, local: index !== -1, upstreamRef } };
+    }
     // Git keeps the path of a worktree that was moved by hand, and anything may be there now.
     const commonDir = Effect.fn("GitManager.worktreeOfBranch.commonDir")(
       function* (checkout: string) {
@@ -3777,7 +3787,7 @@ export const make = Effect.gen(function* () {
         input.baseBranch,
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
-        { publishedBranch: branch },
+        { publishedBranch: branch, upstreamRef: unchecked.upstreamRef },
       );
       if (result.status === "created") yield* invalidateStatus(cwd);
       return result;

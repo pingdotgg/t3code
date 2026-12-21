@@ -10609,9 +10609,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(repointed.detail, "configured push destination");
         assert.equal(yield* git(cwd, ["ls-remote", "origin", "refs/heads/feature/push"]), "");
 
+        // Only the configured URL, including its login and query, reaches the local remote.
+        const configured = "https://example@forge.invalid/owner/repo.git?key=fixture";
+        yield* git(cwd, ["remote", "set-url", "origin", configured]);
+        yield* git(cwd, ["config", `url.${remote}.insteadOf`, configured]);
+        yield* git(cwd, ["config", "remote.origin.pushurl", configured]);
+        yield* git(cwd, ["config", `url.${remote}-other.pushInsteadOf`, configured]);
         const pushed = yield* driver.pushCurrentBranch(cwd, null, {
           expectedBranch: "feature/push",
+          expectedRemote: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://forge.invalid/owner/repo.git",
+          },
         });
+        assert.equal(yield* git(cwd, ["remote"]), "origin");
 
         assert.deepInclude(pushed, {
           status: "pushed",

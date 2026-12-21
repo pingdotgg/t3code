@@ -3834,8 +3834,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "no local branch feature.",
         );
         yield* runGit(repoDir, ["push", "origin", "feature/idle"]);
+        yield* runGit(repoDir, ["push", "origin", "main:release"]);
+        yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/release", "feature/idle"]);
+        yield* runGit(repoDir, ["branch", "origin/release", "main"]);
         const published = yield* makeManager();
         yield* open(published, "feature/idle");
+        expect(created(published.providerCalls)).toEqual([
+          { headSelector: "feature/idle", baseRefName: "release" },
+        ]);
         yield* runGit(repoDir, ["branch", "-f", "feature/idle", "main"]);
         expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
           "different commit",

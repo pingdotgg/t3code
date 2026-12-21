@@ -46,6 +46,7 @@ import {
   type VcsCreateWorktreeInput,
   type VcsRef,
 } from "@t3tools/contracts";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -6465,13 +6466,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    const configuredUrl = expected
+      ? yield* readConfigValue(cwd, `remote.${expected.remoteName}.url`)
+      : null;
     if (
       expected &&
       (requestedRemoteName ||
         destination?.remoteName !== expected.remoteName ||
         destination.branchName !== options.expectedBranch ||
-        (yield* readConfigValue(cwd, `remote.${destination.remoteName}.url`)) !==
-          expected.remoteUrl ||
+        !configuredUrl ||
+        withoutRemoteUrlCredentials(configuredUrl) !== expected.remoteUrl ||
         !(yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)))
     ) {
       return yield* new GitCommandError({
@@ -6563,8 +6567,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    // A remote name can be repointed while the push awaits its hook checks.
-    const pushUrl = expected?.remoteUrl;
+    // Pin the verified destination without putting credentials on T3's command line.
+    // An explicit pushurl prevents Git applying pushInsteadOf to the temporary remote.
+    let pushTarget: string | undefined;
+    let pushEnv: NodeJS.ProcessEnv | undefined;
+    if (configuredUrl) {
+      pushTarget = `t3-push-${yield* random.uuidV4()}`;
+      pushEnv = gitConfigEnv(
+        yield* HostProcess.Environment,
+        `remote.${pushTarget}.pushurl`,
+        configuredUrl,
+        hostPlatform,
+      );
+    }
     if (destination?.publishes) {
       const { remoteName, branchName: publishBranch, upstream } = destination;
       // Publishing retargets the upstream, so preserve its comparison base first.
@@ -6590,8 +6605,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? "GitVcsDriver.pushCurrentBranch.pushOwnBranch"
           : "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
         cwd,
-        ["push", "--", pushUrl ?? remoteName, `${source}:refs/heads/${publishBranch}`],
-        { timeoutMs: null, pushes: true },
+        ["push", "--", pushTarget ?? remoteName, `${source}:refs/heads/${publishBranch}`],
+        { timeoutMs: null, pushes: true, env: pushEnv },
       );
       return {
         status: "pushed" as const,
@@ -6608,10 +6623,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "push",
           "--",
-          pushUrl ?? destination.remoteName,
+          pushTarget ?? destination.remoteName,
           `${source}:refs/heads/${destination.branchName}`,
         ],
-        { timeoutMs: null, pushes: true },
+        { timeoutMs: null, pushes: true, env: pushEnv },
       );
       return {
         status: "pushed" as const,
