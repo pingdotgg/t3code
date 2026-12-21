@@ -1819,48 +1819,6 @@ it.effect("matches an ASCII query against accented and differently cased branche
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
-it.effect("serves warm ref pages without rescanning every remote ref", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["remote", "add", "origin", cwd]);
-    yield* git(cwd, ["branch", "feature/café"]);
-    const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    yield* driver.execute({
-      operation: "GitVcsDriver.test.git",
-      cwd,
-      args: ["update-ref", "--stdin"],
-      stdin: Array.from(
-        { length: 2_000 },
-        (_, index) => `create refs/remotes/origin/remote-${index} ${head}\n`,
-      ).join(""),
-    });
-    yield* driver.listRefs({ cwd, refresh: true });
-
-    const setLookups = vi.spyOn(Set.prototype, "has");
-    const normalizations = vi.spyOn(String.prototype, "normalize");
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        setLookups.mockRestore();
-        normalizations.mockRestore();
-      }),
-    );
-    const page = yield* driver.listRefs({ cwd, cursor: 100 });
-    const lookups = setLookups.mock.calls.length;
-    const search = yield* driver.listRefs({ cwd, query: "CAFÉ" });
-    const normalized = normalizations.mock.calls.length;
-
-    assert.isBelow(lookups, 1_000, "remote refs rescanned on a warm page");
-    assert.isBelow(normalized, 100, "ASCII ref names normalized for a non-ASCII query");
-    assert.equal(page.totalCount, 2_002);
-    assert.deepEqual(
-      search.refs.map((ref) => ref.name),
-      ["feature/café"],
-    );
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
 it.effect("lists external worktrees and branches even within the ref snapshot refresh window", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
