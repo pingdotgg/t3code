@@ -498,3 +498,42 @@ export function markdownWithoutHtmlComments(markdown: string): string {
   // A body that opened with metadata would otherwise open with the blank lines it stood on.
   return applyMarkdownEdits(markdown, edits).replace(/^(?:[ \t]*\r?\n)+/u, "");
 }
+
+const BLOCK_TYPES = new Set([
+  "paragraph",
+  "heading",
+  "blockquote",
+  "list",
+  "listItem",
+  "code",
+  "table",
+  "tableRow",
+  "thematicBreak",
+]);
+
+/**
+ * The words of a comment for a one-line native preview: HTML and hidden comments go, Markdown
+ * syntax goes, and each block starts a line.
+ */
+export function markdownPlainText(markdown: string): string {
+  const parts: string[] = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
+      parts.push(node.value);
+    else if (node.type === "break") parts.push("\n");
+    else if (node.type === "image") parts.push(node.alt ?? "");
+    if ("children" in node) {
+      const cells = node.type === "tableRow";
+      node.children.forEach((child, index) => {
+        if (cells && index > 0) parts.push(" ");
+        visit(child);
+      });
+    }
+    if (BLOCK_TYPES.has(node.type)) parts.push("\n");
+  };
+  visit(markdownParser.parse(markdownWithHtml(markdown)));
+  return parts
+    .join("")
+    .replace(/[ \t]*\n\s*/gu, "\n")
+    .trim();
+}

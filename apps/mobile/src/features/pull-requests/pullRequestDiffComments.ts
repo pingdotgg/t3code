@@ -9,6 +9,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { markdownPlainText } from "@t3tools/client-runtime/markdown-html";
 
 export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosition | null {
   if (row.kind !== "line") return null;
@@ -128,7 +129,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${markdownPlainText(first?.body ?? "")}\n${resolve(
         msg`${plural(
           { count: thread.commentCount ?? thread.comments.length },
           {

@@ -9,6 +9,7 @@ import { msg, plural, part } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
+import { markdownPlainText } from "@t3tools/client-runtime/markdown-html";
 
 // apps/mobile's pullRequestDiffComments.ts.
 
@@ -121,7 +122,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${markdownPlainText(first?.body ?? "")}\n${resolve(
         msg`${plural({ count }, { one: part`${{ count }} comment · Tap to open`, other: part`${{ count }} comments · Tap to open` })}`,
       )}`,
       thread.line === null ? "file" : String(thread.line),
