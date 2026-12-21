@@ -339,7 +339,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           Effect.orElseSucceed(() => undefined),
         ));
       const model = latest === undefined ? null : yield* shellOf(latest);
-      const modelSelection = current?.defaultModelSelection ?? model?.modelSelection;
+      const modelSelection =
+        current?.desktopControlPlannerModelSelection ??
+        current?.defaultModelSelection ??
+        model?.modelSelection;
       if (modelSelection === undefined) {
         return yield* unavailable(
           "Start a thread in TruHub once so the pill knows which model to use.",

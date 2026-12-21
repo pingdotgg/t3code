@@ -98,11 +98,13 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import {
   DesktopActToolkit,
+  DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -378,12 +380,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
+      tandemActor: settings.desktopControlActorModelSelection !== null,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
       workflows: false,
       threadGroups: false,
       bots: false,
+      tandemActor: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -508,7 +512,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots } = yield* settingsFlags;
+    const { agentFeedback, workflows, threadGroups, bots, tandemActor } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -527,6 +531,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       threadGroups,
       bots,
+      tandemActor,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1810,8 +1815,9 @@ const layerDesktopToolkit = Layer.unwrap(
     Option.isSome(flags) && flags.value.desktopControl
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
+          toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
-        ).pipe(Layer.provide(DesktopControl.layer))
+        ).pipe(Layer.provide(Layer.merge(DesktopControl.layer, DesktopActor.layer)))
       : Layer.empty,
   ),
 );
