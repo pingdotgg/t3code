@@ -512,6 +512,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   it.effect(
+    "falls back to a healthy legacy win32-x64 runtime when win32-arm64 is damaged and preserves primary diagnostics when none works",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-fallback-" });
+        const legacyDir = path.join(baseDir, "tools", "antigravity-acp", "win32-x64");
+        const legacyExecutable = path.join(legacyDir, "versions", previousReleaseId, "agy.exe");
+        yield* writeRelease(legacyDir, {
+          releaseId: previousReleaseId,
+          version: "1.5.7",
+          name: "agy.exe",
+        });
+        const wow64Env = { PROCESSOR_ARCHITEW6432: "ARM64", PROCESSOR_ARCHITECTURE: "AMD64" };
+        const { installation } = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+
+        yield* installation.start;
+        const afterInstall = yield* terminalState(installation);
+        expect(afterInstall.phase).toBe("succeeded");
+        const primaryExecutable = afterInstall.executablePath!;
+        expect(primaryExecutable).toContain(path.join("win32-arm64", "versions"));
+
+        yield* fs.writeFileString(primaryExecutable, "damaged-arm64-binary-changed-size");
+
+        expect((yield* installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        const restarted = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* restarted.installation.state).toMatchObject({
+          phase: "idle",
+          source: "managed",
+          installedVersion: "1.5.7",
+          executablePath: legacyExecutable,
+          canRemove: true,
+          message: null,
+        });
+        expect((yield* restarted.installation.resolve()).executablePath).toBe(legacyExecutable);
+
+        // Damage legacy too: primary diagnostic ("changed on disk") is preserved without leaking legacy metadata.
+        const legacyPreCliId = "2".repeat(64);
+        yield* writeRelease(legacyDir, {
+          releaseId: legacyPreCliId,
+          version: "1.4.5",
+          name: "agy_acp_server.par",
+        });
+        expect((yield* restarted.installation.resolve().pipe(Effect.flip)).detail).toContain(
+          "changed on disk",
+        );
+
+        const bothBroken = yield* makeHarness({
+          baseDir,
+          native: true,
+          nativeVersion: "1.5.7",
+          archive: Buffer.from("arm64-runtime-1.5.7"),
+          platform: "win32",
+          arch: "x64",
+          environment: wow64Env,
+        });
+        expect(yield* bothBroken.installation.state).toMatchObject({
+          phase: "failed",
+          installedVersion: null,
+          message: expect.stringContaining("changed on disk"),
+        });
+      }),
+  );
+
+  it.effect(
     "offers no removal when the managed directory holds only an empty versions folder",
     () =>
       Effect.gen(function* () {
