@@ -15,41 +15,37 @@ function formatHostDiskName(disk: Pick<HostDiskSnapshot, "mount" | "label">): st
   return disk.label ?? disk.mount;
 }
 
-interface HostDiskEntry {
-  readonly mount: string;
-  readonly displayName: string;
+interface DiskUsage {
   readonly freeBytes: number;
   readonly usedBytes: number;
   readonly totalBytes: number;
   readonly usedPercent: number;
+}
+
+interface HostDiskEntry extends DiskUsage {
+  readonly mount: string;
+  readonly displayName: string;
   readonly isT3Storage: boolean;
 }
 
 export interface HostStorageSummary {
-  /** Volume shown by the card's Disk gauge: T3's active volume, or local host totals if that path was unreadable. */
-  readonly primary: {
-    readonly freeBytes: number;
-    readonly usedBytes: number;
-    readonly totalBytes: number;
-    readonly usedPercent: number;
-  };
+  readonly primary: DiskUsage;
   readonly primarySource: "t3" | "disks";
   /** All mounted local disks reported by the server, sorted with T3 storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
-  readonly totalAllBytes: number;
-  readonly freeAllBytes: number;
-  readonly usedAllBytes: number;
-  readonly allUsedPercent: number;
+  readonly combined: DiskUsage | null;
 }
 
 export function summarizeHostStorage(
   snapshot: Pick<HostResourcesSnapshot, "diskFreeBytes" | "diskTotalBytes" | "disks">,
 ): HostStorageSummary | null {
   const disks: Array<HostDiskEntry> = [];
+  let wslDriveCount = 0;
   let totalAllBytes = 0;
   let freeAllBytes = 0;
   for (const entry of snapshot.disks ?? []) {
     if (entry.totalBytes <= 0) continue;
+    if (entry.isWslDrive) wslDriveCount++;
     const freeBytes = Math.min(entry.totalBytes, Math.max(0, entry.freeBytes));
     const usedBytes = entry.totalBytes - freeBytes;
     totalAllBytes += entry.totalBytes;
@@ -65,7 +61,16 @@ export function summarizeHostStorage(
     });
   }
   const usedAllBytes = Math.max(0, totalAllBytes - freeAllBytes);
-  const allUsedPercent = percentUsed(usedAllBytes, totalAllBytes);
+  // A Windows drive can contain the WSL virtual disk. Mount data cannot tell us which one.
+  const mixed = wslDriveCount > 0 && wslDriveCount < disks.length;
+  const combined = mixed
+    ? null
+    : {
+        freeBytes: freeAllBytes,
+        usedBytes: usedAllBytes,
+        totalBytes: totalAllBytes,
+        usedPercent: percentUsed(usedAllBytes, totalAllBytes),
+      };
 
   const diskFree = snapshot.diskFreeBytes ?? null;
   const diskTotal = snapshot.diskTotalBytes ?? null;
@@ -81,27 +86,16 @@ export function summarizeHostStorage(
       },
       primarySource: "t3",
       disks,
-      totalAllBytes,
-      freeAllBytes,
-      usedAllBytes,
-      allUsedPercent,
+      combined,
     };
   }
 
   if (disks.length > 0 && totalAllBytes > 0) {
     return {
-      primary: {
-        freeBytes: freeAllBytes,
-        usedBytes: usedAllBytes,
-        totalBytes: totalAllBytes,
-        usedPercent: allUsedPercent,
-      },
+      primary: combined ?? disks[0]!,
       primarySource: "disks",
       disks,
-      totalAllBytes,
-      freeAllBytes,
-      usedAllBytes,
-      allUsedPercent,
+      combined,
     };
   }
 

@@ -11,6 +11,11 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -22,8 +27,19 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerFileNeedsReattach,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { buildMessageContext } from "~/lib/composerContextRecords";
+import {
+  forgetVoiceRecording,
+  readVoiceRecording,
+  saveVoiceRecording,
+} from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -690,6 +706,44 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
+it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("fork-attachments", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await insertText("/fork");
+  await userEvent.click(page.getByText("/fork", { exact: true }).last());
+
+  await expect
+    .poll(() => dispatchedCommands().filter((command) => command.type === "thread.fork"), {
+      timeout: 1_000,
+    })
+    .toHaveLength(0);
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -778,8 +832,36 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   );
 });
 
-it("copies the Markdown selected in a thread pop-out", async () => {
-  const thread = threadWithHistory("copy-popout", 1);
+it("copies selected Markdown and user context chips in a thread pop-out", async () => {
+  const baseThread = threadWithHistory("copy-popout", 1);
+  const messageContext = buildMessageContext({
+    terminalContexts: [
+      {
+        id: "term-popout-1",
+        threadId: baseThread.id,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 2,
+        text: "echo popout-context-ok",
+      },
+    ],
+    reviewComments: [],
+    previewAnnotations: [],
+  })!;
+  const terminalRecord = messageContext.records[0]!;
+  const userMessageText = `Check ${formatComposerContextReference(terminalRecord)} please`;
+  const firstUserItem = baseThread.items[0]!;
+  const thread = {
+    ...baseThread,
+    items: [
+      firstUserItem.type === "user_message"
+        ? { ...firstUserItem, text: userMessageText, context: messageContext }
+        : firstUserItem,
+      ...baseThread.items.slice(1),
+    ],
+  };
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -814,6 +896,34 @@ it("copies the Markdown selected in a thread pop-out", async () => {
 
   // The handler once read the main window's selection and left the copy to the browser.
   expect(clipboardData.getData("text/plain")).toBe(answer);
+
+  // Context chips were dropped because the handler read the main window's empty selection.
+  window.getSelection()?.removeAllRanges();
+  const userParagraph = await vi.waitFor(() => {
+    const match = [...popout.querySelectorAll("p")].find(
+      (p) => p.textContent?.includes("Check") && p.textContent?.includes("please"),
+    );
+    expect(match).toBeDefined();
+    return match!;
+  });
+  const userRange = popout.createRange();
+  userRange.selectNodeContents(userParagraph);
+  selection.removeAllRanges();
+  selection.addRange(userRange);
+  const userClipboardData = new DataTransfer();
+  userParagraph.dispatchEvent(
+    new ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: userClipboardData,
+    }),
+  );
+
+  expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  expect(
+    decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
+      ?.records,
+  ).toEqual([terminalRecord]);
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
@@ -1192,6 +1302,59 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
 });
 
+it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {
+  const thread = threadWithHistory("thread-voice-reload", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const recording = new File([new Uint8Array(32_044)], "recording-1700000000000.wav", {
+    type: "audio/wav",
+  });
+  saveVoiceRecording(recording);
+  using _cleanup = { [Symbol.dispose]: () => forgetVoiceRecording(recording.name) };
+  await vi.waitFor(async () =>
+    expect(
+      await readVoiceRecording({ name: recording.name, sizeBytes: recording.size }),
+    ).not.toBeNull(),
+  );
+
+  useComposerDraftStore.getState().addFiles(threadRef, [
+    {
+      type: "file",
+      id: "voice-reload-1",
+      name: recording.name,
+      mimeType: "audio/wav",
+      sizeBytes: recording.size,
+      file: recording,
+    },
+  ]);
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
+
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await vi.waitFor(() => {
+    const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+    expect(recovered?.file).toBeInstanceOf(File);
+    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
+  });
+  await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
+});
+
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row
 it("clicking the open thread's sidebar row again keeps the composer ready to type", async () => {
   await page.viewport(1400, 900);
@@ -1275,4 +1438,101 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("a confirmed sidebar rename shows the new title while the server is saving it", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("rename-pending", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.metadata.update",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const row = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(
+      `[role="button"][data-sidebar-row="${threadKey}"]`,
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await userEvent.click(page.elementLocator(row));
+  await userEvent.keyboard("{F2}");
+  const input = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLInputElement>(
+      `[data-sidebar-row="${threadKey}"] input`,
+    );
+    expect(element).toHaveFocus();
+    return element!;
+  });
+  await userEvent.fill(page.elementLocator(input), "Deployment tasks");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.metadata.update"),
+  );
+
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${threadKey}"] input`)).toBeNull(),
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).toContain(
+    "Deployment tasks",
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
+    thread.title,
+  );
+});
+
+it("/fork in an embedded side chat forks from its last completed response", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-fork", 1);
+  const sideChat = { ...threadWithHistory("side-fork", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  await userEvent.click(sideEditor);
+  await insertText("/fork");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().find((command) => command.type === "thread.fork"),
+      "side chat /fork dispatches thread.fork",
+    ).toEqual(
+      expect.objectContaining({
+        sourceThreadId: sideChat.id,
+        sourcePoint: { type: "run", runId: sideChat.runs[0]!.id },
+      }),
+    );
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
+    .toBeVisible();
+  expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });

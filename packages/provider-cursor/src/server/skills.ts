@@ -159,13 +159,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   const visit = Effect.fn("visitCursorSkillDirectory", { attributes: routineSpan })(function* (
     directory: string,
     depth: number,
+    knownRealPath?: string,
   ): Effect.fn.Return<void, never> {
     if (input.budget.exhausted) return;
-    const resolvedDirectory = yield* orUndefined(fileSystem.realPath(directory), input.budget);
-    if (!resolvedDirectory) {
-      return;
-    }
-    if (visitedDirectories.has(resolvedDirectory)) {
+    const resolvedDirectory =
+      knownRealPath ?? (yield* orUndefined(fileSystem.realPath(directory), input.budget));
+    if (!resolvedDirectory || visitedDirectories.has(resolvedDirectory)) {
       return;
     }
     visitedDirectories.add(resolvedDirectory);
@@ -241,11 +240,13 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         return;
       }
       input.budget.remainingEntries -= 1;
-      yield* visit(child, depth + 1);
+      // Keep the alias for skill paths, but track ordinary children by their resolved parent.
+      const knownChildPath = type === "Directory" ? path.join(resolvedDirectory, entry) : undefined;
+      yield* visit(child, depth + 1, knownChildPath);
     }
   });
 
-  yield* visit(rootDirectory, 0);
+  yield* visit(rootDirectory, 0, rootDirectory);
   return skills;
 });
 
