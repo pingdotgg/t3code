@@ -2239,7 +2239,19 @@ describe("extractTerminalLinks", () => {
   it("links spaced JSHint error file paths under a folder at their line", () => {
     const line = "my dir/a.js: line 3, col 5, Missing semicolon.";
     expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "my dir/a.js:3", start: 0, end: 11 },
+      {
+        kind: "path",
+        text: "my dir/a.js:3",
+        start: 0,
+        end: 11,
+        inner: [{ kind: "path", text: "dir/a.js:3", start: 3, end: 11 }],
+      },
+    ]);
+  });
+  it("keeps the bare path inner fallback for prefixed JSHint-like lines", () => {
+    const line = "worker - src/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.js:3", start: 9, end: 17 },
     ]);
   });
 });
