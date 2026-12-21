@@ -25,6 +25,24 @@ export function loneImageFrameSize(natural: { width: number; height: number }) {
   return { width, height };
 }
 
+const LONE_VIDEO_MAX_WIDTH_PX = 320;
+const LONE_VIDEO_MAX_HEIGHT_PX = 240;
+/** Matches the 32px play button so thin clips keep an unclipped tap target. */
+export const LONE_VIDEO_MIN_SIDE_PX = 32;
+
+/** A lone video's frame: its own shape, at most 320x240 and never upscaled. */
+export function loneVideoFrameSize(natural: { width: number; height: number }) {
+  const scale = Math.min(
+    1,
+    LONE_VIDEO_MAX_WIDTH_PX / natural.width,
+    LONE_VIDEO_MAX_HEIGHT_PX / natural.height,
+  );
+  return {
+    width: Math.max(natural.width * scale, LONE_VIDEO_MIN_SIDE_PX),
+    height: Math.max(natural.height * scale, LONE_VIDEO_MIN_SIDE_PX),
+  };
+}
+
 /** An annotation owns only the screenshot its record names; messages from before structured context matched by file name. */
 export function resolvePreviewAnnotationImage(input: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
