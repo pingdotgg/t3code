@@ -271,10 +271,11 @@ export function claudeGatewayCatalogSlugs(
     const resolved = stripClaudeContextWindowSuffix(info.resolvedModel ?? "").toLowerCase();
     for (const id of CLAUDE_CODE_FAMILY_ALIASES.has(value) ? [resolved] : [value, resolved]) {
       if (!id) continue;
+      const bare = stripClaudeBackendDecoration(id);
       listed
         .add(id)
-        .add(stripClaudeBackendDecoration(id))
-        .add(id.replace(/-\d{8}$/, ""));
+        .add(bare)
+        .add(bare.replace(/-\d{8}$/, ""));
     }
   }
   return new Set(

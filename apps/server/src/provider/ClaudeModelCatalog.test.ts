@@ -278,12 +278,16 @@ describe("Claude model catalog", () => {
         value: "us.anthropic.claude-haiku-4-5-v1",
         resolvedModel: "us.anthropic.claude-haiku-4-5-v1",
       },
+      {
+        value: "us.anthropic.claude-opus-4-5-20251101-v1:0",
+        resolvedModel: "us.anthropic.claude-opus-4-5-20251101-v1:0",
+      },
       { value: "gateway/gpt-6", resolvedModel: "gateway/gpt-6" },
     ].map((model) => ({ ...model, displayName: "", description: "" }));
 
     assert.deepStrictEqual(
       [...claudeGatewayCatalogSlugs(BUNDLED_CLAUDE_MODEL_CATALOG, reported)].toSorted(),
-      ["claude-haiku-4-5", "claude-opus-4-6", "claude-sonnet-4-6"],
+      ["claude-haiku-4-5", "claude-opus-4-5", "claude-opus-4-6", "claude-sonnet-4-6"],
     );
   });
 
