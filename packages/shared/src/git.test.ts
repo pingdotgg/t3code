@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
+  branchNameFromTitle,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
@@ -338,6 +339,21 @@ describe("resolveAutoFeatureBranchName", () => {
     ["fix/name", ["fix", "fix-2/name/sub"], "fix-2/name-2"],
   ])("resolves %s against namespace blockers %j", (preferredBranch, existingNames, expected) => {
     expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
+  });
+});
+
+describe("branchNameFromTitle", () => {
+  it.each([
+    [
+      "Fix the login redirect when the session has expired",
+      "fix-the-login-redirect-when-the-session",
+    ],
+    ["Größe in src/ui.ts", "grosse-in-src-ui-ts"],
+    // Letters that a name would lose, or none at all.
+    ["修复 login", null],
+    ["#1234", null],
+  ])("names %j", (title, expected) => {
+    expect(branchNameFromTitle(title)).toBe(expected);
   });
 });
 

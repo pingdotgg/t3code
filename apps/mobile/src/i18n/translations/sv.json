@@ -2177,9 +2177,9 @@
   "db330a304b3c7a17": "Inte ansluten",
   "f642a2c310cf519a": "Rensad.",
   "cb3de01825167957": "Kunde inte rensa cachen.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Den här enheten cachar varje miljös trådlista, öppnade trådar och serverkonfiguration under ",
+  "9e2624f11f648c4c": "Den här enheten cachar varje miljös trådlista, öppnade trådar, deras bilder och serverkonfiguration i appens cachekatalog så att trådar visas innan de läses in. Att rensa den behåller dina miljöer, inloggningar och inställningar; cachen fylls på igen när du använder appen. Android kan också rensa den när lagringsutrymmet tar slut.",
+  "e82d9cb4f8739fb0": [
+    "Den här enheten cachar varje miljös trådlista, öppnade trådar, deras bilder och serverkonfiguration under ",
     ["path"],
     " så att trådar visas innan de läses in. Att rensa den behåller dina miljöer, inloggningar och inställningar; cachen fylls på igen när du använder appen. iOS kan också rensa den när lagringsutrymmet tar slut."
   ],
@@ -11467,6 +11467,7 @@
   "4d8592f80d61f581": "Inga filer hittades",
   "a8241e5e113bd569": "Välj rad",
   "3febc68d653d9a80": "Välj radintervall",
+  "9e0d01a5e08c6f0a": "Den här raden är för lång för skärmläsare. Inaktivera radbrytning för att läsa den.",
   "bbb646ab4aec078f": "Markera text",
   "0894d32c42fe7e31": "Oformaterad text",
   "f6709876b351298a": "Stäng filsökningen",

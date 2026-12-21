@@ -2155,9 +2155,9 @@
   "db330a304b3c7a17": "Nicht verbunden",
   "f642a2c310cf519a": "Geleert.",
   "cb3de01825167957": "Der Cache konnte nicht geleert werden.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Dieses Gerät speichert die Thread-Liste jeder Umgebung, geöffnete Threads und die Server-Konfiguration unter ",
+  "9e2624f11f648c4c": "Dieses Gerät speichert die Thread-Liste jeder Umgebung, geöffnete Threads, deren Bilder und die Server-Konfiguration im Cache-Verzeichnis der App, damit Threads angezeigt werden, bevor sie geladen sind. Beim Leeren bleiben deine Umgebungen, Anmeldungen und Einstellungen erhalten; der Cache füllt sich wieder, während du die App nutzt. Android kann ihn auch leeren, wenn der Speicher knapp wird.",
+  "e82d9cb4f8739fb0": [
+    "Dieses Gerät speichert die Thread-Liste jeder Umgebung, geöffnete Threads, deren Bilder und die Server-Konfiguration unter ",
     ["path"],
     " im Cache, damit Threads angezeigt werden, bevor sie geladen sind. Beim Leeren bleiben deine Umgebungen, Anmeldungen und Einstellungen erhalten; der Cache füllt sich wieder, während du die App nutzt. iOS kann ihn auch leeren, wenn der Speicher knapp wird."
   ],
@@ -11591,6 +11591,7 @@
   "4d8592f80d61f581": "Keine Dateien gefunden",
   "a8241e5e113bd569": "Zeile auswählen",
   "3febc68d653d9a80": "Zeilenbereich auswählen",
+  "9e0d01a5e08c6f0a": "Diese Zeile ist zu lang für Screenreader. Deaktiviere den Zeilenumbruch, um sie zu lesen.",
   "bbb646ab4aec078f": "Text auswählen",
   "0894d32c42fe7e31": "Nur Text",
   "f6709876b351298a": "Dateisuche schließen",
