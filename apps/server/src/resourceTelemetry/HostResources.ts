@@ -672,7 +672,7 @@ function parseCgroupMemoryLimit(text: string): number {
   const trimmed = text.trim();
   if (trimmed === "" || trimmed === "max") return Infinity;
   const value = Number(trimmed);
-  return Number.isFinite(value) && value > 0 ? value : Infinity;
+  return Number.isFinite(value) && value >= 0 ? value : Infinity;
 }
 
 /**
@@ -1064,6 +1064,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
       if (Number.isFinite(limit)) {
         hasLimit = true;
+        if (limit === 0) return { hasLimit: true, availableShare: 0 };
         const current = cgroupNumber(yield* readFile(`${currentPath}/memory.current`), /^(\d+)$/m);
         if (current === null) return { hasLimit: true, availableShare: null };
         const inactive =
@@ -1099,7 +1100,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
     const cgroupMemory =
-      serverMemoryPsi !== "" && serverCgroupPath !== null
+      serverCgroupPath !== null
         ? yield* cgroupMemoryAvailableShare(serverCgroupPath, root)
         : { hasLimit: false, availableShare: null };
     const meminfo = linux ? yield* readFile("/proc/meminfo") : "";
