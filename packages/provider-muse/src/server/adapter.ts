@@ -136,6 +136,8 @@ interface ActiveTurn {
   readonly ordinals: Map<string, number>;
   readonly started: Map<string, DateTime.Utc>;
   readonly dirty: Set<string>;
+  /** Output each running command's live tail holds; command output skips the persisted flush. */
+  readonly liveOutput: Map<string, string>;
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
@@ -401,6 +403,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           updatedAt: time,
         };
       };
+      const emitCommandOutput = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        nativeId: string,
+        output: string,
+        chunk: string,
+        replace: boolean,
+      ) {
+        const { id } = baseItem(turn, nativeId, yield* DateTime.now);
+        turn.liveOutput.set(nativeId, output);
+        yield* emit({
+          type: "command_output.delta",
+          driver: MUSE_PROVIDER,
+          threadId: turn.input.threadId,
+          itemId: id,
+          chunk,
+          ...(replace ? { replace: true } : {}),
+        });
+      });
       const emitRetry = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         row: MuseRetryRow,
@@ -1441,6 +1461,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             turn.items.set(item.itemId, item);
             turn.dirty.delete(item.itemId);
             yield* publishItem(turn, item);
+            const live = turn.liveOutput.get(item.itemId);
+            if (live !== undefined && item.status === "inProgress") {
+              const output = item.visibleOutput ?? "";
+              if (output !== live)
+                yield* emitCommandOutput(turn, item.itemId, output, output, true);
+            }
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
                 turn,
@@ -1473,6 +1499,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             if (item === previous) return;
             turn.items.set(item.itemId, item);
+            const output = item.visibleOutput;
+            if (output !== undefined && output !== previous.visibleOutput && isMuseCommand(item)) {
+              // Live output skips persistence; the tail resyncs when it missed a snapshot.
+              const inSync =
+                (turn.liveOutput.get(item.itemId) ?? "") === (previous.visibleOutput ?? "");
+              yield* emitCommandOutput(
+                turn,
+                item.itemId,
+                output,
+                inSync ? delta.delta : output,
+                !inSync,
+              );
+              break;
+            }
             turn.dirty.add(item.itemId);
             if (!turn.flushScheduled) {
               turn.flushScheduled = true;
@@ -2096,6 +2136,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ordinals: new Map(),
           started: new Map(),
           dirty: new Set(),
+          liveOutput: new Map(),
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),

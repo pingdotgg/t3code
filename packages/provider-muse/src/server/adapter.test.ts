@@ -1030,6 +1030,113 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("streams running command output live instead of persisting a snapshot per flush", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = { itemId: "shell", turnId, kind: "toolCall", tool: "bash", args: "{}" };
+      yield* fake.emit("item/started", { item: { ...item, revision: 1, status: "inProgress" } });
+      const chunks = ["one\n", "two\n", "three\n", "four\n"];
+      for (const chunk of chunks) {
+        yield* fake.emit("item/delta", { itemId: "shell", field: "output", delta: chunk });
+        yield* TestClock.adjust("50 millis");
+      }
+      const output = chunks.join("");
+      yield* fake.emit("item/completed", {
+        item: { ...item, revision: 2, status: "completed", visibleOutput: output, exitCode: 0 },
+      });
+      const { turnItem } = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.status === "completed",
+      );
+      const rows = harness
+        .eventsOf("turn_item.updated")
+        .filter((event) => event.turnItem.id === turnItem.id);
+      assert.deepStrictEqual(
+        rows.map((event) => event.turnItem.status),
+        ["running", "completed"],
+        "streaming command output persisted redundant running snapshots",
+      );
+      assert.include(turnItem, { type: "command_execution", output, exitCode: 0 });
+      const deltas = harness.eventsOf("command_output.delta");
+      assert.deepStrictEqual(
+        deltas.map(({ itemId, chunk, replace }) => ({ itemId, chunk, replace })),
+        chunks.map((chunk) => ({ itemId: turnItem.id, chunk, replace: undefined })),
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("resyncs live command output across snapshots and settles it on interruption", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = { itemId: "shell", turnId, kind: "toolCall", tool: "bash", args: "{}" };
+      const live = () =>
+        harness.eventsOf("command_output.delta").map(({ chunk, replace }) => [chunk, !!replace]);
+      yield* fake.emit("item/started", {
+        item: { ...item, revision: 1, status: "inProgress", visibleOutput: "boot\n" },
+      });
+      yield* fake.emit("item/delta", { itemId: "shell", field: "output", delta: "a\n" });
+      yield* fake.emit("item/delta", { itemId: "shell", field: "visibleOutput", delta: "b\n" });
+      yield* fake.emit("item/updated", {
+        item: { ...item, revision: 2, status: "inProgress", visibleOutput: "boot\na\nb\n" },
+      });
+      yield* fake.emit("item/updated", {
+        item: { ...item, revision: 3, status: "inProgress", visibleOutput: "redo\n" },
+      });
+      yield* fake.emit("item/updated", { item: { ...item, revision: 4, status: "inProgress" } });
+      yield* fake.emit("item/delta", { itemId: "shell", field: "output", delta: "c\n" });
+      // Non-command output still persists through the flush.
+      yield* fake.emit("item/started", {
+        item: {
+          itemId: "fetch",
+          turnId,
+          kind: "toolCall",
+          tool: "fetch",
+          revision: 1,
+          status: "inProgress",
+        },
+      });
+      yield* fake.emit("item/delta", { itemId: "fetch", field: "output", delta: "page" });
+      yield* TestClock.adjust("50 millis");
+      yield* fake.emit("turn/completed", { turnId, terminal: "cancelled" });
+      yield* turn.awaitTerminal();
+      assert.deepStrictEqual(live(), [
+        ["boot\na\n", true],
+        ["b\n", false],
+        ["redo\n", true],
+        ["", true],
+        ["c\n", false],
+      ]);
+      const settled = harness
+        .eventsOf("turn_item.updated")
+        .map((event) => event.turnItem)
+        .filter((row) => row.type === "command_execution");
+      assert.deepStrictEqual(
+        settled.map((row) => [row.status, row.type === "command_execution" && row.output]),
+        [
+          ["running", "boot\n"],
+          ["running", "boot\na\nb\n"],
+          ["running", "redo\n"],
+          ["running", ""],
+          ["cancelled", "c\n"],
+        ],
+      );
+      assert.isTrue(
+        harness
+          .eventsOf("turn_item.updated")
+          .some(
+            (event) =>
+              event.turnItem.type !== "command_execution" &&
+              event.turnItem.status === "running" &&
+              JSON.stringify(event.turnItem).includes("page"),
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
