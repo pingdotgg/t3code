@@ -277,24 +277,32 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("tells a remote client when agent sign-in has to finish on this host", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness(
-      browserMethod,
-      false,
-      decodeSettings({ agentId: "test-agent" }),
-      instanceId,
-      undefined,
-      false,
-    );
-    yield* h.controller.start("owner", Effect.void, "browser", undefined, "client");
-    const starting = yield* h.state((state) => state.message?.startsWith("This agent") ?? false);
-    assert.strictEqual(starting.phase, "starting");
-    assert.strictEqual(
-      starting.message,
-      "This agent signs in on the machine running this environment. If no sign-in link appears here, finish signing in on that machine.",
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.each([["client"], ["omitted"]] as const)(
+  "tells a remote client when agent sign-in has to finish on this host (%s mode)",
+  ([mode]) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness(
+        browserMethod,
+        false,
+        decodeSettings({ agentId: "test-agent" }),
+        instanceId,
+        undefined,
+        false,
+      );
+      yield* h.controller.start(
+        "owner",
+        Effect.void,
+        "browser",
+        undefined,
+        mode === "client" ? "client" : undefined,
+      );
+      const starting = yield* h.state((state) => state.message?.startsWith("This agent") ?? false);
+      assert.strictEqual(starting.phase, "starting");
+      assert.strictEqual(
+        starting.message,
+        "This agent signs in on the machine running this environment. If no sign-in link appears here, finish signing in on that machine.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(

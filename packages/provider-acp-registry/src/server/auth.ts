@@ -395,8 +395,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             if (!runtime.authenticate)
               return yield* failure("start", "This runtime does not support explicit ACP sign-in.");
             // ACP agent sign-in runs in the agent's process on this host. Unless the agent sends
-            // a link, a client on another machine cannot see or complete it.
-            if (context.callbackMode === "client")
+            // a link, a client on another machine cannot see or complete it. Mobile clients send
+            // no mode; only "server" means the client shares this machine.
+            if (context.callbackMode !== "server")
               yield* context.setMessage(
                 "This agent signs in on the machine running this environment. If no sign-in link appears here, finish signing in on that machine.",
               );
