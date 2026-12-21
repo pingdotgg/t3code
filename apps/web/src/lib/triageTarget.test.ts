@@ -24,4 +24,15 @@ describe("pickTriageEnvironment", () => {
       }),
     ).toBe("primary");
   });
+
+  it("skips a disconnected primary machine with cached triage support", () => {
+    expect(
+      pickTriageEnvironment({
+        onScreen: null,
+        primary: "offline-primary",
+        connected: ["remote"],
+        supportsTriage: () => true,
+      }),
+    ).toBe("remote");
+  });
 });
