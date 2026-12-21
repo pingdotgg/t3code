@@ -17,6 +17,7 @@ import {
   inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
   markdownImageSizeKey,
+  safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -141,7 +142,7 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
-import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
@@ -163,7 +164,7 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
+import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { useIssuesShown } from "../issuesSetting/issuesShown";
 import {
@@ -224,8 +225,8 @@ import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
-import { createMarkdownRenderer } from "./chat/markdownRenderer";
-import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import { createMarkdownRenderer, type MarkdownParseOptions } from "./chat/markdownRenderer";
+import type { MarkdownExtensions } from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
@@ -234,7 +235,10 @@ import {
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
+import {
+  splitMarkdownStreamBlocks,
+  type MarkdownStreamBlocks,
+} from "@t3tools/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { HtmlRenderFrame } from "./chat/HtmlRenderFrame";
 import { HTML_RENDER_MARKDOWN_LANGUAGE, readHtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -249,6 +253,8 @@ import {
   MarkdownLinkContext,
   markdownDestination,
   markdownImageCopy,
+  resolvePanelFilePath,
+  threadPanelRoot,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
@@ -269,6 +275,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
   renderInsights?: boolean;
+  speechOffsets?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -871,7 +878,13 @@ function useChatMarkdownState(
           environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
         createAssetUrl,
         onOpenFile: panelRef
-          ? (path) => useRightPanelStore.getState().openFile(panelRef, panelFilePath(path))
+          ? (path) =>
+              useRightPanelStore
+                .getState()
+                .openFile(
+                  panelRef,
+                  threadRef ? resolvePanelFilePath(threadRef, path, cwd) : panelFilePath(path),
+                )
           : undefined,
       });
     void resolvePreview().then(
@@ -1195,29 +1208,15 @@ function useChatMarkdownState(
       caseInsensitiveMatch()
     );
   };
-  const threadPanelRoot = (ref: ScopedThreadRef) => {
-    const shell = readThreadShell(ref);
-    return (
-      shell?.worktreePath ??
-      projects.find(
-        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
-      )?.workspaceRoot
-    );
-  };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!panelRef && !onOpenFile) return;
-    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
-    // checkout of its repository, which can be another folder.
-    const panelRoot = threadRef ? threadPanelRoot(threadRef) : undefined;
     const openAt = (path: string) =>
       panelRef
         ? useRightPanelStore
             .getState()
             .openFile(
               panelRef,
-              cwd && panelRoot !== undefined && cwd !== panelRoot
-                ? resolveWorkspaceFilePath(path, cwd)
-                : panelFilePath(path),
+              threadRef ? resolvePanelFilePath(threadRef, path, cwd) : panelFilePath(path),
               fileLinkMeta.line,
             )
         : onOpenFile?.(path, fileLinkMeta.line);
@@ -1250,41 +1249,17 @@ function useChatMarkdownState(
   };
   const canLoadHostFiles = environmentId !== null && (threadRef !== undefined || Boolean(cwd));
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
-  // offers no diff. A bare name (`user.ts`) can mean a file anywhere in the tree, as the files viewer
-  // reads it, so it counts when exactly one changed file ends with it; a path must match exactly.
+  // offers no diff.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
     const linkPath = fileLinkMeta.workspaceRelativePath;
     if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
-    for (const summary of readThreadCheckpointSummaries(threadRef).toReversed()) {
-      const paths = new Set([
-        ...summary.files.map((file) => file.path),
-        ...(summary.repositories ?? []).flatMap(({ relativePath, files }) =>
-          relativePath === undefined || relativePath.startsWith("../")
-            ? []
-            : files.map((file) => repositoryFilePath(relativePath, file.path)),
-        ),
-      ]);
-      const found: ReadonlyArray<string> = paths.has(linkPath)
-        ? [linkPath]
-        : needsWorkspaceBasenameLookup(linkPath)
-          ? [...paths].filter((changed) => changed.endsWith(`/${linkPath}`))
-          : [];
-      // A turn that lists only some of its files can hide another file with the same name.
-      const truncated =
-        summary.filesTotal !== undefined ||
-        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
-      const [path] = found;
-      if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
-        return () => {
-          useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
-          useRightPanelStore.getState().open(threadRef, "diff");
-        };
-      }
-      // Never fall back to an older turn past an ambiguous or incomplete one.
-      if (found.length > 0 || truncated) return null;
-    }
-    return null;
+    const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
+    if (found === null) return null;
+    return () => {
+      useDiffPanelStore.getState().selectTurn(threadRef, found.summary.runId, found.path);
+      useRightPanelStore.getState().open(threadRef, "diff");
+    };
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
@@ -2088,8 +2063,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         : null;
     if (mediaKind === "audio") {
       const filePath = imageSource._tag === "WorkspaceFile" ? imageSource.path : null;
+      const segment = (filePath ?? classifiedSrc.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1);
       const name =
-        (filePath ?? classifiedSrc.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) ||
+        (segment && filePath === null ? safeDecodeURIComponent(segment) : segment) ||
         altText ||
         "Audio";
       if (imageSource._tag !== "Direct" && !(filePath && fileResource)) {
@@ -2449,27 +2425,27 @@ function PreviewableMarkdownFence({
   );
 }
 
-const markdownOptions = new WeakMap<MarkdownExtensions, Map<string, WordsHastOptions>>();
+const markdownOptions = new WeakMap<MarkdownExtensions, Map<string, MarkdownParseOptions>>();
 
 /** One options object per configuration, so equal messages share a renderer and its cache. */
-function wordsOptions(
+function parseOptions(
   extensions: MarkdownExtensions,
-  flags: Omit<WordsHastOptions, "extensions">,
-): WordsHastOptions {
+  flags: Omit<Required<MarkdownParseOptions>, "extensions">,
+): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
 }
 
 const markdownRenderers = new WeakMap<
-  WordsHastOptions,
+  MarkdownParseOptions,
   ReturnType<typeof createMarkdownRenderer>
 >();
 
-function markdownRenderer(markdown: WordsHastOptions) {
+function markdownRenderer(markdown: MarkdownParseOptions) {
   let renderer = markdownRenderers.get(markdown);
   if (!renderer) {
     renderer = createMarkdownRenderer({
@@ -2521,6 +2497,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
+    // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
+    islandInputs: [skills, cwd, imageBaseDir ?? cwd, homeDirectory, onTaskListChange !== undefined],
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
@@ -2591,7 +2569,7 @@ const MarkdownSource = memo(function MarkdownSource({
 }: {
   text: string;
   offset: number;
-  markdown: WordsHastOptions;
+  markdown: MarkdownParseOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
 }) {
@@ -2614,12 +2592,12 @@ const MarkdownSource = memo(function MarkdownSource({
 const EMPTY_MARKDOWN_ELEMENTS: ReadonlyArray<React.ReactElement> = [];
 const finishedMarkdownElementsCache = new WeakMap<
   ReadonlyArray<string>,
-  WeakMap<WordsHastOptions, ReadonlyArray<React.ReactElement>>
+  WeakMap<MarkdownParseOptions, ReadonlyArray<React.ReactElement>>
 >();
 
 function getFinishedMarkdownElements(
   finishedBlocks: ReadonlyArray<string>,
-  markdown: WordsHastOptions,
+  markdown: MarkdownParseOptions,
 ): ReadonlyArray<React.ReactElement> {
   if (finishedBlocks.length === 0) return EMPTY_MARKDOWN_ELEMENTS;
   let byOptions = finishedMarkdownElementsCache.get(finishedBlocks);
@@ -2657,6 +2635,7 @@ function ChatMarkdown({
   parseRawHtml = true,
   extensions = NO_EXTENSIONS,
   renderInsights = false,
+  speechOffsets = false,
   ...props
 }: ChatMarkdownProps) {
   const { isStreaming, streamingId } = props;
@@ -2687,10 +2666,11 @@ function ChatMarkdown({
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
-  const markdown = wordsOptions(extensions, {
+  const markdown = parseOptions(extensions, {
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
+    speechOffsets,
     insights:
       renderInsights &&
       (streamingBlocks !== null

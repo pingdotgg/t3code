@@ -72,7 +72,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in Cue under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in Cue under Settings > Maintenance, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -173,6 +173,10 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "cue thread send",
   "cue thread show",
   "cue thread configure",
+  "cue usage",
+  "cue usage limits",
+  "cue usage tokens",
+  "cue usage cost",
   "cue feedback",
   "cue feedback list",
   "cue workflow",

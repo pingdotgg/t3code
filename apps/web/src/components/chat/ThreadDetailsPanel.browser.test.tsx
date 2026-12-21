@@ -117,6 +117,8 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             ]
           : [],
       )) as never,
+    useServerConfigEnvironmentIds: () =>
+      new Set(state.configLoaded ? [EnvironmentId.make("environment")] : []),
   };
 });
 // Upstream's world: pull requests shown, and the details card open by default.

@@ -52,7 +52,7 @@ import type { EnvironmentPresentation } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { openBots, readBotsSearch } from "./openBots";
 
 /** The outside bots connected to Cue over MCP, and connecting another. */
@@ -224,7 +224,7 @@ function ConnectedRow({
   const [busy, setBusy] = useState(false);
   const access = m(CONNECTED_BOT_ACCESS_LABELS[bot.access]);
   const since = bot.lastUsedAt ?? bot.connectedAt;
-  const time = formatRelativeTimeLabel(DateTime.formatIso(since), now, m);
+  const time = formatRelativeTimeLabel(DateTime.formatIso(since), m, now);
   const active = botRecentlyActive(bot, now);
   const disconnect = async () => {
     const confirmed = await (requestConfirmDialog(

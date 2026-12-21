@@ -30,6 +30,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -311,6 +312,7 @@ const runtimePolicyLayer = RuntimePolicy.layerFromProjectStore.pipe(
       }),
     ),
   ),
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(SqlitePersistence.layerMemory),
 );
 

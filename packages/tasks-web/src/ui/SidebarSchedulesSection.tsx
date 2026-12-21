@@ -29,11 +29,9 @@ import {
 } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useMemo, useState } from "react";
 
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { ScheduledRelativeLabel } from "../../../../apps/web/src/components/settings/ScheduledRelativeLabel.tsx";
-import {
-  scheduleLabel,
-  scheduledTaskDefaultModel,
-} from "../../../../apps/web/src/components/settings/scheduledTasksSettings.logic.ts";
+import { scheduleLabel } from "../../../../apps/web/src/components/settings/scheduledTasksSettings.logic.ts";
 import { stackedThreadToast, toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import {
   Tooltip,
@@ -45,7 +43,6 @@ import {
   useEnvironmentSettings,
 } from "../../../../apps/web/src/hooks/useSettings.ts";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
-import { providerInstanceEntriesFor } from "../../../../apps/web/src/providerInstances.ts";
 import { useProjects } from "../../../../apps/web/src/state/entities.ts";
 import {
   useEnvironment,
@@ -214,8 +211,14 @@ export function SidebarSchedulesSection(props: SidebarSchedulesSectionProps) {
       return;
     }
     const project = projectById.get(effectiveProjectId) ?? null;
-    const providerEntries = providerInstanceEntriesFor(providers, envSettings, effectiveProjectId);
-    const modelSelection = scheduledTaskDefaultModel(envSettings, project, providerEntries);
+    const modelSelection = scheduledTaskDefaultModel(
+      {
+        settings: envSettings,
+        providers,
+        managedPolicy: environment?.serverConfig?.managedPolicy,
+      },
+      project,
+    );
     if (!modelSelection) {
       toastManager.add(
         stackedThreadToast({

@@ -10,7 +10,7 @@ import {
 } from "../../composerDraftStore";
 import { confirmDialogsFor } from "../../confirmDialog";
 import { imageContextReference } from "../../lib/composerContextRecords";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 
 type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];

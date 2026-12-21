@@ -43,7 +43,7 @@ const failedMachine = (
 
 const failedRun = (...machines: UpdateRunMachine[]): UpdateEverythingRun => ({
   localVersion: null,
-  phase: "servers",
+  phase: "updating",
   restartAt: null,
   machines,
 });

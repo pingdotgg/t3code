@@ -167,7 +167,10 @@ export function sortLogicalProjectsByRanks<
 }
 
 /** `computerScoped`: only the projects of the computer the sidebar's Computers section shows. */
-export function useSidebarProjectGroups(computerScoped = false) {
+export function useSidebarProjectGroups(
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  computerScoped = false,
+) {
   const projects = useSidebarComputerProjects(useProjects(), computerScoped);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
@@ -191,6 +194,7 @@ export function useSidebarProjectGroups(computerScoped = false) {
   const unsortedGroups = buildSidebarProjectSnapshots(
     {
       projects: sortOrder === "manual" ? orderedProjects : projects,
+      excludedEnvironmentIds,
       groupScratchProjects: true,
       settings: groupingSettings,
       primaryEnvironmentId,

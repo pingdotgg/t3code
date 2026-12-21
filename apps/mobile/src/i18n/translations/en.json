@@ -240,10 +240,6 @@
   "4254e3d054697333": ["Next reset ", ["time"]],
   "d476966d0432c477": ["Reset ", ["time"]],
   "d4111b58decfa721": "Reset time unavailable",
-  "32d24641fdb16692": "Connect another bot",
-  "bf7f94911a927c62": ["Connect ", ["bot"]],
-  "f5ccb1b5c018dcf4": "Connect to an environment first.",
-  "4a924157a6591780": "Sign in to Cue Connect",
   "7f259835c8818a22": "Enter a URL",
   "f2c28d57ce1b0bae": "Picture in picture is unavailable",
   "3e2baa73d40b4fe6": "Could not open this address",
@@ -454,7 +450,6 @@
   "803b8be95bc84f86": ["Saved to ", ["folder"]],
   "adf5b34fa8c2558e": "Could not save video",
   "5d9ec13a4496fad2": "Could not save image",
-  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
   "02a856cd05be1a3a": "Share",
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Files",
@@ -635,18 +630,8 @@
   "20de429f218cecde": [["name"], " is overloaded"],
   "cc68f10e6c5a1150": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "c303b795dd3f7de9": [
-    ["free"],
-    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
-  ],
   "a2ef71d438eccb33": "Some tasks are waiting for a free CPU.",
   "17fa2f20e4ca5c3f": "Some tasks are waiting for disk reads or writes.",
-  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
-  "d2060de662ae94a6": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Cue’s memory total."
-  ],
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c1063e828b48acfd": "Could not force stop the agent",
   "64fc680292b5ee66": "Force stop the agent?",
@@ -668,6 +653,7 @@
   "70989c70aca57392": "Unsent",
   "52bae2226f9ab016": "Delete",
   "f2c2d92538d121a6": "Failed",
+  "0f5b427987aa98b9": "Draft",
   "886e14ffa9ebceea": "Sends on reconnect",
   "a71dbfe78544267d": ["Delete ", ["title"]],
   "f633934087f0e639": "Pinned",
@@ -690,6 +676,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Working",
+  "7a5fe3b80532692e": "Snooze group",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -701,6 +688,10 @@
     ]
   ],
   "9b51a3499fc09585": "Custom…",
+  "41a56c46e2dd681d": "Unpin group",
+  "4da8560a17b4d404": "Pin group",
+  "11808094777900f8": "Reopen group",
+  "6e8a03b314b28718": "Settle group",
   "9f6b439458af058c": "Connecting",
   "6709f3d2bb833134": "Reconnecting",
   "7ca97056e5a14fad": "Offline",
@@ -815,11 +806,6 @@
   "97be0bc26acbaf9b": "Could not move thread",
   "81e765a9d8205e0d": "This environment's server does not support reordering these threads. Update the server to arrange them.",
   "a43197fc01c3931b": "The thread could not be moved.",
-  "2c48d0c6ee3cc9ec": "now",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
-  "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Settled thread",
   "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
@@ -847,8 +833,6 @@
   "49e9fd60a80f16b4": ["Issue state, ", ["state"]],
   "10970e64555d9978": "Issue state",
   "dba9c00ab2c89e1a": "Unknown author",
-  "1f2a1a01291a134d": ["Closed ", ["time"], " ago"],
-  "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "da726a0e478a93bd": "Edit",
   "c250e7baa84197cf": "Add labels",
   "f44329dc97a47c84": "none",
@@ -923,6 +907,7 @@
   "0e3278a840d97202": "Thread rows",
   "03bc8a7318d5c286": "Manage environments",
   "c1d65ff684515b18": "Scheduled tasks",
+  "66029954dc3532cb": "MCP servers",
   "6c6f3fe0e66aed59": "Usage",
   "3ef2f40a87c9dfca": "Archived threads",
   "2ea232f9a98b7594": "Toggle inspector",
@@ -1307,7 +1292,6 @@
     " that reverses these changes?"
   ],
   "f1a92226021b1db2": "Private",
-  "635cf59a04929016": ["Updated ", ["time"], " ago"],
   "d87f14c8d9a1e099": "Overview",
   "bbb056dfb2f5537f": "Artifacts",
   "1fbb9b3b758e0d32": "Guide",
@@ -2426,14 +2410,16 @@
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
+  "81db114dcfa23e26": "Agent feedback",
+  "84629ebbe25ce4a5": ["Agent feedback · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
+  "889c35cc22f62748": "MCP gateway",
+  "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
-  "115808deb6cce3ae": "Beta: Agent feedback",
-  "0679c5c182b11ff5": ["Beta: Agent feedback · ", ["label"]],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "55e1dbf06069a49a": "Tab order",
   "2d1af586539c9b77": "Hidden",
@@ -2641,6 +2627,7 @@
   "ee3624f690dee81b": "Run now",
   "fd18f42dccbb6610": "Delete task?",
   "323911d52a848a99": "New scheduled task",
+  "6c58d7f5133ae3a8": "Start from an example",
   "151c342d587d346a": "This task no longer exists.",
   "acd51e3666266cfb": "Choose model",
   "a24d19fb446705f6": "No models available",
@@ -2812,6 +2799,8 @@
   "8a0d63098b57730b": "Default workspace",
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
+  "ab8c13ed56c1c28b": "Suggest next prompt",
+  "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
@@ -2866,10 +2855,6 @@
   "9689e15f797be904": "pair",
   "e1bd85c4f298dc02": "add environment",
   "b7fb5519c4fee282": "remote",
-  "03027d58fe8e299a": "Bots",
-  "ddf833746f2f2c60": "connect a bot",
-  "8a35af24764d42b4": "disconnect",
-  "e6cf73445db61cbd": "connected apps",
   "09c824c2dfe2fb8c": "Notifications",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "alerts",
@@ -2943,11 +2928,18 @@
   "732ee0e54c1a3a7a": "default permissions",
   "be92b27f88d00bca": "response streaming",
   "1bc077d73c9484de": "browser access",
+  "df8a013dbb54d56e": "suggest next prompt",
+  "a68b70b8c6e78dfc": "tab complete",
+  "04e194d3cc7ae81e": "autocomplete",
   "9ee8326c8132871d": "auto-settle",
   "e3e59889b55da4b1": "automations",
   "d1b6ae22b856c2b1": "schedule",
   "2a2660f4ff5ab85f": "recurring",
   "ce60d0ef054940d7": "webhook",
+  "6d094f19f872ffda": "Tools",
+  "ee8e6f38359d106a": "MCP servers",
+  "5eaae12d8b0208db": "gateway",
+  "57f61620a52a9a16": "connector",
   "6eefc4a4a2fea182": "Code",
   "ecba5df38e97ffdd": "Projects",
   "820956969bef9b61": "project",
@@ -3067,9 +3059,6 @@
   "ff4857d648aecb3d": "Connect",
   "dfee3fb99d0ae924": "Create one",
   "c692c133fd042255": "Disconnect",
-  "d9a5bc0380fa7ccf": ["Could not disconnect ", ["bot"]],
-  "6d9fcd8bf2dca3f0": ["Connected · ", ["time"]],
-  "82651cb8ff553463": ["Active · ", ["time"]],
   "08cbda46f4044edb": "Not bound",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "0aa4351f9b03a0f4": [
@@ -3164,6 +3153,12 @@
   "267814be0b7b15ce": "No model installed · Choose one to download",
   "782933c101bfbfda": ["No model installed · Add one using ", ["product"], " on ", ["environment"]],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Could not unload the model",
+  "dc6f407ba5e69d41": "Model memory",
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "4e571ddcd370f1fc": "Unload now",
   "de8c535b20542f32": "Forget",
   "c067130b3f0daf9d": ["Forget ", ["title"]],
   "7fd64dbb5d3ef423": "Cloud provider",
@@ -3491,6 +3486,7 @@
   "dd49d96a064a7fc3": "Quote in reply",
   "9291d0f6e8eeb956": "Photo Library",
   "bff221736dc3a885": "Choose Files",
+  "bb79a7ca8beeecaf": "Add Secret",
   "cfa7bb72203c70a8": "Add attachment",
   "d6515e16e908a762": "Take Photo or Video",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
@@ -3509,8 +3505,10 @@
   "d373676784a91203": "closed",
   "24b2406e0c651daa": "merged",
   "4dd0ee6dfdf759be": "Switch model",
+  "d081e3732b61a373": "Add a key or password, kept out of chat",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
+  "18617c48ad63b6fb": "Fork from the last response",
   "1569c234ac53787a": "Start a fresh session",
   "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
@@ -3894,6 +3892,15 @@
   "4cf9f622f256004d": "Workspace folder missing",
   "16b4c53c12aac779": "Choose folder",
   "82bae19370780d87": "Check again",
+  "0019e97b2f3494a0": "Turn on",
+  "10ebf59714ace649": "Servers from your agents' own configs. Add one to T3 Code from web or desktop.",
+  "9f91196ac3d30cab": "Reading your agents' configs…",
+  "8deba54eb5e045d1": "Couldn't read your agents' configs",
+  "c0de756bfd28035a": "No MCP servers found",
+  "db6d9be9e4adf903": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
+  "5b58929ccaaf1135": "SSE transport",
+  "e24849f4b9104688": "Added",
+  "cef1b6a90a93731d": "Unsupported",
   "fcd156036dc2d6e9": "Could not change the workspace.",
   "771498d98b72af60": "This thread will continue in an empty folder. Its conversation stays here.",
   "c2998382ff71411f": "The conversation stays with the thread. Files stay in their current folder.",
@@ -3927,6 +3934,7 @@
   "9993eae2878cea04": "Compacting context",
   "c00fece8b9e39d92": "Loading earlier activity…",
   "98445e1881643eb7": "Load earlier activity",
+  "f583165987358d39": "Waiting to retry.",
   "d78f456d2f703d4b": ["Resumes ", ["date"], "."],
   "d9bd02973d2041d5": ["Reset ", ["date"], "."],
   "08dda9f2f412fd4b": ["Resets ", ["date"], "."],
@@ -3937,6 +3945,7 @@
   "7d916906b652735a": "Request copied. Send it to your workspace admin.",
   "f67e08a6379e5113": "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
   "b152a7ea4ea18e5b": "Review your usage settings in ChatGPT.",
+  "248c22f54b1a8665": "Usage limit reached. Waiting to retry.",
   "b67b773912cc66c3": ["Usage limit reached. Resumes ", ["date"], "."],
   "848872c6a6fcce86": ["Usage limit reached. Reset ", ["date"], "."],
   "e071a7d8652e5d25": ["Usage limit reached. Resets ", ["date"], "."],
@@ -3982,6 +3991,17 @@
   "e83195b8efce45d6": "The side chat is no longer available.",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
   "ca4a81232e0343af": "Could not send the side chat message.",
+  "cc40fa7b1a0a2f5b": "Save this key privately?",
+  "2cb9e12025a5b275": "Save these keys privately?",
+  "be73d131bed13c80": [
+    ["names"],
+    " looks like an API key. Save it to a private file and the chat shows only its name. The agent's commands can read it for 24 hours."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours."
+  ],
+  "701a74d85479226f": "Add a secret",
   "f79e35cb72c72980": "Queue",
   "106be1e8dc6f2be8": "Steer",
   "c09ec4b564598a2f": "Restart",
@@ -4038,55 +4058,6 @@
       }
     ]
   ],
-  "b3f11f03195b5d6b": "Weekly",
-  "e55b6868eba798d4": "Session",
-  "9cdef6d684681d39": "Monthly",
-  "bc16681dd895f297": [["ready"], " of ", ["total"], " ready now"],
-  "1d3c43da6f19c73b": "Refresh needed",
-  "e3850871b1b234e2": "Incomplete reading",
-  "fc18083961f52b71": "Some models available",
-  "2b6ecc8373491465": [["limit"], " limit reached"],
-  "9977241166f6d901": "Ready now",
-  "8d5e528dbc9f8bd6": [["percent"], "% locked"],
-  "6fbe3421e2527dd8": "Reset time unknown",
-  "c869bd16674a6906": [["ready"], " ready · ", ["blocked"], " blocked"],
-  "c56ece1ac6850be6": [["current"], " of ", ["accounts"], " reporting"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " ready"],
-  "c89b3fb569acc63f": [["current"], " of ", ["accounts"], " current"],
-  "d6139ba34dc6f626": [["percent"], "% available"],
-  "ccef55b7b4072319": [["amount"], " of ", ["capacity"], " ", ["plan"], " equivalents"],
-  "de16fd676666f667": [["amount"], "× a full account"],
-  "306dd5e42c1a131d": "Weighted by plan",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " current"],
-  "97c571f70aed6998": "Last reported",
-  "0f0acb687c7477c6": ["Unlocks ", ["time"]],
-  "5fa0a44d11531c75": "Unlock time unknown",
-  "4bf6211e5871f29b": ["Refills ", ["time"]],
-  "6bbf019322d4310a": "$0 cap",
-  "bb6aa9672acc773d": "Reset later than usual",
-  "864a3c4e018e6a72": "Low",
-  "ee52e0a89639448b": "Over pace",
-  "5cbeab7bc06cd98b": "Unlocks",
-  "9119efe941b9fc8c": "Locked",
-  "276acd81f29d4716": "Time elapsed",
-  "167d2f02c9a0f1d7": "Time left",
-  "bf936b6d699babfd": [["provider"], " · Schedule"],
-  "52e452daee895624": "Schedule",
-  "1457610d73b621a6": "Assumes no further use",
-  "b1f90e0f1b4b84fc": "Pool average",
-  "380fb413605f5c81": "Find account",
-  "8f9fffc1bb483d73": [["count"], " machines"],
-  "194095a54a185d97": ["Latest from ", ["machine"]],
-  "ccb97879b506c43f": "No matching accounts",
-  "e8a75e18a8125e39": ["Show all ", ["count"], " accounts"],
-  "87d200a35fe8a47f": "Hide emails",
-  "1c398ff47bd0c86e": "Show emails",
-  "77b53011404ee47b": "Quota used",
-  "4dfd4d0da31e7372": "Quota left",
-  "b56f8aa608e67c48": "Reset time",
-  "ea9e126a6642207e": "Countdown",
-  "82a7e6d3551f8e04": "Counted",
-  "56391cb324474b10": "Other reading",
   "5994784ab1680709": "Using…",
   "490557ab1227b83b": "Use a reset credit?",
   "29178d667d6088bb": "Use credit",
@@ -4171,7 +4142,6 @@
   "71c5c59d780cc21a": "Voice transcription failed.",
   "d5c3087874b4aaba": "Could not send the answer",
   "a39bd5adbd093b60": "Needs you",
-  "d468c34ed4d4c170": ["asked ", ["time"]],
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "2aba4111ef8b63ea": [["choice"], " needs a reason."],
   "c1b3a8d67bf48697": "Ask the agent first",
@@ -4187,7 +4157,6 @@
   "c5b5baa12282ba8b": "It cannot go on until its workflow version is registered again.",
   "3c1a42111c032ddc": "It waits for you to resume it.",
   "a5c7dbc7c3a4452d": "It tries again by itself, or resume it now.",
-  "9c37dfce9fdbb448": [["workflow"], " · started ", ["time"]],
   "cc1e7cb932c643db": "Loading the run's steps…",
   "2f5a7fc2b59e90be": "Loading the run…",
   "1560ba9b106abab6": "Could not load the run",
@@ -4200,9 +4169,6 @@
   "6f9212ed860d178f": "Done",
   "8594db67359d5fac": ["Answered ", ["choice"]],
   "65ce18ed9e68a629": ["Answered ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["by you, ", ["time"]],
-  "71c95a5976a3f601": ["answered ", ["time"]],
-  "2f09590a7f4f03e3": ["by ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Withdrawn by ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Withdrawn by ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Watch live",
@@ -4507,56 +4473,6 @@
   "4cdb2df34a972b7a": "Bring this thread's latest turn into its source",
   "2a91e070e09c10f2": "Commit, branches, repositories",
   "0bd50ddaa62021e1": "Commit, files, branches",
-  "6241613a3f318352": "Open the Control UI, then + and Plugins, and choose Add MCP server.",
-  "32d4f2bfe10b233d": "Paste the URL, and choose Streamable HTTP and OAuth.",
-  "5788fa069068d1f3": "Select Sign in for it under Settings → MCP.",
-  "b1452506ac0b94fd": "Add t3code under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth.",
-  "42134b796d771b20": "Run hermes mcp login t3code.",
-  "6ab787ab74ebe25a": "On a remote host, paste the final URL back when asked.",
-  "012db8569358c819": "Send this message to any of your Grok Bots.",
-  "28272d39ee590dff": "Shared with all your Grok Bots.",
-  "486501baacfef344": "Send this message to Muse.",
-  "31326bbf608142a3": "In OpenBot, open Connections, then Add custom MCP, and paste the URL.",
-  "1b5edbe56e62bc2c": "Open poke.com/integrations/new.",
-  "e9c8f29623ca868e": "Paste the URL and add the integration.",
-  "bf3820a32b27b806": "In Claude, open Customize, then Connectors.",
-  "1c4f80ecded69e28": "Choose Add custom connector and paste the URL.",
-  "da6544f1b2a5ff37": "The Free plan allows one custom connector.",
-  "3e471b43f85cfdd0": "Open chatgpt.com/plugins on the web, then + and Add custom MCP server.",
-  "70ede01e8b33908a": "Paste the URL. Choose OAuth.",
-  "1584ac6104a32261": "Create it as a plugin, then install it.",
-  "bfc01d4f6a9097b3": "In Gemini, open Settings, then Connected apps.",
-  "928f963f58d98b21": "Choose Custom apps, then Add, and paste the URL.",
-  "280589b428f52764": "In Instinct, open Settings, then MCP connections, if your account has it.",
-  "e6f1128f8a926ccc": "Add a remote MCP server with OAuth.",
-  "fbe4817d2282af64": ["Open in ", ["app"]],
-  "40c30cb1f107e528": ["Copy URL and open ", ["app"]],
-  "aad799ddb3be5d22": "URL copied",
-  "066001599b487d19": ["Copy message and open ", ["app"]],
-  "f4b1dbf0f214c2f8": "Message copied",
-  "dfe063c48b87bb86": ["Add Cue in ", ["app"], "."],
-  "068855623d0560e0": ["Paste this URL in ", ["app"], "."],
-  "bb02681078a42e8e": ["Send this message to ", ["app"], "."],
-  "554b98a7e91a5d4a": ["Run these where ", ["app"], " runs."],
-  "7604d23159330576": "When the app opens the sign-in page, choose what it may do and approve with your Cue Connect account.",
-  "cb42e776c3f3f4cc": [
-    "When ",
-    ["app"],
-    " opens the sign-in page, choose what it may do and approve with your Cue Connect account."
-  ],
-  "bf3245fe9c2cd02c": "Checking Cue Connect…",
-  "ee97e49e929445aa": [
-    "Bots need a public address to reach ",
-    ["environment"],
-    ". Cue Connect gives it one."
-  ],
-  "b86ac7b812ed1581": ["Can't check Cue Connect on ", ["environment"]],
-  "b86fcf2af2cfca98": [["environment"], "'s Cue Connect is offline"],
-  "bac852974e3d3810": ["Turn on Cue Connect for ", ["environment"]],
-  "25820e41dd28d557": ["Open Bots in Cue on ", ["environment"], " to turn it on."],
-  "24d32cdf221d9414": ["Connect from ", ["environment"]],
-  "5fec27d54e38a38c": ["Open Bots in Cue on ", ["environment"], " to finish there."],
-  "22842968a1d29654": "Can start work",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
@@ -4568,11 +4484,6 @@
   "ece7c59acc26a52f": "Resolving deltas",
   "72ff7998c0bc5796": "Checking out files",
   "f999afca00c8768e": "Stalled",
-  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
-  "e642f01c7ae55412": [
-    ["organization"],
-    " manages Cue updates. Only stable releases can be installed."
-  ],
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
   "82c17aed007413e9": [["organization"], " limits threads to Auto."],
@@ -4582,7 +4493,6 @@
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
-  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
   "dd55ffa14363ed2b": [["organization"], "'s policy does not allow importing browser cookies."],
   "dd955cc248d3f3c2": [
@@ -4593,13 +4503,6 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
-  "040ed362d27c9ea7": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -4607,7 +4510,6 @@
   "173fdc5b4643db9d": "Not installed on this machine.",
   "844111bf06abda7b": "Needs Keychain access to read its cookies.",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
-  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
   "a9c9b92f663fa340": "Importing from this browser isn't possible on this platform.",
   "d8429a8868b599d8": "The system keyring could not be accessed. Make sure your desktop keyring is running and unlocked, then retry.",
@@ -4987,6 +4889,14 @@
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",
+  "2006d0a0a9f8ebcb": "Name",
+  "8952c7b5414527c2": "Add to message",
+  "6ea1dcffff0db492": "This message already has a key with that name.",
+  "f5a4f5ff72463432": "Use letters, digits and underscores, starting with a letter or underscore.",
+  "045c9363e47784ef": "Could not save the secret. Try again.",
+  "3e18133e696d7e8c": "Paste as text",
+  "f68ff0d3f701cb10": "Save privately",
+  "be8d454af1a073e6": "The key was taken out of your draft. Paste it again to retry.",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
@@ -5861,26 +5771,6 @@
       {
         "one": ["Tried to send ", ["count"], " message"],
         "other": ["Tried to send ", ["count"], " messages"]
-      }
-    ]
-  ],
-  "209371b67b71a45f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Started a sign-in ", ["count"], " time"],
-        "other": ["Started a sign-in ", ["count"], " times"]
-      }
-    ]
-  ],
-  "2925966256eec475": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to start a sign-in ", ["count"], " time"],
-        "other": ["Tried to start a sign-in ", ["count"], " times"]
       }
     ]
   ],
@@ -7201,13 +7091,36 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "cbf47c59b0ae22c4": "Signed in",
+  "a41f942a5d5544d7": "Needs sign-in",
+  "c7b3ae5f93e6f973": "Other servers",
+  "e68dd637d9cfef4e": "The MCP gateway is off, so you can't sign in here.",
+  "ebdbdde697bb064d": "The MCP gateway is off, so agents don't use these sign-ins.",
+  "8fe865d8891b046f": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
+  "62f675cebd956a18": "Turned off",
+  "a866c1f3275eeca9": "Turned off in settings. Cue still holds its sign-in.",
+  "0462bb0803bc46c8": "Local",
+  "095003f611e443e7": "Runs on this machine. Cue still holds its sign-in.",
+  "4fb23f60717d69d3": "Plain HTTP",
+  "99250f9101340b14": "Plain HTTP to another machine; Cue won't send it a sign-in. Cue still holds its sign-in.",
+  "eb18941d08cbd941": "Unreachable",
+  "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
+  "6e26e63dc5feafca": "Uses headers",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
+  "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
+  "599789f783e8fee1": "No sign-in",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
+  "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
+  "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
+  "d3e70094fd583a91": "Plain HTTP to another machine; Cue won't send it a sign-in.",
+  "87f474254f5564fe": "Turned off in settings.",
+  "d6064ab3de2ceb9b": "Forget this send attempt?",
+  "95f6e6eb39eb739a": "Delivery is unconfirmed. The original message may still arrive.",
+  "5862b59a59f2ffb3": "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
   "df4fdf30955a7955": "Compacting before the cache expires…",
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
   "29996e99c60908c9": "Context compacted before sending",
-  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
-  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
-  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -7252,7 +7165,6 @@
   ],
   "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
-  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
@@ -7261,32 +7173,17 @@
     ["host"],
     "."
   ],
-  "513bf7365d7a7b03": [
-    "This client requires a newer server. Update Cue on ",
-    ["host"],
-    " to connect."
-  ],
   "061db4286660c980": "This device is offline",
-  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
-  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
-  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
   "1264a8595d7f54c0": "This device's clock is off",
-  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
-  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], "'s tunnel is offline"],
-  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
-  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],
   "e10f24b8aaffb6cc": ["Secure connection to ", ["host"], "'s tunnel failed"],
   "89afd6fd3f7e1da0": [["host"], "'s tunnel refused the connection"],
   "b55a208cde6310e5": [["host"], " did not answer in time"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
-  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
-  "51b43f939d4ffd37": "This device can't reach Cue Connect",
   "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
-  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
   "d8acbd125d2486c5": [
     "On a device already connected to ",
     ["host"],
@@ -7299,59 +7196,26 @@
     ["host"],
     ", open Settings > Sharing & access and approve this device."
   ],
-  "8b08906c2d7b1110": [
-    "Or run `cue auth connect-device approve ",
-    ["code"],
-    "` on ",
-    ["host"],
-    "."
-  ],
-  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Turn on automatic date and time on this device and on ",
     ["host"],
     ", then retry."
   ],
-  "79707094de74b10e": [
-    "Open Cue on ",
-    ["host"],
-    ". Signed in to Cue Connect, it reconnects on its own."
-  ],
-  "8d0491b6cf5409c1": [
-    "If it still fails, open Settings > Sharing & access on ",
-    ["host"],
-    " and turn Cue Connect off and on."
-  ],
-  "98b4e342ab47340b": [
-    "This device's session on ",
-    ["host"],
-    " expired. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
-  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
   "39eb7a38b5f05efa": [
     "A VPN or Tailscale exit node on ",
     ["host"],
     " can block the tunnel (port 7844). Turn it off or allow the tunnel."
   ],
-  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Make sure ", ["host"], " is awake and online."],
-  "f8b9a652fb2c07c2": "Restart Cue on this device.",
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
     " from this device and add it again."
   ],
-  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
   "e074b845dd506894": "Check this device's internet connection.",
-  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
   "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
   "1a91e028fcc66d25": "Try another network, or add a direct route such as a Tailscale address.",
-  "1f0da1463b817917": [
-    "This device's sign-in to ",
-    ["host"],
-    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "a13e24621d73dee1": [
     "This device's sign-in to ",
     ["host"],
@@ -7359,10 +7223,8 @@
     ["host"],
     "."
   ],
-  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "febd60fc49e52e52": [["host"], " tunnel"],
-  "385dfa28c2b0497a": ["Cue on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "HTTP status",
   "5097e97ca9105f0b": "Attempts",
@@ -7376,15 +7238,7 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
-  "6e66025ef63b0d64": [
-    "This address now runs a different Cue install (",
-    ["actual"],
-    ", not ",
-    ["expected"],
-    "). Remove this connection and add it again."
-  ],
   "4ae4eca99dafb0dc": "This device is waiting for approval on the host.",
-  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
   "306dc7a7b3d1ea18": [["host"], " froze for ", ["seconds"], "s"],
   "3fefb8cc98706b0e": [
     "Its CPU is overloaded (load ",
@@ -7400,35 +7254,22 @@
     ],
     ")."
   ],
-  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
     ["host"],
     ", a different machine. Add it as its own environment instead."
   ],
-  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
-  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
-  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
   "967e098b5f1cd486": "Available",
   "e5178e2feb17b236": "Connecting...",
   "fc6c336587b4276a": "Waiting for approval on the host",
-  "21d591df231d252f": [
-    "Cue can't reach this computer right now (",
-    ["reason"],
-    "). It keeps trying."
-  ],
   "41fc7348cf720a15": "Reconnecting...",
   "3f7a4f552eb9ee75": "Connected",
-  "e30216308218f01e": "Update needed",
-  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
-  "b80359d3d48ebe13": "Can't connect to this computer",
   "9dbe8b76006179c9": "Connection failed",
   "d6cc08524015978e": "Waiting for approval",
-  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
   "d1e6755c9ba29266": [
@@ -7470,23 +7311,7 @@
   "4f334daae8d6f5fd": "This browser cannot receive the device's WebRTC stream.",
   "f1b60a28c714227b": "This browser cannot decode the Android stream (WebCodecs unavailable).",
   "65dacd78e64ee408": "This browser cannot decode this device's stream (WebCodecs unavailable).",
-  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
-  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
-  "199f90c095a15ab6": [
-    ["lead"],
-    ". Pair this device again with full access in Settings, Connections."
-  ],
-  "f7f4d00376c94fa4": [
-    ["lead"],
-    ". Install them by running ",
-    ["command"],
-    " in Terminal, then try again."
-  ],
-  "b6e3bf60c237de59": [
-    ["lead"],
-    ". Try again, and if it keeps failing, check that your computer is connected."
-  ],
   "94bf1f38fc8b649e": [["host"], " did not confirm the message within 60 seconds."],
   "43f8b64a91308514": "Git URL",
   "6e7f53f8debf9323": "URL",
@@ -7515,73 +7340,6 @@
   "bebb7714dd6b1312": "Hint: Check that automatic date and time is enabled on both devices, then try again.",
   "a0d101eb315155fe": "Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
   "60cda93de4503e9b": "Hint: Try again. If the problem continues, copy the trace ID.",
-  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
-  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
-  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
-  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "5bbae43a6af9953d": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute behind."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes behind."
-        ]
-      }
-    ]
-  ],
-  "37f5b1fbcb0b969f": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute ahead."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes ahead."
-        ]
-      }
-    ]
-  ],
-  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
-  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
-  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
-  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
-  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
-  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
-  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
-  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
-  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
-  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
-  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
-  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
-  "3dcd67caa0bd9f69": [
-    "Cue Connect couldn't set up access for this computer right now (failed at ",
-    ["stage"],
-    "). Try again in a few minutes."
-  ],
-  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
-  "68fdc52a6e59f582": [
-    "Your account already has its maximum of ",
-    ["maxTunnels"],
-    " computers on Cue Connect. Remove one you don't use, then try again."
-  ],
-  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
-  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
-  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
-  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
   "2047a3b7ca77f365": "Could not load relay DPoP proof key.",
   "9516251633488486": "Relay DPoP access token exchange timed out.",
   "1860144bdea16f13": "Relay environment listing timed out.",
@@ -7632,15 +7390,6 @@
   "732a89aba392f0e2": "Relay granted unexpected DPoP access token scopes.",
   "5f452876d6f22e93": "Could not create relay token DPoP proof.",
   "5ccb5d6ac62fb4c4": "Could not create relay request DPoP proof.",
-  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
-  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
-  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
-  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
-  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
-  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
-  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
-  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
-  "de81eb3963a02ec7": "Could not load Cue Connect data.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
   "0521142bfed308ba": [
@@ -7692,7 +7441,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
-  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "b4761d662bed1fc9": "Cannot fork from the last response.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
   "dd60f32ec278b01d": "Agent tools",
@@ -7711,7 +7460,6 @@
   "805d4132c9755233": "Versions have not been checked. Reconnect the host and check versions.",
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
-  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "No DPoP signer is available to authorize the environment request.",
   "1cc3606699b32265": "Could not create the environment request authorization proof.",
   "b99d23b1147d1483": "No relay authorization service is available for the environment request.",
@@ -7953,8 +7701,6 @@
   "94e485621988ab44": ["Path: ", ["path"]],
   "ff56417bdb195448": ["Environment: ", ["environment"]],
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
-  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
-  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
@@ -7964,20 +7710,7 @@
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
-  "52339c679e919d92": [
-    "Could not confirm that the server resumed on Cue ",
-    ["version"],
-    ". Reconnect to check the update outcome."
-  ],
-  "f0e765df45f12561": [
-    "The Cue ",
-    ["version"],
-    " update ended before the server accepted the restart."
-  ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
-  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
-  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
   "65a0c52354e19a48": [
     "This ",
@@ -8019,7 +7752,6 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
-  "eb0e4539e69e9083": "Cue tools",
   "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
@@ -8176,8 +7908,8 @@
   "dd07bcf545851ad4": "Could not send feedback to OpenAI",
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1m",
   "99176868269d7231": "More",
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
@@ -8201,7 +7933,6 @@
   "86fd5e56fce46f08": "Configured hook",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
-  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8974,90 +8705,6 @@
       }
     ]
   ],
-  "b2ac3ece37dac7f9": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Created Cue threads",
-        "declined": "Declined to create Cue threads",
-        "failed": "Failed to create Cue threads",
-        "inProgress": "Creating Cue threads",
-        "other": "Creating Cue threads",
-        "stopped": "Stopped creating Cue threads"
-      }
-    ]
-  ],
-  "14b4e50519d1976c": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a Cue thread",
-        "declined": "Declined to start a Cue thread",
-        "failed": "Failed to start a Cue thread",
-        "inProgress": "Starting a Cue thread",
-        "other": "Starting a Cue thread",
-        "stopped": "Stopped starting a Cue thread"
-      }
-    ]
-  ],
-  "4f1839ffd0b63926": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed Cue threads",
-        "declined": "Declined to list Cue threads",
-        "failed": "Failed to list Cue threads",
-        "inProgress": "Listing Cue threads",
-        "other": "Listing Cue threads",
-        "stopped": "Stopped listing Cue threads"
-      }
-    ]
-  ],
-  "a19b2f9e7fe1ed08": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Read a Cue thread",
-        "declined": "Declined to read a Cue thread",
-        "failed": "Failed to read a Cue thread",
-        "inProgress": "Reading a Cue thread",
-        "other": "Reading a Cue thread",
-        "stopped": "Stopped reading a Cue thread"
-      }
-    ]
-  ],
-  "7314980cabed3622": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Sent to a Cue thread",
-        "declined": "Declined to send to a Cue thread",
-        "failed": "Failed to send to a Cue thread",
-        "inProgress": "Sending to a Cue thread",
-        "other": "Sending to a Cue thread",
-        "stopped": "Stopped sending to a Cue thread"
-      }
-    ]
-  ],
-  "180693c6b9f8a944": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Waited for a Cue thread",
-        "declined": "Declined to wait for a Cue thread",
-        "failed": "Failed to wait for a Cue thread",
-        "inProgress": "Waiting for a Cue thread",
-        "other": "Waiting for a Cue thread",
-        "stopped": "Stopped waiting for a Cue thread"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -9083,20 +8730,6 @@
         "inProgress": "Updating background waits",
         "other": "Updating background waits",
         "stopped": "Stopped updating background waits"
-      }
-    ]
-  ],
-  "302e6adbf7a2595f": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Requested an interrupt of a Cue thread",
-        "declined": "Declined to interrupt a Cue thread",
-        "failed": "Failed to interrupt a Cue thread",
-        "inProgress": "Interrupting a Cue thread",
-        "other": "Interrupting a Cue thread",
-        "stopped": "Stopped interrupting a Cue thread"
       }
     ]
   ],
@@ -9744,20 +9377,6 @@
       }
     ]
   ],
-  "67ad99d955a275ef": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated Cue thread metadata",
-        "declined": "Declined to update Cue thread metadata",
-        "failed": "Failed to update Cue thread metadata",
-        "inProgress": "Updating Cue thread metadata",
-        "other": "Updating Cue thread metadata",
-        "stopped": "Stopped updating Cue thread metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -9937,20 +9556,6 @@
         "inProgress": "Removing an MCP server",
         "other": "Removing an MCP server",
         "stopped": "Stopped removing an MCP server"
-      }
-    ]
-  ],
-  "e20015d39b73d90a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a sign-in",
-        "declined": "Declined to start a sign-in",
-        "failed": "Failed to start a sign-in",
-        "inProgress": "Starting a sign-in",
-        "other": "Starting a sign-in",
-        "stopped": "Stopped starting a sign-in"
       }
     ]
   ],
@@ -10153,7 +9758,6 @@
   "dd4c9171aa1932db": "Context handed off",
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
-  "93ccde4017dc0a2e": "Feedback for the Cue team",
   "804788512db53b4b": ["Link ", ["target"]],
   "3731506899160dae": "Tool call",
   "91fd96002f12aebc": "Plan updated",
@@ -10216,9 +9820,7 @@
   "db5c97ba37b447fc": "View relay",
   "ab1791be94df42b5": "Inspect managed relay connectivity.",
   "c4753af3e09f2b90": "Manage relay",
-  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
   "131302c65dab486f": "Configure relay (admin)",
-  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Connect to this environment to view this session’s permissions.",
   "e15223b5e89cdd51": "This environment did not accept your session. Reconnect to try again.",
   "599f8a0035749616": "Could not verify your permissions. Retrying automatically.",
@@ -10233,6 +9835,48 @@
   "099eef32a2cf82a1": "Image template",
   "26916b8f5cd2d44b": "Email template",
   "06b52c7c27f85367": "Slack template",
+  "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
+  "c2e3c3c3b63ea680": "Open VSX took too long to respond.",
+  "027f403ccd41459f": "Open VSX search is unavailable right now.",
+  "4d61476f04edf4a9": "Open VSX returned an unexpectedly large response.",
+  "2e694fc04d46f45a": "Open VSX returned an unreadable response.",
+  "84f1da06fe6a969e": "Open VSX returned an unreadable search response.",
+  "ec69f8d97868d1c4": "Open VSX theme details are unavailable.",
+  "6319cbefc79efd83": "Open VSX returned an unexpectedly large detail response.",
+  "ebae9b409a1fa046": "Open VSX returned an unexpectedly large manifest.",
+  "2d4b659296aa63ad": "Extension manifest",
+  "f6984f01415c7949": "Open VSX returned unreadable theme details.",
+  "97bc0c1adce990b6": "Open VSX theme details are unavailable right now.",
+  "b1af34ecfb358375": [["description"], " is not valid JSON."],
+  "d7c1bbca6cd628f4": "Theme path is not a safe relative package path.",
+  "ce1beeedeb1b46a6": "Theme path escapes the extension package.",
+  "9c16b6c4dda2ddbd": "That extension package has no ZIP directory.",
+  "8960d0b3fbb841c4": "That extension package has an invalid ZIP directory.",
+  "037fb626ffb2a749": "That extension package has too many files.",
+  "71a445a24349db4f": "That extension package has unsupported ZIP64 metadata.",
+  "470973131e369710": "That extension package expands beyond the safe import limit.",
+  "d433b9cbdfdd059a": "That extension package has an unsafe compression ratio.",
+  "1c56b4b9364b22d4": [["description"], " is missing from the extension package."],
+  "95745db4630ee73f": [["description"], " has unreadable size metadata."],
+  "9d8ceefbe758be27": [["description"], " is too large."],
+  "331d927b0401fd43": "Theme includes are nested too deeply.",
+  "a9fea5530c531a91": "Theme includes contain a cycle.",
+  "fecee82bdd64ccc9": "That extension references too many theme files.",
+  "91c6c1ad2a9d6a9c": "That Open VSX theme could not be downloaded.",
+  "4af9ddcb8e34d86e": "That theme extension is too large to import safely.",
+  "a70a730797ff0829": "That Open VSX extension has no readable manifest.",
+  "1c63acc81dd47294": "That Open VSX extension manifest is too large.",
+  "7f5db54c4b687546": "That extension does not contain color themes.",
+  "89d828d37f0323e9": "That extension contains too many color themes to import safely.",
+  "75c450c2fa57ab13": "That Open VSX theme has no readable checksum.",
+  "0e3160abf579fbe3": "That Open VSX checksum response is invalid.",
+  "d714ff16813afa89": "That Open VSX theme has an invalid checksum.",
+  "5567f39cde88160b": "That Open VSX theme failed its integrity check.",
+  "4d514e1225a5edba": "That Open VSX extension package could not be opened.",
+  "fa5e7cd6b78fa81f": "That extension package does not match the selected Open VSX theme.",
+  "db8f903a7fe7f4bc": "That extension package does not match its advertised license.",
+  "1e04834c2ea257b5": "One or more color themes in that extension could not be imported safely.",
+  "c6b2ce032370ce8d": "That extension has no compatible color themes.",
   "a9fc75232c0c5868": [["ms"], "ms"],
   "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
   "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
@@ -10243,20 +9887,7 @@
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "01decf9c9936c932": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Cue did not open it."
-  ],
-  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
-  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
   "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "26add354dc325aee": "This link names a repository Cue cannot read.",
-  "2dfb972a1bbb9015": [
-    "After you stop, ",
-    ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
-  ],
   "3dddfb8a85fbfab9": [
     "After you stop, ",
     ["environment"],
@@ -10300,15 +9931,8 @@
   "40c8e225eed10ca7": "Update a scheduled task",
   "0e50139ae52e8574": "Delete a scheduled task",
   "426e688beafeafb5": "Ask for a secret",
-  "33038caa1d280cc9": "Create Cue threads",
-  "0e6b3286a10adb81": "Start a Cue thread",
-  "98ebf2bffe54387f": "List Cue threads",
-  "b7d43b85c5c812c0": "Read a Cue thread",
-  "dea26174ad092fbe": "Send to a Cue thread",
-  "50b7706cbf7c432b": "Wait for a Cue thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",
-  "7487174bcc554edf": "Interrupt a Cue thread",
   "c2df5bdda884d8bc": "Hand off thread to a git worktree",
   "d27ed5407327d529": "Get thread worktree status",
   "fc504215ae399b8d": "Get preview browser status",
@@ -10355,7 +9979,6 @@
   "b8f026420851a65e": "Search thread content",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
-  "7f0772f6cd623614": "Update Cue thread metadata",
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
@@ -10383,6 +10006,31 @@
   "adc1435d48c7bf60": "Render an HTML page",
   "badd5d18a9ce67c5": "Send a message",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
+  "ad2f325760285323": [
+    "The color for \"",
+    ["role"],
+    "\" must be a literal CSS color such as oklch(0.62 0.2 280)."
+  ],
+  "d5dfb268e502f3b3": "Theme colors must be objects.",
+  "dd60a46ac888eaea": ["\"", ["role"], "\" is not a supported theme color role."],
+  "8a864eb35972718e": "Add at least one color role to the theme file.",
+  "e2d0451ba6d5d4b9": ["The theme's \"", ["name"], "\" must be a literal CSS color."],
+  "3dd8c94d9649c4fd": "Theme files must contain a JSON object.",
+  "707881616f159f66": ["This theme file uses an unsupported version. Expected ", ["version"], "."],
+  "5b6419104919e4c6": "Theme files need a name (48 characters or fewer).",
+  "fca3d4d32e9d71cf": "Theme files need an appearance of \"light\" or \"dark\".",
+  "5333882d6c788a59": "Theme files need a colors object.",
+  "0e8dde6012141c76": "Theme ids may only contain lowercase letters, numbers, and hyphens.",
+  "3d51a008799623ef": ["The theme id \"", ["id"], "\" is reserved."],
+  "1b5616c4e07395de": "Theme collections need a valid id and label.",
+  "ba7d611583efec3f": ["Theme CSS must be text of ", ["max"], " characters or fewer."],
+  "2824b01c94cdc642": "Theme variants must be an object.",
+  "cae547f9f04e2b93": "Theme variants may only be named \"light\" or \"dark\".",
+  "52655ea85f8fb5ab": [
+    "Theme variants must not repeat the base appearance \"",
+    ["appearance"],
+    "\"."
+  ],
   "c6fd2848c9e031cd": ["License entry ", ["number"], " is not an object."],
   "2b05c9878fcc5d2a": ["License entry ", ["number"], " has an invalid shape."],
   "16cb762620e33d30": "The open-source license manifest has an unsupported format.",
@@ -10406,6 +10054,8 @@
   "68a6002c522ab033": ["Read file +", ["count"], " more"],
   "27b24e3e8eaada60": ["Read ", ["path"], " +", ["count"], " more"],
   "1eda8f0046341481": ["Read ", ["path"]],
+  "15166c1be00d83be": "Unavailable",
+  "9934be8a15d616f3": [["amount"], " (partial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -10484,6 +10134,9 @@
   "83f1507db48c66df": "resets now",
   "39adbae8d6cc5a6e": ["in ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "That theme file is not valid JSON.",
+  "891e0ec4c7b45484": "VS Code theme",
+  "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
   "816a5b426cba009e": "Archive",
   "16da8b4d8924a6a2": "Chat",
   "e16a5f04ad34bea6": "Edit scheduled task",
@@ -10498,7 +10151,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "6cf9139276fa6e69": "Cue, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
@@ -10515,17 +10167,6 @@
   "88e62b27bfc8fb32": "draft",
   "63e273eb1ff6ddca": "Page",
   "c9891dc3d7c338f5": "URL",
-  "1f2cb8dd96ddd135": "Message",
-  "d320dad5d4eedccf": "Apps that require their own client ID cannot connect.",
-  "381072ded9878d44": "Back to commands",
-  "8b94317e9609dcb6": "Back to one click",
-  "57b9a55253f274f2": "Set up another way",
-  "5ab4ea47eb890f9a": "Connect the bots you already use. They can make tasks, read threads and start work in Cue.",
-  "b4be82e1eecc674d": "Something else…",
-  "8ac38c4f56b63ccc": ["Connected · ", ["count"]],
-  "39739ff3408efd41": "Connect a bot",
-  "46709338bfe9042f": ["Disconnect ", ["bot"], "?"],
-  "8967d54e1f706ff6": "It loses access to Cue until you connect it again.",
   "9ee0c5645942e818": "Selection",
   "5e7ade367149c2f6": "Requested changes",
   "b2d4ffc7fcb9625e": "Element",
@@ -10621,6 +10262,8 @@
   "fd9d2ae3840573a0": "Saving and sharing files is unavailable on this device.",
   "5190febb53736f24": "Could not open the share sheet. Try again.",
   "b90994319a7ac242": "No app on this device can show this format. Save or share it to open it elsewhere.",
+  "624eea0e74492d5d": "This file opens in the file viewer.",
+  "6d55f7af5d5b5d2c": "Open",
   "cca98c0d56cffc58": "The file could not be opened. Check the connection and try again.",
   "4d258e6c91caf3af": "Could not download the attachment. Check the connection and try again.",
   "9767cd85f2cdc1fd": "Could not prepare the attachment for sharing.",
@@ -10725,6 +10368,7 @@
   "3326a14ee3ac5341": "Add to chat",
   "3751256d2cd6d469": "Copy full path",
   "a8d56811af708de0": "Copy relative path",
+  "0a669d9783403000": "Open diff",
   "e3c66e03f487e479": "Copy URL",
   "dc739255cb39d311": "Open in file viewer",
   "bfea4e1c08096661": "Saving video…",
@@ -11159,11 +10803,6 @@
   "f85063dff043ecce": ["Address ", ["url"], ". Show the browser controls"],
   "c2e9b932ea44799a": "Exit picture in picture",
   "ae2afe28c1d8d481": "Picture in picture",
-  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
-  "4db514af7469aa2b": [
-    ["environment"],
-    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
-  ],
   "ca6caf15eddf0fb3": "The upload was refused.",
   "1e1462aa94650d01": "Could not save the download",
   "e0dba26c06830eb7": "Choose files",
@@ -11192,86 +10831,6 @@
       "t": "s"
     }
   },
-  "5d4a9a79493eb94c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs input"],
-        "other": [["count"], " need input"]
-      }
-    ]
-  ],
-  "8d20432f01f27297": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " finished"],
-        "other": [["count"], " finished"]
-      }
-    ]
-  ],
-  "b2ccf1ee740da201": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Catch up on ", ["count"], " thread"],
-        "other": ["Catch up on ", ["count"], " threads"]
-      }
-    ]
-  ],
-  "36353a18ae5d5658": "Catch Up",
-  "265b1d5b39d42bab": "Hold to reply by voice",
-  "50fbd8d1734a2f2a": "Transcribing…",
-  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
-  "8dbc70562d051090": "Hold mic to reply by voice…",
-  "138890e854c189fb": "An agent action is waiting for your approval.",
-  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
-  "aa6c896ce0a58426": "A proposed plan is ready to review.",
-  "72abc90861892273": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " turn item"],
-        "other": [["count"], " turn items"]
-      }
-    ],
-    " ready to review."
-  ],
-  "c8fb00dedf618f0c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " PR"],
-        "other": [["count"], " PRs"]
-      }
-    ]
-  ],
-  "c83302e59dd9c71f": "Settle",
-  "e01442a298fbed5f": "Snooze 1h",
-  "7b0aa21dde485b57": "Open",
-  "10117df64e752eff": "Snooze for 1 hour",
-  "133c5a72a231824f": "Settle →",
-  "71e35d48722c1a87": "Snooze 1h →",
-  "296e09febc300391": "← Open",
-  "cbfb138c21585e13": [["count"], " Left"],
-  "bcb8d0828081ba9a": "Undo last action",
-  "454d209b26c8d242": "← Swipe to open",
-  "76bd736f796d85c2": "Settling…",
-  "c66b21434ad4fb27": "Settle All",
-  "bfd518c73eb31b2f": "Snooze →",
-  "274d58df44f692d0": "All caught up",
-  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
-  "ab3eb29c2afd79f9": "Needs input",
-  "2d84f2abd5fe5225": "Plan ready",
-  "72dba8a6224b38cf": "Run failed",
-  "153dca26049e2574": "Finished",
-  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
-  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
@@ -11307,44 +10866,6 @@
   "607d719bf7cd6933": ["Enable ", ["environment"]],
   "a35685d9ad9de747": "Loading linked cloud environments.",
   "91ca3ba7b2f9d6b6": "No additional linked cloud environments.",
-  "c77fa7d2781e5942": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on that computer."
-  ],
-  "7ee85c2476567277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on that computer."
-  ],
-  "7f6e6bff4bf1d3f8": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on each computer."
-  ],
-  "f23ee2a705d5d9f4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on each computer."
-  ],
   "30da3cd3e5597bc9": "What to try",
   "561f8e3097bf9636": ["Collapse details for ", ["environment"]],
   "e3bd74271920fc48": ["Expand details for ", ["environment"]],
@@ -11355,11 +10876,6 @@
   "ce40c21be0818962": "Copies the trace ID",
   "c084c4ddc415080e": ["Copy trace ID ", ["traceId"]],
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
-  "9dd0c5cd62bcf532": [
-    "Create a pairing code on ",
-    ["environment"],
-    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
-  ],
   "7faad0b047fe4aa9": "Scan QR code",
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",
@@ -11468,15 +10984,8 @@
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "b769ecfb64585798": "Crash reports",
   "dc7bb245682702c3": "Send crash reports",
-  "398e3a567f39b00e": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
-  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
@@ -11572,7 +11081,6 @@
   "52df2c66071357de": "Filter threads by project",
   "e0b74d6b4e32d3af": "Reset thread filters",
   "f046283284b14165": "Opens environment settings",
-  "e4f7d891e17d163b": "Studios",
   "c9490daa2b447b64": "Discard draft?",
   "002002033d8524aa": ["“", ["title"], "” will be removed."],
   "1abf6226cbbaa6cb": "Discard",
@@ -11592,26 +11100,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Open thread ", ["title"]],
   "ccb1bd8c7385aa66": "Loading issue",
-  "dd9fcfe87ea82d44": [
-    "Closed",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
-  "a2660cb34c30e67d": [
-    "Opened",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "115e0df4e8da2704": "Assignees",
   "7dd58ad67a6de5ba": "none",
   "325276a3fe4e9d12": "Linked pull requests",
@@ -11628,7 +11116,6 @@
   "6fe4f3dc8564a2e4": "Loading more issues",
   "916ef61df1b2381a": "Retry loading more issues",
   "ceb3277ddbff1866": "Load more issues",
-  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
   "c0a2d58ea50122a3": "The tracker refused it.",
   "f101ed3586e8039c": "Close command palette",
   "fc080539514cc277": "Search commands, projects, and threads",
@@ -11652,14 +11139,6 @@
   "3b89afbe41e33667": "Folder path",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
   "a648ff3ea5ccb1f3": "Could not copy",
-  "93669c27085bcbad": "Use Set up another way.",
-  "98d972592024c01a": "Could not open the link",
-  "a25aa3b0fd78e5ae": ["Copy ", ["label"]],
-  "075d29f5f2849178": "Apps that require their own client ID cannot connect.",
-  "94ad4b47c8e759a2": ["Disconnect ", ["bot"]],
-  "264894c7011ceaa9": [["bot"], ", connected"],
-  "9f173dd3bf5eab4e": "Connect the bots you already use. They can make tasks, read threads and start work in Cue.",
-  "9ab120f8b76fb4ed": "Connect a bot",
   "3446540566683f55": "Mention a user",
   "1e69f6a7c7aabdb9": "Searching users...",
   "ed3ad83cd5f9a146": "Couldn't search users on the host",
@@ -11936,16 +11415,6 @@
   ],
   "14ef7f4326f2df8f": "Retry loading remaining files",
   "129a5cce3c991555": "No activity matches these filters.",
-  "eee7d2e73ea2c1eb": [
-    "Updated",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "624da266e73f125b": "Select a current line, then choose “Move draft to this line” from its menu.",
   "8731a3896978fa9f": "The branch changed. Reload before adding line comments.",
   "099f09dc56979b98": "Loading more files…",
@@ -12336,7 +11805,6 @@
     " on the sign-in page."
   ],
   "b10ae6065e6c2f3f": "Unavailable on this platform",
-  "66672334127b6072": "Cue Account",
   "2c4a1f91841daf05": "One thread, same conversation",
   "f6073c3a3b8a7b7a": "One thread, fresh session",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
@@ -12385,10 +11853,23 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Start from an example",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
+  "44b60fcd0e8fdf12": "This connection lacks permission to change settings on the selected environment.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "ed16b7112186fcee": "Found in your agents",
+  "8459848bb2b3b3ec": "Checking your MCP servers…",
+  "01d3bf21b276a7dc": "Couldn't check your MCP servers",
+  "ab2634e4754978dc": "No MCP servers",
+  "474caea13d8fc842": "No MCP servers configured on this environment.",
+  "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code signs out unless another configuration uses this sign-in.",
+  "4f168b63675a02e1": "Agents stop getting it from T3 Code.",
   "5debd2174f396089": "Selected project checkouts use different values",
   "2e07ac73a545eb58": "Selected environments use different values",
+  "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "3c65f5fcf5915911": "Mixed",
   "373a91e6afc23b7b": [
     "Some settings are managed by ",
@@ -12407,6 +11888,10 @@
   "c47dc3908b63dd1e": "Wrap to two lines",
   "e829707b333ba513": ["Show ", ["item"], " as"],
   "7eb7d22f232d5a47": ["Hide ", ["item"]],
+  "3945df5ce3096fc9": ["Sign out of ", ["server"]],
+  "ca1bdac0c5379462": ["Check ", ["server"], " again"],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
+  "961326a902d7b9df": ["Remove ", ["server"], " from T3 Code"],
   "51193c00b6c7443c": "This environment",
   "8fad9df87dfc16db": "Search models or languages",
   "840f960ceb691cbb": "Close transcription models",
@@ -12437,13 +11922,9 @@
   "1c86fec6cd534e04": ["Move ", ["item"], " later"],
   "7a9aecbb0df4bf6b": ["Move ", ["item"], " to ", ["line"]],
   "2c1b72057929c0eb": ["Remove ", ["item"]],
-  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-  "a66963f23cc365cc": "Agents send no feedback to the Cue team.",
-  "6ddb4ddafdd8bb1d": "Agents also report Cue problems they hit on their own.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
-  "f3a202148cb7172e": "Reports go to the Cue team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Download ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12581,6 +12062,7 @@
   ],
   "43c5fbd02c6f330a": "Show less",
   "918cd5477d0c0e9b": "Show full message",
+  "8d152cc8a5489b5d": "Value",
   "4be158f9c86c2b99": "No matching mentions.",
   "9202658afc17a39b": "No skills found.",
   "4381c94345c4140e": "No matching commands.",
@@ -12607,7 +12089,6 @@
   ],
   "cd33167e7c49cac0": "This action needs a saved thread.",
   "bd011a70a5d3a000": "Could not pull",
-  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
   "bddfc683c21e1362": "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
   "bf19826f81484328": "Include the conversation",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
@@ -12839,11 +12320,6 @@
   "f2114d3e53c54952": "Start a task without a project",
   "7299e21472c048ce": "No matching projects",
   "d99c1065f27bc4be": "Try a different project name or workspace path.",
-  "00305f5d8de99b40": "Listening…",
-  "07e85395daa6e772": "Tell it what to do instead",
-  "f03e8cc5b9869a42": "Finish dictation",
-  "667d1b302070dc92": "Dictate alternative instruction",
-  "3cefa1b3306c6a9d": "Decline and redirect",
   "3554fbab5a8480ce": "Approval needed",
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
@@ -12950,7 +12426,6 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pending",
   "c2cd1abeed1da46d": "Context compaction",
-  "35d5194fb2dff5e2": "Sent by Cue",
   "c37f986818531665": "Edit pending message",
   "de5331276861cb54": "Copy message",
   "afe99176d9110617": "Fork from this response",
@@ -13339,7 +12814,6 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -13409,16 +12883,7 @@
   "7b24d6356be51736": "Start dictation",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
-  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
-  "5609160185fd6322": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13427,47 +12892,6 @@
     " needs a reason."
   ],
   "9de4e24c9273b496": "This connection can read runs but not answer them.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · started",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "by you,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "answered",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "by ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filter issues",
   "34bb3200495d37ad": "Filter pull requests",
   "51e4c77f8ed218f0": [
@@ -13670,7 +13094,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Seen from ", ["observed"]],
-  "ae12614ead202764": ["Requested ", ["time"]],
   "7edc09b5a4d33940": "Add it only if the machine shows this code.",
   "e302302d2510a1fc": "Waiting for the machine to connect",
   "b62ac288a6997417": "This request's key does not match. Reject it.",
@@ -13681,8 +13104,6 @@
   "2bd26446508bc312": "This machine request no longer exists.",
   "c68e969fff89a16e": "This machine request was already handled.",
   "6fc38d4f0413a5d5": "Too many machines are waiting for this address.",
-  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
   "ee5ae0984a30bebf": "Loading machine requests timed out.",
   "d9496b9763a7f3b3": "Adding the machine timed out.",
   "54466884913fc9fd": "Rejecting the machine timed out.",
@@ -13701,6 +13122,9 @@
   "2538540e3b2f58ed": "Turn on boring sidebar",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "016a8894ec3445da": "Ungroup threads",
+  "dabce79473702a2b": "Wake group",
+  "eb14d290369ac632": "Snooze group…",
+  "4c8a1ee83d5e3939": "Could not snooze group",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
   "f5deed8066f7edd5": "Move to group",
   "56b266bf0bdd0a1c": "Add to group",
@@ -13760,22 +13184,7 @@
   "d026e4c5624bd14c": ["Pin ", ["title"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
-  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
-  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
-  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
-  "768d94f828b55d77": "Cue Connect returned an error",
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
-  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
-  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
-  "3cd5bf4cb14bc349": [
-    "On ",
-    ["host"],
-    ", check Settings > Sharing & access or run `cue connect status`."
-  ],
-  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
-  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
-  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
   "296de0abdaad2844": [
     "This device's session on ",
     ["host"],
@@ -13797,7 +13206,6 @@
     ["host"],
     "."
   ],
-  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Check whether a reverse proxy in front of ",
     ["host"],
@@ -13810,14 +13218,6 @@
     ["host"],
     ", or pair this device again."
   ],
-  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
-  "c014bf3a1a1e227f": [
-    "On ",
-    ["host"],
-    ", open Settings > Sharing & access and turn Cue Connect on."
-  ],
-  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
-  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
   "be9c037310085460": [
     "This device's sign-in to ",
     ["host"],
@@ -13825,24 +13225,142 @@
     ["host"],
     " that grants the needed permissions."
   ],
-  "3aba20ef92e0dc1f": [
-    "Cue on ",
-    ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "57b997ea239b01eb": "The environment did not receive credentials for this request.",
   "4e35f20768655e8d": "The environment session has expired.",
   "3db2fe8775c0c11c": "The environment session was revoked.",
-  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
-  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
-  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
-  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
-  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
   "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
   "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
-  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
   "efe351f7ec99eea8": "Could not read this response.",
   "15dd6ee655517763": "Could not resume speech.",
+  "e91952ce5869d80c": "now",
+  "a97d902d2ae15d65": [["count"], "m"],
+  "0cb3ef0a31d378bd": [["count"], "h"],
+  "1c5bbc27975de5fd": [["count"], "d"],
+  "b14f3ea04823081f": "just now",
+  "e8218ab1e3f848fe": [["count"], "m ago"],
+  "2ca22ce96f00d9a1": [["count"], "h ago"],
+  "fa500368c74b6c98": [["count"], "d ago"],
+  "72cd46bcad05b934": "ago",
+  "9f42ea1a264a99bd": [
+    "Opened ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Updated ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Requested ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "asked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "answered ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "by you, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "by ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · started ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Read from here",
   "96596a9c1cf43dcc": "Could not read aloud",
   "728880184d08afe6": [["speed"], "×"],
@@ -13910,7 +13428,6 @@
   "06159fe223ae0433": "Skip code blocks",
   "95be9183d2878d55": "Stop preview",
   "92d17671e6a4dff8": "Play preview",
-  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Runs on the selected environment, so replies are read without leaving it.",
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "f3df412f1662e110": [["percent"], "% downloaded"],
@@ -14150,12 +13667,9 @@
   "ee904ce2d9eb12e8": "This image could not be loaded.",
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
-  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
-  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "515cd49a93147b17": "This device could not sign the pairing request.",
-  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
   "e0714695efb14842": "found automatically",
   "ef47854ab3206640": "Pairing…",
   "38d7dab5d4d934bd": "Pair directly",
@@ -14209,6 +13723,15 @@
   "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
   "db00c929f2ff47c0": "Steer or start",
   "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "e28153207f21dbf5": "Daily at 02:00",
+  "c7ad0565a997b609": "Nightly dependency check",
+  "a9578aef80c2bf95": "Update outdated dependencies and open a PR if tests pass.",
+  "e8026bc1ecebaeb9": "Weekdays at 09:30",
+  "6e3e60deba762662": "Triage new issues",
+  "4d9fd9a664938601": "Label and summarize issues opened since yesterday.",
+  "3a213909e52af774": "Every 6 hours",
+  "6cb54d08789d796f": "Watch flaky tests",
+  "0b56144cfba079e9": "Rerun the flaky suite and report tests that failed twice.",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
@@ -14217,8 +13740,6 @@
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "d192896b7368510b": [["target"], " is not online in Cue."],
-  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Only when a thread needs you",
   "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "733b1f24386eec96": "Couldn't update notifications",
@@ -14272,6 +13793,7 @@
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "b7a6a8d6c37949f6": ["Move ", ["name"], " to another machine"],
   "d181b3bad4079daa": [
     [
       "count",
@@ -14449,5 +13971,708 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "32d24641fdb16692": "Connect another bot",
+  "bf7f94911a927c62": ["Connect ", ["bot"]],
+  "f5ccb1b5c018dcf4": "Connect to an environment first.",
+  "4a924157a6591780": "Sign in to Cue Connect",
+  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
+  "c303b795dd3f7de9": [
+    ["free"],
+    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+  ],
+  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
+  "d2060de662ae94a6": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Cue’s memory total."
+  ],
+  "03027d58fe8e299a": "Bots",
+  "ddf833746f2f2c60": "connect a bot",
+  "8a35af24764d42b4": "disconnect",
+  "e6cf73445db61cbd": "connected apps",
+  "d9a5bc0380fa7ccf": ["Could not disconnect ", ["bot"]],
+  "6d9fcd8bf2dca3f0": ["Connected · ", ["time"]],
+  "82651cb8ff553463": ["Active · ", ["time"]],
+  "b3f11f03195b5d6b": "Weekly",
+  "e55b6868eba798d4": "Session",
+  "9cdef6d684681d39": "Monthly",
+  "bc16681dd895f297": [["ready"], " of ", ["total"], " ready now"],
+  "1d3c43da6f19c73b": "Refresh needed",
+  "e3850871b1b234e2": "Incomplete reading",
+  "fc18083961f52b71": "Some models available",
+  "2b6ecc8373491465": [["limit"], " limit reached"],
+  "9977241166f6d901": "Ready now",
+  "8d5e528dbc9f8bd6": [["percent"], "% locked"],
+  "6fbe3421e2527dd8": "Reset time unknown",
+  "c869bd16674a6906": [["ready"], " ready · ", ["blocked"], " blocked"],
+  "c56ece1ac6850be6": [["current"], " of ", ["accounts"], " reporting"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " ready"],
+  "c89b3fb569acc63f": [["current"], " of ", ["accounts"], " current"],
+  "d6139ba34dc6f626": [["percent"], "% available"],
+  "ccef55b7b4072319": [["amount"], " of ", ["capacity"], " ", ["plan"], " equivalents"],
+  "de16fd676666f667": [["amount"], "× a full account"],
+  "306dd5e42c1a131d": "Weighted by plan",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " current"],
+  "97c571f70aed6998": "Last reported",
+  "0f0acb687c7477c6": ["Unlocks ", ["time"]],
+  "5fa0a44d11531c75": "Unlock time unknown",
+  "4bf6211e5871f29b": ["Refills ", ["time"]],
+  "6bbf019322d4310a": "$0 cap",
+  "bb6aa9672acc773d": "Reset later than usual",
+  "864a3c4e018e6a72": "Low",
+  "ee52e0a89639448b": "Over pace",
+  "5cbeab7bc06cd98b": "Unlocks",
+  "9119efe941b9fc8c": "Locked",
+  "276acd81f29d4716": "Time elapsed",
+  "167d2f02c9a0f1d7": "Time left",
+  "bf936b6d699babfd": [["provider"], " · Schedule"],
+  "52e452daee895624": "Schedule",
+  "1457610d73b621a6": "Assumes no further use",
+  "b1f90e0f1b4b84fc": "Pool average",
+  "380fb413605f5c81": "Find account",
+  "8f9fffc1bb483d73": [["count"], " machines"],
+  "194095a54a185d97": ["Latest from ", ["machine"]],
+  "ccb97879b506c43f": "No matching accounts",
+  "e8a75e18a8125e39": ["Show all ", ["count"], " accounts"],
+  "87d200a35fe8a47f": "Hide emails",
+  "1c398ff47bd0c86e": "Show emails",
+  "77b53011404ee47b": "Quota used",
+  "4dfd4d0da31e7372": "Quota left",
+  "b56f8aa608e67c48": "Reset time",
+  "ea9e126a6642207e": "Countdown",
+  "82a7e6d3551f8e04": "Counted",
+  "56391cb324474b10": "Other reading",
+  "6241613a3f318352": "Open the Control UI, then + and Plugins, and choose Add MCP server.",
+  "32d4f2bfe10b233d": "Paste the URL, and choose Streamable HTTP and OAuth.",
+  "5788fa069068d1f3": "Select Sign in for it under Settings → MCP.",
+  "b1452506ac0b94fd": "Add t3code under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth.",
+  "42134b796d771b20": "Run hermes mcp login t3code.",
+  "6ab787ab74ebe25a": "On a remote host, paste the final URL back when asked.",
+  "012db8569358c819": "Send this message to any of your Grok Bots.",
+  "28272d39ee590dff": "Shared with all your Grok Bots.",
+  "486501baacfef344": "Send this message to Muse.",
+  "31326bbf608142a3": "In OpenBot, open Connections, then Add custom MCP, and paste the URL.",
+  "1b5edbe56e62bc2c": "Open poke.com/integrations/new.",
+  "e9c8f29623ca868e": "Paste the URL and add the integration.",
+  "bf3820a32b27b806": "In Claude, open Customize, then Connectors.",
+  "1c4f80ecded69e28": "Choose Add custom connector and paste the URL.",
+  "da6544f1b2a5ff37": "The Free plan allows one custom connector.",
+  "3e471b43f85cfdd0": "Open chatgpt.com/plugins on the web, then + and Add custom MCP server.",
+  "70ede01e8b33908a": "Paste the URL. Choose OAuth.",
+  "1584ac6104a32261": "Create it as a plugin, then install it.",
+  "bfc01d4f6a9097b3": "In Gemini, open Settings, then Connected apps.",
+  "928f963f58d98b21": "Choose Custom apps, then Add, and paste the URL.",
+  "280589b428f52764": "In Instinct, open Settings, then MCP connections, if your account has it.",
+  "e6f1128f8a926ccc": "Add a remote MCP server with OAuth.",
+  "fbe4817d2282af64": ["Open in ", ["app"]],
+  "40c30cb1f107e528": ["Copy URL and open ", ["app"]],
+  "aad799ddb3be5d22": "URL copied",
+  "066001599b487d19": ["Copy message and open ", ["app"]],
+  "f4b1dbf0f214c2f8": "Message copied",
+  "dfe063c48b87bb86": ["Add Cue in ", ["app"], "."],
+  "068855623d0560e0": ["Paste this URL in ", ["app"], "."],
+  "bb02681078a42e8e": ["Send this message to ", ["app"], "."],
+  "554b98a7e91a5d4a": ["Run these where ", ["app"], " runs."],
+  "7604d23159330576": "When the app opens the sign-in page, choose what it may do and approve with your Cue Connect account.",
+  "cb42e776c3f3f4cc": [
+    "When ",
+    ["app"],
+    " opens the sign-in page, choose what it may do and approve with your Cue Connect account."
+  ],
+  "bf3245fe9c2cd02c": "Checking Cue Connect…",
+  "ee97e49e929445aa": [
+    "Bots need a public address to reach ",
+    ["environment"],
+    ". Cue Connect gives it one."
+  ],
+  "b86ac7b812ed1581": ["Can't check Cue Connect on ", ["environment"]],
+  "b86fcf2af2cfca98": [["environment"], "'s Cue Connect is offline"],
+  "bac852974e3d3810": ["Turn on Cue Connect for ", ["environment"]],
+  "25820e41dd28d557": ["Open Bots in Cue on ", ["environment"], " to turn it on."],
+  "24d32cdf221d9414": ["Connect from ", ["environment"]],
+  "5fec27d54e38a38c": ["Open Bots in Cue on ", ["environment"], " to finish there."],
+  "22842968a1d29654": "Can start work",
+  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
+  "e642f01c7ae55412": [
+    ["organization"],
+    " manages Cue updates. Only stable releases can be installed."
+  ],
+  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
+  "040ed362d27c9ea7": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "209371b67b71a45f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started a sign-in ", ["count"], " time"],
+        "other": ["Started a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2925966256eec475": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start a sign-in ", ["count"], " time"],
+        "other": ["Tried to start a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
+  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
+  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
+  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
+  "513bf7365d7a7b03": [
+    "This client requires a newer server. Update Cue on ",
+    ["host"],
+    " to connect."
+  ],
+  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
+  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
+  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
+  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
+  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
+  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
+  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
+  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
+  "51b43f939d4ffd37": "This device can't reach Cue Connect",
+  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
+  "8b08906c2d7b1110": [
+    "Or run `cue auth connect-device approve ",
+    ["code"],
+    "` on ",
+    ["host"],
+    "."
+  ],
+  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
+  "79707094de74b10e": [
+    "Open Cue on ",
+    ["host"],
+    ". Signed in to Cue Connect, it reconnects on its own."
+  ],
+  "8d0491b6cf5409c1": [
+    "If it still fails, open Settings > Sharing & access on ",
+    ["host"],
+    " and turn Cue Connect off and on."
+  ],
+  "98b4e342ab47340b": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
+  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
+  "f8b9a652fb2c07c2": "Restart Cue on this device.",
+  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
+  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
+  "1f0da1463b817917": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
+  "385dfa28c2b0497a": ["Cue on ", ["host"]],
+  "6e66025ef63b0d64": [
+    "This address now runs a different Cue install (",
+    ["actual"],
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
+  ],
+  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
+  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
+  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
+  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
+  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
+  "21d591df231d252f": [
+    "Cue can't reach this computer right now (",
+    ["reason"],
+    "). It keeps trying."
+  ],
+  "e30216308218f01e": "Update needed",
+  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
+  "b80359d3d48ebe13": "Can't connect to this computer",
+  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
+  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
+  "199f90c095a15ab6": [
+    ["lead"],
+    ". Pair this device again with full access in Settings, Connections."
+  ],
+  "f7f4d00376c94fa4": [
+    ["lead"],
+    ". Install them by running ",
+    ["command"],
+    " in Terminal, then try again."
+  ],
+  "b6e3bf60c237de59": [
+    ["lead"],
+    ". Try again, and if it keeps failing, check that your computer is connected."
+  ],
+  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
+  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
+  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
+  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "5bbae43a6af9953d": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute behind."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes behind."
+        ]
+      }
+    ]
+  ],
+  "37f5b1fbcb0b969f": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute ahead."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes ahead."
+        ]
+      }
+    ]
+  ],
+  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
+  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
+  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
+  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
+  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
+  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
+  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
+  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
+  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
+  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
+  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
+  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
+  "3dcd67caa0bd9f69": [
+    "Cue Connect couldn't set up access for this computer right now (failed at ",
+    ["stage"],
+    "). Try again in a few minutes."
+  ],
+  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
+  "68fdc52a6e59f582": [
+    "Your account already has its maximum of ",
+    ["maxTunnels"],
+    " computers on Cue Connect. Remove one you don't use, then try again."
+  ],
+  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
+  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
+  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
+  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
+  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
+  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
+  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
+  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
+  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
+  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
+  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
+  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
+  "de81eb3963a02ec7": "Could not load Cue Connect data.",
+  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
+  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
+  "52339c679e919d92": [
+    "Could not confirm that the server resumed on Cue ",
+    ["version"],
+    ". Reconnect to check the update outcome."
+  ],
+  "f0e765df45f12561": [
+    "The Cue ",
+    ["version"],
+    " update ended before the server accepted the restart."
+  ],
+  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
+  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
+  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
+  "eb0e4539e69e9083": "Cue tools",
+  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
+  "b2ac3ece37dac7f9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created Cue threads",
+        "declined": "Declined to create Cue threads",
+        "failed": "Failed to create Cue threads",
+        "inProgress": "Creating Cue threads",
+        "other": "Creating Cue threads",
+        "stopped": "Stopped creating Cue threads"
+      }
+    ]
+  ],
+  "14b4e50519d1976c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a Cue thread",
+        "declined": "Declined to start a Cue thread",
+        "failed": "Failed to start a Cue thread",
+        "inProgress": "Starting a Cue thread",
+        "other": "Starting a Cue thread",
+        "stopped": "Stopped starting a Cue thread"
+      }
+    ]
+  ],
+  "4f1839ffd0b63926": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed Cue threads",
+        "declined": "Declined to list Cue threads",
+        "failed": "Failed to list Cue threads",
+        "inProgress": "Listing Cue threads",
+        "other": "Listing Cue threads",
+        "stopped": "Stopped listing Cue threads"
+      }
+    ]
+  ],
+  "a19b2f9e7fe1ed08": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Cue thread",
+        "declined": "Declined to read a Cue thread",
+        "failed": "Failed to read a Cue thread",
+        "inProgress": "Reading a Cue thread",
+        "other": "Reading a Cue thread",
+        "stopped": "Stopped reading a Cue thread"
+      }
+    ]
+  ],
+  "7314980cabed3622": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent to a Cue thread",
+        "declined": "Declined to send to a Cue thread",
+        "failed": "Failed to send to a Cue thread",
+        "inProgress": "Sending to a Cue thread",
+        "other": "Sending to a Cue thread",
+        "stopped": "Stopped sending to a Cue thread"
+      }
+    ]
+  ],
+  "180693c6b9f8a944": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a Cue thread",
+        "declined": "Declined to wait for a Cue thread",
+        "failed": "Failed to wait for a Cue thread",
+        "inProgress": "Waiting for a Cue thread",
+        "other": "Waiting for a Cue thread",
+        "stopped": "Stopped waiting for a Cue thread"
+      }
+    ]
+  ],
+  "302e6adbf7a2595f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested an interrupt of a Cue thread",
+        "declined": "Declined to interrupt a Cue thread",
+        "failed": "Failed to interrupt a Cue thread",
+        "inProgress": "Interrupting a Cue thread",
+        "other": "Interrupting a Cue thread",
+        "stopped": "Stopped interrupting a Cue thread"
+      }
+    ]
+  ],
+  "67ad99d955a275ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated Cue thread metadata",
+        "declined": "Declined to update Cue thread metadata",
+        "failed": "Failed to update Cue thread metadata",
+        "inProgress": "Updating Cue thread metadata",
+        "other": "Updating Cue thread metadata",
+        "stopped": "Stopped updating Cue thread metadata"
+      }
+    ]
+  ],
+  "e20015d39b73d90a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a sign-in",
+        "declined": "Declined to start a sign-in",
+        "failed": "Failed to start a sign-in",
+        "inProgress": "Starting a sign-in",
+        "other": "Starting a sign-in",
+        "stopped": "Stopped starting a sign-in"
+      }
+    ]
+  ],
+  "93ccde4017dc0a2e": "Feedback for the Cue team",
+  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
+  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
+  "01decf9c9936c932": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Cue did not open it."
+  ],
+  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
+  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
+  "26add354dc325aee": "This link names a repository Cue cannot read.",
+  "2dfb972a1bbb9015": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "33038caa1d280cc9": "Create Cue threads",
+  "0e6b3286a10adb81": "Start a Cue thread",
+  "98ebf2bffe54387f": "List Cue threads",
+  "b7d43b85c5c812c0": "Read a Cue thread",
+  "dea26174ad092fbe": "Send to a Cue thread",
+  "50b7706cbf7c432b": "Wait for a Cue thread",
+  "7487174bcc554edf": "Interrupt a Cue thread",
+  "7f0772f6cd623614": "Update Cue thread metadata",
+  "6cf9139276fa6e69": "Cue, Threads",
+  "1f2cb8dd96ddd135": "Message",
+  "d320dad5d4eedccf": "Apps that require their own client ID cannot connect.",
+  "381072ded9878d44": "Back to commands",
+  "8b94317e9609dcb6": "Back to one click",
+  "57b9a55253f274f2": "Set up another way",
+  "5ab4ea47eb890f9a": "Connect the bots you already use. They can make tasks, read threads and start work in Cue.",
+  "b4be82e1eecc674d": "Something else…",
+  "8ac38c4f56b63ccc": ["Connected · ", ["count"]],
+  "39739ff3408efd41": "Connect a bot",
+  "46709338bfe9042f": ["Disconnect ", ["bot"], "?"],
+  "8967d54e1f706ff6": "It loses access to Cue until you connect it again.",
+  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
+  "4db514af7469aa2b": [
+    ["environment"],
+    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
+  ],
+  "5d4a9a79493eb94c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs input"],
+        "other": [["count"], " need input"]
+      }
+    ]
+  ],
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finished"],
+        "other": [["count"], " finished"]
+      }
+    ]
+  ],
+  "b2ccf1ee740da201": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Catch up on ", ["count"], " thread"],
+        "other": ["Catch up on ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "36353a18ae5d5658": "Catch Up",
+  "265b1d5b39d42bab": "Hold to reply by voice",
+  "50fbd8d1734a2f2a": "Transcribing…",
+  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
+  "8dbc70562d051090": "Hold mic to reply by voice…",
+  "138890e854c189fb": "An agent action is waiting for your approval.",
+  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
+  "aa6c896ce0a58426": "A proposed plan is ready to review.",
+  "72abc90861892273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn item"],
+        "other": [["count"], " turn items"]
+      }
+    ],
+    " ready to review."
+  ],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ]
+  ],
+  "c83302e59dd9c71f": "Settle",
+  "e01442a298fbed5f": "Snooze 1h",
+  "7b0aa21dde485b57": "Open",
+  "10117df64e752eff": "Snooze for 1 hour",
+  "133c5a72a231824f": "Settle →",
+  "71e35d48722c1a87": "Snooze 1h →",
+  "296e09febc300391": "← Open",
+  "cbfb138c21585e13": [["count"], " Left"],
+  "bcb8d0828081ba9a": "Undo last action",
+  "454d209b26c8d242": "← Swipe to open",
+  "76bd736f796d85c2": "Settling…",
+  "c66b21434ad4fb27": "Settle All",
+  "bfd518c73eb31b2f": "Snooze →",
+  "274d58df44f692d0": "All caught up",
+  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
+  "ab3eb29c2afd79f9": "Needs input",
+  "2d84f2abd5fe5225": "Plan ready",
+  "72dba8a6224b38cf": "Run failed",
+  "153dca26049e2574": "Finished",
+  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
+  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
+  "c77fa7d2781e5942": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on that computer."
+  ],
+  "7ee85c2476567277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on that computer."
+  ],
+  "7f6e6bff4bf1d3f8": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on each computer."
+  ],
+  "f23ee2a705d5d9f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on each computer."
+  ],
+  "9dd0c5cd62bcf532": [
+    "Create a pairing code on ",
+    ["environment"],
+    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
+  ],
+  "398e3a567f39b00e": [
+    "When the app connects to a computer through ",
+    ["product"],
+    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+  ],
+  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
+  "e4f7d891e17d163b": "Studios",
+  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
+  "93669c27085bcbad": "Use Set up another way.",
+  "98d972592024c01a": "Could not open the link",
+  "a25aa3b0fd78e5ae": ["Copy ", ["label"]],
+  "075d29f5f2849178": "Apps that require their own client ID cannot connect.",
+  "94ad4b47c8e759a2": ["Disconnect ", ["bot"]],
+  "264894c7011ceaa9": [["bot"], ", connected"],
+  "9f173dd3bf5eab4e": "Connect the bots you already use. They can make tasks, read threads and start work in Cue.",
+  "9ab120f8b76fb4ed": "Connect a bot",
+  "66672334127b6072": "Cue Account",
+  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
+  "00305f5d8de99b40": "Listening…",
+  "07e85395daa6e772": "Tell it what to do instead",
+  "f03e8cc5b9869a42": "Finish dictation",
+  "667d1b302070dc92": "Dictate alternative instruction",
+  "3cefa1b3306c6a9d": "Decline and redirect",
+  "35d5194fb2dff5e2": "Sent by Cue",
+  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
+  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
+  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
+  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
+  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
+  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
+  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
+  "768d94f828b55d77": "Cue Connect returned an error",
+  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
+  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
+  "3cd5bf4cb14bc349": [
+    "On ",
+    ["host"],
+    ", check Settings > Sharing & access or run `cue connect status`."
+  ],
+  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
+  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
+  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
+  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
+  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
+  "c014bf3a1a1e227f": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and turn Cue Connect on."
+  ],
+  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
+  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
+  "3aba20ef92e0dc1f": [
+    "Cue on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
+  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
+  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
+  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
+  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
+  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
+  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
+  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
+  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
+  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
+  "d192896b7368510b": [["target"], " is not online in Cue."],
+  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code."
 }

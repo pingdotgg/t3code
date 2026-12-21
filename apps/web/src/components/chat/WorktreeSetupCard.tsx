@@ -21,6 +21,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
@@ -43,13 +44,14 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
     return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <span ref={tickLiveDuration(start, m)} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m, locale)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
@@ -408,7 +410,22 @@ export function WorktreeSetupCard({
         ) : null}
       </div>
       {detailsOpen ? (
-        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
+        <>
+          <SetupDetails
+            snapshot={snapshot}
+            projectRoot={checkingProject ? projectRoot : undefined}
+          />
+          {collapsed && setupStage?.status === "failed" ? (
+            <>
+              {setupStage.detail ? (
+                <p className="mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums">
+                  {setupStage.detail}
+                </p>
+              ) : null}
+              {setupStage.tail.length > 0 ? <OutputTail lines={setupStage.tail} failed /> : null}
+            </>
+          ) : null}
+        </>
       ) : null}
     </section>
   );

@@ -24,6 +24,7 @@ import {
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import type {
   EnvironmentId,
@@ -128,7 +129,7 @@ import {
 } from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
@@ -538,17 +539,7 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = overview;
   return (
     <WorkflowRunsAbout
-      item={{
-        subject: props.pr.url,
-        pullRequest: {
-          projectId: params.projectId,
-          repository: params.repository,
-          number: params.number,
-          host:
-            params.host ??
-            (URL.canParse(props.pr.url) ? new URL(props.pr.url).hostname : undefined),
-        },
-      }}
+      item={workflowRunsAboutPullRequest(params, props.pr.url)}
       headingSize={17}
       paddingHorizontal={16}
       paddingBottom={20}

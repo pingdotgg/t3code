@@ -244,10 +244,6 @@
   "4254e3d054697333": ["Nästa återställning ", ["time"]],
   "d476966d0432c477": ["Återställning ", ["time"]],
   "d4111b58decfa721": "Återställningstiden är inte tillgänglig",
-  "32d24641fdb16692": "Anslut en annan bot",
-  "bf7f94911a927c62": ["Anslut ", ["bot"]],
-  "f5ccb1b5c018dcf4": "Anslut till en miljö först.",
-  "4a924157a6591780": "Logga in på Cue Connect",
   "7f259835c8818a22": "Ange en URL",
   "f2c28d57ce1b0bae": "Bild-i-bild är inte tillgängligt",
   "3e2baa73d40b4fe6": "Kunde inte öppna den här adressen",
@@ -461,7 +457,6 @@
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
-  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
   "02a856cd05be1a3a": "Dela",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
@@ -646,18 +641,8 @@
   "20de429f218cecde": [["name"], " är överbelastad"],
   "cc68f10e6c5a1150": "Agenterna väntar hela tiden medan systemet frigör minne och kan sluta svara. Att stoppa den största agenten hjälper resten.",
   "86bfd4007360f1b2": "Agenterna misslyckas när disken är full. Ta bort worktrees du inte längre behöver.",
-  "c303b795dd3f7de9": [
-    ["free"],
-    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
-  ],
   "a2ef71d438eccb33": "Vissa uppgifter väntar på en ledig processor.",
   "17fa2f20e4ca5c3f": "Vissa uppgifter väntar på att läsning eller skrivning till disken ska bli klar.",
-  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
-  "d2060de662ae94a6": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Cue’s memory total."
-  ],
   "8331636ba4228be0": [["agent"], " (delad)"],
   "c1063e828b48acfd": "Kunde inte tvångsstoppa agenten",
   "64fc680292b5ee66": "Tvångsstoppa agenten?",
@@ -675,6 +660,7 @@
   "70989c70aca57392": "Ej skickade",
   "52bae2226f9ab016": "Ta bort",
   "f2c2d92538d121a6": "Misslyckades",
+  "0f5b427987aa98b9": "Utkast",
   "886e14ffa9ebceea": "Skickas vid återanslutning",
   "a71dbfe78544267d": ["Ta bort ", ["title"]],
   "f633934087f0e639": "Fästa",
@@ -697,6 +683,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Arbetar",
+  "7a5fe3b80532692e": "Pausa grupp",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -708,6 +695,10 @@
     ]
   ],
   "9b51a3499fc09585": "Anpassat…",
+  "41a56c46e2dd681d": "Lossa grupp",
+  "4da8560a17b4d404": "Fäst grupp",
+  "11808094777900f8": "Öppna gruppen igen",
+  "6e8a03b314b28718": "Avsluta grupp",
   "9f6b439458af058c": "Ansluter",
   "6709f3d2bb833134": "Återansluter",
   "7ca97056e5a14fad": "Offline",
@@ -818,11 +809,6 @@
   "97be0bc26acbaf9b": "Kunde inte flytta tråden",
   "81e765a9d8205e0d": "Miljöns server stöder inte omordning av de här trådarna. Uppdatera servern för att ordna dem.",
   "a43197fc01c3931b": "Tråden kunde inte flyttas.",
-  "2c48d0c6ee3cc9ec": "nu",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
-  "740d0e527a516259": [["count"], " v"],
   "b4ccae094c938f64": "Klar tråd",
   "a8fc51f0b2663813": "Snoozad tråd",
   "01d4c303ea0528cd": "Lossad tråd",
@@ -850,8 +836,6 @@
   "49e9fd60a80f16b4": ["Ärendestatus, ", ["state"]],
   "10970e64555d9978": "Ärendestatus",
   "dba9c00ab2c89e1a": "Okänd författare",
-  "1f2a1a01291a134d": ["Stängdes för ", ["time"], " sedan"],
-  "e6b4b5bdcd6e1fdd": ["Öppnades för ", ["time"], " sedan"],
   "da726a0e478a93bd": "Redigera",
   "c250e7baa84197cf": "Lägg till etiketter",
   "f44329dc97a47c84": "inga",
@@ -926,6 +910,7 @@
   "0e3278a840d97202": "Trådrader",
   "03bc8a7318d5c286": "Hantera miljöer",
   "c1d65ff684515b18": "Schemalagda uppgifter",
+  "66029954dc3532cb": "MCP-servrar",
   "6c6f3fe0e66aed59": "Användning",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
   "2ea232f9a98b7594": "Växla inspektör",
@@ -1315,7 +1300,6 @@
     " som återställer de här ändringarna?"
   ],
   "f1a92226021b1db2": "Privat",
-  "635cf59a04929016": ["Uppdaterades för ", ["time"], " sedan"],
   "d87f14c8d9a1e099": "Översikt",
   "bbb056dfb2f5537f": "Artefakter",
   "1fbb9b3b758e0d32": "Guide",
@@ -2434,14 +2418,16 @@
   "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
   "7649181bd2173f19": "Automatisk",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
+  "81db114dcfa23e26": "Återkoppling från agenter",
+  "84629ebbe25ce4a5": ["Återkoppling från agenter · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "889c35cc22f62748": "MCP-gateway",
+  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
-  "115808deb6cce3ae": "Beta: återkoppling från agenter",
-  "0679c5c182b11ff5": ["Beta: återkoppling från agenter · ", ["label"]],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "55e1dbf06069a49a": "Flikordning",
   "2d1af586539c9b77": "Dold",
@@ -2658,6 +2644,7 @@
   "ee3624f690dee81b": "Kör nu",
   "fd18f42dccbb6610": "Ta bort uppgiften?",
   "323911d52a848a99": "Ny schemalagd uppgift",
+  "6c58d7f5133ae3a8": "Börja från ett exempel",
   "151c342d587d346a": "Uppgiften finns inte längre.",
   "acd51e3666266cfb": "Välj modell",
   "a24d19fb446705f6": "Inga modeller tillgängliga",
@@ -2832,6 +2819,8 @@
   "8a0d63098b57730b": "Standardarbetsyta",
   "87116d3aa4641da2": "Standardbehörigheter",
   "6e01051c277edcf0": "Strömning av svar",
+  "ab8c13ed56c1c28b": "Föreslå nästa prompt",
+  "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "080216bcb7953282": "Förhandsvisningswebbläsare",
   "cc274ca68179cb42": "Agenters webbläsaråtkomst",
   "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
@@ -2886,10 +2875,6 @@
   "9689e15f797be904": "parkoppla",
   "e1bd85c4f298dc02": "lägg till miljö",
   "b7fb5519c4fee282": "fjärr",
-  "03027d58fe8e299a": "Bottar",
-  "ddf833746f2f2c60": "anslut en bot",
-  "8a35af24764d42b4": "koppla från",
-  "e6cf73445db61cbd": "anslutna appar",
   "09c824c2dfe2fb8c": "Aviseringar",
   "5de16c52eebfced6": "push",
   "5cd5f0f321150acb": "aviseringar",
@@ -2963,11 +2948,18 @@
   "732ee0e54c1a3a7a": "standardbehörigheter",
   "be92b27f88d00bca": "strömning av svar",
   "1bc077d73c9484de": "webbläsaråtkomst",
+  "df8a013dbb54d56e": "föreslå nästa prompt",
+  "a68b70b8c6e78dfc": "tab-komplettering",
+  "04e194d3cc7ae81e": "autokomplettering",
   "9ee8326c8132871d": "markera som klar automatiskt",
   "e3e59889b55da4b1": "automatiseringar",
   "d1b6ae22b856c2b1": "schema",
   "2a2660f4ff5ab85f": "återkommande",
   "ce60d0ef054940d7": "webhook",
+  "6d094f19f872ffda": "Verktyg",
+  "ee8e6f38359d106a": "MCP-servrar",
+  "5eaae12d8b0208db": "gateway",
+  "57f61620a52a9a16": "anslutning",
   "6eefc4a4a2fea182": "Kod",
   "ecba5df38e97ffdd": "Projekt",
   "820956969bef9b61": "projekt",
@@ -3087,9 +3079,6 @@
   "ff4857d648aecb3d": "Anslut",
   "dfee3fb99d0ae924": "Skapa en",
   "c692c133fd042255": "Koppla från",
-  "d9a5bc0380fa7ccf": ["Det gick inte att koppla från ", ["bot"]],
-  "6d9fcd8bf2dca3f0": ["Ansluten · ", ["time"]],
-  "82651cb8ff553463": ["Aktiv · ", ["time"]],
   "08cbda46f4044edb": "Inte kopplad",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "0aa4351f9b03a0f4": [
@@ -3189,6 +3178,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
+  "dc6f407ba5e69d41": "Modell i minnet",
+  "64b7380f4187297c": "Taligenkänningen är upptagen.",
+  "0f9626425493a0bf": "Ingen taligenkänningsmodell är inläst.",
+  "7a04546cd84a02fd": "Modellen läses in igen nästa gång du transkriberar.",
+  "4e571ddcd370f1fc": "Frigör nu",
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
   "7fd64dbb5d3ef423": "Molnleverantör",
@@ -3522,6 +3517,7 @@
   "dd49d96a064a7fc3": "Citera i svar",
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
+  "bb79a7ca8beeecaf": "Lägg till hemlighet",
   "cfa7bb72203c70a8": "Lägg till bilaga",
   "d6515e16e908a762": "Ta foto eller spela in video",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
@@ -3540,8 +3536,10 @@
   "d373676784a91203": "stängd",
   "24b2406e0c651daa": "mergad",
   "4dd0ee6dfdf759be": "Byt modell",
+  "d081e3732b61a373": "Lägg till en nyckel eller ett lösenord, hålls utanför chatten",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
+  "18617c48ad63b6fb": "Forka från det senaste svaret",
   "1569c234ac53787a": "Starta en ny session",
   "a1959ad320a84f28": "Kommandon",
   "3625049ca3119da9": "Färdigheter",
@@ -3931,6 +3929,15 @@
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "16b4c53c12aac779": "Välj mapp",
   "82bae19370780d87": "Kontrollera igen",
+  "0019e97b2f3494a0": "Slå på",
+  "10ebf59714ace649": "Servrar från dina agenters egna konfigurationer. Lägg till en i T3 Code från webben eller datorn.",
+  "9f91196ac3d30cab": "Läser dina agenters konfigurationer …",
+  "8deba54eb5e045d1": "Det gick inte att läsa dina agenters konfigurationer",
+  "c0de756bfd28035a": "Inga MCP-servrar hittades",
+  "db6d9be9e4adf903": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
+  "5b58929ccaaf1135": "SSE-transport",
+  "e24849f4b9104688": "Tillagd",
+  "cef1b6a90a93731d": "Stöds inte",
   "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "771498d98b72af60": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "c2998382ff71411f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
@@ -3964,6 +3971,7 @@
   "9993eae2878cea04": "Komprimerar kontext",
   "c00fece8b9e39d92": "Läser in tidigare aktivitet…",
   "98445e1881643eb7": "Läs in tidigare aktivitet",
+  "f583165987358d39": "Väntar på ett nytt försök.",
   "d78f456d2f703d4b": ["Återupptas ", ["date"], "."],
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "08dda9f2f412fd4b": ["Återställs ", ["date"], "."],
@@ -3974,6 +3982,7 @@
   "7d916906b652735a": "Begäran kopierades. Skicka den till din arbetsyteadministratör.",
   "f67e08a6379e5113": "Du har nått arbetsytans gräns för att använda ditt ChatGPT-abonnemang i andra appar. Kopiera en begäran och be administratören för din arbetsyta om högre användningsgränser.",
   "b152a7ea4ea18e5b": "Granska dina användningsinställningar i ChatGPT.",
+  "248c22f54b1a8665": "Användningsgränsen har nåtts. Väntar på ett nytt försök.",
   "b67b773912cc66c3": ["Användningsgränsen har nåtts. Återupptas ", ["date"], "."],
   "848872c6a6fcce86": ["Användningsgränsen har nåtts. Återställdes ", ["date"], "."],
   "e071a7d8652e5d25": ["Användningsgränsen har nåtts. Återställs ", ["date"], "."],
@@ -4019,6 +4028,17 @@
   "e83195b8efce45d6": "Sidochatten är inte längre tillgänglig.",
   "9f2c6d51d49ab51c": "Kunde inte ange sidochattens behörighetsläge.",
   "ca4a81232e0343af": "Kunde inte skicka sidochattens meddelande.",
+  "cc40fa7b1a0a2f5b": "Spara den här nyckeln privat?",
+  "2cb9e12025a5b275": "Spara de här nycklarna privat?",
+  "be73d131bed13c80": [
+    ["names"],
+    " ser ut som en API-nyckel. Spara den i en privat fil så visar chatten bara dess namn. Agentens kommandon kan läsa den i 24 timmar."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " ser ut som API-nycklar. Spara dem i privata filer så visar chatten bara deras namn. Agentens kommandon kan läsa dem i 24 timmar."
+  ],
+  "701a74d85479226f": "Lägg till en hemlighet",
   "f79e35cb72c72980": "Köa",
   "106be1e8dc6f2be8": "Styr om",
   "c09ec4b564598a2f": "Starta om",
@@ -4066,55 +4086,6 @@
   "c7450e8d6a3fcc4a": [["share"], " av alla token"],
   "d818fe0e2e529c56": "API-uppskattning",
   "caba8b8c1ca63a47": [["tokens"], " token"],
-  "b3f11f03195b5d6b": "Per vecka",
-  "e55b6868eba798d4": "Session",
-  "9cdef6d684681d39": "Per månad",
-  "bc16681dd895f297": [["ready"], " av ", ["total"], " tillgängliga nu"],
-  "1d3c43da6f19c73b": "Uppdatering behövs",
-  "e3850871b1b234e2": "Ofullständig avläsning",
-  "fc18083961f52b71": "Vissa modeller är tillgängliga",
-  "2b6ecc8373491465": ["Gränsen för ", ["limit"], " har nåtts"],
-  "9977241166f6d901": "Tillgängligt nu",
-  "8d5e528dbc9f8bd6": [["percent"], " % låst"],
-  "6fbe3421e2527dd8": "Okänd återställningstid",
-  "c869bd16674a6906": [["ready"], " tillgängliga · ", ["blocked"], " spärrade"],
-  "c56ece1ac6850be6": [["current"], " av ", ["accounts"], " rapporterar"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " tillgängliga"],
-  "c89b3fb569acc63f": [["current"], " av ", ["accounts"], " aktuella"],
-  "d6139ba34dc6f626": [["percent"], " % tillgängligt"],
-  "ccef55b7b4072319": [["amount"], " av ", ["capacity"], " motsvarande ", ["plan"], "-konton"],
-  "de16fd676666f667": [["amount"], "× ett helt kontos kvot"],
-  "306dd5e42c1a131d": "Viktat efter abonnemang",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuella"],
-  "97c571f70aed6998": "Senast rapporterat",
-  "0f0acb687c7477c6": ["Låses upp ", ["time"]],
-  "5fa0a44d11531c75": "Okänd upplåsningstid",
-  "4bf6211e5871f29b": ["Fylls på ", ["time"]],
-  "6bbf019322d4310a": "Gräns på 0 USD",
-  "bb6aa9672acc773d": "Återställs senare än vanligt",
-  "864a3c4e018e6a72": "Lite kvar",
-  "ee52e0a89639448b": "För hög takt",
-  "5cbeab7bc06cd98b": "Låser upp",
-  "9119efe941b9fc8c": "Låst",
-  "276acd81f29d4716": "Förfluten tid",
-  "167d2f02c9a0f1d7": "Tid kvar",
-  "bf936b6d699babfd": [["provider"], " · Schema"],
-  "52e452daee895624": "Schema",
-  "1457610d73b621a6": "Om inget mer används",
-  "b1f90e0f1b4b84fc": "Gruppens snitt",
-  "380fb413605f5c81": "Sök konto",
-  "8f9fffc1bb483d73": [["count"], " enheter"],
-  "194095a54a185d97": ["Senaste värdet från ", ["machine"]],
-  "ccb97879b506c43f": "Inga matchande konton",
-  "e8a75e18a8125e39": ["Visa alla ", ["count"], " konton"],
-  "87d200a35fe8a47f": "Dölj e-postadresser",
-  "1c398ff47bd0c86e": "Visa e-postadresser",
-  "77b53011404ee47b": "Använd kvot",
-  "4dfd4d0da31e7372": "Kvot kvar",
-  "b56f8aa608e67c48": "Återställningstid",
-  "ea9e126a6642207e": "Nedräkning",
-  "82a7e6d3551f8e04": "Medräknat",
-  "56391cb324474b10": "Annan avläsning",
   "5994784ab1680709": "Använder…",
   "490557ab1227b83b": "Använda en återställningskredit?",
   "29178d667d6088bb": "Använd kredit",
@@ -4199,7 +4170,6 @@
   "71c5c59d780cc21a": "Rösttranskriberingen misslyckades.",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "a39bd5adbd093b60": "Behöver dig",
-  "d468c34ed4d4c170": ["frågade ", ["time"]],
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
   "2aba4111ef8b63ea": [["choice"], " kräver en anledning."],
   "c1b3a8d67bf48697": "Fråga agenten först",
@@ -4215,7 +4185,6 @@
   "c5b5baa12282ba8b": "Den kan inte fortsätta förrän dess arbetsflödesversion registreras igen.",
   "3c1a42111c032ddc": "Den väntar på att du återupptar den.",
   "a5c7dbc7c3a4452d": "Den försöker igen själv, eller återuppta den nu.",
-  "9c37dfce9fdbb448": [["workflow"], " · startade ", ["time"]],
   "cc1e7cb932c643db": "Läser in körningens steg…",
   "2f5a7fc2b59e90be": "Läser in körningen…",
   "1560ba9b106abab6": "Kunde inte läsa in körningen",
@@ -4228,9 +4197,6 @@
   "6f9212ed860d178f": "Klar",
   "8594db67359d5fac": ["Svarade ", ["choice"]],
   "65ce18ed9e68a629": ["Svarade ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["av dig, ", ["time"]],
-  "71c95a5976a3f601": ["besvarades ", ["time"]],
-  "2f09590a7f4f03e3": ["av ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Återkallad av ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Återkallad av ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Följ live",
@@ -4535,56 +4501,6 @@
   "4cdb2df34a972b7a": "För in trådens senaste omgång i dess källa",
   "2a91e070e09c10f2": "Commit, grenar, repon",
   "0bd50ddaa62021e1": "Commit, filer, grenar",
-  "6241613a3f318352": "Öppna Control UI, sedan + och Plugins, och välj Add MCP server.",
-  "32d4f2bfe10b233d": "Klistra in URL:en och välj Streamable HTTP och OAuth.",
-  "5788fa069068d1f3": "Välj Sign in för den under Settings → MCP.",
-  "b1452506ac0b94fd": "Lägg till t3code under mcp_servers i ~/.hermes/config.yaml, med URL:en och auth: oauth.",
-  "42134b796d771b20": "Kör hermes mcp login t3code.",
-  "6ab787ab74ebe25a": "Klistra in den slutliga URL:en när du blir ombedd, om du är på en fjärrvärd.",
-  "012db8569358c819": "Skicka det här meddelandet till någon av dina Grok Bots.",
-  "28272d39ee590dff": "Delas med alla dina Grok Bots.",
-  "486501baacfef344": "Skicka det här meddelandet till Muse.",
-  "31326bbf608142a3": "Öppna Connections i OpenBot, sedan Add custom MCP, och klistra in URL:en.",
-  "1b5edbe56e62bc2c": "Öppna poke.com/integrations/new.",
-  "e9c8f29623ca868e": "Klistra in URL:en och lägg till integrationen.",
-  "bf3820a32b27b806": "Öppna Customize och sedan Connectors i Claude.",
-  "1c4f80ecded69e28": "Välj Add custom connector och klistra in URL:en.",
-  "da6544f1b2a5ff37": "Gratisabonnemanget tillåter en anpassad anslutning.",
-  "3e471b43f85cfdd0": "Öppna chatgpt.com/plugins på webben och sedan + och Add custom MCP server.",
-  "70ede01e8b33908a": "Klistra in URL:en. Välj OAuth.",
-  "1584ac6104a32261": "Skapa den som ett plugin och installera det sedan.",
-  "bfc01d4f6a9097b3": "Öppna Settings och sedan Connected apps i Gemini.",
-  "928f963f58d98b21": "Välj Custom apps, sedan Add, och klistra in URL:en.",
-  "280589b428f52764": "Öppna Settings och sedan MCP connections i Instinct, om ditt konto har det.",
-  "e6f1128f8a926ccc": "Lägg till en fjärr-MCP-server med OAuth.",
-  "fbe4817d2282af64": ["Öppna i ", ["app"]],
-  "40c30cb1f107e528": ["Kopiera URL och öppna ", ["app"]],
-  "aad799ddb3be5d22": "URL:en kopierades",
-  "066001599b487d19": ["Kopiera meddelandet och öppna ", ["app"]],
-  "f4b1dbf0f214c2f8": "Meddelandet kopierades",
-  "dfe063c48b87bb86": ["Lägg till Cue i ", ["app"], "."],
-  "068855623d0560e0": ["Klistra in den här URL:en i ", ["app"], "."],
-  "bb02681078a42e8e": ["Skicka det här meddelandet till ", ["app"], "."],
-  "554b98a7e91a5d4a": ["Kör de här där ", ["app"], " körs."],
-  "7604d23159330576": "När appen öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto.",
-  "cb42e776c3f3f4cc": [
-    "När ",
-    ["app"],
-    " öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto."
-  ],
-  "bf3245fe9c2cd02c": "Kontrollerar Cue Connect…",
-  "ee97e49e929445aa": [
-    "Bottar behöver en offentlig adress för att nå ",
-    ["environment"],
-    ". Cue Connect ger den en."
-  ],
-  "b86ac7b812ed1581": ["Det går inte att kontrollera Cue Connect på ", ["environment"]],
-  "b86fcf2af2cfca98": ["Cue Connect på ", ["environment"], " är offline"],
-  "bac852974e3d3810": ["Slå på Cue Connect för ", ["environment"]],
-  "25820e41dd28d557": ["Öppna Bottar i Cue på ", ["environment"], " för att slå på det."],
-  "24d32cdf221d9414": ["Anslut från ", ["environment"]],
-  "5fec27d54e38a38c": ["Öppna Bottar i Cue på ", ["environment"], " för att slutföra där."],
-  "22842968a1d29654": "Kan starta arbete",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
@@ -4596,11 +4512,6 @@
   "ece7c59acc26a52f": "Löser deltan",
   "72ff7998c0bc5796": "Checkar ut filer",
   "f999afca00c8768e": "Har stannat",
-  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
-  "e642f01c7ae55412": [
-    ["organization"],
-    " manages Cue updates. Only stable releases can be installed."
-  ],
   "78f24f0bffc911e5": [["organization"], " begränsar trådar till Övervakat."],
   "3d01047596ba4f86": [["organization"], " begränsar trådar till Godkänn ändringar automatiskt."],
   "82c17aed007413e9": [["organization"], " begränsar trådar till Auto."],
@@ -4614,7 +4525,6 @@
     ["organization"],
     " tillåter inte anslutning från andra enheter."
   ],
-  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
   "ce3cd163937e0408": ["Policyn för ", ["organization"], " tillåter inte webhook-uppgifter."],
   "dd55ffa14363ed2b": [
     "Policyn för ",
@@ -4630,13 +4540,6 @@
     ["organization"],
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
-  "040ed362d27c9ea7": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
@@ -4644,7 +4547,6 @@
   "173fdc5b4643db9d": "Inte installerad på den här datorn.",
   "844111bf06abda7b": "Behöver åtkomst till nyckelringen för att läsa sina cookies.",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
-  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Avsluta webbläsaren först så att dess cookie-databas kan läsas.",
   "a9c9b92f663fa340": "Import från den här webbläsaren går inte på den här plattformen.",
   "d8429a8868b599d8": "Systemets nyckelring kunde inte nås. Kontrollera att skrivbordets nyckelring körs och är upplåst och försök sedan igen.",
@@ -5040,6 +4942,14 @@
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
+  "2006d0a0a9f8ebcb": "Namn",
+  "8952c7b5414527c2": "Lägg till i meddelandet",
+  "6ea1dcffff0db492": "Det här meddelandet har redan en nyckel med det namnet.",
+  "f5a4f5ff72463432": "Använd bokstäver, siffror och understreck, och börja med en bokstav eller ett understreck.",
+  "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
+  "3e18133e696d7e8c": "Klistra in som text",
+  "f68ff0d3f701cb10": "Spara privat",
+  "be8d454af1a073e6": "Nyckeln togs bort från ditt utkast. Klistra in den igen för att försöka på nytt.",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
@@ -5914,26 +5824,6 @@
       {
         "one": ["Försökte skicka ", ["count"], " meddelande"],
         "other": ["Försökte skicka ", ["count"], " meddelanden"]
-      }
-    ]
-  ],
-  "209371b67b71a45f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Started a sign-in ", ["count"], " time"],
-        "other": ["Started a sign-in ", ["count"], " times"]
-      }
-    ]
-  ],
-  "2925966256eec475": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to start a sign-in ", ["count"], " time"],
-        "other": ["Tried to start a sign-in ", ["count"], " times"]
       }
     ]
   ],
@@ -7266,13 +7156,36 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "cbf47c59b0ae22c4": "Inloggad",
+  "a41f942a5d5544d7": "Kräver inloggning",
+  "c7b3ae5f93e6f973": "Andra servrar",
+  "e68dd637d9cfef4e": "MCP-gatewayen är avstängd, så du kan inte logga in här.",
+  "ebdbdde697bb064d": "MCP-gatewayen är avstängd, så agenter använder inte de här inloggningarna.",
+  "8fe865d8891b046f": "MCP-gatewayen är avstängd. Slå på den i Labs för att använda inloggningar här.",
+  "62f675cebd956a18": "Avstängd",
+  "a866c1f3275eeca9": "Turned off in settings. Cue still holds its sign-in.",
+  "0462bb0803bc46c8": "Lokal",
+  "095003f611e443e7": "Runs on this machine. Cue still holds its sign-in.",
+  "4fb23f60717d69d3": "Okrypterad HTTP",
+  "99250f9101340b14": "Plain HTTP to another machine; Cue won't send it a sign-in. Cue still holds its sign-in.",
+  "eb18941d08cbd941": "Inte nåbar",
+  "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
+  "6e26e63dc5feafca": "Använder HTTP-huvuden",
+  "2c61b7165fa9c4bb": "Använder HTTP-huvudena som anges här. Alla agenter i det här projektet får den.",
+  "f32721eb9465ffc3": "Använder HTTP-huvudena som anges här. Alla agenter får den.",
+  "599789f783e8fee1": "Ingen inloggning",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
+  "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
+  "d3e70094fd583a91": "Plain HTTP to another machine; Cue won't send it a sign-in.",
+  "87f474254f5564fe": "Avstängd i inställningarna.",
+  "d6064ab3de2ceb9b": "Glöm det här sändningsförsöket?",
+  "95f6e6eb39eb739a": "Leveransen har inte bekräftats. Det ursprungliga meddelandet kan fortfarande komma fram.",
+  "5862b59a59f2ffb3": "Ditt utkast finns kvar här. Om du glömmer det här försöket startar en ny sidochatt nästa gång du skickar meddelandet.",
   "df4fdf30955a7955": "Komprimerar innan cachen går ut…",
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
-  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
-  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -7317,7 +7230,6 @@
   ],
   "f2364cf2e915fb11": "Kunde inte skapa auktoriseringsbeviset för websocket.",
   "fa218ed09d743bea": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
-  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
@@ -7326,32 +7238,17 @@
     ["host"],
     "."
   ],
-  "513bf7365d7a7b03": [
-    "This client requires a newer server. Update Cue on ",
-    ["host"],
-    " to connect."
-  ],
   "061db4286660c980": "Den här enheten är offline",
-  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
-  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
-  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
-  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
-  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
-  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["Tunneladressen för ", ["host"], " kunde inte slås upp"],
   "e10f24b8aaffb6cc": ["Den säkra anslutningen till tunneln för ", ["host"], " misslyckades"],
   "89afd6fd3f7e1da0": ["Tunneln för ", ["host"], " nekade anslutningen"],
   "b55a208cde6310e5": [["host"], " svarade inte i tid"],
   "0e7c41f9168ff3d4": "Den här enheten kunde inte förbereda anslutningen",
-  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
-  "51b43f939d4ffd37": "This device can't reach Cue Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
-  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
   "d8acbd125d2486c5": [
     "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till ",
     ["host"],
@@ -7364,59 +7261,26 @@
     ["host"],
     " och godkänn den här enheten."
   ],
-  "8b08906c2d7b1110": [
-    "Or run `cue auth connect-device approve ",
-    ["code"],
-    "` on ",
-    ["host"],
-    "."
-  ],
-  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
     " och försök sedan igen."
   ],
-  "79707094de74b10e": [
-    "Open Cue on ",
-    ["host"],
-    ". Signed in to Cue Connect, it reconnects on its own."
-  ],
-  "8d0491b6cf5409c1": [
-    "If it still fails, open Settings > Sharing & access on ",
-    ["host"],
-    " and turn Cue Connect off and on."
-  ],
-  "98b4e342ab47340b": [
-    "This device's session on ",
-    ["host"],
-    " expired. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
-  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
   "39eb7a38b5f05efa": [
     "Ett VPN eller en Tailscale-exitnod på ",
     ["host"],
     " kan blockera tunneln (port 7844). Stäng av det eller tillåt tunneln."
   ],
-  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Se till att ", ["host"], " är vaken och online."],
-  "f8b9a652fb2c07c2": "Restart Cue on this device.",
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
     " från den här enheten och lägg till den igen."
   ],
-  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
   "e074b845dd506894": "Kontrollera den här enhetens internetanslutning.",
-  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
-  "1f0da1463b817917": [
-    "This device's sign-in to ",
-    ["host"],
-    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
     ["host"],
@@ -7424,10 +7288,8 @@
     ["host"],
     "."
   ],
-  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
   "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
-  "385dfa28c2b0497a": ["Cue on ", ["host"]],
   "19525502f7f9d83d": "Orsak",
   "142615b813f083e3": "HTTP-status",
   "5097e97ca9105f0b": "Försök",
@@ -7445,15 +7307,7 @@
     ["connectionId"],
     " är inte tillgänglig."
   ],
-  "6e66025ef63b0d64": [
-    "This address now runs a different Cue install (",
-    ["actual"],
-    ", not ",
-    ["expected"],
-    "). Remove this connection and add it again."
-  ],
   "4ae4eca99dafb0dc": "Den här enheten väntar på godkännande på värden.",
-  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
   "306dc7a7b3d1ea18": [["host"], " frös i ", ["seconds"], " s"],
   "3fefb8cc98706b0e": [
     "Processorn är överbelastad (belastning ",
@@ -7469,35 +7323,22 @@
     ],
     ")."
   ],
-  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Uppgifterna för parkopplingen är ogiltiga.",
   "f0d1a3ad1f6a872f": [
     "Den adressen leder till ",
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
-  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
-  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
-  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
   "967e098b5f1cd486": "Tillgänglig",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
-  "21d591df231d252f": [
-    "Cue can't reach this computer right now (",
-    ["reason"],
-    "). It keeps trying."
-  ],
   "41fc7348cf720a15": "Återansluter...",
   "3f7a4f552eb9ee75": "Ansluten",
-  "e30216308218f01e": "Update needed",
-  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
-  "b80359d3d48ebe13": "Can't connect to this computer",
   "9dbe8b76006179c9": "Anslutningen misslyckades",
   "d6cc08524015978e": "Väntar på godkännande",
-  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
   "d1e6755c9ba29266": [
@@ -7543,23 +7384,7 @@
   "4f334daae8d6f5fd": "Den här webbläsaren kan inte ta emot enhetens WebRTC-ström.",
   "f1b60a28c714227b": "Den här webbläsaren kan inte avkoda Android-strömmen (WebCodecs är inte tillgängligt).",
   "65dacd78e64ee408": "Den här webbläsaren kan inte avkoda enhetens ström (WebCodecs är inte tillgängligt).",
-  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
-  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
-  "199f90c095a15ab6": [
-    ["lead"],
-    ". Pair this device again with full access in Settings, Connections."
-  ],
-  "f7f4d00376c94fa4": [
-    ["lead"],
-    ". Install them by running ",
-    ["command"],
-    " in Terminal, then try again."
-  ],
-  "b6e3bf60c237de59": [
-    ["lead"],
-    ". Try again, and if it keeps failing, check that your computer is connected."
-  ],
   "94bf1f38fc8b649e": [["host"], " bekräftade inte meddelandet inom 60 sekunder."],
   "43f8b64a91308514": "Git-URL",
   "6e7f53f8debf9323": "URL",
@@ -7588,73 +7413,6 @@
   "bebb7714dd6b1312": "Tips: Kontrollera att automatiskt datum och tid är aktiverat på båda enheterna och försök sedan igen.",
   "a0d101eb315155fe": "Tips: Försök igen. Om det fortfarande misslyckas kan klockavvikelse vara orsaken; kontrollera att automatiskt datum och tid är aktiverat på båda enheterna.",
   "60cda93de4503e9b": "Tips: Försök igen. Om problemet kvarstår, kopiera spårnings-ID:t.",
-  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
-  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
-  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
-  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "5bbae43a6af9953d": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute behind."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes behind."
-        ]
-      }
-    ]
-  ],
-  "37f5b1fbcb0b969f": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute ahead."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes ahead."
-        ]
-      }
-    ]
-  ],
-  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
-  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
-  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
-  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
-  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
-  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
-  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
-  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
-  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
-  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
-  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
-  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
-  "3dcd67caa0bd9f69": [
-    "Cue Connect couldn't set up access for this computer right now (failed at ",
-    ["stage"],
-    "). Try again in a few minutes."
-  ],
-  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
-  "68fdc52a6e59f582": [
-    "Your account already has its maximum of ",
-    ["maxTunnels"],
-    " computers on Cue Connect. Remove one you don't use, then try again."
-  ],
-  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
-  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
-  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
-  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
   "2047a3b7ca77f365": "Kunde inte läsa in reläets DPoP-bevisnyckel.",
   "9516251633488486": "Tidsgränsen nåddes vid utbyte av reläets DPoP-åtkomsttoken.",
   "1860144bdea16f13": "Tidsgränsen nåddes vid listning av reläets miljöer.",
@@ -7705,15 +7463,6 @@
   "732a89aba392f0e2": "Reläet beviljade oväntade omfång för DPoP-åtkomsttoken.",
   "5f452876d6f22e93": "Kunde inte skapa DPoP-bevis för relätoken.",
   "5ccb5d6ac62fb4c4": "Kunde inte skapa DPoP-bevis för relä-begäran.",
-  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
-  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
-  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
-  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
-  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
-  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
-  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
-  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
-  "de81eb3963a02ec7": "Could not load Cue Connect data.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " är inte ansluten."],
   "0521142bfed308ba": [
@@ -7758,7 +7507,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
-  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",
   "dd60f32ec278b01d": "Agentverktyg",
@@ -7777,7 +7526,6 @@
   "805d4132c9755233": "Versionerna har inte kontrollerats. Återanslut värden och kontrollera versionerna.",
   "ee8f10f9673d9aa2": "Uppdatering väntar. Nödvändiga verktyg installeras automatiskt nästa gång de används. Värden behöver nätverksåtkomst; en äldre installation används inte som reserv.",
   "97ecf466ac79272d": "Nödvändiga verktyg installeras automatiskt när de behövs. Att kontrollera versioner installerar eller startar ingenting.",
-  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Ingen DPoP-signerare finns för att auktorisera miljöbegäran.",
   "1cc3606699b32265": "Kunde inte skapa auktoriseringsbeviset för miljöbegäran.",
   "b99d23b1147d1483": "Ingen auktoriseringstjänst för reläet finns för miljöbegäran.",
@@ -8023,8 +7771,6 @@
   "94e485621988ab44": ["Sökväg: ", ["path"]],
   "ff56417bdb195448": ["Miljö: ", ["environment"]],
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
-  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
-  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
@@ -8034,20 +7780,7 @@
   "bc5b3e98befaf0e5": ["Miljön ", ["environmentId"], " är offline."],
   "a73d2c3ed489108b": ["Miljön ", ["environmentId"], " är blockerad."],
   "c1600e511e771dce": ["Miljön ", ["environmentId"], " är inte ansluten."],
-  "52339c679e919d92": [
-    "Could not confirm that the server resumed on Cue ",
-    ["version"],
-    ". Reconnect to check the update outcome."
-  ],
-  "f0e765df45f12561": [
-    "The Cue ",
-    ["version"],
-    " update ended before the server accepted the restart."
-  ],
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
-  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
-  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
   "65a0c52354e19a48": [
     "Den här ",
@@ -8089,7 +7822,6 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
-  "eb0e4539e69e9083": "Cue tools",
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
@@ -8246,8 +7978,8 @@
   "dd07bcf545851ad4": "Kunde inte skicka feedback till OpenAI",
   "b194c0c461e28712": ["Feedback skickad till OpenAI.\n\nTråd-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Kunde inte skicka feedback till OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Mer",
+  "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
   "9d8419ae066f8832": "Ändra ordning",
   "912fa18b4e5bb780": "Markera som ej klar",
   "1fd83569bffef27c": "Avsluta snooze",
@@ -8271,7 +8003,6 @@
   "86fd5e56fce46f08": "Konfigurerad hook",
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
-  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9058,90 +8789,6 @@
       }
     ]
   ],
-  "b2ac3ece37dac7f9": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Created Cue threads",
-        "declined": "Declined to create Cue threads",
-        "failed": "Failed to create Cue threads",
-        "inProgress": "Creating Cue threads",
-        "other": "Creating Cue threads",
-        "stopped": "Stopped creating Cue threads"
-      }
-    ]
-  ],
-  "14b4e50519d1976c": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a Cue thread",
-        "declined": "Declined to start a Cue thread",
-        "failed": "Failed to start a Cue thread",
-        "inProgress": "Starting a Cue thread",
-        "other": "Starting a Cue thread",
-        "stopped": "Stopped starting a Cue thread"
-      }
-    ]
-  ],
-  "4f1839ffd0b63926": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed Cue threads",
-        "declined": "Declined to list Cue threads",
-        "failed": "Failed to list Cue threads",
-        "inProgress": "Listing Cue threads",
-        "other": "Listing Cue threads",
-        "stopped": "Stopped listing Cue threads"
-      }
-    ]
-  ],
-  "a19b2f9e7fe1ed08": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Read a Cue thread",
-        "declined": "Declined to read a Cue thread",
-        "failed": "Failed to read a Cue thread",
-        "inProgress": "Reading a Cue thread",
-        "other": "Reading a Cue thread",
-        "stopped": "Stopped reading a Cue thread"
-      }
-    ]
-  ],
-  "7314980cabed3622": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Sent to a Cue thread",
-        "declined": "Declined to send to a Cue thread",
-        "failed": "Failed to send to a Cue thread",
-        "inProgress": "Sending to a Cue thread",
-        "other": "Sending to a Cue thread",
-        "stopped": "Stopped sending to a Cue thread"
-      }
-    ]
-  ],
-  "180693c6b9f8a944": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Waited for a Cue thread",
-        "declined": "Declined to wait for a Cue thread",
-        "failed": "Failed to wait for a Cue thread",
-        "inProgress": "Waiting for a Cue thread",
-        "other": "Waiting for a Cue thread",
-        "stopped": "Stopped waiting for a Cue thread"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -9167,20 +8814,6 @@
         "inProgress": "Uppdaterar bakgrundsväntan",
         "other": "Uppdaterar bakgrundsväntan",
         "stopped": "Slutade uppdatera bakgrundsväntan"
-      }
-    ]
-  ],
-  "302e6adbf7a2595f": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Requested an interrupt of a Cue thread",
-        "declined": "Declined to interrupt a Cue thread",
-        "failed": "Failed to interrupt a Cue thread",
-        "inProgress": "Interrupting a Cue thread",
-        "other": "Interrupting a Cue thread",
-        "stopped": "Stopped interrupting a Cue thread"
       }
     ]
   ],
@@ -9828,20 +9461,6 @@
       }
     ]
   ],
-  "67ad99d955a275ef": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated Cue thread metadata",
-        "declined": "Declined to update Cue thread metadata",
-        "failed": "Failed to update Cue thread metadata",
-        "inProgress": "Updating Cue thread metadata",
-        "other": "Updating Cue thread metadata",
-        "stopped": "Stopped updating Cue thread metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -10021,20 +9640,6 @@
         "inProgress": "Tar bort en MCP-server",
         "other": "Tar bort en MCP-server",
         "stopped": "Slutade ta bort en MCP-server"
-      }
-    ]
-  ],
-  "e20015d39b73d90a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a sign-in",
-        "declined": "Declined to start a sign-in",
-        "failed": "Failed to start a sign-in",
-        "inProgress": "Starting a sign-in",
-        "other": "Starting a sign-in",
-        "stopped": "Stopped starting a sign-in"
       }
     ]
   ],
@@ -10237,7 +9842,6 @@
   "dd4c9171aa1932db": "Kontext överlämnad",
   "93518930036bf744": "Tråden forkades",
   "680804065f42e3a9": "Tråden skapades",
-  "93ccde4017dc0a2e": "Feedback for the Cue team",
   "804788512db53b4b": ["Länka ", ["target"]],
   "3731506899160dae": "Verktygsanrop",
   "91fd96002f12aebc": "Planen uppdaterades",
@@ -10300,9 +9904,7 @@
   "db5c97ba37b447fc": "Visa relä",
   "ab1791be94df42b5": "Granska anslutningen för det hanterade reläet.",
   "c4753af3e09f2b90": "Hantera relä",
-  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
   "131302c65dab486f": "Konfigurera relä (admin)",
-  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Anslut till den här miljön för att se den här sessionens behörigheter.",
   "e15223b5e89cdd51": "Den här miljön godtog inte din session. Anslut igen för att försöka på nytt.",
   "599f8a0035749616": "Kunde inte verifiera dina behörigheter. Försöker igen automatiskt.",
@@ -10317,6 +9919,48 @@
   "099eef32a2cf82a1": "Bildmall",
   "26916b8f5cd2d44b": "E-postmall",
   "06b52c7c27f85367": "Slack-mall",
+  "1fa5fc7da32a345d": "Open VSX returnerade felformaterad temainformation.",
+  "c2e3c3c3b63ea680": "Open VSX tog för lång tid att svara.",
+  "027f403ccd41459f": "Sökning i Open VSX är inte tillgänglig just nu.",
+  "4d61476f04edf4a9": "Open VSX returnerade ett oväntat stort svar.",
+  "2e694fc04d46f45a": "Open VSX returnerade ett oläsbart svar.",
+  "84f1da06fe6a969e": "Open VSX returnerade ett oläsbart söksvar.",
+  "ec69f8d97868d1c4": "Temainformation från Open VSX är inte tillgänglig.",
+  "6319cbefc79efd83": "Open VSX returnerade ett oväntat stort informationssvar.",
+  "ebae9b409a1fa046": "Open VSX returnerade ett oväntat stort manifest.",
+  "2d4b659296aa63ad": "Tilläggsmanifest",
+  "f6984f01415c7949": "Open VSX returnerade oläsbar temainformation.",
+  "97bc0c1adce990b6": "Temainformation från Open VSX är inte tillgänglig just nu.",
+  "b1af34ecfb358375": [["description"], " är inte giltig JSON."],
+  "d7c1bbca6cd628f4": "Temasökvägen är inte en säker relativ paketsökväg.",
+  "ce1beeedeb1b46a6": "Temasökvägen går utanför tilläggspaketet.",
+  "9c16b6c4dda2ddbd": "Tilläggspaketet har ingen ZIP-katalog.",
+  "8960d0b3fbb841c4": "Tilläggspaketet har en ogiltig ZIP-katalog.",
+  "037fb626ffb2a749": "Tilläggspaketet har för många filer.",
+  "71a445a24349db4f": "Tilläggspaketet har ZIP64-metadata som inte stöds.",
+  "470973131e369710": "Tilläggspaketet packas upp till mer än den säkra importgränsen.",
+  "d433b9cbdfdd059a": "Tilläggspaketet har ett osäkert komprimeringsförhållande.",
+  "1c56b4b9364b22d4": [["description"], " saknas i tilläggspaketet."],
+  "95745db4630ee73f": [["description"], " har oläsbar storleksmetadata."],
+  "9d8ceefbe758be27": [["description"], " är för stor."],
+  "331d927b0401fd43": "Temainkluderingarna är för djupt nästlade.",
+  "a9fea5530c531a91": "Temainkluderingarna innehåller en cykel.",
+  "fecee82bdd64ccc9": "Tillägget refererar till för många temafiler.",
+  "91c6c1ad2a9d6a9c": "Open VSX-temat kunde inte laddas ned.",
+  "4af9ddcb8e34d86e": "Tematillägget är för stort för att importeras säkert.",
+  "a70a730797ff0829": "Open VSX-tillägget har inget läsbart manifest.",
+  "1c63acc81dd47294": "Manifestet för Open VSX-tillägget är för stort.",
+  "7f5db54c4b687546": "Tillägget innehåller inga färgteman.",
+  "89d828d37f0323e9": "Tillägget innehåller för många färgteman för att importeras säkert.",
+  "75c450c2fa57ab13": "Open VSX-temat har ingen läsbar kontrollsumma.",
+  "0e3160abf579fbe3": "Kontrollsummesvaret från Open VSX är ogiltigt.",
+  "d714ff16813afa89": "Open VSX-temat har en ogiltig kontrollsumma.",
+  "5567f39cde88160b": "Open VSX-temat klarade inte integritetskontrollen.",
+  "4d514e1225a5edba": "Open VSX-tilläggspaketet kunde inte öppnas.",
+  "fa5e7cd6b78fa81f": "Tilläggspaketet matchar inte det valda Open VSX-temat.",
+  "db8f903a7fe7f4bc": "Tilläggspaketet matchar inte sin angivna licens.",
+  "1e04834c2ea257b5": "Ett eller flera färgteman i tillägget kunde inte importeras säkert.",
+  "c6b2ce032370ce8d": "Tillägget har inga kompatibla färgteman.",
   "a9fc75232c0c5868": [["ms"], " ms"],
   "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
@@ -10327,20 +9971,7 @@
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
-  "01decf9c9936c932": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Cue did not open it."
-  ],
-  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
-  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
-  "26add354dc325aee": "This link names a repository Cue cannot read.",
-  "2dfb972a1bbb9015": [
-    "After you stop, ",
-    ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
-  ],
   "3dddfb8a85fbfab9": [
     "När du stoppar skickar ",
     ["environment"],
@@ -10384,15 +10015,8 @@
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
   "0e50139ae52e8574": "Ta bort en schemalagd uppgift",
   "426e688beafeafb5": "Be om en hemlighet",
-  "33038caa1d280cc9": "Create Cue threads",
-  "0e6b3286a10adb81": "Start a Cue thread",
-  "98ebf2bffe54387f": "List Cue threads",
-  "b7d43b85c5c812c0": "Read a Cue thread",
-  "dea26174ad092fbe": "Send to a Cue thread",
-  "50b7706cbf7c432b": "Wait for a Cue thread",
   "6c0f36e93d8e8707": "Stoppa ett arbetsflöde",
   "ad9eee7524568002": "Uppdatera bakgrundsväntan",
-  "7487174bcc554edf": "Interrupt a Cue thread",
   "c2df5bdda884d8bc": "Lämna över tråden till en git-worktree",
   "d27ed5407327d529": "Hämta trådens worktree-status",
   "fc504215ae399b8d": "Hämta förhandsvisningswebbläsarens status",
@@ -10439,7 +10063,6 @@
   "b8f026420851a65e": "Sök i trådinnehåll",
   "5f92fd5ae0997594": "Läs trådöverföringar",
   "51dba0dc3fafe4af": "Organisera en tråd",
-  "7f0772f6cd623614": "Update Cue thread metadata",
   "bfe15d7f26aa7012": "Lista arbetsytans grenar",
   "509b376752a0aaac": "Lista förhandsvisningsflikar",
   "289a225a6b746ff3": "Stäng en förhandsvisningsflik",
@@ -10467,6 +10090,31 @@
   "adc1435d48c7bf60": "Rendera en HTML-sida",
   "badd5d18a9ce67c5": "Skicka ett meddelande",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
+  "ad2f325760285323": [
+    "Färgen för ”",
+    ["role"],
+    "” måste vara en literal CSS-färg, till exempel oklch(0.62 0.2 280)."
+  ],
+  "d5dfb268e502f3b3": "Temafärger måste vara objekt.",
+  "dd60a46ac888eaea": ["”", ["role"], "” är inte en färgroll som stöds i teman."],
+  "8a864eb35972718e": "Lägg till minst en färgroll i temafilen.",
+  "e2d0451ba6d5d4b9": ["Temats ”", ["name"], "” måste vara en literal CSS-färg."],
+  "3dd8c94d9649c4fd": "Temafiler måste innehålla ett JSON-objekt.",
+  "707881616f159f66": [
+    "Den här temafilen använder en version som inte stöds. Förväntade ",
+    ["version"],
+    "."
+  ],
+  "5b6419104919e4c6": "Temafiler behöver ett namn (högst 48 tecken).",
+  "fca3d4d32e9d71cf": "Temafiler behöver utseendet ”light” eller ”dark”.",
+  "5333882d6c788a59": "Temafiler behöver ett colors-objekt.",
+  "0e8dde6012141c76": "Tema-id:n får bara innehålla gemener, siffror och bindestreck.",
+  "3d51a008799623ef": ["Tema-id:t ”", ["id"], "” är reserverat."],
+  "1b5616c4e07395de": "Temasamlingar behöver ett giltigt id och en giltig etikett.",
+  "ba7d611583efec3f": ["Tema-CSS måste vara text på högst ", ["max"], " tecken."],
+  "2824b01c94cdc642": "Temavarianter måste vara ett objekt.",
+  "cae547f9f04e2b93": "Temavarianter får bara heta ”light” eller ”dark”.",
+  "52655ea85f8fb5ab": ["Temavarianter får inte upprepa basutseendet ”", ["appearance"], "”."],
   "c6fd2848c9e031cd": ["Licensposten ", ["number"], " är inget objekt."],
   "2b05c9878fcc5d2a": ["Licensposten ", ["number"], " har en ogiltig form."],
   "16cb762620e33d30": "Manifestet för öppen källkodslicenser har ett format som inte stöds.",
@@ -10493,6 +10141,8 @@
   "68a6002c522ab033": ["Läste fil +", ["count"], " till"],
   "27b24e3e8eaada60": ["Läste ", ["path"], " +", ["count"], " till"],
   "1eda8f0046341481": ["Läste ", ["path"]],
+  "15166c1be00d83be": "Inte tillgänglig",
+  "9934be8a15d616f3": [["amount"], " (delvis)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -10571,6 +10221,9 @@
   "83f1507db48c66df": "återställs nu",
   "39adbae8d6cc5a6e": ["om ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "Temafilen är inte giltig JSON.",
+  "891e0ec4c7b45484": "VS Code-tema",
+  "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
   "816a5b426cba009e": "Arkiv",
   "16da8b4d8924a6a2": "Chatt",
   "e16a5f04ad34bea6": "Redigera schemalagd uppgift",
@@ -10585,7 +10238,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Förhandsversion",
   "72204cfcf2944f48": "Mobil kontrollyta för dina aktiva kodmiljöer",
-  "6cf9139276fa6e69": "Cue, Threads",
   "fef8fba3d31d6e90": ["Försök ladda upp ", ["name"], " igen"],
   "c487d01b5d9e8bf4": ["Laddar upp ", ["name"], ", ", ["percent"], " %"],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
@@ -10602,17 +10254,6 @@
   "88e62b27bfc8fb32": "utkast",
   "63e273eb1ff6ddca": "Sida",
   "c9891dc3d7c338f5": "URL",
-  "1f2cb8dd96ddd135": "Meddelande",
-  "d320dad5d4eedccf": "Appar som kräver ett eget klient-ID kan inte ansluta.",
-  "381072ded9878d44": "Tillbaka till kommandon",
-  "8b94317e9609dcb6": "Tillbaka till ett klick",
-  "57b9a55253f274f2": "Konfigurera på annat sätt",
-  "5ab4ea47eb890f9a": "Anslut bottarna du redan använder. De kan skapa uppgifter, läsa trådar och starta arbete i Cue.",
-  "b4be82e1eecc674d": "Något annat…",
-  "8ac38c4f56b63ccc": ["Anslutna · ", ["count"]],
-  "39739ff3408efd41": "Anslut en bot",
-  "46709338bfe9042f": ["Koppla från ", ["bot"], "?"],
-  "8967d54e1f706ff6": "Den förlorar åtkomsten till Cue tills du ansluter den igen.",
   "9ee0c5645942e818": "Markering",
   "5e7ade367149c2f6": "Begärda ändringar",
   "b2d4ffc7fcb9625e": "Element",
@@ -10708,6 +10349,8 @@
   "fd9d2ae3840573a0": "Att spara och dela filer är inte tillgängligt på den här enheten.",
   "5190febb53736f24": "Kunde inte öppna delningsbladet. Försök igen.",
   "b90994319a7ac242": "Ingen app på den här enheten kan visa formatet. Spara eller dela det för att öppna det någon annanstans.",
+  "624eea0e74492d5d": "Den här filen öppnas i filvisaren.",
+  "6d55f7af5d5b5d2c": "Öppna",
   "cca98c0d56cffc58": "Filen kunde inte öppnas. Kontrollera anslutningen och försök igen.",
   "4d258e6c91caf3af": "Kunde inte ladda ned bilagan. Kontrollera anslutningen och försök igen.",
   "9767cd85f2cdc1fd": "Kunde inte förbereda bilagan för delning.",
@@ -10822,6 +10465,7 @@
   "3326a14ee3ac5341": "Lägg till i chatten",
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
+  "0a669d9783403000": "Öppna diff",
   "e3c66e03f487e479": "Kopiera URL",
   "dc739255cb39d311": "Öppna i filvisaren",
   "bfea4e1c08096661": "Sparar videon…",
@@ -11256,11 +10900,6 @@
   "f85063dff043ecce": ["Adress ", ["url"], ". Visa webbläsarens kontroller"],
   "c2e9b932ea44799a": "Avsluta bild-i-bild",
   "ae2afe28c1d8d481": "Bild-i-bild",
-  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
-  "4db514af7469aa2b": [
-    ["environment"],
-    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
-  ],
   "ca6caf15eddf0fb3": "Uppladdningen nekades.",
   "1e1462aa94650d01": "Kunde inte spara nedladdningen",
   "e0dba26c06830eb7": "Välj filer",
@@ -11289,86 +10928,6 @@
       "t": "s"
     }
   },
-  "5d4a9a79493eb94c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs input"],
-        "other": [["count"], " need input"]
-      }
-    ]
-  ],
-  "8d20432f01f27297": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " finished"],
-        "other": [["count"], " finished"]
-      }
-    ]
-  ],
-  "b2ccf1ee740da201": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Catch up on ", ["count"], " thread"],
-        "other": ["Catch up on ", ["count"], " threads"]
-      }
-    ]
-  ],
-  "36353a18ae5d5658": "Catch Up",
-  "265b1d5b39d42bab": "Hold to reply by voice",
-  "50fbd8d1734a2f2a": "Transcribing…",
-  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
-  "8dbc70562d051090": "Hold mic to reply by voice…",
-  "138890e854c189fb": "An agent action is waiting for your approval.",
-  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
-  "aa6c896ce0a58426": "A proposed plan is ready to review.",
-  "72abc90861892273": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " turn item"],
-        "other": [["count"], " turn items"]
-      }
-    ],
-    " ready to review."
-  ],
-  "c8fb00dedf618f0c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " PR"],
-        "other": [["count"], " PRs"]
-      }
-    ]
-  ],
-  "c83302e59dd9c71f": "Settle",
-  "e01442a298fbed5f": "Snooze 1h",
-  "7b0aa21dde485b57": "Open",
-  "10117df64e752eff": "Snooze for 1 hour",
-  "133c5a72a231824f": "Settle →",
-  "71e35d48722c1a87": "Snooze 1h →",
-  "296e09febc300391": "← Open",
-  "cbfb138c21585e13": [["count"], " Left"],
-  "bcb8d0828081ba9a": "Undo last action",
-  "454d209b26c8d242": "← Swipe to open",
-  "76bd736f796d85c2": "Settling…",
-  "c66b21434ad4fb27": "Settle All",
-  "bfd518c73eb31b2f": "Snooze →",
-  "274d58df44f692d0": "All caught up",
-  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
-  "ab3eb29c2afd79f9": "Needs input",
-  "2d84f2abd5fe5225": "Plan ready",
-  "72dba8a6224b38cf": "Run failed",
-  "153dca26049e2574": "Finished",
-  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
-  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
   "303f9e0e53a6ce33": ["Åtgärder för ", ["environment"]],
   "380ac33a4ff9f22e": "Läser in miljöer",
   "5db99c0d6e154509": "Anslutningar på den här enheten hanteras i Inställningar.",
@@ -11405,44 +10964,6 @@
   "607d719bf7cd6933": ["Aktivera ", ["environment"]],
   "a35685d9ad9de747": "Läser in länkade molnmiljöer.",
   "91ca3ba7b2f9d6b6": "Inga ytterligare länkade molnmiljöer.",
-  "c77fa7d2781e5942": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on that computer."
-  ],
-  "7ee85c2476567277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on that computer."
-  ],
-  "7f6e6bff4bf1d3f8": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on each computer."
-  ],
-  "f23ee2a705d5d9f4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on each computer."
-  ],
   "30da3cd3e5597bc9": "Vad du kan prova",
   "561f8e3097bf9636": ["Fäll ihop detaljer för ", ["environment"]],
   "e3bd74271920fc48": ["Fäll ut detaljer för ", ["environment"]],
@@ -11453,11 +10974,6 @@
   "ce40c21be0818962": "Kopierar spårnings-id:t",
   "c084c4ddc415080e": ["Kopiera spårnings-id ", ["traceId"]],
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
-  "9dd0c5cd62bcf532": [
-    "Create a pairing code on ",
-    ["environment"],
-    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
-  ],
   "7faad0b047fe4aa9": "Skanna QR-kod",
   "5aecefdf7630f733": "Tryck för att skanna",
   "230a7de3117292db": "Eller använd det hanterade reläet",
@@ -11566,15 +11082,8 @@
   "7464b878a45eda77": "Poster om krascher vid start sparas bara i App Store- och TestFlight-versioner.",
   "b769ecfb64585798": "Kraschrapporter",
   "dc7bb245682702c3": "Skicka kraschrapporter",
-  "398e3a567f39b00e": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
   "93eb8ae0bf209025": "Läser kraschloggen…",
   "4429ccae147b2b2f": "Klistra in rapporten i ett GitHub-ärende. Den innehåller appversionen, JavaScript-felmeddelandet och komponentstacken. Felmeddelanden kan citera värden från appen, så läs igenom den innan du delar den.",
-  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
-  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
   "1dd993097b000338": "Kunde inte visa diffen",
   "9f5803fbf9c4c9f2": "Försök läsa in diff-vyn igen.",
   "6303d25312581389": "Försök med diffen igen",
@@ -11670,7 +11179,6 @@
   "52df2c66071357de": "Filtrera trådar efter projekt",
   "e0b74d6b4e32d3af": "Återställ trådfilter",
   "f046283284b14165": "Öppnar miljöinställningar",
-  "e4f7d891e17d163b": "Studios",
   "c9490daa2b447b64": "Kasta utkastet?",
   "002002033d8524aa": ["”", ["title"], "” tas bort."],
   "1abf6226cbbaa6cb": "Kasta",
@@ -11690,26 +11198,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
   "ccb1bd8c7385aa66": "Läser in ärende",
-  "dd9fcfe87ea82d44": [
-    "Stängdes för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
-  "a2660cb34c30e67d": [
-    "Öppnades för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "115e0df4e8da2704": "Tilldelade",
   "7dd58ad67a6de5ba": "ingen",
   "325276a3fe4e9d12": "Länkade pull requests",
@@ -11726,7 +11214,6 @@
   "6fe4f3dc8564a2e4": "Läser in fler ärenden",
   "916ef61df1b2381a": "Försök läsa in fler ärenden igen",
   "ceb3277ddbff1866": "Läs in fler ärenden",
-  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
   "c0a2d58ea50122a3": "Ärendehanteraren nekade.",
   "f101ed3586e8039c": "Stäng kommandopaletten",
   "fc080539514cc277": "Sök kommandon, projekt och trådar",
@@ -11750,14 +11237,6 @@
   "3b89afbe41e33667": "Sökväg till mappen",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
   "a648ff3ea5ccb1f3": "Kunde inte kopiera",
-  "93669c27085bcbad": "Använd Konfigurera på annat sätt.",
-  "98d972592024c01a": "Kunde inte öppna länken",
-  "a25aa3b0fd78e5ae": ["Kopiera ", ["label"]],
-  "075d29f5f2849178": "Appar som kräver ett eget klient-ID kan inte ansluta.",
-  "94ad4b47c8e759a2": ["Koppla från ", ["bot"]],
-  "264894c7011ceaa9": [["bot"], ", ansluten"],
-  "9f173dd3bf5eab4e": "Anslut bottarna du redan använder. De kan skapa uppgifter, läsa trådar och starta arbete i Cue.",
-  "9ab120f8b76fb4ed": "Anslut en bot",
   "3446540566683f55": "Nämn en användare",
   "1e69f6a7c7aabdb9": "Söker användare...",
   "ed3ad83cd5f9a146": "Kunde inte söka efter användare på värden",
@@ -12020,16 +11499,6 @@
   ],
   "14ef7f4326f2df8f": "Försök läsa in återstående filer igen",
   "129a5cce3c991555": "Ingen aktivitet matchar de här filtren.",
-  "eee7d2e73ea2c1eb": [
-    "Uppdaterad för",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "624da266e73f125b": "Välj en aktuell rad och välj sedan ”Flytta utkastet till den här raden” i dess meny.",
   "8731a3896978fa9f": "Grenen har ändrats. Läs in igen innan du lägger till radkommentarer.",
   "099f09dc56979b98": "Läser in fler filer…",
@@ -12417,7 +11886,6 @@
     " på inloggningssidan."
   ],
   "b10ae6065e6c2f3f": "Inte tillgängligt på den här plattformen",
-  "66672334127b6072": "Cue Account",
   "2c4a1f91841daf05": "En tråd, samma konversation",
   "f6073c3a3b8a7b7a": "En tråd, ny session",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
@@ -12466,10 +11934,23 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Börja från ett exempel",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "44b60fcd0e8fdf12": "Den här anslutningen saknar behörighet att ändra inställningar i den valda miljön.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "ed16b7112186fcee": "Hittade i dina agenter",
+  "8459848bb2b3b3ec": "Kontrollerar dina MCP-servrar …",
+  "01d3bf21b276a7dc": "Kunde inte kontrollera dina MCP-servrar",
+  "ab2634e4754978dc": "Inga MCP-servrar",
+  "474caea13d8fc842": "Inga MCP-servrar är konfigurerade i den här miljön.",
+  "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "b29ec552c308203a": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
+  "4f168b63675a02e1": "Agenterna slutar få den från T3 Code.",
   "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
   "2e07ac73a545eb58": "Valda miljöer använder olika värden",
+  "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "3c65f5fcf5915911": "Blandat",
   "373a91e6afc23b7b": [
     "Vissa inställningar hanteras av ",
@@ -12488,6 +11969,10 @@
   "c47dc3908b63dd1e": "Radbryt till två rader",
   "e829707b333ba513": ["Visa ", ["item"], " som"],
   "7eb7d22f232d5a47": ["Dölj ", ["item"]],
+  "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
+  "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
+  "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
+  "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
   "51193c00b6c7443c": "Den här miljön",
   "8fad9df87dfc16db": "Sök modeller eller språk",
   "840f960ceb691cbb": "Stäng transkriberingsmodeller",
@@ -12518,13 +12003,9 @@
   "1c86fec6cd534e04": ["Flytta ", ["item"], " senare"],
   "7a9aecbb0df4bf6b": ["Flytta ", ["item"], " till ", ["line"]],
   "2c1b72057929c0eb": ["Ta bort ", ["item"]],
-  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-  "a66963f23cc365cc": "Agents send no feedback to the Cue team.",
-  "6ddb4ddafdd8bb1d": "Agents also report Cue problems they hit on their own.",
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",
-  "f3a202148cb7172e": "Reports go to the Cue team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Ladda ned ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12664,6 +12145,7 @@
   ],
   "43c5fbd02c6f330a": "Visa mindre",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
+  "8d152cc8a5489b5d": "Värde",
   "4be158f9c86c2b99": "Inga matchande omnämnanden.",
   "9202658afc17a39b": "Inga färdigheter hittades.",
   "4381c94345c4140e": "Inga matchande kommandon.",
@@ -12690,7 +12172,6 @@
   ],
   "cd33167e7c49cac0": "Åtgärden kräver en sparad tråd.",
   "bd011a70a5d3a000": "Kunde inte pulla",
-  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
   "bddfc683c21e1362": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
   "ddb7e6f8ce99e657": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
@@ -12923,11 +12404,6 @@
   "f2114d3e53c54952": "Starta en uppgift utan projekt",
   "7299e21472c048ce": "Inga matchande projekt",
   "d99c1065f27bc4be": "Prova ett annat projektnamn eller en annan sökväg till arbetsytan.",
-  "00305f5d8de99b40": "Listening…",
-  "07e85395daa6e772": "Tell it what to do instead",
-  "f03e8cc5b9869a42": "Finish dictation",
-  "667d1b302070dc92": "Dictate alternative instruction",
-  "3cefa1b3306c6a9d": "Decline and redirect",
   "3554fbab5a8480ce": "Godkännande behövs",
   "a5060e6a344b5097": "Leverantörsprocessen för den här begäran är inte längre tillgänglig. Avbryt eller starta om körningen för att fortsätta.",
   "72eea7fa7943b0d7": "Den här anslutningen kan inte svara på godkännanden.",
@@ -13035,7 +12511,6 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "a2195e7a986c1341": "Väntar",
   "c2cd1abeed1da46d": "Kontextkomprimering",
-  "35d5194fb2dff5e2": "Sent by Cue",
   "c37f986818531665": "Redigera väntande meddelande",
   "de5331276861cb54": "Kopiera meddelande",
   "afe99176d9110617": "Forka från det här svaret",
@@ -13423,7 +12898,6 @@
   ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
-  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Tillåt",
@@ -13493,16 +12967,7 @@
   "7b24d6356be51736": "Starta diktering",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
-  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
-  "5609160185fd6322": [
-    "frågade",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13511,47 +12976,6 @@
     " kräver en anledning."
   ],
   "9de4e24c9273b496": "Den här anslutningen kan läsa körningar men inte svara på dem.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · startade",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "av dig,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "besvarad",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "av ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
   "51e4c77f8ed218f0": [
@@ -13754,7 +13178,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Sett från ", ["observed"]],
-  "ae12614ead202764": ["Begärd ", ["time"]],
   "7edc09b5a4d33940": "Lägg bara till den om datorn visar den här koden.",
   "e302302d2510a1fc": "Väntar på att datorn ansluter",
   "b62ac288a6997417": "Nyckeln i begäran matchar inte. Avvisa den.",
@@ -13765,8 +13188,6 @@
   "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
   "c68e969fff89a16e": "Den här datorbegäran har redan hanterats.",
   "6fc38d4f0413a5d5": "För många datorer väntar på den här adressen.",
-  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
   "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
   "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
   "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
@@ -13785,6 +13206,9 @@
   "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "016a8894ec3445da": "Dela upp gruppen",
+  "dabce79473702a2b": "Väck grupp",
+  "eb14d290369ac632": "Pausa grupp…",
+  "4c8a1ee83d5e3939": "Kunde inte pausa gruppen",
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
   "f5deed8066f7edd5": "Flytta till grupp",
   "56b266bf0bdd0a1c": "Lägg till i grupp",
@@ -13844,22 +13268,7 @@
   "d026e4c5624bd14c": ["Fäst ", ["title"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
-  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
-  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
-  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
-  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
-  "768d94f828b55d77": "Cue Connect returned an error",
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
-  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
-  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
-  "3cd5bf4cb14bc349": [
-    "On ",
-    ["host"],
-    ", check Settings > Sharing & access or run `cue connect status`."
-  ],
-  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
-  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
-  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
   "296de0abdaad2844": [
     "Den här enhetens session på ",
     ["host"],
@@ -13881,7 +13290,6 @@
     ["host"],
     "."
   ],
-  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
   "16c7db717f07a9cc": [
     "Kontrollera om en omvänd proxy framför ",
     ["host"],
@@ -13894,14 +13302,6 @@
     ["host"],
     ", eller parkoppla den här enheten igen."
   ],
-  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
-  "c014bf3a1a1e227f": [
-    "On ",
-    ["host"],
-    ", open Settings > Sharing & access and turn Cue Connect on."
-  ],
-  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
-  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
   "be9c037310085460": [
     "Den här enhetens inloggning till ",
     ["host"],
@@ -13909,24 +13309,142 @@
     ["host"],
     " som ger de behörigheter som behövs."
   ],
-  "3aba20ef92e0dc1f": [
-    "Cue on ",
-    ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
   "4e35f20768655e8d": "Miljösessionen har gått ut.",
   "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
-  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
-  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
-  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
-  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
-  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
   "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
-  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
   "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
   "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
+  "e91952ce5869d80c": "nu",
+  "a97d902d2ae15d65": [["count"], " min"],
+  "0cb3ef0a31d378bd": [["count"], " h"],
+  "1c5bbc27975de5fd": [["count"], " d"],
+  "b14f3ea04823081f": "nyss",
+  "e8218ab1e3f848fe": [["count"], " min sedan"],
+  "2ca22ce96f00d9a1": [["count"], " h sedan"],
+  "fa500368c74b6c98": [["count"], " d sedan"],
+  "72cd46bcad05b934": "sedan",
+  "9f42ea1a264a99bd": [
+    "Öppnades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Stängdes ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Uppdaterades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Begärd ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "frågade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "besvarades ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "av dig, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "av ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · startade ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["för ", ["count"], " h sedan"],
+        "minutes": ["för ", ["count"], " min sedan"],
+        "now": "nyss",
+        "other": ["för ", ["count"], " d sedan"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Läs upp härifrån",
   "96596a9c1cf43dcc": "Det gick inte att läsa upp",
   "728880184d08afe6": [["speed"], "×"],
@@ -13994,7 +13512,6 @@
   "06159fe223ae0433": "Hoppa över kodblock",
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "92d17671e6a4dff8": "Spela upp förhandsvisning",
-  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "Körs på den valda miljön, så svar läses upp utan att lämna den.",
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "f3df412f1662e110": [["percent"], " % nedladdat"],
@@ -14226,12 +13743,9 @@
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
-  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
-  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
   "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
   "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
-  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
   "e0714695efb14842": "hittades automatiskt",
   "ef47854ab3206640": "Parkopplar…",
   "38d7dab5d4d934bd": "Parkoppla direkt",
@@ -14285,6 +13799,15 @@
   "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
   "db00c929f2ff47c0": "Styr om eller starta",
   "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
+  "e28153207f21dbf5": "Dagligen kl. 02:00",
+  "c7ad0565a997b609": "Nattlig beroendekontroll",
+  "a9578aef80c2bf95": "Uppdatera inaktuella beroenden och öppna en PR om testerna går igenom.",
+  "e8026bc1ecebaeb9": "Vardagar kl. 09:30",
+  "6e3e60deba762662": "Sortera nya ärenden",
+  "4d9fd9a664938601": "Etikettera och sammanfatta ärenden som öppnats sedan i går.",
+  "3a213909e52af774": "Var 6:e timme",
+  "6cb54d08789d796f": "Bevaka instabila tester",
+  "0b56144cfba079e9": "Kör den instabila testsviten igen och rapportera tester som misslyckats två gånger.",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
@@ -14293,8 +13816,6 @@
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "d192896b7368510b": [["target"], " is not online in Cue."],
-  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "Bara när en tråd behöver dig",
   "c484a6192b725afd": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
   "733b1f24386eec96": "Det gick inte att uppdatera aviseringar",
@@ -14348,6 +13869,7 @@
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
+  "b7a6a8d6c37949f6": ["Flytta ", ["name"], " till en annan dator"],
   "d181b3bad4079daa": [
     [
       "count",
@@ -14521,5 +14043,708 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "32d24641fdb16692": "Anslut en annan bot",
+  "bf7f94911a927c62": ["Anslut ", ["bot"]],
+  "f5ccb1b5c018dcf4": "Anslut till en miljö först.",
+  "4a924157a6591780": "Logga in på Cue Connect",
+  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
+  "c303b795dd3f7de9": [
+    ["free"],
+    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+  ],
+  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
+  "d2060de662ae94a6": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Cue’s memory total."
+  ],
+  "03027d58fe8e299a": "Bottar",
+  "ddf833746f2f2c60": "anslut en bot",
+  "8a35af24764d42b4": "koppla från",
+  "e6cf73445db61cbd": "anslutna appar",
+  "d9a5bc0380fa7ccf": ["Det gick inte att koppla från ", ["bot"]],
+  "6d9fcd8bf2dca3f0": ["Ansluten · ", ["time"]],
+  "82651cb8ff553463": ["Aktiv · ", ["time"]],
+  "b3f11f03195b5d6b": "Per vecka",
+  "e55b6868eba798d4": "Session",
+  "9cdef6d684681d39": "Per månad",
+  "bc16681dd895f297": [["ready"], " av ", ["total"], " tillgängliga nu"],
+  "1d3c43da6f19c73b": "Uppdatering behövs",
+  "e3850871b1b234e2": "Ofullständig avläsning",
+  "fc18083961f52b71": "Vissa modeller är tillgängliga",
+  "2b6ecc8373491465": ["Gränsen för ", ["limit"], " har nåtts"],
+  "9977241166f6d901": "Tillgängligt nu",
+  "8d5e528dbc9f8bd6": [["percent"], " % låst"],
+  "6fbe3421e2527dd8": "Okänd återställningstid",
+  "c869bd16674a6906": [["ready"], " tillgängliga · ", ["blocked"], " spärrade"],
+  "c56ece1ac6850be6": [["current"], " av ", ["accounts"], " rapporterar"],
+  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " tillgängliga"],
+  "c89b3fb569acc63f": [["current"], " av ", ["accounts"], " aktuella"],
+  "d6139ba34dc6f626": [["percent"], " % tillgängligt"],
+  "ccef55b7b4072319": [["amount"], " av ", ["capacity"], " motsvarande ", ["plan"], "-konton"],
+  "de16fd676666f667": [["amount"], "× ett helt kontos kvot"],
+  "306dd5e42c1a131d": "Viktat efter abonnemang",
+  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " aktuella"],
+  "97c571f70aed6998": "Senast rapporterat",
+  "0f0acb687c7477c6": ["Låses upp ", ["time"]],
+  "5fa0a44d11531c75": "Okänd upplåsningstid",
+  "4bf6211e5871f29b": ["Fylls på ", ["time"]],
+  "6bbf019322d4310a": "Gräns på 0 USD",
+  "bb6aa9672acc773d": "Återställs senare än vanligt",
+  "864a3c4e018e6a72": "Lite kvar",
+  "ee52e0a89639448b": "För hög takt",
+  "5cbeab7bc06cd98b": "Låser upp",
+  "9119efe941b9fc8c": "Låst",
+  "276acd81f29d4716": "Förfluten tid",
+  "167d2f02c9a0f1d7": "Tid kvar",
+  "bf936b6d699babfd": [["provider"], " · Schema"],
+  "52e452daee895624": "Schema",
+  "1457610d73b621a6": "Om inget mer används",
+  "b1f90e0f1b4b84fc": "Gruppens snitt",
+  "380fb413605f5c81": "Sök konto",
+  "8f9fffc1bb483d73": [["count"], " enheter"],
+  "194095a54a185d97": ["Senaste värdet från ", ["machine"]],
+  "ccb97879b506c43f": "Inga matchande konton",
+  "e8a75e18a8125e39": ["Visa alla ", ["count"], " konton"],
+  "87d200a35fe8a47f": "Dölj e-postadresser",
+  "1c398ff47bd0c86e": "Visa e-postadresser",
+  "77b53011404ee47b": "Använd kvot",
+  "4dfd4d0da31e7372": "Kvot kvar",
+  "b56f8aa608e67c48": "Återställningstid",
+  "ea9e126a6642207e": "Nedräkning",
+  "82a7e6d3551f8e04": "Medräknat",
+  "56391cb324474b10": "Annan avläsning",
+  "6241613a3f318352": "Öppna Control UI, sedan + och Plugins, och välj Add MCP server.",
+  "32d4f2bfe10b233d": "Klistra in URL:en och välj Streamable HTTP och OAuth.",
+  "5788fa069068d1f3": "Välj Sign in för den under Settings → MCP.",
+  "b1452506ac0b94fd": "Lägg till t3code under mcp_servers i ~/.hermes/config.yaml, med URL:en och auth: oauth.",
+  "42134b796d771b20": "Kör hermes mcp login t3code.",
+  "6ab787ab74ebe25a": "Klistra in den slutliga URL:en när du blir ombedd, om du är på en fjärrvärd.",
+  "012db8569358c819": "Skicka det här meddelandet till någon av dina Grok Bots.",
+  "28272d39ee590dff": "Delas med alla dina Grok Bots.",
+  "486501baacfef344": "Skicka det här meddelandet till Muse.",
+  "31326bbf608142a3": "Öppna Connections i OpenBot, sedan Add custom MCP, och klistra in URL:en.",
+  "1b5edbe56e62bc2c": "Öppna poke.com/integrations/new.",
+  "e9c8f29623ca868e": "Klistra in URL:en och lägg till integrationen.",
+  "bf3820a32b27b806": "Öppna Customize och sedan Connectors i Claude.",
+  "1c4f80ecded69e28": "Välj Add custom connector och klistra in URL:en.",
+  "da6544f1b2a5ff37": "Gratisabonnemanget tillåter en anpassad anslutning.",
+  "3e471b43f85cfdd0": "Öppna chatgpt.com/plugins på webben och sedan + och Add custom MCP server.",
+  "70ede01e8b33908a": "Klistra in URL:en. Välj OAuth.",
+  "1584ac6104a32261": "Skapa den som ett plugin och installera det sedan.",
+  "bfc01d4f6a9097b3": "Öppna Settings och sedan Connected apps i Gemini.",
+  "928f963f58d98b21": "Välj Custom apps, sedan Add, och klistra in URL:en.",
+  "280589b428f52764": "Öppna Settings och sedan MCP connections i Instinct, om ditt konto har det.",
+  "e6f1128f8a926ccc": "Lägg till en fjärr-MCP-server med OAuth.",
+  "fbe4817d2282af64": ["Öppna i ", ["app"]],
+  "40c30cb1f107e528": ["Kopiera URL och öppna ", ["app"]],
+  "aad799ddb3be5d22": "URL:en kopierades",
+  "066001599b487d19": ["Kopiera meddelandet och öppna ", ["app"]],
+  "f4b1dbf0f214c2f8": "Meddelandet kopierades",
+  "dfe063c48b87bb86": ["Lägg till Cue i ", ["app"], "."],
+  "068855623d0560e0": ["Klistra in den här URL:en i ", ["app"], "."],
+  "bb02681078a42e8e": ["Skicka det här meddelandet till ", ["app"], "."],
+  "554b98a7e91a5d4a": ["Kör de här där ", ["app"], " körs."],
+  "7604d23159330576": "När appen öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto.",
+  "cb42e776c3f3f4cc": [
+    "När ",
+    ["app"],
+    " öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt Cue Connect-konto."
+  ],
+  "bf3245fe9c2cd02c": "Kontrollerar Cue Connect…",
+  "ee97e49e929445aa": [
+    "Bottar behöver en offentlig adress för att nå ",
+    ["environment"],
+    ". Cue Connect ger den en."
+  ],
+  "b86ac7b812ed1581": ["Det går inte att kontrollera Cue Connect på ", ["environment"]],
+  "b86fcf2af2cfca98": ["Cue Connect på ", ["environment"], " är offline"],
+  "bac852974e3d3810": ["Slå på Cue Connect för ", ["environment"]],
+  "25820e41dd28d557": ["Öppna Bottar i Cue på ", ["environment"], " för att slå på det."],
+  "24d32cdf221d9414": ["Anslut från ", ["environment"]],
+  "5fec27d54e38a38c": ["Öppna Bottar i Cue på ", ["environment"], " för att slutföra där."],
+  "22842968a1d29654": "Kan starta arbete",
+  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
+  "e642f01c7ae55412": [
+    ["organization"],
+    " manages Cue updates. Only stable releases can be installed."
+  ],
+  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
+  "040ed362d27c9ea7": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "209371b67b71a45f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started a sign-in ", ["count"], " time"],
+        "other": ["Started a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2925966256eec475": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start a sign-in ", ["count"], " time"],
+        "other": ["Tried to start a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
+  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
+  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
+  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
+  "513bf7365d7a7b03": [
+    "This client requires a newer server. Update Cue on ",
+    ["host"],
+    " to connect."
+  ],
+  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
+  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
+  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
+  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
+  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
+  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
+  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
+  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
+  "51b43f939d4ffd37": "This device can't reach Cue Connect",
+  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
+  "8b08906c2d7b1110": [
+    "Or run `cue auth connect-device approve ",
+    ["code"],
+    "` on ",
+    ["host"],
+    "."
+  ],
+  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
+  "79707094de74b10e": [
+    "Open Cue on ",
+    ["host"],
+    ". Signed in to Cue Connect, it reconnects on its own."
+  ],
+  "8d0491b6cf5409c1": [
+    "If it still fails, open Settings > Sharing & access on ",
+    ["host"],
+    " and turn Cue Connect off and on."
+  ],
+  "98b4e342ab47340b": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
+  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
+  "f8b9a652fb2c07c2": "Restart Cue on this device.",
+  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
+  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
+  "1f0da1463b817917": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
+  "385dfa28c2b0497a": ["Cue on ", ["host"]],
+  "6e66025ef63b0d64": [
+    "This address now runs a different Cue install (",
+    ["actual"],
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
+  ],
+  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
+  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
+  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
+  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
+  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
+  "21d591df231d252f": [
+    "Cue can't reach this computer right now (",
+    ["reason"],
+    "). It keeps trying."
+  ],
+  "e30216308218f01e": "Update needed",
+  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
+  "b80359d3d48ebe13": "Can't connect to this computer",
+  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
+  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
+  "199f90c095a15ab6": [
+    ["lead"],
+    ". Pair this device again with full access in Settings, Connections."
+  ],
+  "f7f4d00376c94fa4": [
+    ["lead"],
+    ". Install them by running ",
+    ["command"],
+    " in Terminal, then try again."
+  ],
+  "b6e3bf60c237de59": [
+    ["lead"],
+    ". Try again, and if it keeps failing, check that your computer is connected."
+  ],
+  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
+  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
+  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
+  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "5bbae43a6af9953d": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute behind."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes behind."
+        ]
+      }
+    ]
+  ],
+  "37f5b1fbcb0b969f": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute ahead."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes ahead."
+        ]
+      }
+    ]
+  ],
+  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
+  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
+  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
+  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
+  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
+  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
+  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
+  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
+  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
+  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
+  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
+  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
+  "3dcd67caa0bd9f69": [
+    "Cue Connect couldn't set up access for this computer right now (failed at ",
+    ["stage"],
+    "). Try again in a few minutes."
+  ],
+  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
+  "68fdc52a6e59f582": [
+    "Your account already has its maximum of ",
+    ["maxTunnels"],
+    " computers on Cue Connect. Remove one you don't use, then try again."
+  ],
+  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
+  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
+  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
+  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
+  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
+  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
+  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
+  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
+  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
+  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
+  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
+  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
+  "de81eb3963a02ec7": "Could not load Cue Connect data.",
+  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
+  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
+  "52339c679e919d92": [
+    "Could not confirm that the server resumed on Cue ",
+    ["version"],
+    ". Reconnect to check the update outcome."
+  ],
+  "f0e765df45f12561": [
+    "The Cue ",
+    ["version"],
+    " update ended before the server accepted the restart."
+  ],
+  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
+  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
+  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
+  "eb0e4539e69e9083": "Cue tools",
+  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
+  "b2ac3ece37dac7f9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created Cue threads",
+        "declined": "Declined to create Cue threads",
+        "failed": "Failed to create Cue threads",
+        "inProgress": "Creating Cue threads",
+        "other": "Creating Cue threads",
+        "stopped": "Stopped creating Cue threads"
+      }
+    ]
+  ],
+  "14b4e50519d1976c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a Cue thread",
+        "declined": "Declined to start a Cue thread",
+        "failed": "Failed to start a Cue thread",
+        "inProgress": "Starting a Cue thread",
+        "other": "Starting a Cue thread",
+        "stopped": "Stopped starting a Cue thread"
+      }
+    ]
+  ],
+  "4f1839ffd0b63926": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed Cue threads",
+        "declined": "Declined to list Cue threads",
+        "failed": "Failed to list Cue threads",
+        "inProgress": "Listing Cue threads",
+        "other": "Listing Cue threads",
+        "stopped": "Stopped listing Cue threads"
+      }
+    ]
+  ],
+  "a19b2f9e7fe1ed08": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Cue thread",
+        "declined": "Declined to read a Cue thread",
+        "failed": "Failed to read a Cue thread",
+        "inProgress": "Reading a Cue thread",
+        "other": "Reading a Cue thread",
+        "stopped": "Stopped reading a Cue thread"
+      }
+    ]
+  ],
+  "7314980cabed3622": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent to a Cue thread",
+        "declined": "Declined to send to a Cue thread",
+        "failed": "Failed to send to a Cue thread",
+        "inProgress": "Sending to a Cue thread",
+        "other": "Sending to a Cue thread",
+        "stopped": "Stopped sending to a Cue thread"
+      }
+    ]
+  ],
+  "180693c6b9f8a944": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a Cue thread",
+        "declined": "Declined to wait for a Cue thread",
+        "failed": "Failed to wait for a Cue thread",
+        "inProgress": "Waiting for a Cue thread",
+        "other": "Waiting for a Cue thread",
+        "stopped": "Stopped waiting for a Cue thread"
+      }
+    ]
+  ],
+  "302e6adbf7a2595f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested an interrupt of a Cue thread",
+        "declined": "Declined to interrupt a Cue thread",
+        "failed": "Failed to interrupt a Cue thread",
+        "inProgress": "Interrupting a Cue thread",
+        "other": "Interrupting a Cue thread",
+        "stopped": "Stopped interrupting a Cue thread"
+      }
+    ]
+  ],
+  "67ad99d955a275ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated Cue thread metadata",
+        "declined": "Declined to update Cue thread metadata",
+        "failed": "Failed to update Cue thread metadata",
+        "inProgress": "Updating Cue thread metadata",
+        "other": "Updating Cue thread metadata",
+        "stopped": "Stopped updating Cue thread metadata"
+      }
+    ]
+  ],
+  "e20015d39b73d90a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a sign-in",
+        "declined": "Declined to start a sign-in",
+        "failed": "Failed to start a sign-in",
+        "inProgress": "Starting a sign-in",
+        "other": "Starting a sign-in",
+        "stopped": "Stopped starting a sign-in"
+      }
+    ]
+  ],
+  "93ccde4017dc0a2e": "Feedback for the Cue team",
+  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
+  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
+  "01decf9c9936c932": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Cue did not open it."
+  ],
+  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
+  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
+  "26add354dc325aee": "This link names a repository Cue cannot read.",
+  "2dfb972a1bbb9015": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "33038caa1d280cc9": "Create Cue threads",
+  "0e6b3286a10adb81": "Start a Cue thread",
+  "98ebf2bffe54387f": "List Cue threads",
+  "b7d43b85c5c812c0": "Read a Cue thread",
+  "dea26174ad092fbe": "Send to a Cue thread",
+  "50b7706cbf7c432b": "Wait for a Cue thread",
+  "7487174bcc554edf": "Interrupt a Cue thread",
+  "7f0772f6cd623614": "Update Cue thread metadata",
+  "6cf9139276fa6e69": "Cue, Threads",
+  "1f2cb8dd96ddd135": "Meddelande",
+  "d320dad5d4eedccf": "Appar som kräver ett eget klient-ID kan inte ansluta.",
+  "381072ded9878d44": "Tillbaka till kommandon",
+  "8b94317e9609dcb6": "Tillbaka till ett klick",
+  "57b9a55253f274f2": "Konfigurera på annat sätt",
+  "5ab4ea47eb890f9a": "Anslut bottarna du redan använder. De kan skapa uppgifter, läsa trådar och starta arbete i Cue.",
+  "b4be82e1eecc674d": "Något annat…",
+  "8ac38c4f56b63ccc": ["Anslutna · ", ["count"]],
+  "39739ff3408efd41": "Anslut en bot",
+  "46709338bfe9042f": ["Koppla från ", ["bot"], "?"],
+  "8967d54e1f706ff6": "Den förlorar åtkomsten till Cue tills du ansluter den igen.",
+  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
+  "4db514af7469aa2b": [
+    ["environment"],
+    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
+  ],
+  "5d4a9a79493eb94c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs input"],
+        "other": [["count"], " need input"]
+      }
+    ]
+  ],
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finished"],
+        "other": [["count"], " finished"]
+      }
+    ]
+  ],
+  "b2ccf1ee740da201": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Catch up on ", ["count"], " thread"],
+        "other": ["Catch up on ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "36353a18ae5d5658": "Catch Up",
+  "265b1d5b39d42bab": "Hold to reply by voice",
+  "50fbd8d1734a2f2a": "Transcribing…",
+  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
+  "8dbc70562d051090": "Hold mic to reply by voice…",
+  "138890e854c189fb": "An agent action is waiting for your approval.",
+  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
+  "aa6c896ce0a58426": "A proposed plan is ready to review.",
+  "72abc90861892273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn item"],
+        "other": [["count"], " turn items"]
+      }
+    ],
+    " ready to review."
+  ],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ]
+  ],
+  "c83302e59dd9c71f": "Settle",
+  "e01442a298fbed5f": "Snooze 1h",
+  "7b0aa21dde485b57": "Open",
+  "10117df64e752eff": "Snooze for 1 hour",
+  "133c5a72a231824f": "Settle →",
+  "71e35d48722c1a87": "Snooze 1h →",
+  "296e09febc300391": "← Open",
+  "cbfb138c21585e13": [["count"], " Left"],
+  "bcb8d0828081ba9a": "Undo last action",
+  "454d209b26c8d242": "← Swipe to open",
+  "76bd736f796d85c2": "Settling…",
+  "c66b21434ad4fb27": "Settle All",
+  "bfd518c73eb31b2f": "Snooze →",
+  "274d58df44f692d0": "All caught up",
+  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
+  "ab3eb29c2afd79f9": "Needs input",
+  "2d84f2abd5fe5225": "Plan ready",
+  "72dba8a6224b38cf": "Run failed",
+  "153dca26049e2574": "Finished",
+  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
+  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
+  "c77fa7d2781e5942": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on that computer."
+  ],
+  "7ee85c2476567277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on that computer."
+  ],
+  "7f6e6bff4bf1d3f8": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on each computer."
+  ],
+  "f23ee2a705d5d9f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on each computer."
+  ],
+  "9dd0c5cd62bcf532": [
+    "Create a pairing code on ",
+    ["environment"],
+    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
+  ],
+  "398e3a567f39b00e": [
+    "When the app connects to a computer through ",
+    ["product"],
+    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+  ],
+  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
+  "e4f7d891e17d163b": "Studios",
+  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
+  "93669c27085bcbad": "Använd Konfigurera på annat sätt.",
+  "98d972592024c01a": "Kunde inte öppna länken",
+  "a25aa3b0fd78e5ae": ["Kopiera ", ["label"]],
+  "075d29f5f2849178": "Appar som kräver ett eget klient-ID kan inte ansluta.",
+  "94ad4b47c8e759a2": ["Koppla från ", ["bot"]],
+  "264894c7011ceaa9": [["bot"], ", ansluten"],
+  "9f173dd3bf5eab4e": "Anslut bottarna du redan använder. De kan skapa uppgifter, läsa trådar och starta arbete i Cue.",
+  "9ab120f8b76fb4ed": "Anslut en bot",
+  "66672334127b6072": "Cue Account",
+  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
+  "00305f5d8de99b40": "Listening…",
+  "07e85395daa6e772": "Tell it what to do instead",
+  "f03e8cc5b9869a42": "Finish dictation",
+  "667d1b302070dc92": "Dictate alternative instruction",
+  "3cefa1b3306c6a9d": "Decline and redirect",
+  "35d5194fb2dff5e2": "Sent by Cue",
+  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
+  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
+  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
+  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
+  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
+  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
+  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
+  "768d94f828b55d77": "Cue Connect returned an error",
+  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
+  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
+  "3cd5bf4cb14bc349": [
+    "On ",
+    ["host"],
+    ", check Settings > Sharing & access or run `cue connect status`."
+  ],
+  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
+  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
+  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
+  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
+  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
+  "c014bf3a1a1e227f": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and turn Cue Connect on."
+  ],
+  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
+  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
+  "3aba20ef92e0dc1f": [
+    "Cue on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
+  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
+  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
+  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
+  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
+  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
+  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
+  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
+  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
+  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
+  "d192896b7368510b": [["target"], " is not online in Cue."],
+  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code."
 }
