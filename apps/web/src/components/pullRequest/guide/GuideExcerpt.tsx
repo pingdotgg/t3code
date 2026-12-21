@@ -50,6 +50,9 @@ export interface ExcerptNoteMarker {
 
 export interface ExcerptCommenting {
   readonly canComment: boolean;
+  /** Blocks adding to the review while the pull request on screen is only a cached read. */
+  readonly commentDisabled: boolean;
+  readonly commentError: string | null;
   /** The host anchors a comment to a range of lines rather than to its last one. */
   readonly rangeComments: boolean;
   readonly completionScope: PullRequestCompletionScope | null;
@@ -388,6 +391,8 @@ export function GuideCommentDraft({
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
       }
       submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+      commentDisabled={commenting.canComment && commenting.commentDisabled}
+      error={commenting.canComment ? commenting.commentError : null}
       {...(commenting.canComment && onAskAgent !== null
         ? {
             secondaryAction: {

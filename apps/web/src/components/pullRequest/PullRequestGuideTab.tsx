@@ -27,6 +27,8 @@ export function PullRequestGuideTab({
   workspaceRoot,
   active,
   canComment,
+  detailPending = false,
+  detailError = null,
   rangeComments,
   completionScope,
   onAskAboutLines,
@@ -41,6 +43,9 @@ export function PullRequestGuideTab({
   workspaceRoot: string;
   active: boolean;
   canComment: boolean;
+  /** The detail shown is cached while a read runs, or after one failed. */
+  detailPending?: boolean;
+  detailError?: string | null;
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
   onAskAboutLines: ((comment: ReviewCommentContext, request: string) => void) | null;
@@ -67,6 +72,8 @@ export function PullRequestGuideTab({
       ? null
       : {
           canComment,
+          commentDisabled: detailPending || detailError !== null,
+          commentError: detailError,
           rangeComments,
           completionScope,
           pending,

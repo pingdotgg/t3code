@@ -397,14 +397,18 @@ const draftCommentTexts = new WeakMap<DraftAnchor, string>();
 
 function PullRequestDraftCommentAnnotation({
   draft,
+  onComment,
   ...props
 }: Omit<ComponentProps<typeof DiffCommentAnnotation>, "text" | "onTextChange"> & {
   readonly draft: DraftAnchor;
 }) {
   const [text, setText] = useState(() => draftCommentTexts.get(draft) ?? "");
+  // Dictation can submit long after the press, when a refresh may have started.
+  const submitComment = useStableCallback(onComment);
   return (
     <DiffCommentAnnotation
       {...props}
+      onComment={submitComment}
       text={text}
       onTextChange={(next) => {
         setText(next);
@@ -445,6 +449,8 @@ function PullRequestCodeTab({
   threadRef = null,
   reference,
   detail,
+  detailPending = false,
+  detailError = null,
   selectedCommitOid,
   onSelectedCommitChange,
   pendingFinding,
@@ -464,6 +470,9 @@ function PullRequestCodeTab({
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
+  /** The detail shown is cached while a read runs, or after one failed. */
+  detailPending?: boolean;
+  detailError?: string | null;
   selectedCommitOid: string | null;
   onSelectedCommitChange: (oid: string | null) => void;
   pendingFinding?: string | null;
@@ -716,6 +725,8 @@ function PullRequestCodeTab({
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
   const canCommentOnLines = review.inlineComment && commit === null;
+  // The lines on screen may have moved, and a saved comment keeps only its path and line.
+  const addToReviewBlocked = canCommentOnLines && (detailPending || detailError !== null);
   const rangeComments = hostReview.rangeComment === true;
   // Agent context is local, so it does not require host comment permission.
   const canSelectLines =
@@ -1443,6 +1454,8 @@ function PullRequestCodeTab({
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
+          commentDisabled={addToReviewBlocked}
+          error={canCommentOnLines ? detailError : null}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
                 secondaryAction: {
@@ -1467,6 +1480,7 @@ function PullRequestCodeTab({
               }
               return;
             }
+            if (addToReviewBlocked) return;
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
               path: draft.path,

@@ -2454,6 +2454,8 @@ export function PullRequestDetailPanel({
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
                   }
+                  detailPending={detailQuery.isPending}
+                  detailError={detailQuery.error}
                   rangeComments={detail.capabilities.review.rangeComment === true}
                   completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
                   onAskAboutLines={(comment, request) =>
@@ -2527,6 +2529,8 @@ export function PullRequestDetailPanel({
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
+                    detailPending={detailQuery.isPending}
+                    detailError={detailQuery.error}
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
                     pendingFinding={handoff}

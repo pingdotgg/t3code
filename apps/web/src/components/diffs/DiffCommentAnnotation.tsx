@@ -42,6 +42,9 @@ interface DiffCommentAnnotationProps {
   placeholder?: string;
   submitLabel?: string;
   pending?: boolean;
+  /** Blocks only the comment action; the draft stays editable and the secondary action works. */
+  commentDisabled?: boolean;
+  error?: string | null;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
@@ -62,6 +65,8 @@ export function DiffCommentAnnotation({
   placeholder,
   submitLabel,
   pending = false,
+  commentDisabled = false,
+  error = null,
   secondaryAction,
   focusOnMount = true,
   completionScope = null,
@@ -171,13 +176,25 @@ export function DiffCommentAnnotation({
               event.stopPropagation();
               return;
             }
-            if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
+            if (
+              isCommentSubmitShortcut(
+                event,
+                trimmedText,
+                pending || commentDisabled,
+                speech?.blocksSubmission,
+              )
+            ) {
               event.preventDefault();
               submit(speech, onComment);
             }
           }}
         />
       </TextFieldDictationCover>
+      {error ? (
+        <p role="alert" className="mt-1.5 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
           {gt`${{ shortcut }} to send`}
@@ -203,7 +220,12 @@ export function DiffCommentAnnotation({
         ) : null}
         <Button
           size="xs"
-          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
+          disabled={
+            speech?.preparing ||
+            pending ||
+            commentDisabled ||
+            (!speech?.blocksSubmission && !trimmedText)
+          }
           onClick={() => submit(speech, onComment)}
         >
           {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
