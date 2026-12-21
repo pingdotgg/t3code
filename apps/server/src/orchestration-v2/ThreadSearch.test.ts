@@ -1258,6 +1258,16 @@ it.effect("starts snippets a few words before the match so one line shows it", (
   }),
 );
 
+it("hides inline HTML tags in snippets, as the thread shows the text", () => {
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(
+      "Cache holds 10<sup>6</sup> entries and the formula is H<sub>2</sub>O.",
+      0,
+    ),
+    "Cache holds 10⁶ entries and the formula is H₂O.",
+  );
+});
+
 it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
