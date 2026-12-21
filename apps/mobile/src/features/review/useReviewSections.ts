@@ -99,7 +99,7 @@ export function useReviewSections(input: {
   );
   const gitRepository = reviewGitRepository({
     checkout: canReadFiles ? checkout : null,
-    projection: selectedThread?.projection,
+    projection: enabled ? undefined : selectedThread?.projection,
     threadCwd: selectedThreadCwd,
     threadName: selectedThreadProject?.title ?? messages(msg("Project")),
     savedPath,

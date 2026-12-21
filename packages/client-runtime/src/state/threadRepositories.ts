@@ -493,18 +493,13 @@ export function threadGitRepositories(
 
 export function resolveThreadGitRepository(
   input: ThreadGitFolders & {
-    readonly projection: Parameters<typeof threadChangedRepositories>[0] | undefined;
+    readonly changed: ReadonlyArray<ThreadGitRepository>;
     readonly threadIsRepo: boolean;
     readonly savedPath: string | null;
     readonly listingPending: boolean;
   },
 ) {
-  const repositories = threadGitRepositories({
-    changed: input.projection ? threadChangedRepositories(input.projection) : [],
-    taskFolder: input.taskFolder,
-    folders: input.folders,
-    threadCwd: input.threadCwd,
-  });
+  const repositories = threadGitRepositories(input);
   const saved = repositories.find((entry) => entry.repositoryPath === input.savedPath);
   const repository = saved ?? (input.threadIsRepo ? null : (repositories[0] ?? null));
   // A checkpoint can match the saved path but still point at the checkout a moved thread left.

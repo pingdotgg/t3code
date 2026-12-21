@@ -29,7 +29,11 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopedThreadKey } from "../environment/scoped.ts";
 import type { createFilesystemEnvironmentAtoms } from "./filesystem.ts";
 import type { createVcsEnvironmentAtoms } from "./vcs.ts";
-import { resolveThreadGitRepository } from "./threadRepositories.ts";
+import {
+  resolveThreadGitRepository,
+  threadChangedRepositories,
+  type ThreadGitRepository,
+} from "./threadRepositories.ts";
 
 const repositoryPathByThread = Atom.family((_key: string) =>
   Atom.make<string | null>(null).pipe(Atom.keepAlive),
@@ -55,6 +59,7 @@ interface CheckoutFailure {
 }
 
 interface ReviewCheckoutData {
+  readonly changed: ReadonlyArray<ThreadGitRepository>;
   readonly listing: ReviewListing | null;
   readonly isRepo: boolean | null;
   readonly listingPending: boolean;
@@ -68,18 +73,28 @@ export function createReviewCheckoutAtom(
     "taskFolder" | "listFolders"
   >,
   vcs: Pick<ReturnType<typeof createVcsEnvironmentAtoms>, "status">,
+  threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
+    readonly projection: Parameters<typeof threadChangedRepositories>[0];
+  } | null>,
 ) {
   // Only the answers outlive the screen. An offline remount must not subscribe to the host.
   const last = Atom.family((_key: string) =>
-    Atom.make<ReviewCheckoutData>({ listing: null, isRepo: null, listingPending: true }).pipe(
-      Atom.keepAlive,
-    ),
+    Atom.make<ReviewCheckoutData>({
+      changed: [],
+      listing: null,
+      isRepo: null,
+      listingPending: true,
+    }).pipe(Atom.keepAlive),
   );
   const live = Atom.family((key: string) => {
-    const { environmentId, cwd, projectId, worktreePath, tracksFolders } = JSON.parse(
+    const { environmentId, threadId, cwd, projectId, worktreePath, tracksFolders } = JSON.parse(
       key,
     ) as ReviewCheckout;
     const kept = last(key);
+    // Thread snapshots can expire before their cached diffs. Keep only the ordered repository paths.
+    const changes = Atom.map(threadAtom({ environmentId, threadId }), (thread) =>
+      thread ? threadChangedRepositories(thread.projection) : null,
+    );
     const statusQuery = cwd === null ? null : vcs.status({ environmentId, input: { cwd } });
     const listingQuery: Atom.Atom<AsyncResult.AsyncResult<ReviewListing, unknown>> | null =
       !tracksFolders || projectId === null
@@ -89,6 +104,7 @@ export function createReviewCheckoutAtom(
           : filesystem.taskFolder({ environmentId, input: { worktreePath } });
     return Atom.make((get) => {
       const previous = get.once(kept);
+      const changed = get(changes) ?? previous.changed;
       const status = statusQuery && get(statusQuery);
       const folders = listingQuery && get(listingQuery);
       const listing =
@@ -97,10 +113,20 @@ export function createReviewCheckoutAtom(
         status === null
           ? null
           : (AsyncResult.getOrElse(status, () => null)?.isRepo ?? previous.isRepo);
-      if (listing !== previous.listing || isRepo !== previous.isRepo) {
-        get.set(kept, { listing, isRepo, listingPending: tracksFolders && listing === null });
+      if (
+        changed !== previous.changed ||
+        listing !== previous.listing ||
+        isRepo !== previous.isRepo
+      ) {
+        get.set(kept, {
+          changed,
+          listing,
+          isRepo,
+          listingPending: tracksFolders && listing === null,
+        });
       }
       return {
+        changed,
         listing,
         isRepo,
         listingPending: folders?.waiting === true,
@@ -123,7 +149,7 @@ export function createReviewCheckoutAtom(
 
 export function reviewGitRepository(input: {
   readonly checkout: ReviewCheckoutData | null;
-  readonly projection: Parameters<typeof resolveThreadGitRepository>[0]["projection"];
+  readonly projection?: Parameters<typeof threadChangedRepositories>[0] | undefined;
   readonly threadCwd: string | null;
   readonly threadName: string;
   readonly savedPath: string | null;
@@ -135,7 +161,7 @@ export function reviewGitRepository(input: {
   const { listing, listingPending } = checkout;
   const threadIsRepo = checkout.isRepo ?? true;
   const { repositories, repository, resolving, cwd } = resolveThreadGitRepository({
-    projection: input.projection,
+    changed: input.projection ? threadChangedRepositories(input.projection) : checkout.changed,
     threadCwd: input.threadCwd,
     savedPath,
     threadIsRepo,

@@ -146,6 +146,7 @@ import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
   resolveThreadGitRepository,
+  threadChangedRepositories,
   turnDiffSections,
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
@@ -430,7 +431,9 @@ export default function DiffPanel({
     resolving: gitRepositoryResolving,
     cwd: gitCwd,
   } = resolveThreadGitRepository({
-    projection: retainedRepositoryStructure?.projection,
+    changed: retainedRepositoryStructure
+      ? threadChangedRepositories(retainedRepositoryStructure.projection)
+      : [],
     taskFolder: taskFolderData?.taskFolder ?? null,
     folders: projectFoldersData?.folders ?? null,
     threadCwd: activeCwd ?? null,

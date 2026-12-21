@@ -194,7 +194,7 @@ describe("threadRepositorySections", () => {
       threadGitRepositories({ changed, taskFolder: null, folders, threadCwd: "/work" }),
     ).toEqual([...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }]);
     const selection = {
-      projection: undefined,
+      changed: [],
       threadCwd: "/work",
       threadIsRepo: true,
       savedPath: "/work/api",
@@ -211,7 +211,7 @@ describe("threadRepositorySections", () => {
       resolveThreadGitRepository({
         ...selection,
         threadCwd: "/work/wrapper",
-        projection: { checkpoints, checkpointScopes: scopes },
+        changed: threadChangedRepositories({ checkpoints, checkpointScopes: scopes }),
         threadIsRepo: false,
         savedPath: null,
         folders: null,
@@ -233,7 +233,7 @@ describe("threadRepositorySections", () => {
   it("waits for the current worktree when a saved repository has a historical scope", () => {
     const repositoryPath = "/work/shared";
     const selection = {
-      projection: { checkpoints, checkpointScopes: scopes },
+      changed: threadChangedRepositories({ checkpoints, checkpointScopes: scopes }),
       threadCwd: "/wt/task",
       threadIsRepo: false,
       savedPath: repositoryPath,

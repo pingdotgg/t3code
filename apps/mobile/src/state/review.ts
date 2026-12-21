@@ -8,9 +8,14 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { filesystemEnvironment } from "./filesystem";
+import { environmentThreadDetails } from "./threads";
 import { vcsEnvironment } from "./vcs";
 
-export const reviewCheckoutAtom = createReviewCheckoutAtom(filesystemEnvironment, vcsEnvironment);
+export const reviewCheckoutAtom = createReviewCheckoutAtom(
+  filesystemEnvironment,
+  vcsEnvironment,
+  environmentThreadDetails.quietThreadAtom,
+);
 
 const EMPTY_GIT_SECTIONS = Object.freeze<ReadonlyArray<ReviewDiffPreviewSource>>([]);
 

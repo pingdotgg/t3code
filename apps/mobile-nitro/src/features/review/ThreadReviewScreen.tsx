@@ -148,7 +148,6 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   );
   const gitRepository = reviewGitRepository({
     checkout: access.canReadFiles ? checkout : null,
-    projection: thread?.projection,
     threadCwd: cwd,
     threadName: projectName,
     savedPath,

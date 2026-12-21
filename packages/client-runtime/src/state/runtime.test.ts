@@ -210,12 +210,12 @@ it("retries the selected checkout and keeps it through later failures and an off
   const checkout = createReviewCheckoutAtom(
     { listFolders: () => folders, taskFolder: () => Atom.make(AsyncResult.initial()) },
     { status: () => Atom.make(AsyncResult.initial()) },
+    () => Atom.make(null),
   );
   const registry = AtomRegistry.make();
   const selected = (enabled: boolean, threadId = scope.threadId) =>
     reviewGitRepository({
       checkout: registry.get(checkout({ ...scope, threadId }, enabled)),
-      projection: undefined,
       threadCwd: scope.cwd,
       threadName: "Main",
       savedPath: "/api",
