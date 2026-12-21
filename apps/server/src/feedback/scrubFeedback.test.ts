@@ -37,15 +37,15 @@ describe("scrubFeedback", () => {
     ],
     [
       "Google AI Studio AQ. keys after a word character, even with few digits",
-      `key_AQ.${"aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(2).slice(0, 50)}`,
+      `key_AQ.${"aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(2).slice(0, 50)} key%3D${googleAuthKey}`,
       [],
-      "key_[redacted]",
+      "key_[redacted] key%3D[redacted]",
     ],
     [
       "nothing that only starts like a Google AI Studio key",
-      "Is the answer AQ.? AQ.abc ends with AQ.",
+      "Is the answer AQ.? AQ.abc Open FAQ.markdown ends with AQ.",
       [],
-      "Is the answer AQ.? AQ.abc ends with AQ.",
+      "Is the answer AQ.? AQ.abc Open FAQ.markdown ends with AQ.",
     ],
     [
       "long random runs, not long identifiers or paths",
