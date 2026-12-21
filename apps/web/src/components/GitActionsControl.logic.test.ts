@@ -27,6 +27,17 @@ describe("resolveGitActionSuccessDescription", () => {
     assert.equal(resolveGitActionSuccessDescription(committed), subject);
   });
 
+  it("keeps the server's warning when the index could not be updated", () => {
+    const description = "Git could not update its index after the commit.";
+    assert.equal(
+      resolveGitActionSuccessDescription({
+        ...committed,
+        toast: { ...committed.toast, description },
+      }),
+      description,
+    );
+  });
+
   it("keeps the pull request title when an existing pull request was opened", () => {
     assert.equal(
       resolveGitActionSuccessDescription({
