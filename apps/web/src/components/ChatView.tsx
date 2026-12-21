@@ -450,6 +450,7 @@ import {
   deriveLockedProvider,
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
+  resolveThreadDetailsUsageSelection,
   resolveThreadMetadataUpdateForNextTurn,
   resolveSendEnvMode,
   startNewThreadForProject,
@@ -1742,6 +1743,13 @@ export default function ChatView(props: ChatViewProps) {
       composerModelSelectionApplies ? composerSelectedModelSelection : null,
       activeThread?.modelSelection,
     ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
+  const threadDetailsUsage = resolveThreadDetailsUsageSelection({
+    activeProviderInstanceId,
+    activeUsageModel,
+    composerSelection: composerModelSelectionApplies ? composerSelectedModelSelection : null,
+    runtimeProviderInstanceId: activeRuntime?.providerInstanceId ?? null,
+    threadSelection: threadHasStarted(activeThread) ? (activeThread?.modelSelection ?? null) : null,
+  });
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
@@ -4848,8 +4856,8 @@ export default function ChatView(props: ChatViewProps) {
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
                   usage={{
-                    providerInstanceId: activeProviderInstanceId,
-                    model: activeUsageModel,
+                    providerInstanceId: threadDetailsUsage.providerInstanceId,
+                    model: threadDetailsUsage.model,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                   }}

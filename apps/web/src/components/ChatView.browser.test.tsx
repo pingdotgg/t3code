@@ -6,9 +6,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -46,6 +48,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CLAUDE_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -1535,4 +1538,86 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+function claudeUsageLimits(
+  sessionUsedPercent: number,
+  weeklyUsedPercent: number,
+): ServerProviderUsageLimits {
+  return {
+    checkedAt: "2026-12-21T15:00:00.000Z",
+    windows: [
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: sessionUsedPercent,
+        resetsAt: "2099-01-01T00:00:00.000Z",
+      },
+      {
+        id: "seven_day",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: weeklyUsedPercent,
+        resetsAt: "2099-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+}
+
+it("thread details shows the bound Claude instance's limits when the picker falls back to the default", async () => {
+  await page.viewport(1400, 900);
+  const claude2Id = ProviderInstanceId.make("claudeAgent_claude1");
+  const claude1 = {
+    ...CLAUDE_PROVIDER,
+    displayName: "Claude 1",
+    usageLimits: claudeUsageLimits(18, 89),
+  };
+  const claude2 = {
+    ...CLAUDE_PROVIDER,
+    instanceId: claude2Id,
+    displayName: "Claude 2",
+    availability: "unavailable",
+    usageLimits: claudeUsageLimits(89, 81),
+  };
+  const thread = threadWithHistory("thread-claude2", 1, {
+    instanceId: claude2Id,
+    model: "claude-opus-4-6",
+  });
+  using _environment = installFakeEnvironment([thread], {
+    providers: [claude1, claude2],
+    settings: {
+      providerInstances: {
+        [claude2Id]: { driver: "claudeAgent", enabled: true },
+      },
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    threadDetailsUsageEnabled: true,
+    threadDetailsItems: { usage: true },
+    usageLimitsShowUsed: true,
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 0 for thread-claude2.")).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .setThreadPanelOpen(scopeThreadRef(ENVIRONMENT_ID, thread.id), "popover", true),
+  );
+  await expect.element(page.getByText("Usage limits", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Claude 2", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Claude 1", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText("81%", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Claude 2/ }).click();
+  await expect.element(page.getByText("Session", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("89%", { exact: true })).toBeVisible();
 });

@@ -628,6 +628,34 @@ export function resolveComposerProviderSelection(input: {
   };
 }
 
+export function resolveThreadDetailsUsageSelection(input: {
+  activeProviderInstanceId: ProviderInstanceId | null;
+  activeUsageModel: string | null;
+  composerSelection: ModelSelection | null;
+  runtimeProviderInstanceId: ProviderInstanceId | null;
+  threadSelection: ModelSelection | null;
+}): { providerInstanceId: ProviderInstanceId | null; model: string | null } {
+  const threadProviderInstanceId =
+    input.runtimeProviderInstanceId ?? input.threadSelection?.instanceId ?? null;
+  const composerSelectsAnotherProvider =
+    input.composerSelection !== null &&
+    input.composerSelection.instanceId !== threadProviderInstanceId;
+  if (composerSelectsAnotherProvider) {
+    return {
+      providerInstanceId: input.activeProviderInstanceId,
+      model: input.activeUsageModel,
+    };
+  }
+  const providerInstanceId = threadProviderInstanceId ?? input.activeProviderInstanceId;
+  return {
+    providerInstanceId,
+    model:
+      input.threadSelection?.instanceId === providerInstanceId
+        ? input.threadSelection.model
+        : input.activeUsageModel,
+  };
+}
+
 export function getAntigravitySendBlockReason(
   provider:
     | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">

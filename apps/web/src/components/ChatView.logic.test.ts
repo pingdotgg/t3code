@@ -28,7 +28,7 @@ import {
 import { NodeId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -57,6 +57,7 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
+  resolveThreadDetailsUsageSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
@@ -382,6 +383,76 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
+  });
+});
+
+describe("resolveThreadDetailsUsageSelection", () => {
+  const claude1 = ProviderInstanceId.make("claudeAgent");
+  const claude2 = ProviderInstanceId.make("claudeAgent_claude1");
+  const codex = ProviderInstanceId.make("codex");
+  const selection = (instanceId: ProviderInstanceId, model: string): ModelSelection => ({
+    instanceId,
+    model,
+  });
+
+  it("uses the thread's bound Claude instance instead of a picker fallback", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: claude1,
+        activeUsageModel: "claude-opus-4-6",
+        composerSelection: null,
+        runtimeProviderInstanceId: claude2,
+        threadSelection: selection(claude2, "claude-opus-4-6"),
+      }),
+    ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-6" });
+  });
+
+  it("leaves a default Claude thread on its own instance", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: claude1,
+        activeUsageModel: "claude-opus-4-6",
+        composerSelection: null,
+        runtimeProviderInstanceId: claude1,
+        threadSelection: selection(claude1, "claude-opus-4-6"),
+      }),
+    ).toEqual({ providerInstanceId: claude1, model: "claude-opus-4-6" });
+  });
+
+  it("uses the thread's bound instance when its explicit pick is the same instance", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: claude2,
+        activeUsageModel: "claude-opus-4-6",
+        composerSelection: selection(claude2, "claude-opus-4-6"),
+        runtimeProviderInstanceId: claude2,
+        threadSelection: selection(claude2, "claude-opus-4-6"),
+      }),
+    ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-6" });
+  });
+
+  it("keeps the composer pick's usage when an explicit pick is a provider switch", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: codex,
+        activeUsageModel: "gpt-5.4",
+        composerSelection: selection(codex, "gpt-5.4"),
+        runtimeProviderInstanceId: claude1,
+        threadSelection: selection(claude1, "claude-opus-4-6"),
+      }),
+    ).toEqual({ providerInstanceId: codex, model: "gpt-5.4" });
+  });
+
+  it("keeps the existing picker behavior for an unsent draft", () => {
+    expect(
+      resolveThreadDetailsUsageSelection({
+        activeProviderInstanceId: claude2,
+        activeUsageModel: "claude-opus-4-6",
+        composerSelection: selection(claude2, "claude-opus-4-6"),
+        runtimeProviderInstanceId: null,
+        threadSelection: null,
+      }),
+    ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-6" });
   });
 });
 
