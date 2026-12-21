@@ -1845,8 +1845,9 @@ export const Composer = memo(function Composer(props: {
                   offeredPromptSuggestion === null ? undefined : m(msg("Tap to accept"))
                 }
                 onPlaceholderHintPress={() => {
-                  // Swapping the draft mid-dictation would make its transcript stale.
-                  if (offeredPromptSuggestion !== null && !dictating) {
+                  // Swapping the draft mid-dictation would make its transcript stale, and a restore can
+                  // write the draft before this render's suggestion is replaced.
+                  if (offeredPromptSuggestion !== null && !dictating && draftRef.current === "") {
                     replaceDraft(offeredPromptSuggestion);
                   }
                 }}
