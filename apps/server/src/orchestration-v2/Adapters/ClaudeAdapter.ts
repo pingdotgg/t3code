@@ -5940,6 +5940,8 @@ interface ActiveClaudeTurnContext {
   readonly steerBackgroundMoves: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
+  // Assistant message currently streaming partial frames; cleared on stop_reason or message_stop.
+  streamingMessageId: string | null;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
   // turn if Claude drops that steer instead of starting it.
   heldResult: SDKResultMessage | undefined;
@@ -11066,11 +11068,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context.heldResult = undefined;
         };
 
+        const isBatchStreaming = (context: ActiveClaudeTurnContext, toolUseId: string) => {
+          const batch = context.unresolvedToolUseBatches.get(toolUseId);
+          return batch !== undefined && context.streamingMessageId === batch;
+        };
+
         // Claude Code starts the next call of a batch as soon as one moves to the background,
         // so a call that later calls in its batch wait on has to finish in the foreground.
         const hasLaterCallInBatch = (context: ActiveClaudeTurnContext, toolUseId: string) => {
           const batch = context.unresolvedToolUseBatches.get(toolUseId);
           if (batch === undefined) return false;
+          if (context.streamingMessageId === batch) return true;
           let after = false;
           for (const [id, other] of context.unresolvedToolUseBatches) {
             if (after && other === batch) return true;
@@ -11092,7 +11100,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             isForeground: () => boolean,
             onMoved: Effect.Effect<void>,
           ) {
-            if (context.steerBackgroundMoves.has(toolUseId) || !isForeground()) return;
+            if (
+              context.steerBackgroundMoves.has(toolUseId) ||
+              !isForeground() ||
+              isBatchStreaming(context, toolUseId)
+            ) {
+              return;
+            }
             context.steerBackgroundMoves.add(toolUseId);
             const delay =
               DateTime.toEpochMillis(startedAt) +
@@ -12935,23 +12949,41 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            const finishStreamingMessage = () => {
+              if (context.streamingMessageId === null) return Effect.void;
+              context.streamingMessageId = null;
+              return context.pendingSteers.size > 0
+                ? scheduleSteerBackgroundMoves(context, liveQuery)
+                : Effect.void;
+            };
             if (event.type === "message_start") {
+              const endedPrevious =
+                context.streamingMessageId !== null &&
+                context.streamingMessageId !== event.message.id;
+              context.streamingMessageId = event.message.id;
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
+              if (endedPrevious && context.pendingSteers.size > 0) {
+                yield* scheduleSteerBackgroundMoves(context, liveQuery);
+              }
             } else if (event.type === "message_stop") {
               if (reasoning.messageId !== null) {
                 context.assistant.abandonedMessageIds.add(reasoning.messageId);
               }
+              yield* finishStreamingMessage();
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
                 stream.usage = mergeClaudeStreamUsage(stream.usage, usage);
                 yield* emitContextUsage(context, stream.usage);
+              }
+              if (event.delta.stop_reason != null) {
+                yield* finishStreamingMessage();
               }
             } else if (
               event.type === "content_block_start" &&
@@ -16301,6 +16333,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               steerUuids: new Set(),
               steerBackgroundMoves: new Set(),
               unresolvedToolUseBatches: new Map(),
+              streamingMessageId: null,
               heldResult: undefined,
               executedModel: undefined,
             };
