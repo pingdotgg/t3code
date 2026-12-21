@@ -33,8 +33,11 @@ export function AudioFilePreview(props: {
       key={`${props.url ?? ""}:${attempt}`}
       url={props.url}
       onRetry={() => {
+        if (props.onRetry) {
+          props.onRetry();
+          return;
+        }
         setAttempt((value) => value + 1);
-        props.onRetry?.();
       }}
     />
   );

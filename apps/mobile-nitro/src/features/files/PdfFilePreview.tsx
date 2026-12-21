@@ -94,11 +94,14 @@ function PdfFilePreviewSession(props: {
           label={m(msg("Try again"))}
           tone="secondary"
           onPress={() => {
+            if (props.onRetry) {
+              props.onRetry();
+              return;
+            }
             setError(null);
             setLoading(true);
             setPasswordPrompt(null);
-            if (props.onRetry) props.onRetry();
-            else setAttempt((value) => value + 1);
+            setAttempt((value) => value + 1);
           }}
         />
       </View>
