@@ -259,16 +259,15 @@ describe("resolveWorkflowOpening", () => {
   });
 
   it("opens a marked thread with the coordinator's plan and members", () => {
+    const row = coordinator({
+      name: "probe-wf",
+      phases: [{ index: 1, title: "Alpha" }],
+      agents: [member({ childThreadId: ThreadId.make("member-1") })],
+    });
     const opening = resolveWorkflowOpening({
       thread: childThread,
       messages: [brief(SCRIPT, true)],
-      parentSubagents: [
-        coordinator({
-          name: "probe-wf",
-          phases: [{ index: 1, title: "Alpha" }],
-          agents: [member({ childThreadId: ThreadId.make("member-1") })],
-        }),
-      ],
+      parentSubagents: [{ ...row, id: "sibling", childThreadId: "other" }, row],
     });
     expect(opening).toMatchObject({
       messageId: "message-1",
@@ -276,6 +275,7 @@ describe("resolveWorkflowOpening", () => {
       name: "probe-wf",
       description: "Run the alpha workflow",
     });
+    expect(opening?.coordinator).toBe(row);
     expect(
       opening?.group?.phases.map((phase) => ({
         title: phase.title,
@@ -292,6 +292,20 @@ describe("resolveWorkflowOpening", () => {
         parentSubagents: [coordinator()],
       }),
     ).toBeNull();
+    expect(
+      resolveWorkflowOpening({
+        thread: childThread,
+        messages: [brief("Earlier note"), brief(SCRIPT, true)],
+        parentSubagents: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveWorkflowOpening({
+        thread: childThread,
+        messages: [brief(SCRIPT, true)],
+        parentSubagents: null,
+      }),
+    ).toMatchObject({ messageId: "message-1", group: null, coordinator: null });
     expect(
       resolveWorkflowOpening({
         thread: {

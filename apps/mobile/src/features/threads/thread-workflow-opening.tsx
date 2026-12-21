@@ -7,6 +7,7 @@ import {
   workflowOpeningHeadline,
   workflowOpeningParentThreadId,
   type RuntimeSubagent,
+  type WorkflowOpening,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
@@ -63,7 +64,7 @@ export function useWorkflowOpening(ref: ScopedThreadRef | null) {
 
 function memberRowSubagent(
   member: RuntimeSubagent,
-  opening: WorkflowOpeningValue,
+  opening: WorkflowOpening,
   coordinatorThreadId: ThreadId,
 ) {
   return {
@@ -82,12 +83,10 @@ function memberRowSubagent(
   };
 }
 
-type WorkflowOpeningValue = NonNullable<ReturnType<typeof useWorkflowOpening>>;
-
 export function ThreadWorkflowOpening(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly opening: WorkflowOpeningValue;
+  readonly opening: WorkflowOpening;
 }) {
   const gt = useGT();
   const messages = useMessages();

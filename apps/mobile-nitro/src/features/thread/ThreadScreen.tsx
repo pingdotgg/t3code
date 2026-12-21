@@ -165,6 +165,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { useWorkflowOpening, WorkflowOpeningContext } from "./WorkflowOpening.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -1408,6 +1409,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={0}
+              hasSubagents={hasSubagents}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1452,6 +1459,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={0}
+              hasSubagents={hasSubagents}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
           </View>
         ) : (
           <Composer
@@ -1965,6 +1978,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
+  const workflowOpening = useWorkflowOpening(threadRef);
 
   const actions = useMemo<TimelineActions>(
     () => ({
@@ -2045,10 +2059,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
-      {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
-      ) : null}
+      <WorkflowOpeningContext.Provider value={workflowOpening}>
+        {timeline}
+        {showEmptyPlaceholder ? (
+          <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+        ) : null}
+      </WorkflowOpeningContext.Provider>
     </TimelineContext.Provider>
   );
 });

@@ -421,7 +421,7 @@ export function isWorkflowScriptMessage(message: {
 type ProjectedSubagent = Parameters<typeof projectedSubagentsToRuntime>[0][number] &
   Pick<OrchestrationV2Subagent, "driver" | "providerInstanceId">;
 
-export interface WorkflowOpening {
+export interface WorkflowOpening<Subagent extends ProjectedSubagent = ProjectedSubagent> {
   readonly messageId: string;
   readonly script: string;
   readonly name: string | null;
@@ -430,6 +430,8 @@ export interface WorkflowOpening {
   readonly providerInstanceId: OrchestrationV2Subagent["providerInstanceId"] | null;
   /** Null until the parent thread's coordinator row is loaded. */
   readonly group: SubagentWorkflowGroup | null;
+  /** The parent thread's row that `group` and the names above were read from. */
+  readonly coordinator: Subagent | null;
 }
 
 /**
@@ -437,7 +439,7 @@ export interface WorkflowOpening {
  * shown as the workflow's plan. The coordinator row lives on the parent thread, so
  * `parentSubagents` is the parent projection's subagents, or null when it is not loaded.
  */
-export function resolveWorkflowOpening(
+export function resolveWorkflowOpening<Subagent extends ProjectedSubagent>(
   input: {
     readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "creationSource">;
     readonly messages: ReadonlyArray<{
@@ -446,10 +448,10 @@ export function resolveWorkflowOpening(
       readonly text: string;
       readonly workflowScript?: boolean | undefined;
     }>;
-    readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
+    readonly parentSubagents: ReadonlyArray<Subagent> | null;
   },
   resolve: M = mSource,
-): WorkflowOpening | null {
+): WorkflowOpening<Subagent> | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
   if (first === undefined) return null;
@@ -469,6 +471,7 @@ export function resolveWorkflowOpening(
       coordinator?.workflow === undefined
         ? null
         : (deriveWorkflowGroups(projectedSubagentsToRuntime([coordinator]), resolve)[0] ?? null),
+    coordinator: coordinator ?? null,
   };
 }
 

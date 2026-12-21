@@ -132,6 +132,7 @@ import {
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { WorkflowOpeningBlock, WorkflowOpeningContext } from "./WorkflowOpening.tsx";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -726,6 +727,30 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const workflowOpening = useContext(WorkflowOpeningContext);
+  const openAgentThread = useOpenAgentThread();
+  if (workflowOpening?.messageId === message.id) {
+    return (
+      <View>
+        <WorkflowOpeningBlock
+          threadRef={threadRef}
+          opening={workflowOpening}
+          onOpen={(threadId, title) =>
+            openAgentThread({ environmentId: threadRef.environmentId, threadId }, title)
+          }
+          copyButton={<CopyButton text={workflowOpening.script.trimEnd()} />}
+        />
+        {modelSwitch ? (
+          <View layout={MOVED_NOTE_LAYOUT}>
+            <ThreadModelSwitchNote
+              environmentId={threadRef.environmentId}
+              modelSwitch={modelSwitch}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   if (isThreadMoveMessage(message)) {
     return (
       <View>
