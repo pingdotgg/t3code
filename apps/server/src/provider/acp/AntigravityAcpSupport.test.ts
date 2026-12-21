@@ -14,7 +14,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
@@ -709,13 +709,15 @@ describe("readAntigravityProfileMcpNames", () => {
         JSON.stringify({ mcpServers: { zword: { command: "zword" } } }),
       );
       let requests = 0;
+      const csrfTokens: Array<string | undefined> = [];
       const services = yield* Layer.build(
         HttpRouter.serve(
           HttpRouter.add(
             "POST",
             "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
-            Effect.sync(() => {
+            Effect.map(HttpServerRequest.HttpServerRequest, (request) => {
               requests += 1;
+              csrfTokens.push(request.headers["x-antigravity-csrf-token"]);
               return requests <= 3
                 ? HttpServerResponse.text(
                     '{"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}',
@@ -743,9 +745,10 @@ describe("readAntigravityProfileMcpNames", () => {
         `I1221 05:50:46.444978      67 server.go:1841] Language server listening on random port at ${port} for HTTP\n`,
       );
 
-      yield* waitForAntigravityProfileMcpServers(profile, logFile);
+      yield* waitForAntigravityProfileMcpServers(profile, logFile, "csrf-test-token");
 
       expect(requests).toBe(4);
+      expect(csrfTokens).toEqual(Array(4).fill("csrf-test-token"));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -735,7 +735,7 @@ export const antigravityProfileMcpPollSchedule = Schedule.spaced(
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (profileDirectory: string, logFile: string, csrfToken: string) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
@@ -752,20 +752,27 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
       {
-        headers: { "Connect-Protocol-Version": "1" },
+        // agy 1.6+ rejects language server calls without the token it was started with.
+        headers: { "Connect-Protocol-Version": "1", "x-antigravity-csrf-token": csrfToken },
         body: HttpBody.text("{}", "application/json"),
       },
     ).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
-      Effect.map(({ states = [] }) => {
-        const complete = new Set(
-          states
-            .filter(({ status }) => terminalProfileMcpStatuses.has(status))
-            .map(({ spec }) => spec.serverName),
-        );
-        return names.every((name) => complete.has(name));
-      }),
+      Effect.flatMap((response) =>
+        // A rejected request says nothing about the servers, so keep polling until the timeout.
+        response.status === 401
+          ? Effect.succeed(false)
+          : HttpClientResponse.filterStatusOk(response).pipe(
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
+              Effect.map(({ states = [] }) => {
+                const complete = new Set(
+                  states
+                    .filter(({ status }) => terminalProfileMcpStatuses.has(status))
+                    .map(({ spec }) => spec.serverName),
+                );
+                return names.every((name) => complete.has(name));
+              }),
+            ),
+      ),
       Effect.orElseSucceed(() => true),
     );
     yield* settled.pipe(
