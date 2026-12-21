@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { decodeReviewDrafts } from "../../state/pullRequestReviewDrafts.logic.ts";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
@@ -327,5 +328,37 @@ describe("pull request merge method", () => {
     expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
     expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
+  });
+});
+
+describe("decodeReviewDrafts", () => {
+  it.each([
+    ["corrupt JSON", "{not json"],
+    ["truncated JSON", '{"version":1,"drafts":'],
+    ["empty file", ""],
+    ["unsupported newer schema", '{"version":2,"drafts":{}}'],
+  ])("throws on %s so load fails closed instead of overwriting saved drafts", (_, raw) => {
+    expect(() => decodeReviewDrafts(raw)).toThrow();
+  });
+
+  it("returns an empty map for a missing file and decodes valid v1 drafts", () => {
+    expect(decodeReviewDrafts(undefined)).toEqual({});
+    const valid = {
+      version: 1,
+      drafts: {
+        '["env","proj","github.com","org/repo",42]': {
+          summary: "Ship it",
+          comment: "One nit",
+          comments: [],
+        },
+      },
+    };
+    expect(decodeReviewDrafts(JSON.stringify(valid))).toEqual(valid.drafts);
+  });
+
+  it("throws on malformed draft entries", () => {
+    expect(() =>
+      decodeReviewDrafts(JSON.stringify({ version: 1, drafts: { bad: { summary: 123 } } })),
+    ).toThrow();
   });
 });
