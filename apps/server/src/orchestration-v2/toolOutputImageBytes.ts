@@ -37,7 +37,7 @@ function isBase64Body(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
 }
 
-// A data:image URL declares its own type, so it is an image body under any key.
+// With viewedImagePath previewing the file, a data:image URL anywhere repeats its bytes.
 function imageDataUrlBody(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const prefix = IMAGE_DATA_URL_PREFIX.exec(value);
@@ -65,6 +65,7 @@ function servedImageSource(output: object): unknown {
 
 interface StripContext {
   readonly output: unknown;
+  readonly stripDataUrls: boolean;
   served: ReadonlyArray<unknown> | undefined;
 }
 
@@ -110,7 +111,7 @@ function strip(
       removedBody = entry;
       continue;
     }
-    const dataUrlBody = imageDataUrlBody(entry);
+    const dataUrlBody = context.stripDataUrls ? imageDataUrlBody(entry) : undefined;
     if (dataUrlBody !== undefined) {
       next ??= { ...record };
       delete next[entryKey];
@@ -141,7 +142,7 @@ export function stripUnservedToolOutputImageBytes(
   const output = strip(
     item.output,
     undefined,
-    { output: servedImageSource(item.output), served },
+    { output: servedImageSource(item.output), stripDataUrls: served !== undefined, served },
     0,
   );
   return output === item.output ? item : { ...item, output };

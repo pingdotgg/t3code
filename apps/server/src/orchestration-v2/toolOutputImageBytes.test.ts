@@ -102,7 +102,10 @@ describe("stripUnservedToolOutputImageBytes", () => {
         },
         result: {
           content: [panelImage, { type: "text", text: "http://localhost:3000/d/abc?viewPanel=1" }],
-          structuredContent: { deeplink: "http://localhost:3000/d/abc?viewPanel=1" },
+          structuredContent: {
+            deeplink: "http://localhost:3000/d/abc?viewPanel=1",
+            thumbnail: `data:image/png;base64,${PNG_BASE64}`,
+          },
         },
       },
       "mcp__grafana__get_panel_image",
@@ -180,6 +183,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const item = toolItem({
       nested: {
         byId: { type: "image", data: "asset-id-42" },
+        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         svg: {
           mimeType: "image/svg+xml",
           data: `<svg xmlns='http://www.w3.org/2000/svg'>${"<circle r='4'/>".repeat(8)}</svg>`,
