@@ -85,6 +85,8 @@ describe("HtmlRenderDocument", () => {
           parent.postMessage("Preview handled Escape", "*");
         });
       </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
+    // The timeline keeps one pinned row, so the last report decides whether this row stays mounted.
+    const fullscreenChanges = vi.fn();
     await using screen = await render(
       // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
       <StrictMode>
@@ -92,6 +94,7 @@ describe("HtmlRenderDocument", () => {
           environmentId={EnvironmentId.make("local")}
           htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
           threadRef={undefined}
+          onFullscreenChange={fullscreenChanges}
         />
       </StrictMode>,
     );
@@ -109,6 +112,7 @@ describe("HtmlRenderDocument", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(closeImage).not.toBeInTheDocument();
     await expect.element(fullScreen).toBeVisible();
+    expect(fullscreenChanges).toHaveBeenLastCalledWith(true);
     await page.getByRole("button", { name: "Zoom in" }).click();
     await frame.getByRole("textbox", { name: "Note" }).fill("Full screen note");
     await vi.waitFor(() =>
@@ -121,6 +125,7 @@ describe("HtmlRenderDocument", () => {
     await expect.element(fullScreen).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(fullScreen).not.toBeInTheDocument();
+    expect(fullscreenChanges).toHaveBeenLastCalledWith(false);
     await frame.getByRole("checkbox").click();
     await vi.waitFor(() =>
       expect(reported).toHaveBeenLastCalledWith({ checked: false, note: "Full screen note" }),

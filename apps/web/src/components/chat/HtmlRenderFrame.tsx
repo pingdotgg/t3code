@@ -210,7 +210,10 @@ export function HtmlRenderFrame(props: {
                       setContentHeight(reported);
                     }}
                     {...(expanded ? { onUnhandledEscape: () => setExpanded(false) } : {})}
-                    onFullscreenChange={onFullscreenChange}
+                    // Closing the page's image viewer must not release the pin full screen still holds.
+                    onFullscreenChange={(fullscreen) =>
+                      onFullscreenChange?.(expanded || fullscreen)
+                    }
                   />
                 </PortalContainerContext>
               </div>
