@@ -505,6 +505,9 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
+  hostRequestNotificationsEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   messagingNotifications: MessagingNotifications.pipe(
     Schema.withDecodingDefault(Effect.succeed("dms-and-mentions" as const)),
@@ -512,6 +515,9 @@ export const ClientSettingsSchema = Schema.Struct({
   /** Conversation key (`g:<groupId>` or `c:<pubkey>`) → its notification choice. */
   messagingConversationNotify: Schema.Record(Schema.String, MessagingConversationNotify).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),

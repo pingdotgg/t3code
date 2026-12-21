@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomValue } from "@effect/atom-react";
 import {
   botFailure,
@@ -23,7 +24,6 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ConfirmRow, ToggleRow } from "../settings/controls.tsx";
-import { timeAgo } from "../workflows/WorkflowStepCard.tsx";
 import { botsEnvironment } from "../messaging/messagingState.ts";
 
 const SYSTEM_LABELS: Readonly<Record<string, string | Msg>> = {
@@ -193,7 +193,7 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
             <GroupedRow
               key={entry.id}
               title={`${entry.kind} · ${entry.outcome}`}
-              subtitle={`${entry.subject} · ${timeAgo(entry.at, m)}`}
+              subtitle={`${entry.subject} · ${formatRelativeTimeLabel(entry.at, m)}`}
             />
           ))}
         </GroupedSection>
