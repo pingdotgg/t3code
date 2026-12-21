@@ -132,10 +132,11 @@ const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
 );
-// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`.
+// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`,
+// or before Rust 1.73 after the message: `thread 'main' panicked at 'boom', my crate/src/main.rs:2:5`.
 // Only a path with a space is read here; any other keeps its usual link.
 const RUST_PANIC_LOCATION_PATTERN = new RegExp(
-  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
+  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?:'.*', )?(?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):?$`,
   "du",
 );
 // Vitest names an error frame's source relative to its root, after the function if any, e.g.
@@ -327,7 +328,7 @@ const GIT_CONFIG_FILE_PATTERN = new RegExp(
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
 // The path runs to the comma, spaces included.
-const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
+const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
@@ -379,6 +380,10 @@ const RUBOCOP_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+:\d+:\d+(?=: [CRIWEF]: (?:\[\w+\] )?[A-Z]\w*(?:\/\w+)+: )`,
   "u",
 );
+// pylint does not quote them either, with its message id after the position, e.g.
+// `my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)`.
+const PYLINT_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:(?=[\\/]))?(?=[^:]* )(?!\s)[^:"`<>]+\.py:\d+:\d+(?=: [CRWEFI]\d{4}: )/u;
 // tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
 // so do the C#, F#, VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal
 // logger indents.
@@ -1172,6 +1177,7 @@ function extractUnframedLinks(
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
+    (line.includes(".py:") ? PYLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
     (line.includes(" Violation: ") ? SWIFTLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
@@ -1201,10 +1207,10 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
-  // pdb, webpack or Node path or a Go frame may instead separate a build prefix or other paths, so its bare
-  // paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, pylint, flawfinder, cpplint, Docutils,
+  // pydocstyle, roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl,
+  // groovyc, dash, pdb, webpack or Node path or a Go frame may instead separate a build prefix or other
+  // paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
