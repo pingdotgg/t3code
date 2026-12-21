@@ -1,9 +1,10 @@
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
+  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
@@ -11,13 +12,11 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
-import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type OrchestrationProjectShell,
   type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ThreadId,
@@ -26,10 +25,10 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use, useDeferredValue, useState } from "react";
+import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -44,11 +43,12 @@ import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadFamilies,
-} from "../../state/threads";
+  useDeferredSheetSubagents,
+  useMountThreadFamily,
+  useThreadSubagentsSource,
+} from "./useThreadSubagentsSource";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import {
   buildSubagentProviderLookup,
@@ -219,62 +219,23 @@ type ThreadAgentsSheetProps = StaticScreenProps<AgentsTarget> & {
   readonly presentation?: "sheet" | "inspector";
 };
 
-const EMPTY_TURN_SUBAGENTS_ATOM = Atom.make<ThreadTurnSubagents | null>(null).pipe(
-  Atom.withLabel("mobile-thread-turn-subagents:empty"),
-);
-const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
-  OrchestrationV2ThreadProjection,
-  "runs" | "subagents"
-> | null>(null).pipe(Atom.withLabel("mobile-thread-subagents-source:empty"));
-const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>(
-  [],
-).pipe(Atom.withLabel("mobile-thread-descendant-subagents:empty"));
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
-const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
-const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
-  Atom.withLabel("mobile-thread-family-mount:empty"),
-);
 
+/** This turn's agents, without the archived children the agents sheet leaves out. */
 export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
-  return useAtomValue(
-    target === null
-      ? EMPTY_TURN_SUBAGENTS_ATOM
-      : environmentThreadDetails.turnSubagentsAtom(target),
-  );
-}
-
-function useThreadSubagentsSource(target: AgentsTarget | null, scope: "badge" | "sheet") {
-  useAtomMount(
-    target === null
-      ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(target.environmentId, target.threadId, scope),
-  );
-  const familySettled = useAtomValue(
-    target === null
-      ? NO_FAMILY_READ_ATOM
-      : threadFamilies.familyAtom(target.environmentId, target.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
-  const subagentsSource = useAtomValue(
-    target === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(target),
-  );
-  const descendantShells = useAtomValue(
-    target === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
-  );
-  return { familySettled, subagentsSource, descendantShells };
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(target);
+  if (subagentsSource === null) return null;
+  return deriveThreadTurnSubagents(subagentsSource, {
+    shells: descendantShells,
+    childShellsComplete: familySettled,
+  });
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
-  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
-    target,
-    "badge",
-  );
+  useMountThreadFamily(target, "badge");
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(target);
   const hasRunningSubagent = useAtomValue(
     target === null
       ? EMPTY_THREAD_SHELL_ATOM
@@ -302,12 +263,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const gt = useGT();
   const messages = useMessages();
 
-  // Let the native header and dismiss control commit before reading the entire agent history.
-  const ready = useDeferredValue(true, false);
-  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
-    ready ? target : null,
-    "sheet",
-  );
+  const { ready, familySettled, subagentsSource, descendantShells } =
+    useDeferredSheetSubagents(target);
   const parentShell = useQuietThreadShell(target)?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
