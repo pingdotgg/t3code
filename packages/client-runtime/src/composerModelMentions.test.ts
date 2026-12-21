@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   collectComposerModelMentions,
+  composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -107,5 +108,14 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+});
+
+describe("composerModelMentionsToPlainText", () => {
+  it("names a known model and leaves an unknown one as written", () => {
+    const text = "ask model:codex/gpt-6.1 or model:codex/retired";
+    expect(
+      composerModelMentionsToPlainText(text, [{ source: "model:codex/gpt-6.1", label: "GPT-6.1" }]),
+    ).toBe("ask GPT-6.1 or model:codex/retired");
   });
 });
