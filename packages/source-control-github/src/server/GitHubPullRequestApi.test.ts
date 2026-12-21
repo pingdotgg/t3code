@@ -2553,7 +2553,25 @@ layer("GitHubPullRequestApi.layer", (it) => {
           workflowApprovalsRequired: known?.runs.length ?? 0,
         };
       });
-      yield* revalidate(pullRequestInput, read);
+      // A failed unfinished-run lookup must be retried even when every validator returns 304.
+      yield* revalidate(
+        pullRequestInput,
+        Effect.succeed({
+          state: "open",
+          headSha: sha,
+          workflowApprovalsRequired: 0,
+          checks: [
+            {
+              name: "Workflow run status",
+              status: "pending",
+              description: null,
+              url: null,
+              placeholder: true,
+            },
+          ],
+        }),
+      );
+      expect((yield* revalidate(pullRequestInput, read)).checks).toEqual([]);
       yield* revalidate(pullRequestInput, read);
       expect(reads).toBe(1);
       runsChanged = true;
