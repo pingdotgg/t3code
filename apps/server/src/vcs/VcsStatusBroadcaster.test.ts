@@ -1282,6 +1282,14 @@ describe("VcsStatusBroadcaster", () => {
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
       yield* broadcaster.refreshLocalStatus("/repo");
       assert.deepStrictEqual(yield* pollsOverTicks(8), [...quiet, true]);
+
+      // The end of a turn has yet to write the older counts that it read, and would take these back.
+      const landFourth = yield* lateFetch();
+      assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, false, false, true]);
+      yield* broadcaster.refreshLocalStatus("/repo");
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 5 };
+      yield* landFourth;
+      yield* settle;
       assert.deepStrictEqual(shown, [1, 1, 3, 4, 3]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });

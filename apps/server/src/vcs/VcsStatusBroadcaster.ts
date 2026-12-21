@@ -1014,8 +1014,9 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const shown = yield* Ref.modify(cacheRef, (cache) => {
             const cached = cache.get(cwd);
-            // Something newer may be there by now, and the next poll settles it.
-            if (cached?.remote !== before) return [false, cache] as const;
+            // Something newer may be there by now, or the end of a turn has yet to write the older
+            // counts that it read. The next poll settles both.
+            if (cached?.remote !== before || upstreamReads.has(cwd)) return [false, cache] as const;
             const remote = { ...before, value, late: true } as const;
             return [true, retainCachedStatus(cache, cwd, { ...cached, remote })] as const;
           });
