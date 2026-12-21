@@ -34,3 +34,14 @@ it("decodes Markdown escapes and character references in the title", () => {
   );
   expect(proposedPlanTitle("# &#32;")).toBeNull();
 });
+
+it("strips every complete HTML comment on a leading line before the title", () => {
+  for (const [plan, displayed] of [
+    ["<!-- a --> <!-- b -->\n# Title\nBody", "Body"],
+    ["<!-- a\nb --><!-- c -->\n# Title\nBody", "Body"],
+    ["<!-- a --> <!-- b --> note\n# Title\nBody", "<!-- a --> <!-- b --> note\n\nBody"],
+    ["<!-- a --> <!-- b\n# Title\nBody\nA-->B", "<!-- a --> <!-- b\n\nBody\nA-->B"],
+  ] as const) {
+    expect(stripDisplayedPlanMarkdown(plan)).toBe(displayed);
+  }
+});
