@@ -89,9 +89,9 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   owner's browser being a beta build) are never shipped in source; the first session records
   them with the tool, or the owner types them in.
 - **How we know it works.** With memory on, a session that learns the browser is "Brave Browser
-  Beta" records it, and a second pill session opens Brave Beta on its first try. The
-  `mcp-tool-use` eval checks that an agent given the note uses the recorded app name and calls
-  `desktop_remember` after a corrected failure.
+  Beta" records it, and a second pill session opens Brave Beta on its first try.
+  `TandemMemory.test.ts` covers dedupe by key, the refusals and the byte cap. The
+  `mcp-tool-use` eval does not load desktop tools yet, so model behaviour is checked live.
 
 ## Traps
 
