@@ -447,7 +447,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import"), "artifact wall claude desktop"],
+    searchTerms: [msg("appearance colors palette custom import"), "artifact wall orange"],
     targetId: "appearance",
   },
   {

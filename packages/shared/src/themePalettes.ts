@@ -904,7 +904,7 @@ const ARTIFACT_WALL_THEME: ThemeDefinition = {
 
 const CLAUDE_DESKTOP_THEME: ThemeDefinition = {
   id: "claude-desktop",
-  label: "Claude Desktop",
+  label: "Orange",
   appearance: "light",
   colors: {
     ...T3_CODE_LIGHT_THEME_COLORS,

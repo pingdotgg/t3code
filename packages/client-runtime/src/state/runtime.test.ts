@@ -106,6 +106,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     isFinal,
     onAnswer,
     queryStore,
+    entries,
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshIntervalMs?: number;
@@ -116,6 +117,9 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     readonly initialState?: SupervisorConnectionState;
     readonly rpcSession?: RpcSession.RpcSession;
     readonly queryStore?: typeof EnvironmentQueryStore.Service;
+    readonly entries?: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, { readonly target: { readonly label: string } }>
+    >;
   } = {},
 ) {
   const supervisorState = yield* SubscriptionRef.make(initialState ?? queryConnectionState());
@@ -144,6 +148,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
       ),
     );
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    ...(entries === undefined ? {} : { entries }),
     run,
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
@@ -2135,6 +2140,26 @@ describe("environment query lifecycle", () => {
         attempt: 0,
       }),
       expectedFailure: null,
+      expectedMessage: `${QUERY_ENVIRONMENT.label} is not connected.`,
+    },
+    {
+      condition: "while offline without a transport failure",
+      state: queryConnectionState({
+        network: "offline",
+        phase: "offline",
+        stage: null,
+      }),
+      expectedFailure: null,
+      expectedMessage: `${QUERY_ENVIRONMENT.label} is offline.`,
+    },
+    {
+      condition: "while blocked without a failure detail",
+      state: queryConnectionState({
+        phase: "blocked",
+        stage: null,
+      }),
+      expectedFailure: null,
+      expectedMessage: `${QUERY_ENVIRONMENT.label} is blocked.`,
     },
     {
       condition: "while the environment is offline",
@@ -2145,8 +2170,9 @@ describe("environment query lifecycle", () => {
         lastFailure: OFFLINE_QUERY_FAILURE,
       }),
       expectedFailure: OFFLINE_QUERY_FAILURE,
+      expectedMessage: null,
     },
-  ] as const)("settles as unavailable $condition", ({ state, expectedFailure }) =>
+  ] as const)("settles as unavailable $condition", ({ state, expectedFailure, expectedMessage }) =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"));
       const registry = yield* mountEnvironmentQuery(harness.atom);
@@ -2163,8 +2189,51 @@ describe("environment query lifecycle", () => {
       const result = registry.get(harness.atom);
       expect(AsyncResult.isFailure(result)).toBe(true);
       expect(result.waiting).toBe(false);
-      if (AsyncResult.isFailure(result) && expectedFailure !== null) {
-        expect(Cause.squash(result.cause)).toBe(expectedFailure);
+      if (AsyncResult.isFailure(result)) {
+        const failure = Cause.squash(result.cause);
+        if (expectedFailure !== null) {
+          expect(failure).toBe(expectedFailure);
+        } else {
+          expect(failure).toBeInstanceOf(EnvironmentRpcUnavailableError);
+          expect((failure as EnvironmentRpcUnavailableError).message).toBe(expectedMessage);
+        }
+      }
+    }),
+  );
+
+  it.effect("prefers the latest registry label when an environment disconnects", () =>
+    Effect.gen(function* () {
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, { readonly target: { readonly label: string } }>
+      >(new Map([[QUERY_ENVIRONMENT.environmentId, { target: { label: "GM3Pro" } }]]));
+      const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"), { entries });
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+
+      expect(
+        yield* AtomRegistry.getResult(registry, harness.atom, {
+          suspendOnWaiting: true,
+        }),
+      ).toBe("connected");
+
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({
+          desired: false,
+          phase: "available",
+          stage: null,
+          attempt: 0,
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      const result = registry.get(harness.atom);
+      expect(AsyncResult.isFailure(result)).toBe(true);
+      if (AsyncResult.isFailure(result)) {
+        const failure = Cause.squash(result.cause);
+        expect(failure).toBeInstanceOf(EnvironmentRpcUnavailableError);
+        expect((failure as EnvironmentRpcUnavailableError).message).toBe(
+          "GM3Pro is not connected.",
+        );
       }
     }),
   );

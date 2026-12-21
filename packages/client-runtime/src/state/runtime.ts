@@ -672,6 +672,7 @@ export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult
 type EnvironmentConnection = readonly [
   SupervisorConnectionState,
   Option.Option<RpcSession.RpcSession>,
+  string,
 ];
 
 const connectionAtomsByRuntime = new WeakMap<
@@ -699,6 +700,11 @@ function environmentConnectionAtoms<R, ER>(
             Effect.map((supervisor) =>
               SubscriptionRef.changes(supervisor.state).pipe(
                 Stream.zipLatest(SubscriptionRef.changes(supervisor.session)),
+                Stream.map(([state, session]): EnvironmentConnection => [
+                  state,
+                  session,
+                  supervisor.target?.label ?? "",
+                ]),
               ),
             ),
           ),
@@ -824,7 +830,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           | Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
         > => {
           if (connection === null) return Effect.never;
-          const [connectionState, session] = connection;
+          const [connectionState, session, supervisorLabel] = connection;
           switch (connectionState.phase) {
             case "connected":
               return Option.isSome(session)
@@ -862,16 +868,27 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               if (connectionState.lastFailure !== null) {
                 return Effect.fail(connectionState.lastFailure);
               }
-              return Effect.fail(
-                new EnvironmentRpcUnavailableError({
-                  environmentId: target.environmentId,
-                  ...translatableMessage(
-                    connectionState.phase === "offline"
-                      ? msg`Environment ${{ environmentId: target.environmentId }} is offline.`
-                      : connectionState.phase === "blocked"
-                        ? msg`Environment ${{ environmentId: target.environmentId }} is blocked.`
-                        : msg`Environment ${{ environmentId: target.environmentId }} is not connected.`,
-                  ),
+              return EnvironmentRegistry.EnvironmentRegistry.pipe(
+                Effect.flatMap((registry) =>
+                  registry.entries ? SubscriptionRef.get(registry.entries) : Effect.succeed(null),
+                ),
+                Effect.flatMap((entries) => {
+                  const host =
+                    entries?.get(target.environmentId)?.target.label.trim() ||
+                    supervisorLabel.trim() ||
+                    target.environmentId;
+                  return Effect.fail(
+                    new EnvironmentRpcUnavailableError({
+                      environmentId: target.environmentId,
+                      ...translatableMessage(
+                        connectionState.phase === "offline"
+                          ? msg`${{ host }} is offline.`
+                          : connectionState.phase === "blocked"
+                            ? msg`${{ host }} is blocked.`
+                            : msg`${{ host }} is not connected.`,
+                      ),
+                    }),
+                  );
                 }),
               );
           }
