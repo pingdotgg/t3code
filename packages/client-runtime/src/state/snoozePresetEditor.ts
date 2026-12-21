@@ -101,6 +101,14 @@ export function snoozeDurationMinutes(amount: number, unit: SnoozeDurationUnit):
   return Math.min(maxAmount, Math.max(1, Math.round(amount))) * SNOOZE_UNIT_MINUTES[unit];
 }
 
+/** Minutes for a typed amount of a unit, or null when the text is not a number. */
+export function parseSnoozeAmount(text: string, unit: SnoozeDurationUnit): number | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  const amount = Number(trimmed);
+  return Number.isFinite(amount) ? snoozeDurationMinutes(amount, unit) : null;
+}
+
 // Anchored with bounded quantifiers and no nesting, so matching is linear in the input length.
 const TIME_TEXT = /^(\d{1,2}):(\d{2})$/;
 

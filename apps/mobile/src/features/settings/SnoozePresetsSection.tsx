@@ -12,6 +12,7 @@ import {
   snoozePresetWhen,
   snoozePresetWhenLabel,
   snoozePresetWithWhen,
+  parseSnoozeAmount,
   snoozeDurationFields,
   snoozeDurationMinutes,
   snoozeTimeDate,
@@ -22,21 +23,18 @@ import {
 } from "@t3tools/client-runtime/state/snooze-preset-editor";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { IconButton } from "../../components/ui/IconButton";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Menu } from "../../components/ui/Menu";
-import { NumberField } from "../../components/ui/NumberField";
 import { TimeOfDayPicker } from "../../components/ui/TimeOfDayPicker";
 import { useNowMinuteMs } from "../../lib/clock";
 import { SettingsSection } from "./components/SettingsSection";
 
 const DURATION_UNITS = Object.keys(SNOOZE_UNIT_MINUTES) as SnoozeDurationUnit[];
-// The amount field may list every value, so long minute counts are reached in hours instead.
-const MAX_LISTED_AMOUNT = 240;
 
 /** Edits the snooze menu's options, the mobile counterpart of web's Snooze options row. */
 export function SnoozePresetsSection(props: {
@@ -205,25 +203,40 @@ function DurationRows(props: {
   const gt = useGT();
   const m = useMessages();
   const [chosenUnit, setChosenUnit] = useState(() => splitSnoozeMinutes(props.minutes).unit);
-  const fields = snoozeDurationFields(props.minutes, chosenUnit);
-  const { unit, amount } = fields;
-  const maxAmount = Math.min(MAX_LISTED_AMOUNT, fields.maxAmount);
+  const { unit, amount } = snoozeDurationFields(props.minutes, chosenUnit);
+  // Typing stays local until the field is left, so half-typed values never reach the server.
+  const [draft, setDraft] = useState(String(amount));
+  const [draftSource, setDraftSource] = useState(props.minutes);
+  if (draftSource !== props.minutes) {
+    setDraftSource(props.minutes);
+    setDraft(String(amount));
+  }
+  const commit = () => {
+    const minutes = parseSnoozeAmount(draft, unit);
+    if (minutes === null || minutes === props.minutes) {
+      setDraft(String(amount));
+      return;
+    }
+    props.onChange(minutes);
+  };
   return (
     <>
       <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-2">
         <Text textRole="body" className="flex-1 text-foreground">
           <T>Amount</T>
         </Text>
-        <NumberField
-          label={gt`Amount`}
-          min={1}
-          max={Math.max(maxAmount, amount)}
-          value={amount}
-          disabled={props.disabled}
-          onValueChange={(next) => {
-            const minutes = snoozeDurationMinutes(next, unit);
-            if (minutes !== props.minutes) props.onChange(minutes);
-          }}
+        <TextInput
+          accessibilityLabel={gt`Amount`}
+          value={draft}
+          readOnly={props.disabled}
+          keyboardType="number-pad"
+          returnKeyType="done"
+          selectTextOnFocus
+          onChangeText={setDraft}
+          onEndEditing={commit}
+          textAlign="right"
+          className="min-h-8 min-w-16 font-sans text-base text-foreground"
+          style={{ fontVariant: ["tabular-nums"] }}
         />
       </View>
       <MenuRow

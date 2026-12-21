@@ -12,6 +12,7 @@ import {
   snoozePresetWhen,
   snoozePresetWhenLabel,
   snoozePresetWithWhen,
+  parseSnoozeAmount,
   parseSnoozeTime,
   snoozeDurationFields,
   snoozeDurationMinutes,
@@ -255,9 +256,8 @@ function SnoozeDurationRow(props: {
       initialValue: String(amount),
       confirmText: m(msg("Save")),
     });
-    if (raw === undefined) return;
-    const parsed = Number(raw.trim());
-    if (Number.isFinite(parsed)) setAmount(parsed);
+    const minutes = raw === undefined ? null : parseSnoozeAmount(raw, unit);
+    if (minutes !== null && minutes !== props.minutes) props.onChange(minutes);
   };
   return (
     <View layout={ROW_LAYOUT}>

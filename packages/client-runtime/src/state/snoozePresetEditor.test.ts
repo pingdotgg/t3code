@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  parseSnoozeAmount,
   parseSnoozeTime,
   snoozeDurationFields,
   snoozeDurationMinutes,
@@ -43,5 +44,17 @@ describe("parseSnoozeTime", () => {
     expect(parseSnoozeTime("8:60")).toBeNull();
     expect(parseSnoozeTime("8.30")).toBeNull();
     expect(parseSnoozeTime("108:30")).toBeNull();
+  });
+});
+
+describe("parseSnoozeAmount", () => {
+  it("reads typed amounts past any picker list, up to the setting's maximum", () => {
+    expect(parseSnoozeAmount("270", "minutes")).toBe(270);
+    expect(parseSnoozeAmount(" 50000 ", "minutes")).toBe(30 * 24 * 60);
+  });
+
+  it("rejects text that is not a number", () => {
+    expect(parseSnoozeAmount("", "hours")).toBeNull();
+    expect(parseSnoozeAmount("abc", "hours")).toBeNull();
   });
 });
