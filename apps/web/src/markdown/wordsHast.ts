@@ -54,7 +54,8 @@ export interface MarkdownExtensions {
   };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
-    readonly repositoryUrl: string;
+    readonly provider: string;
+    readonly url: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
@@ -1055,12 +1056,16 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
-      props.href = path ? driveFileUrl(path) : normalizeUri(props.href);
+      const changeRequest = walk.options.extensions.changeRequest;
+      const href = changeRequest
+        ? resolveChangeRequestMediaUrl(props.href, changeRequest)
+        : props.href;
+      props.href = path ? driveFileUrl(path) : normalizeUri(href);
       if (child.position) props.href = restoreIpv6Host(props.href);
     } else if (tagName === "img" && typeof props.src === "string") {
       const changeRequest = walk.options.extensions.changeRequest;
       const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
+        ? resolveChangeRequestMediaUrl(props.src, changeRequest)
         : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {
