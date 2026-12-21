@@ -807,10 +807,13 @@ function shellCandidateFromCommand(
   if (platform === "win32" && (shellName === "bash.exe" || shellName === "bash")) {
     return { shell: command, args: ["--login", "-i"] };
   }
+  // macOS terminals start login shells so ~/.zprofile and ~/.bash_profile load.
+  if (platform === "darwin" && shellName === "zsh") {
+    return { shell: command, args: ["-l", "-o", "nopromptsp"] };
+  }
   if (platform !== "win32" && shellName === "zsh") {
     return { shell: command, args: ["-o", "nopromptsp"] };
   }
-  // Login shells load ~/.bash_profile, matching macOS terminal startup.
   if (platform === "darwin" && shellName === "bash") {
     return { shell: command, args: ["-l"] };
   }
@@ -1482,6 +1485,24 @@ function isControlSequenceCancel(codePoint: number): boolean {
   return codePoint === 0x18 || codePoint === 0x1a;
 }
 
+function isStrippableCsiFinalByte(codePoint: number): boolean {
+  return (
+    codePoint === 0x6e ||
+    codePoint === 0x52 ||
+    codePoint === 0x63 ||
+    codePoint === 0x70 ||
+    codePoint === 0x79 ||
+    codePoint === 0x71 ||
+    codePoint === 0x75
+  );
+}
+
+// Inside a CSI Ghostty executes 0x00-0x0F and ignores DEL and 0x10-0x1F, which it would
+// print in ground state. None join the parameters; only executed ones survive a strip.
+function executedCsiControls(input: string, contentStart: number, cursor: number): string {
+  return input.slice(contentStart, cursor).replace(/[^\x00-\x0f]+/g, "");
+}
+
 function shouldStripCsiSequence(body: string, finalByte: string): boolean {
   if (finalByte === "n") {
     return true;
@@ -1637,8 +1658,6 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 }
 
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
-const HISTORY_SEQUENCE_START = /\u001b/;
-const NEXT_HISTORY_SEQUENCE_START = new RegExp(HISTORY_SEQUENCE_START.source, "g");
 // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
 // passes through as it came.
 const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
@@ -1773,12 +1792,21 @@ export function sanitizeTerminalHistoryChunk(
   // across chunks.
   const pendingScanStart = Math.max(0, held.length - 1);
   let visibleText = "";
+  let keptStart = 0;
   let index = 0;
   // Set when a C1 code point began the sequence at `index`: the ESC form that stands in for it.
   let c1Introducer = "";
 
-  const append = (value: string) => {
+  const flushKept = (end: number) => {
+    if (end > keptStart) {
+      visibleText += input.slice(keptStart, end);
+    }
+  };
+
+  const replaceSpan = (start: number, nextIndex: number, value: string) => {
+    flushKept(start);
     visibleText += value;
+    keptStart = nextIndex;
   };
 
   while (index < input.length) {
@@ -1792,30 +1820,39 @@ export function sanitizeTerminalHistoryChunk(
       const contentStart = prefix.length > 0 ? index : index + 2;
       const nextCodePoint = (prefix || input).charCodeAt(prefix.length > 0 ? 1 : index + 1);
       if (Number.isNaN(nextCodePoint)) {
+        flushKept(index);
         return { visibleText, pendingControlSequence: input.slice(index) };
       }
 
       if (nextCodePoint === 0x5b) {
         // A held CSI has not ended, so only its last code unit is scanned again.
         let cursor = index === 0 ? Math.max(contentStart, pendingScanStart) : contentStart;
-        // Inside a CSI Ghostty executes 0x00-0x0F and ignores DEL and 0x10-0x1F, which it would
-        // print in ground state. None join the parameters; only executed ones survive a strip.
-        const executedControls = () =>
-          input.slice(contentStart, cursor).replace(/[^\x00-\x0f]+/g, "");
         while (cursor < input.length) {
           const cursorCodePoint = input.charCodeAt(cursor);
           const cancelled = isControlSequenceCancel(cursorCodePoint);
           if (cancelled || isCsiFinalByte(cursorCodePoint)) {
-            const body = input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, "");
-            if (!oversized && (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? ""))) {
-              append(prefix + input.slice(index, cursor + 1));
+            const strip =
+              oversized ||
+              (!cancelled &&
+                isStrippableCsiFinalByte(cursorCodePoint) &&
+                shouldStripCsiSequence(
+                  input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, ""),
+                  input[cursor] ?? "",
+                ));
+            const end = cursor + 1;
+            if (!strip) {
+              if (prefix.length > 0) {
+                replaceSpan(index, end, prefix + input.slice(index, end));
+              }
             } else {
-              // History keeps the executed controls, so the replay copy must not run them again.
-              const query = input.slice(index, cursor + 1).replace(/[\x00-\x0f]/g, "");
-              if (!oversized) omitted?.push(prefix + query);
-              append(executedControls());
+              if (!oversized && omitted) {
+                // History keeps the executed controls, so the replay copy must not run them again.
+                const query = input.slice(index, end).replace(/[\x00-\x0f]/g, "");
+                omitted.push(prefix + query);
+              }
+              replaceSpan(index, end, executedCsiControls(input, contentStart, cursor));
             }
-            index = cursor + 1;
+            index = end;
             break;
           }
           if (cursorCodePoint >= 0x80) {
@@ -1826,9 +1863,11 @@ export function sanitizeTerminalHistoryChunk(
               // The CSI ends here undispatched, so it is kept only when the terminal is back in
               // ground with nothing to answer.
               if (!oversized && c1.next.length === 0 && !c1.query) {
-                append(prefix + input.slice(index, end));
+                if (prefix.length > 0) {
+                  replaceSpan(index, end, prefix + input.slice(index, end));
+                }
               } else {
-                append(executedControls() + c1.safe);
+                replaceSpan(index, end, executedCsiControls(input, contentStart, cursor) + c1.safe);
               }
               c1Introducer = c1.next;
               index = end;
@@ -1839,7 +1878,7 @@ export function sanitizeTerminalHistoryChunk(
           }
           // An ESC abandons the CSI and starts the next sequence, which may be stripped.
           if (cursorCodePoint === 0x1b) {
-            append(executedControls());
+            replaceSpan(index, cursor, executedCsiControls(input, contentStart, cursor));
             index = cursor;
             break;
           }
@@ -1849,13 +1888,19 @@ export function sanitizeTerminalHistoryChunk(
           const unfinished = prefix + input.slice(index);
           if (oversized || unfinished.length > MAX_HELD_SEQUENCE_LENGTH) {
             // The terminal has run these controls already, so history takes them as they come.
-            append((oversized ? "" : STRING_TERMINATOR) + executedControls());
+            replaceSpan(
+              index,
+              input.length,
+              (oversized ? "" : STRING_TERMINATOR) +
+                executedCsiControls(input, contentStart, cursor),
+            );
             const endStart = /[\ud800-\udbff]$/.exec(unfinished)?.[0] ?? "";
             return {
               visibleText,
               pendingControlSequence: `${OVERSIZED_SEQUENCE}\u001b[${endStart}`,
             };
           }
+          flushKept(index);
           return { visibleText, pendingControlSequence: unfinished };
         }
         continue;
@@ -1875,13 +1920,14 @@ export function sanitizeTerminalHistoryChunk(
         if (stringEnd === null) {
           const unfinished = prefix + input.slice(index);
           if (oversized || unfinished.length > MAX_HELD_SEQUENCE_LENGTH) {
-            append(oversized ? "" : STRING_TERMINATOR);
+            replaceSpan(index, input.length, oversized ? "" : STRING_TERMINATOR);
             const endStart = /[\u001b\ud800-\udbff]$/.exec(unfinished)?.[0] ?? "";
             return {
               visibleText,
               pendingControlSequence: OVERSIZED_SEQUENCE + unfinished.slice(0, 2) + endStart,
             };
           }
+          flushKept(index);
           return { visibleText, pendingControlSequence: unfinished };
         }
         const { end, c1 } = stringEnd;
@@ -1898,7 +1944,7 @@ export function sanitizeTerminalHistoryChunk(
           /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
         ) {
           omitted?.push(prefix + input.slice(index, end));
-          append("\u001b\\");
+          replaceSpan(index, end, "\u001b\\");
           index = end;
           continue;
         }
@@ -1908,20 +1954,25 @@ export function sanitizeTerminalHistoryChunk(
           (nextCodePoint === 0x50 && shouldStripDcsSequence(content));
         if (c1 === undefined || (!strip && c1.effect.next.length === 0 && !c1.effect.query)) {
           if (!strip) {
-            append(prefix + input.slice(index, end));
-          } else if (
-            !oversized &&
-            (nextCodePoint === 0x50 || content.includes("?")) &&
-            /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
-          ) {
-            // Only dispatched queries: a colour setter would repaint the viewer, and a string an
-            // ESC cut short would leave its parser inside the string.
-            omitted?.push(prefix + input.slice(index, end));
+            if (prefix.length > 0) {
+              replaceSpan(index, end, prefix + input.slice(index, end));
+            }
+          } else {
+            if (
+              !oversized &&
+              (nextCodePoint === 0x50 || content.includes("?")) &&
+              /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
+            ) {
+              // Only dispatched queries: a colour setter would repaint the viewer, and a string an
+              // ESC cut short would leave its parser inside the string.
+              omitted?.push(prefix + input.slice(index, end));
+            }
+            replaceSpan(index, end, "");
           }
         } else {
           // ST stands in for a code point that cannot be replayed as it came.
           const closed = strip ? "" : `${prefix}${input.slice(index, c1.index)}\u009c`;
-          append(closed + c1.effect.safe);
+          replaceSpan(index, end, closed + c1.effect.safe);
           c1Introducer = c1.effect.next;
         }
         index = end;
@@ -1930,28 +1981,26 @@ export function sanitizeTerminalHistoryChunk(
 
       const escapeSequenceEndIndex = findEscapeSequenceEndIndex(input, index + 1);
       if (escapeSequenceEndIndex === null) {
+        flushKept(index);
         return {
           visibleText,
           pendingControlSequence: input.slice(index, index + MAX_HELD_ESCAPE_LENGTH),
         };
       }
       // ESC Z (DECID) is the legacy primary device attributes query.
-      if (nextCodePoint !== 0x5a) {
-        append(input.slice(index, escapeSequenceEndIndex));
-      } else {
+      if (nextCodePoint === 0x5a) {
         omitted?.push(input.slice(index, escapeSequenceEndIndex));
+        replaceSpan(index, escapeSequenceEndIndex, "");
       }
       index = escapeSequenceEndIndex;
       continue;
     }
 
-    // One slice per printable run: every chunk of coloured output reaches this loop.
-    NEXT_HISTORY_SEQUENCE_START.lastIndex = index + 1;
-    const nextSequenceStart = NEXT_HISTORY_SEQUENCE_START.exec(input)?.index ?? input.length;
-    append(input.slice(index, nextSequenceStart));
-    index = nextSequenceStart;
+    const nextSequenceStart = input.indexOf("\u001b", index + 1);
+    index = nextSequenceStart === -1 ? input.length : nextSequenceStart;
   }
 
+  flushKept(input.length);
   return { visibleText, pendingControlSequence: c1Introducer };
 }
 

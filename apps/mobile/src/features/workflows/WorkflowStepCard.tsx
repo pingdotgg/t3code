@@ -9,6 +9,11 @@ import {
   type WorkflowBeat,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
+import {
+  answeredAgo,
+  answeredByAgo,
+  answeredByYouAgo,
+} from "@t3tools/client-runtime/relative-time";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
@@ -22,7 +27,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { getMessages, T, Var, useGT } from "gt-react-native";
+import { getMessages, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -156,28 +161,16 @@ export function BeatCard(props: {
       )}
       {answer?.answeredAt == null ? null : (
         <Text className="text-xs text-foreground-muted">
-          {isOwnWorkflowAnswer(answer, props.sessionId) ? (
-            <T>
-              by you,{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          ) : answer.answeredBy === null ? (
-            <T>
-              answered{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          ) : (
-            <T>
-              by <Var>{answer.answeredBy}</Var>,{" "}
-              <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
-              </Var>
-            </T>
-          )}
+          <RelativeTime
+            timestamp={answer.answeredAt}
+            sentence={
+              isOwnWorkflowAnswer(answer, props.sessionId)
+                ? answeredByYouAgo
+                : answer.answeredBy === null
+                  ? answeredAgo
+                  : answeredByAgo(answer.answeredBy)
+            }
+          />
         </Text>
       )}
       {withdrawal === null ? null : (
