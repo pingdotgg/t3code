@@ -33,7 +33,7 @@ import * as TeamRelayHost from "../teamRelay/TeamRelayHost.ts";
 import * as SlackApiLive from "./SlackApi.ts";
 import { SlackApi, type SlackClient, type SlackEnvelope } from "./SlackApi.ts";
 import * as SlackInboxLive from "./SlackInbox.ts";
-import { SlackInbox } from "./SlackInbox.ts";
+import { SlackInbox, type SlackReceiver } from "./SlackInbox.ts";
 
 const SLACK_BOT_CHANNEL: BotChannelId = "slack";
 const APPROVAL_ACTION = "t3_approval";
@@ -139,15 +139,18 @@ const parseConversationKey = (key: string) => {
 
 interface Session {
   readonly botId: BotId;
-  readonly config: SlackBotConfig;
+  config: SlackBotConfig;
   readonly client: SlackClient;
   readonly self: { readonly userId: string; readonly botId: string };
   readonly scope: Scope.Closeable;
   /** Socket Mode; closed once TruSphere's cutover is `completed`. Posts keep the session. */
   listener: Scope.Closeable | undefined;
-  /** TruSphere receives the app's events: drain its inbox. */
-  inbox: boolean;
+  /** TruSphere's last answer; undefined while the bot doesn't use TruSphere's inbox. */
+  receiver: SlackReceiver | undefined;
 }
+
+/** TruSphere receives the app's events: drain its inbox. */
+const drainsInbox = (session: Session) => session.receiver?.receiver === "trusphere_http";
 
 /** Remembers `key`; false when it was already there. */
 const remember = (set: Set<string>, key: string) => {
@@ -386,12 +389,22 @@ const make = Effect.gen(function* () {
     const client = api.client({ botToken: config.botToken, appToken: config.appToken });
     const self = yield* client.authTest;
     const scope = yield* Scope.fork(layerScope);
-    sessions.set(botId, { botId, config, client, self, scope, listener: undefined, inbox: false });
+    sessions.set(botId, {
+      botId,
+      config,
+      client,
+      self,
+      scope,
+      listener: undefined,
+      receiver: undefined,
+    });
   });
 
+  /** None when TruSphere didn't answer: the last answer stands, so an outage doesn't undo a cutover. */
   const receiverOf = Effect.fn("SlackBots.receiverOf")(function* (config: SlackBotConfig) {
-    if (config.trusphereBotId === undefined || !(yield* inbox.enabled)) return undefined;
-    return Option.getOrUndefined(yield* inbox.receiver(config.trusphereBotId));
+    if (config.trusphereBotId === undefined || !(yield* inbox.enabled))
+      return Option.some(undefined);
+    return yield* inbox.receiver(config.trusphereBotId);
   });
 
   /**
@@ -399,13 +412,17 @@ const make = Effect.gen(function* () {
    * before it can complete; Socket Mode stays on until the cutover is `completed`.
    */
   const route = Effect.fn("SlackBots.route")(function* (botId: BotId) {
+    const config = sessions.get(botId)?.config;
+    if (config === undefined) return;
+    const answer = yield* receiverOf(config);
     const session = sessions.get(botId);
     if (session === undefined) return;
-    const answer = yield* receiverOf(session.config);
-    session.inbox = answer?.receiver === "trusphere_http";
-    const socket = !(session.inbox && answer?.cutover === "completed");
+    if (Option.isSome(answer)) session.receiver = answer.value;
+    const socket = !(drainsInbox(session) && session.receiver?.cutover === "completed");
     if (socket && session.listener === undefined) {
       const listener = yield* Scope.fork(session.scope);
+      // Another sync opened one meanwhile.
+      if (session.listener !== undefined) return yield* Scope.close(listener, Exit.void);
       session.listener = listener;
       yield* session.client.listen(onEnvelope(session)).pipe(Scope.provide(listener));
     } else if (!socket && session.listener !== undefined) {
@@ -418,7 +435,7 @@ const make = Effect.gen(function* () {
   const drainInboxes = Effect.gen(function* () {
     for (const session of sessions.values()) {
       const trusphereBotId = session.config.trusphereBotId;
-      if (!session.inbox || trusphereBotId === undefined) continue;
+      if (!drainsInbox(session) || trusphereBotId === undefined) continue;
       for (const envelope of yield* inbox.drain(trusphereBotId))
         yield* onEnvelope(session)(envelope);
     }
@@ -435,7 +452,7 @@ const make = Effect.gen(function* () {
       current.config.botToken === config.botToken &&
       current.config.appToken === config.appToken
     ) {
-      sessions.set(botId, { ...current, config });
+      current.config = config;
     } else {
       const connected = yield* connect(botId, config).pipe(
         Effect.as(true),

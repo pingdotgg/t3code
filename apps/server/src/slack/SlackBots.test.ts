@@ -44,7 +44,7 @@ const harness = Effect.sync(() => {
   const revoked: Array<string> = [];
   const trusphere = {
     enabled: false,
-    receiver: { receiver: "local_socket", cutover: "none" } as SlackReceiver,
+    receiver: Option.some<SlackReceiver>({ receiver: "local_socket", cutover: "none" }),
     queued: [] as Array<SlackEnvelope>,
     calls: [] as Array<string>,
   };
@@ -99,7 +99,7 @@ const harness = Effect.sync(() => {
           receiver: (id) =>
             Effect.sync(() => {
               trusphere.calls.push(`receiver ${id}`);
-              return Option.some(trusphere.receiver);
+              return trusphere.receiver;
             }),
           drain: (id) =>
             Effect.sync(() => {
@@ -392,10 +392,10 @@ const viaTrusphere = { botToken: "xoxb-1", appToken: "xapp-1", trusphereBotId: "
 it.effect(
   "takes TruSphere's inbox through the same handler, and stops Socket Mode only at completed",
   () =>
-    run(({ slack, send, trusphere, listeners, wakes, targets, posts }) =>
+    run(({ slack, send, trusphere, listeners, wakes, routed, targets, posts }) =>
       Effect.gen(function* () {
         trusphere.enabled = true;
-        trusphere.receiver = { receiver: "trusphere_http", cutover: "testing" };
+        trusphere.receiver = Option.some({ receiver: "trusphere_http", cutover: "testing" });
         yield* slack.configure("bot-1" as never, viaTrusphere);
         const dm = (eventId: string, ts: string): SlackEnvelope => ({
           type: "events_api",
@@ -406,17 +406,28 @@ it.effect(
         });
         // During the cutover both receivers hear the same event; it wakes the bot once.
         yield* send(dm("Ev1", "1.1"));
-        trusphere.queued.push(dm("Ev1", "1.1"), dm("Ev2", "1.2"));
+        trusphere.queued.push(dm("Ev1", "1.9"), dm("Ev2", "1.2"));
         yield* TestClock.adjust("5 seconds");
         assert.deepEqual(
           wakes.map((wake) => wake.wakeId),
           ["slack:D1:1.1", "slack:D1:1.2"],
         );
+        assert.deepEqual(
+          routed.map((message) => message.ts),
+          ["1.1", "1.2"],
+        );
         assert.isTrue(listeners.has("xoxb-1"));
 
-        trusphere.receiver = { receiver: "trusphere_http", cutover: "completed" };
+        trusphere.receiver = Option.some({ receiver: "trusphere_http", cutover: "completed" });
         yield* slack.configure("bot-1" as never, viaTrusphere);
         assert.isFalse(listeners.has("xoxb-1"));
+        // TruSphere not answering keeps the cutover: no Socket Mode, and the inbox still drains.
+        trusphere.receiver = Option.none();
+        trusphere.calls.length = 0;
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(listeners.has("xoxb-1"));
+        assert.include(trusphere.calls, "receiver hb1");
+        assert.include(trusphere.calls, "drain hb1");
         // Replies still go out with the bot's own token.
         yield* targets.get().slackPost!({
           botId: "bot-1",
@@ -433,7 +444,7 @@ it.effect(
 it.effect("with the setting off, never asks TruSphere and keeps Socket Mode", () =>
   run(({ slack, trusphere, listeners }) =>
     Effect.gen(function* () {
-      trusphere.receiver = { receiver: "trusphere_http", cutover: "completed" };
+      trusphere.receiver = Option.some({ receiver: "trusphere_http", cutover: "completed" });
       yield* slack.configure("bot-1" as never, viaTrusphere);
       yield* TestClock.adjust("5 seconds");
       assert.deepEqual(trusphere.calls, []);

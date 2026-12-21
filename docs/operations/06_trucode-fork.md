@@ -82,10 +82,10 @@ Settings → Labs, under Bots, holds the switch and the endpoint:
 
 ## Slack through TruSphere's inbox
 
-TruSphere can adopt a team bot's Slack app and receive its events over HTTP (TruSphere `apps/api/src/services/bots/slack/FEATURE.md`). With `botsSlackTruSphereInbox` on (off by default; no UI yet) and a `trusphereBotId` in the bot's Slack config (set with `trucode bot-connect slack`, because The Hub has no other way to learn the hosted bot's id), `apps/server/src/slack/SlackBots.ts` checks `GET /api/v1/bots/:id/slack/receiver` at every 2-minute sync and drains `POST /api/v1/bots/:id/slack/inbox/drain` every 5 seconds while the receiver is `trusphere_http`. Drained events take the Socket Mode path, deduped by `event_id`.
+TruSphere can adopt a team bot's Slack app and receive its events over HTTP (TruSphere `apps/api/src/services/bots/slack/FEATURE.md`). With `botsSlackTruSphereInbox` on (off by default; no Settings switch yet, so set it in `settings.json` or with a settings patch) and a `trusphereBotId` in the bot's Slack config (set with `trucode bot-connect slack`, because The Hub has no other way to learn the hosted bot's id), `apps/server/src/slack/SlackBots.ts` checks `GET /api/v1/bots/:id/slack/receiver` at every 2-minute sync and drains `POST /api/v1/bots/:id/slack/inbox/drain` every 5 seconds while the receiver is `trusphere_http`. Drained events take the Socket Mode path, deduped by `event_id`.
 
 - Drain during the cutover too: TruSphere completes a cutover only after a drain that followed its delivery test.
-- Socket Mode closes only when the cutover is `completed`, and reopens when TruSphere answers anything else or nothing (404 while its flags are off, 503, signed out).
+- Socket Mode closes only when the cutover is `completed`, and reopens when TruSphere answers anything else or the setting or id goes. A check TruSphere doesn't answer (404 while its flags are off, 503, signed out) keeps the last answer, so an outage never undoes a finished cutover.
 - TruSphere has no route to post as the bot, so replies still use the local `xoxb-` token.
 
 ## Agents in Messaging
