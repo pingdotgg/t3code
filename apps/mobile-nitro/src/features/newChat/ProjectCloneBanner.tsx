@@ -9,9 +9,9 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
-import { useLayoutEffect, useRef } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { leaveNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
@@ -42,27 +42,10 @@ async function runCloneAction(
 export function ProjectCloneBanner(props: {
   readonly clone: ProjectCloneSnapshot;
   readonly project: EnvironmentProject;
-  /** After the project is removed, so the draft can leave it. */
-  readonly onRemoved: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { clone, project, onRemoved } = props;
-  const activeTargetRef = useRef<{
-    readonly environmentId: EnvironmentProject["environmentId"];
-    readonly projectId: EnvironmentProject["id"];
-    readonly onRemoved: () => void;
-  } | null>(null);
-  useLayoutEffect(() => {
-    activeTargetRef.current = {
-      environmentId: project.environmentId,
-      projectId: project.id,
-      onRemoved,
-    };
-    return () => {
-      activeTargetRef.current = null;
-    };
-  }, [onRemoved, project.environmentId, project.id]);
+  const { clone, project } = props;
   const name = projectCloneDisplayName(clone);
   const ref = { environmentId: project.environmentId, input: { projectId: project.id } };
   const cancel = () =>
@@ -77,23 +60,12 @@ export function ProjectCloneBanner(props: {
         reportFailure: false,
       }),
     );
-  const remove = () => {
-    const targetEnvironmentId = project.environmentId;
-    const targetProjectId = project.id;
+  const remove = () =>
     void runCloneAction(m(msg("Failed to remove project")), () =>
       runAtomCommand(appAtomRegistry, projectEnvironment.delete, ref, { reportFailure: false }),
     ).then((removed) => {
-      const active = activeTargetRef.current;
-      if (
-        removed &&
-        active !== null &&
-        active.environmentId === targetEnvironmentId &&
-        active.projectId === targetProjectId
-      ) {
-        active.onRemoved();
-      }
+      if (removed) leaveNewChatProject(project.environmentId, project.id);
     });
-  };
 
   if (clone.phase === "running") {
     return (
