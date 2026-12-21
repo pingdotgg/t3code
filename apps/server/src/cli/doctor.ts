@@ -67,7 +67,7 @@ const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* (
     return;
   }
   yield* Console.log(
-    `Settings file skipped invalid providerInstances keys: ${report.value.settingsPath}\n  T3 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
+    `Settings file skipped invalid provider instance keys: ${report.value.settingsPath}\n  T3 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
   );
 });
 
