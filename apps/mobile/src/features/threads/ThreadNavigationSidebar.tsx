@@ -13,7 +13,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchKey,
+  threadSearchMatchThread,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   exitThreadSelection,
   IDLE_THREAD_SELECTION,
@@ -141,7 +144,6 @@ interface ThreadNavigationSidebarProps {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   /** Opens a thread by id, such as one named in a warning whose shell is not loaded. */
   readonly onOpenThread: OpenThread;
   readonly onOpenThreadPullRequests: (
@@ -489,19 +491,23 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
-  const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
+  const { onOpenThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    const target = match
+      ? threadSearchMatchThread(match)
+      : { environmentId: thread.environmentId, threadId: thread.id };
+    if (match?.messageId) {
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
     }
     rememberSearch(searchQuery);
-    onSelectThread(thread);
+    onOpenThread(target);
     openSwipeableRef.current?.close();
   };
   const handleOpenThreadPullRequests = (

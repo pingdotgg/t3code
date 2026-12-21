@@ -2,6 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   nextShownOrder,
+  threadSearchMatchThread,
   threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -17,6 +18,7 @@ import {
 import {
   THREAD_SEARCH_EXPANDED_LIMIT,
   type EnvironmentId,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -252,38 +254,43 @@ export function useCommandPaletteThreadItems(input: {
   // Rows already shown keep their places when a slower environment answers.
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   // Reads the query when picked, so the rows need not be rebuilt on every keystroke.
-  const runThread = useStableCallback(async (thread: SidebarThreadSummary) => {
-    // A pick sends its open with the query, always, so the server records
-    // it; the thread view then skips its own open. The open thread is no pick.
-    const isOpen =
-      activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
-    if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
-      threadOpens.claim(thread.environmentId, thread.id, Date.now());
-    }
-    if (
-      threadSearchQuery.trim().length > 0 &&
-      !threadSearchQuery.startsWith(">") &&
-      thread.lastVisitedAt !== undefined &&
-      !isOpen
-    ) {
-      void visitThread({
-        environmentId: thread.environmentId,
-        input: {
-          threadId: thread.id,
-          // The palette's rows hold `updatedAt` through streaming ticks.
-          visitedAt:
-            readThreadShell(scopeThreadRef(thread.environmentId, thread.id))?.updatedAt ??
-            thread.updatedAt,
-          opened: true,
-          searchQuery: pickedQuery(threadSearchQuery),
-        },
+  const runThread = useStableCallback(
+    async (
+      thread: SidebarThreadSummary,
+      target: ScopedThreadRef = scopeThreadRef(thread.environmentId, thread.id),
+    ) => {
+      // A pick sends its open with the query, always, so the server records
+      // it; the thread view then skips its own open. The open thread is no pick.
+      const isOpen =
+        activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
+      if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
+        threadOpens.claim(thread.environmentId, thread.id, Date.now());
+      }
+      if (
+        threadSearchQuery.trim().length > 0 &&
+        !threadSearchQuery.startsWith(">") &&
+        thread.lastVisitedAt !== undefined &&
+        !isOpen
+      ) {
+        void visitThread({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            // The palette's rows hold `updatedAt` through streaming ticks.
+            visitedAt:
+              readThreadShell(scopeThreadRef(thread.environmentId, thread.id))?.updatedAt ??
+              thread.updatedAt,
+            opened: true,
+            searchQuery: pickedQuery(threadSearchQuery),
+          },
+        });
+      }
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(target),
       });
-    }
-    await navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-    });
-  });
+    },
+  );
   const threadItems = useThreadActionItems({ activeThread, runThread });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
@@ -300,6 +307,7 @@ export function useCommandPaletteThreadItems(input: {
     if (!item) return [];
     // The snippet replaces the project line, so a message row is as tall as a title row.
     const { description: _description, ...rest } = item;
+    const target = threadSearchMatchThread(match);
     return [
       {
         ...rest,
@@ -312,12 +320,14 @@ export function useCommandPaletteThreadItems(input: {
           snippet: match.snippet,
           query: messageSearch.query,
           quality: match.quality,
+          subagentThreadId: match.subagentThreadId,
         },
         // Opens the thread with find on the word at the matched message, so it is in view.
         run: async () => {
-          await item.run();
+          const listed = readThreadShell(scopeThreadRef(match.environmentId, match.threadId));
+          await (listed === null ? item.run() : runThread(listed, target));
           openThreadFindOnQuery(
-            scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)),
+            scopedThreadKey(target),
             findForMessageMatch(match, messageSearch.query),
           );
         },
@@ -396,6 +406,7 @@ export function useCommandPaletteThreadItems(input: {
                 snippet: match.snippet,
                 query: messageSearch.query,
                 quality: match.quality,
+                subagentThreadId: match.subagentThreadId,
               },
             }
           : {
@@ -419,13 +430,14 @@ export function useCommandPaletteThreadItems(input: {
               descriptionBelow: true,
             }),
         run: async () => {
+          const target = match ? threadSearchMatchThread(match) : ref;
           await navigate({
             to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(ref),
+            params: buildThreadRouteParams(target),
           });
           if (match) {
             openThreadFindOnQuery(
-              scopedThreadKey(ref),
+              scopedThreadKey(target),
               findForMessageMatch(match, messageSearch.query),
             );
           }

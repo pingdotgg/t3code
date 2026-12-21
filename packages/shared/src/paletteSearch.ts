@@ -2632,6 +2632,8 @@ function messageMatchWeight(hits: number): number {
 }
 
 const USER_MESSAGE_SOURCE_BOOST = 1.35;
+// A subagent's words are further from what the user remembers than the thread's own.
+const SUBAGENT_MESSAGE_BOOST = 0.5;
 
 /** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
 export function rankMessageMatches<
@@ -2640,6 +2642,7 @@ export function rankMessageMatches<
     readonly quality?: number;
     readonly hits?: number;
     readonly messageCreatedAt?: string | null;
+    readonly subagentThreadId?: string | undefined;
   },
 >(
   matches: ReadonlyArray<T>,
@@ -2660,7 +2663,12 @@ export function rankMessageMatches<
         if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
           return [];
       }
-      const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
+      const sourceBoost =
+        match.subagentThreadId !== undefined
+          ? SUBAGENT_MESSAGE_BOOST
+          : match.source === "user"
+            ? USER_MESSAGE_SOURCE_BOOST
+            : 1;
       return [
         {
           match,

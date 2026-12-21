@@ -2648,6 +2648,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 source: props.searchMatch.source,
                 snippet: props.searchMatch.snippet,
                 query: props.searchMatchQuery ?? props.searchQuery,
+                subagentThreadId: props.searchMatch.subagentThreadId,
               }}
             />
           ) : null}

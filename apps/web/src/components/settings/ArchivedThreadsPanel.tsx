@@ -11,6 +11,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   groupProjectIdsByEnvironment,
+  threadSearchMatchThread,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -342,7 +343,9 @@ export function ArchivedThreadsPanel() {
     thread: ArchivedThread,
     match?: EnvironmentThreadSearchMatch | undefined,
   ) => {
-    const target = scopeThreadRef(thread.environmentId, thread.id);
+    const target = match
+      ? threadSearchMatchThread(match)
+      : scopeThreadRef(thread.environmentId, thread.id);
     if (match) {
       openThreadFindOnQuery(
         scopedThreadKey(target),
@@ -417,6 +420,7 @@ export function ArchivedThreadsPanel() {
                   source: messageMatch.source,
                   snippet: messageMatch.snippet,
                   query: archivedMessageSearch.query,
+                  subagentThreadId: messageMatch.subagentThreadId,
                 }}
               />
             ) : null}

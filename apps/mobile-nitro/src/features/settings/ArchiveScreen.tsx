@@ -14,7 +14,11 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchThread,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -30,7 +34,6 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -197,14 +200,22 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
   return confirmed && (await runThreadAction("delete", thread));
 }
 
-async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
+async function openThreadActions(
+  thread: EnvironmentThreadShell,
+  match: EnvironmentThreadSearchMatch | undefined,
+): Promise<void> {
   const index = await chooseOption(thread.title, [
     { title: mNow(msg("Open")), selected: false },
     { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
     { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
   ]);
   if (index === 0) {
-    openAppLink({ kind: "thread", environmentId: thread.environmentId, threadId: thread.id });
+    openAppLink({
+      kind: "thread",
+      ...(match
+        ? threadSearchMatchThread(match)
+        : { environmentId: thread.environmentId, threadId: thread.id }),
+    });
   } else if (index === 1) await runThreadAction("unarchive", thread);
   else if (index === 2) await confirmDelete(thread);
 }
@@ -254,7 +265,7 @@ function ArchivedThreadRow(props: {
       title={thread.title}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
       detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
-      onPress={() => void openThreadActions(thread)}
+      onPress={() => void openThreadActions(thread, props.messageMatch)}
     />
   );
   const radius = Platform.OS === "android" ? 28 : 24;

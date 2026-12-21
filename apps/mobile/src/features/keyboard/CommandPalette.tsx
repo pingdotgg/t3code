@@ -5,6 +5,7 @@ import { useNavigation } from "@react-navigation/native";
 import {
   filterSearchableThreads,
   nextShownOrder,
+  threadSearchMatchThread,
   threadSearchRemainder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -753,8 +754,14 @@ export function CommandPalette(props: {
           )
         : undefined;
     // A message result opens the thread at that message.
-    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
-    if (messageId) requestThreadMessageJump(item.key, messageId);
+    const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+    const target = match ? threadSearchMatchThread(match) : undefined;
+    if (match?.messageId && target) {
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
+    }
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());
@@ -772,7 +779,8 @@ export function CommandPalette(props: {
         },
       });
     }
-    item.run();
+    if (target) selectDetail({ name: "Thread", params: target });
+    else item.run();
   };
   const selectedIndex = Math.max(
     0,

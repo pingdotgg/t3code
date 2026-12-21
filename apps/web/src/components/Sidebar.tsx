@@ -57,6 +57,7 @@ import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
+  threadSearchMatchThread,
   threadSearchRemainder,
   threadSearchSubject,
   type ShownOrder,
@@ -1936,11 +1937,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell, isArchived = false) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    const ref = scopeThreadRef(thread.environmentId, thread.id);
     // A row listed for a message match opens find on it, as the palette does.
     const match = (isArchived ? archivedSearchMatchByKey : threadSearchMatchByKey).get(
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
+    const ref = match
+      ? threadSearchMatchThread(match)
+      : scopeThreadRef(thread.environmentId, thread.id);
     const query = threadSearch.query;
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));

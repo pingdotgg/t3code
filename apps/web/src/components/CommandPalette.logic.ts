@@ -37,6 +37,7 @@ import {
   type KeybindingCommand,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
+  type ThreadId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
@@ -218,6 +219,7 @@ export interface CommandPaletteThreadContentMatch {
   readonly snippet: string;
   readonly query: string;
   readonly quality?: number | undefined;
+  readonly subagentThreadId?: ThreadId | undefined;
 }
 
 export interface CommandPaletteItem {

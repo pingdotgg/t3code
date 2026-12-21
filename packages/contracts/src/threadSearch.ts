@@ -46,6 +46,11 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   hits: Schema.optionalKey(Schema.Int),
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
+  /**
+   * The subagent under `threadId` that holds the message, when none of the thread's own messages
+   * match. Sent only to a search with `includeSubagents`.
+   */
+  subagentThreadId: Schema.optionalKey(ThreadId),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 

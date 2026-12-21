@@ -42,11 +42,19 @@ const excludedArchivedThreadSql = (alias: string) => `
   OR (${nonListedLineageSql(alias)})
 `;
 
+const relationshipToParentSql = (alias: string) =>
+  `(CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END)`;
+
+const excludedSubagentThreadSql = (alias: string) => `
+  ${alias}.deleted_at IS NOT NULL
+  OR ${relationshipToParentSql(alias)} IS NOT 'subagent'
+`;
+
 const searchableThreadConditionFor = (sql: SqlClient.SqlClient, alias: string, archived: boolean) =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
   AND ${alias}.archived_at IS ${archived ? "NOT NULL" : "NULL"}
-  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
+  AND ${relationshipToParentSql(alias)} IS NOT 'subagent'
   AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
   AND NOT (
     json_valid(${alias}.payload_json) IS 1
@@ -65,6 +73,10 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
 /** Archived threads eligible for archived thread search (archived, not deleted, delegated, subagent, side chat, workflow step, or departed). */
 export const searchableArchivedThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   searchableThreadConditionFor(sql, alias, true);
+
+/** Subagents, whose messages are found through the listed thread above them, archived or not. */
+export const searchableSubagentThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`NOT (${excludedSubagentThreadSql(alias)})`);
 
 const indexedMessageConditionFor = (
   sql: SqlClient.SqlClient,
@@ -102,6 +114,10 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
 /** Same settled-message rules as `indexedMessageCondition`, scoped to archived searchable threads. */
 export const indexedArchivedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
   indexedMessageConditionFor(sql, row, excludedArchivedThreadSql);
+
+/** Same settled-message rules as `indexedMessageCondition`, scoped to subagents. */
+export const indexedSubagentMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  indexedMessageConditionFor(sql, row, excludedSubagentThreadSql);
 
 // Curly apostrophes straight, as search folds a query, since iOS keyboards
 // type "’" and others type "'".
@@ -366,10 +382,19 @@ export const cjkSearchPairs = (text: string): string | null => {
   return pairs.length === 0 ? null : pairs.join(" ");
 };
 
+type TrigramSearchTable =
+  | "orchestration_v2_message_search"
+  | "orchestration_v2_archived_message_search"
+  | "orchestration_v2_subagent_message_search";
+type CjkSearchTable =
+  | "orchestration_v2_message_cjk_search"
+  | "orchestration_v2_archived_message_cjk_search"
+  | "orchestration_v2_subagent_message_cjk_search";
+
 const createTrigramSearchTriggers = Effect.fn("MessageSearchIndex.createTrigramTriggers")(
   function* (
     sql: SqlClient.SqlClient,
-    table: "orchestration_v2_message_search" | "orchestration_v2_archived_message_search",
+    table: TrigramSearchTable,
     excludedSql: (alias: string) => string,
     condition: (sql: SqlClient.SqlClient, row?: string) => unknown,
   ) {
@@ -485,12 +510,24 @@ export const createArchivedMessageSearchTriggers = Effect.fn(
   );
 });
 
+/** Keeps the subagent trigram index aligned, so subagents never use up the other indexes' candidate caps. */
+export const createSubagentMessageSearchTriggers = Effect.fn(
+  "MessageSearchIndex.createSubagentTriggers",
+)(function* (sql: SqlClient.SqlClient) {
+  yield* createTrigramSearchTriggers(
+    sql,
+    "orchestration_v2_subagent_message_search",
+    excludedSubagentThreadSql,
+    indexedSubagentMessageCondition,
+  );
+});
+
 const hasTable = (sql: SqlClient.SqlClient, name: string) =>
   sql`SELECT 1 FROM sqlite_master WHERE name = ${name}`.pipe(Effect.map((rows) => rows.length > 0));
 
 const createCjkSearchTriggers = Effect.fn("MessageSearchIndex.createCjkTriggersFor")(function* (
   sql: SqlClient.SqlClient,
-  table: "orchestration_v2_message_cjk_search" | "orchestration_v2_archived_message_cjk_search",
+  table: CjkSearchTable,
   excludedSql: (alias: string) => string,
   condition: (sql: SqlClient.SqlClient, row?: string) => unknown,
 ) {
@@ -603,6 +640,18 @@ export const createArchivedMessageCjkSearchTriggers = Effect.fn(
   );
 });
 
+/** Keeps the subagent CJK pair index aligned with subagents' messages. */
+export const createSubagentMessageCjkSearchTriggers = Effect.fn(
+  "MessageSearchIndex.createSubagentCjkTriggers",
+)(function* (sql: SqlClient.SqlClient) {
+  yield* createCjkSearchTriggers(
+    sql,
+    "orchestration_v2_subagent_message_cjk_search",
+    excludedSubagentThreadSql,
+    indexedSubagentMessageCondition,
+  );
+});
+
 /** Replaces the search triggers with their current definition, for each index that exists. */
 export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recreateTriggers")(
   function* (sql: SqlClient.SqlClient) {
@@ -618,8 +667,61 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
     if (yield* hasTable(sql, "orchestration_v2_archived_message_cjk_search")) {
       yield* createArchivedMessageCjkSearchTriggers(sql);
     }
+    if (yield* hasTable(sql, "orchestration_v2_subagent_message_search")) {
+      yield* createSubagentMessageSearchTriggers(sql);
+    }
+    if (yield* hasTable(sql, "orchestration_v2_subagent_message_cjk_search")) {
+      yield* createSubagentMessageCjkSearchTriggers(sql);
+    }
   },
 );
+
+const refillTrigramSearch = Effect.fn("MessageSearchIndex.refillTrigram")(function* (
+  sql: SqlClient.SqlClient,
+  table: TrigramSearchTable,
+  condition: (sql: SqlClient.SqlClient) => ReturnType<typeof indexedMessageCondition>,
+) {
+  const index = sql.literal(table);
+  const text = yield* indexedText(sql);
+  yield* sql`INSERT INTO ${index} (${index}) VALUES ('delete-all')`;
+  yield* sql`
+    INSERT INTO ${index} (rowid, text)
+    SELECT messages.rowid, ${text("messages")}
+    FROM orchestration_v2_projection_messages AS messages
+    WHERE ${condition(sql)}
+      AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+  `;
+});
+
+const refillCjkSearch = Effect.fn("MessageSearchIndex.refillCjk")(function* (
+  sql: SqlClient.SqlClient,
+  table: CjkSearchTable,
+  condition: (sql: SqlClient.SqlClient) => ReturnType<typeof indexedMessageCondition>,
+) {
+  const index = sql.literal(table);
+  yield* sql`INSERT INTO ${index} (${index}) VALUES ('delete-all')`;
+  yield* sql`
+    INSERT INTO ${index} (rowid, text)
+    SELECT messages.rowid, messages.cjk_bigrams
+    FROM orchestration_v2_projection_messages AS messages
+    WHERE messages.cjk_bigrams IS NOT NULL
+      AND ${condition(sql)}
+  `;
+});
+
+export const refillSubagentMessageSearch = (sql: SqlClient.SqlClient) =>
+  refillTrigramSearch(
+    sql,
+    "orchestration_v2_subagent_message_search",
+    indexedSubagentMessageCondition,
+  );
+
+export const refillSubagentMessageCjkSearch = (sql: SqlClient.SqlClient) =>
+  refillCjkSearch(
+    sql,
+    "orchestration_v2_subagent_message_cjk_search",
+    indexedSubagentMessageCondition,
+  );
 
 /**
  * Refills the search indexes from the messages table. They are keyed by
@@ -630,66 +732,23 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const hasActiveIndex = yield* hasTable(sql, "orchestration_v2_message_search");
-  const hasArchivedIndex = yield* hasTable(sql, "orchestration_v2_archived_message_search");
-  const text = hasActiveIndex || hasArchivedIndex ? yield* indexedText(sql) : null;
-  const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
-  const hasArchivedCjkIndex = yield* hasTable(sql, "orchestration_v2_archived_message_cjk_search");
   // One transaction: an interrupt between clear and refill would leave an
   // empty index that nothing repairs, since search only checks the table exists.
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      if (hasActiveIndex && text !== null) {
-        yield* sql`
-          INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
-          VALUES ('delete-all')
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_message_search (rowid, text)
-          SELECT messages.rowid, ${text("messages")}
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE ${indexedMessageCondition(sql)}
-            AND json_extract(messages.payload_json, '$.text') IS NOT NULL
-        `;
+      for (const [table, condition] of [
+        ["orchestration_v2_message_search", indexedMessageCondition],
+        ["orchestration_v2_archived_message_search", indexedArchivedMessageCondition],
+        ["orchestration_v2_subagent_message_search", indexedSubagentMessageCondition],
+      ] as const) {
+        if (yield* hasTable(sql, table)) yield* refillTrigramSearch(sql, table, condition);
       }
-      if (hasArchivedIndex && text !== null) {
-        yield* sql`
-          INSERT INTO orchestration_v2_archived_message_search (orchestration_v2_archived_message_search)
-          VALUES ('delete-all')
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_archived_message_search (rowid, text)
-          SELECT messages.rowid, ${text("messages")}
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE ${indexedArchivedMessageCondition(sql)}
-            AND json_extract(messages.payload_json, '$.text') IS NOT NULL
-        `;
-      }
-      if (hasCjkIndex) {
-        yield* sql`
-          INSERT INTO orchestration_v2_message_cjk_search (orchestration_v2_message_cjk_search)
-          VALUES ('delete-all')
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
-          SELECT messages.rowid, messages.cjk_bigrams
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE messages.cjk_bigrams IS NOT NULL
-            AND ${indexedMessageCondition(sql)}
-        `;
-      }
-      if (hasArchivedCjkIndex) {
-        yield* sql`
-          INSERT INTO orchestration_v2_archived_message_cjk_search (orchestration_v2_archived_message_cjk_search)
-          VALUES ('delete-all')
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_archived_message_cjk_search (rowid, text)
-          SELECT messages.rowid, messages.cjk_bigrams
-          FROM orchestration_v2_projection_messages AS messages
-          WHERE messages.cjk_bigrams IS NOT NULL
-            AND ${indexedArchivedMessageCondition(sql)}
-        `;
+      for (const [table, condition] of [
+        ["orchestration_v2_message_cjk_search", indexedMessageCondition],
+        ["orchestration_v2_archived_message_cjk_search", indexedArchivedMessageCondition],
+        ["orchestration_v2_subagent_message_cjk_search", indexedSubagentMessageCondition],
+      ] as const) {
+        if (yield* hasTable(sql, table)) yield* refillCjkSearch(sql, table, condition);
       }
     }),
   );

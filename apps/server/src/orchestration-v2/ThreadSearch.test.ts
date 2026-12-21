@@ -1501,6 +1501,86 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
   );
 });
 
+it.layer(layerTest)("ThreadSearch subagents", (it) => {
+  it.effect("finds a listed thread by what its subagents wrote", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:subagents");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:${name}`);
+      yield* Effect.forEach(
+        [
+          thread(id("parent"), project),
+          thread(id("child"), project, { subagentOf: id("parent") }),
+          thread(id("grandchild"), project, { subagentOf: id("child") }),
+          thread(id("both"), project),
+          thread(id("both-child"), project, { subagentOf: id("both") }),
+          thread(id("archived"), project, { archivedAt: at(5) }),
+          thread(id("archived-child"), project, { subagentOf: id("archived") }),
+          thread(id("deleted"), project, { deletedAt: at(5) }),
+          thread(id("deleted-child"), project, { subagentOf: id("deleted") }),
+          thread(id("orphan"), project, { subagentOf: id("missing") }),
+          message(id("parent"), "parent-1", "assistant", "Two agents are on it."),
+          message(id("child"), "child-1", "assistant", "The oystercatcher count is 12."),
+          message(id("grandchild"), "grandchild-1", "assistant", "A turnstone 部署 was seen."),
+          message(id("both"), "both-1", "assistant", "Asked for an oystercatcher count."),
+          message(id("both-child"), "both-child-1", "assistant", "The oystercatcher left."),
+          message(id("archived-child"), "archived-child-1", "assistant", "An oystercatcher nest."),
+          message(id("deleted-child"), "deleted-child-1", "assistant", "One oystercatcher."),
+          message(id("orphan"), "orphan-1", "assistant", "Another oystercatcher."),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const found = (query: string, archived = false) =>
+        search
+          .search({ query, archived, includeSubagents: true })
+          .pipe(
+            Effect.map(({ matches }) =>
+              matches.map((match): ReadonlyArray<string | undefined> => [
+                match.threadId,
+                match.subagentThreadId,
+                match.messageId,
+              ]),
+            ),
+          );
+      const own = [id("both"), undefined, "both-1"];
+      const child = [id("parent"), id("child"), "child-1"];
+      const nested = [id("parent"), id("grandchild"), "grandchild-1"];
+
+      // A thread's own message wins, and a subagent without a listed thread above it is left out.
+      assert.deepEqual(yield* found("oystercatcher"), [own, child]);
+      assert.deepEqual(yield* found("turnstone"), [nested]);
+      assert.deepEqual(yield* found("部署"), [nested]);
+      // The thread above decides which list a subagent's message belongs to.
+      assert.deepEqual(yield* found("oystercatcher", true), [
+        [id("archived"), id("archived-child"), "archived-child-1"],
+      ]);
+      // Clients that do not ask keep getting only the threads' own messages.
+      assert.deepEqual(
+        (yield* search.search({ query: "oystercatcher" })).matches.map((match) => match.threadId),
+        [id("both")],
+      );
+
+      yield* rebuildMessageSearch(sql);
+      assert.deepEqual(yield* found("oystercatcher"), [own, child]);
+      yield* projections.apply(
+        thread(id("child"), project, { subagentOf: id("parent"), deletedAt: at(6) }),
+      );
+      assert.deepEqual(yield* found("oystercatcher"), [own]);
+      yield* projections.apply(thread(id("child"), project, { subagentOf: id("parent") }));
+
+      // Without the indexes, the messages are scanned instead.
+      yield* sql`DROP TABLE orchestration_v2_subagent_message_search`;
+      yield* sql`DROP TABLE orchestration_v2_subagent_message_cjk_search`;
+      assert.deepEqual(yield* found("oystercatcher"), [own, child]);
+      assert.deepEqual(yield* found("部署"), [nested]);
+    }),
+  );
+});
+
 it.effect("starts snippets a few words before the match so one line shows it", () =>
   Effect.sync(() => {
     const snippet = (text: string, word: string) =>

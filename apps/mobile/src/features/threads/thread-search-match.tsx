@@ -15,7 +15,8 @@ export function ThreadSearchMatchExcerpt(props: {
   readonly sidebar?: boolean;
 }) {
   const gt = useGT();
-  const isUser = props.match.source === "user";
+  const isSubagent = props.match.subagentThreadId !== undefined;
+  const isUser = props.match.source === "user" && !isSubagent;
   const parts = splitSearchText(
     props.match.snippet,
     findSearchTokenRanges(props.match.snippet, props.query),
@@ -44,9 +45,11 @@ export function ThreadSearchMatchExcerpt(props: {
               : "text-adaptive-emerald-600-400",
         )}
       >
-        {isUser
-          ? gt({ context: "label before a search snippet the user wrote" })`You:`
-          : gt({ context: "label before a search snippet the agent wrote" })`Agent:`}{" "}
+        {isSubagent
+          ? gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`
+          : isUser
+            ? gt({ context: "label before a search snippet the user wrote" })`You:`
+            : gt({ context: "label before a search snippet the agent wrote" })`Agent:`}{" "}
       </Text>
       {textDirectionIsolate(props.match.snippet)}
       {parts.map((part) => (

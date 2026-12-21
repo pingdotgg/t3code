@@ -25,6 +25,7 @@ import {
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
+import { scopeThreadRef } from "../environment/scoped.ts";
 import { threadKey } from "./entities.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
@@ -278,6 +279,13 @@ export function threadSearchMatchKey(
   return JSON.stringify([match.environmentId, match.threadId]);
 }
 
+/** The thread a match opens: the subagent that holds the message, else the listed thread. */
+export function threadSearchMatchThread(
+  match: Pick<EnvironmentThreadSearchMatch, "environmentId" | "threadId" | "subagentThreadId">,
+): ScopedThreadRef {
+  return scopeThreadRef(match.environmentId, match.subagentThreadId ?? match.threadId);
+}
+
 /**
  * What the end of a search's results says about the threads left out: "more" offers them,
  * "loading" while they arrive, and "narrow" when only a longer query can reach the rest.
@@ -362,6 +370,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           input = {
             query,
             archivedOnly: true,
+            includeSubagents: true,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
           };
         } else {
@@ -384,7 +393,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             ...((before !== null || wantArchived) && label !== undefined
               ? { environmentLabel: label }
               : {}),
-            ...(!searchMessages && (before !== null || wantArchived) ? { titlesOnly: true } : {}),
+            ...(searchMessages ? { includeSubagents: true } : { titlesOnly: true }),
             ...(wantArchived ? { includeArchived: true } : {}),
           };
         }

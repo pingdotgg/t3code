@@ -4723,6 +4723,11 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
    * Send it only after a result with `hasMore` or `hasMoreArchived`, which older servers omit.
    */
   expanded: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Also lists threads whose subagents wrote the match. Only clients that read `subagentThreadId`
+   * may ask: the match's message is not in the listed thread. Older servers ignore it.
+   */
+  includeSubagents: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 

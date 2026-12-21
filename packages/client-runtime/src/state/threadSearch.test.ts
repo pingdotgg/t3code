@@ -142,11 +142,13 @@ it("asks environments that omit older settled threads for their rows, with the c
   ]);
   inputs.length = 0;
   registry.get(search.results(makeThreadSearchKey([envB], "needle")));
-  expect(inputs).toEqual([[envB, { query: "needle" }]]);
+  expect(inputs).toEqual([[envB, { query: "needle", includeSubagents: true }]]);
   inputs.length = 0;
   // Message hits stay in the caller's projects without an older settled cut too.
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
-  expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
+  expect(inputs).toEqual([
+    [envB, { query: "needle", projectIds: [projectB], includeSubagents: true }],
+  ]);
 
   registry.dispose();
 });
@@ -198,7 +200,7 @@ it("asks only environments that cut their results for the rest, showing the cut 
   ]);
   const wider = inputs.filter(([, input]) => input.expanded === true);
   expect(new Set(wider.map(([environmentId]) => environmentId))).toEqual(new Set([envA]));
-  expect(wider[0]?.[1]).toEqual({ query: "needle", expanded: true });
+  expect(wider[0]?.[1]).toEqual({ query: "needle", includeSubagents: true, expanded: true });
 
   release();
   registry.dispose();
@@ -345,7 +347,9 @@ it("skips environments outside projectIdsByEnvironment", () => {
         }),
       ),
     );
-    expect(inputs).toEqual([[envA, { query: "compaction", projectIds: [projA, projB] }]]);
+    expect(inputs).toEqual([
+      [envA, { query: "compaction", projectIds: [projA, projB], includeSubagents: true }],
+    ]);
   } finally {
     registry.dispose();
   }
@@ -475,8 +479,16 @@ it("gates archived search on server capability and keeps archived threads out of
       ),
     );
     expect(inputs).toEqual([
-      [envA, { query: "release-notes", includeArchived: true, environmentLabel: "Home" }],
-      [envB, { query: "release-notes" }],
+      [
+        envA,
+        {
+          query: "release-notes",
+          includeArchived: true,
+          includeSubagents: true,
+          environmentLabel: "Home",
+        },
+      ],
+      [envB, { query: "release-notes", includeSubagents: true }],
     ]);
     expect(combined.rows).toEqual([]);
     expect(combined.archivedMatches).toEqual([{ ...archivedMatch, environmentId: envA }]);
@@ -509,7 +521,9 @@ it("gates archived search on server capability and keeps archived threads out of
     const onlyArchived = registry.get(
       search.results(makeThreadSearchKey([envA, envB], "release-notes", { archivedOnly: true })),
     );
-    expect(inputs).toEqual([[envA, { query: "release-notes", archivedOnly: true }]]);
+    expect(inputs).toEqual([
+      [envA, { query: "release-notes", archivedOnly: true, includeSubagents: true }],
+    ]);
     expect(onlyArchived.matches).toEqual([{ ...archivedMatch, environmentId: envA }]);
     expect(onlyArchived.rows).toEqual([]);
   } finally {

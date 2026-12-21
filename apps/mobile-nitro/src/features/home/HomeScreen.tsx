@@ -41,6 +41,7 @@ import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
+  threadSearchMatchThread,
   threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -1668,10 +1669,14 @@ function ChatsContent() {
       if (index-- === 0) {
         if (selectionMode) cancelSelection();
         rememberActiveThreadSearch();
+        const { environmentId, id: threadId } = entry.item.thread;
+        const matchKey = threadSearchMatchKey({ environmentId, threadId });
+        const match = layout.contentOnlyThreadKeys.has(matchKey)
+          ? searchMatches.get(matchKey)
+          : undefined;
         openAppLink({
           kind: "thread",
-          environmentId: entry.item.thread.environmentId,
-          threadId: entry.item.thread.id,
+          ...(match ? threadSearchMatchThread(match) : { environmentId, threadId }),
         });
         return true;
       }

@@ -144,6 +144,7 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "SubagentMessageSearch"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -164,6 +165,7 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "SubagentMessageSearch"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`
