@@ -897,6 +897,8 @@ export interface ProviderAdapterSessionRuntime {
    * conversation, and T3 must see the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: true;
+  /** Completes once a closed session's process is gone. It can write the transcript until then. */
+  readonly exited?: Effect.Effect<void>;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

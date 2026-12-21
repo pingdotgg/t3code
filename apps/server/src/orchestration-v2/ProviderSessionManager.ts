@@ -2115,6 +2115,8 @@ export const layerWithOptions = (
             // The session has left the live map, so a Stop here would leave its process running.
             Effect.uninterruptible,
           );
+          // A message that waits for this resumes the transcript the old process can still write.
+          yield* (probedRuntime.exited ?? Effect.void).pipe(Effect.timeoutOption("10 seconds"));
         },
       );
 

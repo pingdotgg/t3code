@@ -1453,6 +1453,7 @@ it.effect.each<{
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const address = yield* Ref.make<string | undefined>("10.0.1.2");
+    let openedBeforeExit = 0;
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1495,13 +1496,20 @@ it.effect.each<{
       }
       const { unloadedNativeThreadIds } = yield* Ref.get(state);
       assert.deepEqual(unloadedNativeThreadIds, row.shared ? ["idle"] : []);
+      assert.equal(openedBeforeExit, row.reopens ? 1 : 0);
     }).pipe(
       Effect.provide(
         layerTest({
           state,
           idleTimeoutMs: 60_000,
           ...(!row.shared && { capabilities: ExclusiveCapabilities }),
-          runtime: row.unmarked ? {} : { releaseOnNetworkChange: true },
+          runtime: {
+            ...(!row.unmarked && { releaseOnNetworkChange: true }),
+            exited: Effect.map(
+              Ref.get(state),
+              ({ openCount }) => void (openedBeforeExit = openCount),
+            ),
+          },
           portDiscoveryLayer: PortScanner.layerTestWith({
             hasAgentServerForThreads: () => Effect.succeed(row.listening === true),
           }),
