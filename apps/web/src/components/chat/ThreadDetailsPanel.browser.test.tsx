@@ -505,3 +505,32 @@ it("keeps both checked Environment and workspace rows when one more row would no
   await expect.element(machineRow).toBeVisible();
   await expect.element(workspaceRow).toBeVisible();
 });
+
+it("keeps the compact layout wherever it fit before the run context rows stayed in it", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "main",
+      refs: [{ name: "main", current: true, isDefault: true, worktreePath: "/work/repo" }],
+    },
+  });
+  const panel = (cardHeight: number) => (
+    <Panel fixture={fixture} isGitRepo offersWorkspaceModes onMachines cardHeight={cardHeight} />
+  );
+
+  await using screen = await render(panel(800));
+  await expect.element(page.getByText("This Mac")).toBeVisible();
+  const card = document.querySelector<HTMLElement>("[data-thread-details-card]")!;
+  const content = card.querySelector<HTMLElement>("[data-slot=scroll-area-viewport] > div")!;
+  const fullHeight = content.offsetHeight + card.offsetHeight - card.clientHeight;
+  // The compact height without Environment and workspace, which is what compact used to render.
+  const runContextUnit = content.querySelector<HTMLElement>("[data-thread-details-unit]")!;
+  const compactHeight = fullHeight - runContextUnit.offsetHeight;
+
+  await screen.rerender(panel(compactHeight));
+
+  const panelElement = document.querySelector<HTMLElement>("[data-thread-details-panel=inline]")!;
+  await expect.poll(() => panelElement.dataset.density).toBe("compact");
+  await expect.element(page.getByText("This Mac")).toBeVisible();
+});

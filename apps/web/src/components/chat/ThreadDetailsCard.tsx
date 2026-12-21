@@ -91,7 +91,9 @@ export function ThreadDetailsCard({
         "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
       );
       const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+        next -
+        Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0) -
+        (density === "compact" ? runContextHeight(element) : 0);
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
@@ -214,4 +216,24 @@ export function ThreadDetailsCard({
       </PopoverPopup>
     </Popover>
   );
+}
+
+// Compact keeps checked Environment and workspace rows but lets them scroll, so the
+// compact/essential cutoff leaves them out, as when compact did not render them.
+function runContextHeight(content: HTMLElement) {
+  let height = 0;
+  for (const unit of content.querySelectorAll<HTMLElement>("[data-thread-details-unit]")) {
+    const shown = Array.from(
+      unit.querySelectorAll<HTMLElement>("[data-thread-details-block-id]"),
+    ).filter((block) => block.offsetHeight > 0);
+    const runContext = shown.filter((block) =>
+      ["environment", "workspace"].includes(block.dataset.threadDetailsBlockId ?? ""),
+    );
+    if (runContext.length === 0) continue;
+    height +=
+      runContext.length === shown.length
+        ? unit.offsetHeight
+        : runContext.reduce((sum, block) => sum + block.offsetHeight, 0);
+  }
+  return height;
 }
