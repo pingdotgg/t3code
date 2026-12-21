@@ -33,6 +33,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), " HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/crlf.txt"), "tail;\r\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string) =>
@@ -66,6 +67,12 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
+    expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("other/ tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("tail;.$")).toEqual([]);
+    const invalid = yield* search("a.b(");
+    expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(?R");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -239,6 +246,10 @@ it.live("answers content searches with git grep while a slow content index build
       (yield* search({ query: "\\r", useRegex: true })).matches.map((match) => match.matchRanges),
     ).toEqual([[]]);
     expect(
+      (yield* search({ query: "1;$", useRegex: true })).matches.map((match) => match.matchRanges),
+    ).toEqual([[{ start: 15, end: 17 }]]);
+    expect((yield* search({ query: "1;.$", useRegex: true })).matches).toEqual([]);
+    expect(
       (yield* search({ query: "[a-z]e", useRegex: true })).matches.map(
         (match) => match.matchRanges,
       ),
@@ -257,6 +268,7 @@ it.live("answers content searches with git grep while a slow content index build
     const invalid = yield* search({ query: "a.b(", useRegex: true });
     expect(invalid.matches).toEqual([]);
     expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(*ANYCRLF)");
     expect(yield* search({ limit: 1 })).toMatchObject({ truncated: true });
     expect(grep).not.toHaveBeenCalled();
 
@@ -619,7 +631,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\néfoo\né\u00a0*foo\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -627,7 +639,12 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
 
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src", "notes.rs"), "café");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src", "notes.rs"),
+      "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -677,7 +694,17 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     ];
     expect(yield* search("ÉCOLE/X")).toEqual(school);
     expect(yield* search("école/x")).toEqual(school);
-    for (const query of ["src/ café", "café src/", "*.rs café"]) {
+    for (const query of [
+      "src/ café",
+      "src/ CAFÉ",
+      "café src/",
+      "CAFÉ src/",
+      "*.rs café",
+      "*.rs CAFÉ",
+      "!notes.md café",
+      "!notes.md CAFÉ",
+      "src/*.RS CAFÉ",
+    ]) {
       const result = yield* searchIndex.searchContents({
         query,
         limit: 10,
@@ -685,9 +712,37 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         wholeWord: false,
         useRegex: false,
       });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual([
-        ["src/notes.rs", 1],
-      ]);
+      expect({
+        query,
+        matches: result.matches.map(({ path, lineNumber }) => [path, lineNumber]),
+      }).toEqual({
+        query,
+        matches: [
+          ["src/notes.rs", 1],
+          ["src/notes.rs", 2],
+          ["src/notes.rs", 3],
+          ["src/notes.rs", 4],
+        ],
+      });
+    }
+    for (const [query, expected] of [
+      ["foo ÉCOLE/X", [["src/notes.rs", 5]]],
+      ["foo école/x", [["src/notes.rs", 5]]],
+      ["café  au", [["src/notes.rs", 4]]],
+      ["é\n*foo", []],
+      ["É\u00a0*FOO", [["notes.md", 10]]],
+      ["!élan", [["other.txt", 1]]],
+      ["élan !ÉLAN.TXT", [["other.txt", 1]]],
+      ["FUNCIÓN {A,B}", [["other.txt", 3]]],
+    ] as const) {
+      const result = yield* searchIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual(expected);
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
