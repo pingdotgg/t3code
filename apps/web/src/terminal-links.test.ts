@@ -1114,6 +1114,9 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["lua: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["luac: my dir/s.lua:1: unexpected symbol near '='", "my dir/s.lua:1", ["dir/s.lua:1"]],
+    ["luajit: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["luajit: my dir/s.lua:2: unexpected symbol near '<eof>'", "my dir/s.lua:2", ["dir/s.lua:2"]],
+    ["luajit: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
     ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
     ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
