@@ -18,6 +18,7 @@ import {
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { pullRequestEntriesInScopes } from "@t3tools/client-runtime/pull-request-project-scopes";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
 import type { PullRequestSpeedActionResult } from "~/components/pullRequest/PullRequestSpeedActions";
@@ -516,6 +517,8 @@ export function PullRequestsPage() {
     environmentKey: string;
     scope: string;
     query: string;
+    /** Read for chosen projects only, so it cannot stand in for a broader list. */
+    projectScoped: boolean;
     /** The answer this was built from, so a re-render with the same answer leaves it alone. */
     source: MergedPullRequestList | null;
     data: MergedPullRequestList;
@@ -563,14 +566,27 @@ export function PullRequestsPage() {
     },
   );
   const { close: closeBatch, closingKeys } = usePullRequestCloseBatch(onBatchClosed);
+  const projectScoped = Boolean(search.projectScopes?.length);
   const [snapshotEnvironmentKey, setSnapshotEnvironmentKey] = useState("");
   if (environmentKey.length > 0 && snapshotEnvironmentKey !== environmentKey) {
     setSnapshotEnvironmentKey(environmentKey);
     if (loaded?.environmentKey !== environmentKey) {
-      const restored = restoredPullRequestList(baselineTargets);
+      // A kept list holds every project its server answered for, not just the selected ones.
+      const inScope = (list: MergedPullRequestList | null) => {
+        const scopes = search.projectScopes;
+        if (list === null || scopes === undefined || !projectScoped) return list;
+        const entries = pullRequestEntriesInScopes(list.entries, scopes);
+        return entries.length === 0 ? null : { ...list, entries };
+      };
+      const restored = inScope(restoredPullRequestList(baselineTargets));
       const restoredPartition = (involvement: PullRequestInvolvement) =>
-        restoredPullRequestList(
-          baselineTargets.map((target) => ({ ...target, input: { ...target.input, involvement } })),
+        inScope(
+          restoredPullRequestList(
+            baselineTargets.map((target) => ({
+              ...target,
+              input: { ...target.input, involvement },
+            })),
+          ),
         )?.entries;
       const authored = partitionsWanted ? restoredPartition("authored") : undefined;
       const reviewing = partitionsWanted ? restoredPartition("reviewing") : undefined;
@@ -581,6 +597,7 @@ export function PullRequestsPage() {
               environmentKey,
               scope: scopeKey,
               query: "",
+              projectScoped,
               source: null,
               data: restored,
               ...(authored === undefined || reviewing === undefined
@@ -624,6 +641,7 @@ export function PullRequestsPage() {
       environmentKey,
       scope: scopeKey,
       query: sentQuery,
+      projectScoped,
       source: settledList,
       data: { ...settledList, entries: loadedEntries },
       ...(nextPartitions === undefined ? {} : { partitions: nextPartitions }),
@@ -633,7 +651,8 @@ export function PullRequestsPage() {
     if (loaded === null || loaded.environmentKey !== environmentKey || loaded.scope === scopeKey) {
       return null;
     }
-    if (search.projectScopes?.length) return null;
+    // Rows read for chosen projects say nothing of the others, so they never stand in for them.
+    if (projectScoped || loaded.projectScoped) return null;
     const entries = narrowPullRequestsToFilters(loaded.data.entries, {
       state: search.state,
       projectId: scopedProjectId,

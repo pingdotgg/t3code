@@ -98,6 +98,21 @@ export function pullRequestProjectScopeIncludes(
 }
 
 /**
+ * The rows of the selected projects. A list kept for later restores holds every project its
+ * server answered for, so a restored list for a project selection must drop the rest.
+ */
+export function pullRequestEntriesInScopes<
+  Entry extends { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+>(entries: ReadonlyArray<Entry>, scopes: ReadonlyArray<ScopeLike>): ReadonlyArray<Entry> {
+  return entries.filter((entry) =>
+    pullRequestProjectScopeIncludes(scopes, {
+      id: entry.projectId,
+      environmentId: entry.environmentId,
+    }),
+  );
+}
+
+/**
  * The servers a scoped list reads, in the given order: only those holding a selected project, so
  * a refresh never waits on a server none of the scopes is on.
  */

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   missingPullRequestProjectScopes,
   normalizePullRequestProjectScopes,
+  pullRequestEntriesInScopes,
   pullRequestScopeEnvironmentIds,
   pullRequestScopeQueries,
   selectedPullRequestProjectScopes,
@@ -87,5 +88,18 @@ describe("pull request project scopes", () => {
     expect(
       missingPullRequestProjectScopes([scope(serverA, "app"), scope(serverB, "app")], projects),
     ).toEqual([scope(serverB, "app")]);
+  });
+
+  it("keeps only the selected projects' rows from a list that holds others", () => {
+    const row = (environmentId: EnvironmentId, projectId: string, number: number) => ({
+      environmentId,
+      projectId: ProjectId.make(projectId),
+      number,
+    });
+    const kept = [row(serverA, "app", 1), row(serverA, "docs", 2), row(serverB, "app", 3)];
+
+    expect(pullRequestEntriesInScopes(kept, [scope(serverA, "app")])).toEqual([
+      row(serverA, "app", 1),
+    ]);
   });
 });
