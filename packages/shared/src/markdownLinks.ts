@@ -1130,7 +1130,54 @@ export function markdownLinkDestinationScanner(markdown: string) {
 const LINK_SCAN_BLOCK_PATTERN =
   / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
 
-const COMMENT_BLOCK_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}$/;
+function isCommentBlockPrefix(text: string, start: number, end: number): boolean {
+  let pos = start;
+  while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++;
+  if (pos === end) {
+    if (end - start > 3) return false;
+    for (let i = start; i < end; i++) {
+      if (text[i] !== " ") return false;
+    }
+    return true;
+  }
+  while (pos < end) {
+    const ch = text[pos];
+    if (ch === ">") {
+      pos++;
+      const wsStart = pos;
+      while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++;
+      if (pos === end) {
+        if (end - wsStart > 4) return false;
+        for (let i = wsStart + 1; i < end; i++) {
+          if (text[i] !== " ") return false;
+        }
+        return true;
+      }
+      continue;
+    }
+    if (ch === "-" || ch === "+" || ch === "*") {
+      pos++;
+    } else if (ch !== undefined && ch >= "0" && ch <= "9") {
+      const digitStart = pos;
+      while (pos < end) {
+        const digit = text[pos];
+        if (digit === undefined || digit < "0" || digit > "9") break;
+        pos++;
+      }
+      if (pos - digitStart > 9 || pos >= end || (text[pos] !== "." && text[pos] !== ")")) {
+        return false;
+      }
+      pos++;
+    } else {
+      return false;
+    }
+    const wsStart = pos;
+    while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++;
+    if (pos === wsStart) return false;
+    if (pos === end) return true;
+  }
+  return false;
+}
 
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string, skipComments = false) {
@@ -1238,7 +1285,7 @@ function visitLinkTails(
         nextCommentClose = markdown.indexOf("-->", match.index + 2);
       }
       const lineStart = markdown.lastIndexOf("\n", match.index - 1) + 1;
-      const isBlockComment = COMMENT_BLOCK_PREFIX.test(markdown.slice(lineStart, match.index));
+      const isBlockComment = isCommentBlockPrefix(markdown, lineStart, match.index);
       if (isBlockComment) {
         bracket.lastIndex =
           nextCommentClose >= 0 && nextCommentClose + 3 <= nextBoundary
