@@ -252,12 +252,6 @@ it.effect(
       yield* play.click(HtmlLocator.role("listitem", { name: "localhost:5173" }));
       yield* play.expect(Locator.attr("src", favicon.dataUrl)).toExist();
       assert.include(yield* storedFavicons, "local:proj-2 http://localhost:5173");
-      // The draft's panel follows its minted thread, which the server does not have yet.
-      const { primary } = yield* PlayServers;
-      assert.lengthOf(
-        primary.misses.splice(0).filter((miss) => miss.includes("thread snapshot of unknown")),
-        1,
-      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

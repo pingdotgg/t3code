@@ -1571,8 +1571,9 @@ export const DiffViewNoDeps = Html.component({
     },
     diffContext: {
       query: ThreadDiffContextQuery,
+      // A draft's thread does not exist on the server until its first send.
       args: ({ props }) =>
-        props.threadId.length === 0
+        props.draft === true || props.threadId.length === 0
           ? undefined
           : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
@@ -2440,6 +2441,7 @@ export const DiffViewNoDeps = Html.component({
           ),
         ),
       threadId.length > 0 &&
+        props.draft !== true &&
         Subscription.make(
           `relations-${threadId}`,
           Stream.unwrap(
