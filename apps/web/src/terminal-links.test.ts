@@ -737,6 +737,12 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("keeps prose before a C source location out of its link", () => {
+    expect(extractTerminalLinks("see src/a.cc:3").map((link) => [link.text, link.inner])).toEqual([
+      ["src/a.cc:3", undefined],
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
