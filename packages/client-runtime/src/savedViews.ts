@@ -27,19 +27,13 @@ export function savedViewNameError(
     : null;
 }
 
+/** The view a list shows as chosen: the one picked or last matched, else the first match. */
 export function savedViewSelection<View extends { readonly id: string }>(
   views: ReadonlyArray<View>,
   selectedId: string | null,
   matches: (view: View) => boolean,
-): {
-  readonly view: View | undefined;
-  readonly modified: boolean;
-  readonly latchId: string | null;
-} {
-  const selected = selectedId === null ? undefined : views.find((view) => view.id === selectedId);
-  if (selected !== undefined) {
-    return { view: selected, modified: !matches(selected), latchId: selected.id };
-  }
-  const matched = views.find(matches);
-  return { view: matched, modified: false, latchId: matched?.id ?? null };
+): { readonly view: View | undefined; readonly modified: boolean } {
+  const selected = views.find((view) => view.id === selectedId);
+  if (selected) return { view: selected, modified: !matches(selected) };
+  return { view: views.find(matches), modified: false };
 }

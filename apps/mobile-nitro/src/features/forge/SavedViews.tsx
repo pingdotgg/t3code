@@ -47,12 +47,10 @@ export function SavedViewsChip<Scope extends object>(props: {
   const m = useMessages();
   const views = viewsOf(useAtomValue(preferencesAtom), props.list) as ReadonlyArray<View>;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const {
-    view: selectedView,
-    modified,
-    latchId,
-  } = savedViewSelection(views, selectedId, (view) => props.matches(view, props.scope));
-  if (latchId !== selectedId) setSelectedId(latchId);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    props.matches(view, props.scope),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
   // apps/mobile's text prompt; an invalid name explains itself in an alert.
   const editName = async (view?: View) => {
     const list = props.list;
