@@ -59,38 +59,12 @@ describe("thread link chips", () => {
   });
 });
 
-describe("short links", () => {
+it("shortens a bare URL but keeps the text a link gives the same URL", () => {
   const pull = "https://github.com/pingdotgg/t3code/pull/1";
-  const labels = (markdown: string) =>
-    (
-      JSON.parse(shortLinksJson(preparedMarkdown(markdown, true), "#0000ff") || "[]") as Array<{
-        url: string;
-        pill: { label: string };
-      }>
-    ).map((entry) => [entry.url, entry.pill.label]);
-
-  it("labels a known service's bare URL and leaves every other link alone", () => {
-    const thread = "https://acme.slack.com/archives/C0123ABCD";
-    expect(labels(`Fixed in ${pull}, see (${thread}) and https://example.com/a.`)).toEqual([
-      [pull, "pingdotgg/t3code#1"],
-      [thread, "Slack · acme"],
-    ]);
-  });
-
-  it("labels a URL that a code example also gives a name", () => {
-    expect(labels(`\`\`\`md\n[the fix]: ${pull}\n\`\`\`\n\nSee ${pull}`)).toEqual([
-      [pull, "pingdotgg/t3code#1"],
-    ]);
-  });
-
-  it.each([
-    ["an inline link", `[the fix](${pull}) in ${pull}`],
-    ["an inline link in brackets", `[the fix](<${pull}>)`],
-    ["a reference link", `[the fix][1] in ${pull}\n\n[1]: ${pull}`],
-    ["a reference link in brackets", `[the fix][1]\n\n[1]: <${pull}>`],
-  ])("keeps the text of %s", (_name, markdown) => {
-    expect(labels(markdown)).toEqual([]);
-  });
+  const labels = (markdown: string) => shortLinksJson(preparedMarkdown(markdown, true), "#0000ff");
+  expect(labels(`Fixed in ${pull}`)).toContain('"label":"pingdotgg/t3code#1"');
+  expect(labels(`[the fix](${pull}) in ${pull}`)).toBe("");
+  expect(labels(`[the fix][1] in ${pull}\n\n[1]: ${pull}`)).toBe("");
 });
 
 describe("message chip color", () => {

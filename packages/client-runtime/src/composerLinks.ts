@@ -21,8 +21,9 @@ const URL_END = new RegExp(`[.,;:!?_~*)\\]}"']*(?:\\s|${SCRIPT_PUNCTUATION.sourc
 
 /**
  * Bare URLs the sent message shows by a short label. A URL waits for what follows it, so one still
- * being typed stays text. Given the text `before` the last edit, a URL that the edit brought in
- * whole, as a paste does, needs no wait, and a chip stays when backspace removes the space after it.
+ * being typed stays text. Given the text `before` the last edit, only a URL that edit typed into
+ * waits: a pasted one, or one the user left to write in front of it, does not. A chip stays when
+ * backspace removes the space after it.
  */
 export function collectComposerLinks(
   text: string,
@@ -34,10 +35,10 @@ export function collectComposerLinks(
     return { source: url.slice(0, length), start, end: start + length };
   }).filter((link) => {
     const start = text.slice(0, link.start + "https://".length);
-    const whole = before !== undefined && !before.text.startsWith(start);
+    const typing = before === undefined || before.text.startsWith(start);
     URL_END.lastIndex = link.end;
     return (
-      (URL_END.test(whole ? `${text}\n` : text) ||
+      (URL_END.test(typing ? text : `${text}\n`) ||
         before?.links.some((chip) => chip.start === link.start && chip.source === link.source)) &&
       externalLinkLabel(link.source) !== null
     );
