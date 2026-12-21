@@ -1619,6 +1619,10 @@ export const ServerSettings = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Only while the server runs with the `desktop_control` feature flag. */
   enableDesktopControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The pill sends speech only once the engine has finished a sentence and the speaker pauses. */
+  desktopControlCarefulVoice: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -2497,6 +2501,7 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
+  desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),

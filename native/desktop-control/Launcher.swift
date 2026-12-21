@@ -642,13 +642,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private let listener = Listener()
   private(set) var listening = false
-  private var heard: [String] = []
-  private var heardPartial = ""
-  private var sendHeard: DispatchWorkItem?
-  private static let unfinished: Set<String> = [
-    "a", "an", "the", "and", "or", "but", "so", "because", "for", "to", "of", "with", "in", "on", "at",
-    "from", "about", "like", "is", "was", "are", "if", "that", "which", "my", "your", "um", "uh",
-  ]
+  private var endpointer = VoiceEndpointer(careful: false)
+  private var endpointTimer: Timer?
+  private var toldStillTalking: TimeInterval = 0
+  /// The server's "Wait for finished sentences" setting; it applies from the next time listening starts.
+  var carefulVoice = false
   private var heardText = ""
   private var previousApp: NSRunningApplication?
   private var lastBackgroundCursor: NSCursor?
@@ -951,16 +949,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
     // Right-side buttons
     var right: [PillButton] = []
+    // Careful listening waits for a pause; the send button sends what was said right away.
+    let sayable = listening && endpointer.careful && !heardText.isEmpty
     if big {
       if working {
-        right = typed ? [stop, send] : [stop, mic]
+        right = typed ? [stop, send] : sayable ? [stop, send, mic] : [stop, mic]
       } else {
-        right = typed ? [send, mic] : [close, mic]
+        right = typed || sayable ? [send, mic] : [close, mic]
       }
     } else if working {
-      right = listening ? [stop, mic] : (hoveringPill ? [close, stop] : [stop])
+      right = listening ? (sayable ? [stop, send, mic] : [stop, mic]) : (hoveringPill ? [close, stop] : [stop])
     } else if listening {
-      right = hoveringPill ? [close, mic] : [mic]
+      right = (hoveringPill ? [close] : []) + (sayable ? [send] : []) + [mic]
     } else if !answer.isEmpty || hoveringPill {
       right = [close]
     }
@@ -1127,6 +1127,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func submit() {
     let text = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Return with nothing typed sends what has been said so far, without waiting for a pause.
+    if text.isEmpty, listening, endpointer.careful {
+      flushHeard()
+      return
+    }
     guard !text.isEmpty else { return }
     history.record(text)
     editor.string = ""
@@ -1144,11 +1149,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     layout()
   }
 
-  private func sendPrompt(_ text: String) {
+  private func sendPrompt(_ text: String, revises: Bool = false) {
     failed = false
     if session.busy { stopSignal.set("steer") }
     clearAnswer()
-    reply(["event": "prompt", "text": text])
+    reply(revises ? ["event": "prompt", "text": text, "revises": true] : ["event": "prompt", "text": text])
     working = true
     status = "Sending"
     blossom.setState(voice: listening, thinking: true, speech: 0)
@@ -1201,15 +1206,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
       stopListening()
     } else {
       listening = true
-      heard = []
-      heardPartial = ""
+      endpointer = VoiceEndpointer(careful: carefulVoice)
       heardText = ""
       VoiceSounds.shared.playStart()
       blossom.setState(voice: true, thinking: working, speech: 0)
       present(anchorAgain: !panel.isVisible)
+      endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        self?.endpoint()
+      }
       listener.start(
+        fast: endpointer.careful,
         onLevel: { [weak self] level in
           DispatchQueue.main.async {
+            self?.endpointer.level(Double(level), at: ProcessInfo.processInfo.systemUptime)
+            if Double(level) >= VoiceEndpointer.speakingLevel { self?.stillTalking() }
             self?.meter.level(level)
             self?.blossom.setState(voice: true, thinking: self?.working ?? false, speech: Float(level))
           }
@@ -1218,6 +1228,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
         onFailure: { [weak self] message in
           DispatchQueue.main.async {
             self?.listening = false
+            self?.endpointTimer?.invalidate()
+            self?.endpointTimer = nil
             self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
             self?.problem(message)
           }
@@ -1227,6 +1239,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func stopListening() {
     listening = false
+    endpointTimer?.invalidate()
+    endpointTimer = nil
     VoiceSounds.shared.playEnd()
     blossom.setState(voice: false, thinking: working, speech: 0)
     listener.stop()
@@ -1235,46 +1249,42 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if !working && !composing { agentFinished(status) } else { layout() }
   }
 
+  /// Tells the server the user is mid-request, so an agent waiting for the rest doesn't ask yet.
+  private func stillTalking() {
+    let now = ProcessInfo.processInfo.systemUptime
+    guard endpointer.careful, now - toldStillTalking >= 1 else { return }
+    toldStillTalking = now
+    reply(["event": "heard"])
+  }
+
   private func heard(_ text: String, final: Bool) {
     guard listening else { return }
-    if final {
-      let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !words.isEmpty { heard.append(words) }
-      heardPartial = ""
-    } else {
-      heardPartial = text
-    }
-    let shown = (heard + [heardPartial]).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    endpointer.heard(text, final: final, at: ProcessInfo.processInfo.systemUptime)
+    stillTalking()
+    let shown = endpointer.shown
     if !shown.isEmpty {
       heardText = String(shown.suffix(48))
       layout()
     }
-    sendHeard?.cancel()
-    let item = DispatchWorkItem { [weak self] in self?.flushHeard() }
-    sendHeard = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + pause(after: shown), execute: item)
   }
 
-  /// Responsive Skydive-grade silence pause: 0.9 s after `.?!`, 1.3 s normal, 2.2 s mid-phrase/unfinished.
-  private func pause(after words: String) -> TimeInterval {
-    let last = words.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map(String.init) ?? ""
-    let ended = words.last.map { ".?!".contains($0) } ?? false
-    if !heardPartial.isEmpty || Self.unfinished.contains(last) || words.hasSuffix(",") || words.hasSuffix("…") {
-      return 2.2
+  private func endpoint() {
+    if let action = endpointer.tick(at: ProcessInfo.processInfo.systemUptime) { perform(action) }
+  }
+
+  private func perform(_ action: VoiceEndpointer.Action) {
+    switch action {
+    case .finalize:
+      listener.finalize()
+    case .send(let text, let revises):
+      if endpointer.careful { heardText = "" }
+      history.record(text)
+      sendPrompt(text, revises: revises)
     }
-    return ended ? 0.9 : 1.3
   }
 
   private func flushHeard() {
-    sendHeard?.cancel()
-    let combined = (heard + (heardPartial.isEmpty ? [] : [heardPartial]))
-      .joined(separator: " ")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    heard = []
-    heardPartial = ""
-    guard !combined.isEmpty else { return }
-    history.record(combined)
-    sendPrompt(combined)
+    if let action = endpointer.flush(at: ProcessInfo.processInfo.systemUptime) { perform(action) }
   }
 
   // MARK: Placement (Top-Rail 3-Anchor Spring Snap + Free Drag)
@@ -1478,7 +1488,7 @@ final class Listener {
   private let envelope = SpeechEnvelope()
 
   func start(
-    onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
+    fast: Bool, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
     onFailure: @escaping (String) -> Void
   ) {
     stop()
@@ -1491,7 +1501,8 @@ final class Listener {
         let locale =
           await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
         let transcriber = SpeechTranscriber(
-          locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+          locale: locale, transcriptionOptions: [],
+          reportingOptions: fast ? [.volatileResults, .fastResults] : [.volatileResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
           try await request.downloadAndInstall()
         }
@@ -1540,6 +1551,12 @@ final class Listener {
         onFailure("Listening stopped: \(error.localizedDescription)")
       }
     }
+  }
+
+  /// Makes the volatile text heard so far final, so a pause can end the request without sending guesses.
+  func finalize() {
+    guard let analyzer else { return }
+    Task { try? await analyzer.finalize(through: nil) }
   }
 
   func stop() {

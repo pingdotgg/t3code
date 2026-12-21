@@ -41,6 +41,7 @@ type MachineBetaSetting =
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
+  | "desktopControlCarefulVoice"
   | "tandemMemoryEnabled"
   | "tandemAnswerOnScreen"
   | "mcpGatewayEnabled";
@@ -168,6 +169,7 @@ function LabsSettings() {
   const desktopControl = environments.filter(
     (entry) => entry.config.featureFlags?.desktopControl === true,
   );
+  const tandemOn = desktopControl.filter((entry) => entry.config.settings.enableDesktopControl);
   return (
     <SettingsPage>
       <GroupedSection
@@ -247,6 +249,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="enableDesktopControl"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {tandemOn.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control-careful-voice"
+          title={m(msg("Tandem: wait for finished sentences"))}
+          footer={m(
+            msg(
+              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',
+            ),
+          )}
+        >
+          {tandemOn.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="desktopControlCarefulVoice"
             />
           ))}
         </GroupedSection>

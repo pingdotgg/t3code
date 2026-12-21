@@ -2481,6 +2481,8 @@
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "c873e51e3965beb2": "Desktop control",
   "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
+  "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
   "f612e2a6bfb53f53": "Tandem answers on screen",
   "9dbf717f01224d5b": "When you ask the pill about something on your screen, the answer is drawn on a glass card beside it, with an arrow to what it's about. Short answers to general questions stay under the pill.",
   "1c4623bdc82bba4d": "Tandem memory",
