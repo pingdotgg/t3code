@@ -1,58 +1,97 @@
-import { useMessages } from "gt-react";
-import type { ReactNode } from "react";
+import { T, Var } from "gt-react";
 
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import type { ThreadStatusLabelKind } from "~/sidebarThreadRow/ThreadStatusLabel";
 import { studioStatusDotClassName, type StudioStatusEntry } from "./studioThreads";
-import "./studioStatus.css";
 
 function studioPillTone(kind: ThreadStatusLabelKind): string {
   switch (kind) {
     case "preparing":
     case "working":
-      return "bg-info/12 text-info ring-info/25";
+      return "border-info/30 bg-info/12 text-info";
     case "waiting":
-      return "bg-muted/75 text-muted-foreground ring-border/70";
+      return "border-border/80 bg-muted/70 text-muted-foreground";
     case "done":
-      return "bg-success/14 text-success ring-success/35";
+      return "border-success/35 bg-success/12 text-success";
     case "approval":
     case "input":
     case "action":
     case "limited":
-      return "bg-warning/14 text-warning ring-warning/35";
+      return "border-warning/35 bg-warning/12 text-warning";
     case "request":
-      return "bg-guest/14 text-guest ring-guest/35";
+      return "border-guest/35 bg-guest/12 text-guest";
     case "failed":
-      return "bg-error/14 text-error ring-error/35";
+      return "border-error/35 bg-error/12 text-error";
   }
 }
 
-function studioHaloTone(kind: ThreadStatusLabelKind): string {
+function StudioSignalText({
+  kind,
+  count,
+}: {
+  readonly kind: ThreadStatusLabelKind;
+  readonly count: number | undefined;
+}) {
+  const plural = count !== undefined && count > 1;
   switch (kind) {
     case "preparing":
     case "working":
-      return "bg-info/10 ring-1.5 ring-info/60";
+      return plural ? (
+        <T>
+          <Var>{count}</Var> live
+        </T>
+      ) : (
+        <T>Live</T>
+      );
     case "waiting":
-      return "bg-muted/50 ring-1 ring-muted-foreground/45";
+      return plural ? (
+        <T>
+          <Var>{count}</Var> waiting
+        </T>
+      ) : (
+        <T>Waiting</T>
+      );
     case "done":
-      return "bg-success/12 ring-1.5 ring-success/65";
+      return plural ? (
+        <T>
+          <Var>{count}</Var> ready
+        </T>
+      ) : (
+        <T>Ready</T>
+      );
     case "approval":
     case "input":
     case "action":
-    case "limited":
-      return "bg-warning/12 ring-1.5 ring-warning/70";
     case "request":
-      return "bg-guest/12 ring-1.5 ring-guest/65";
+      return plural ? (
+        <T>
+          <Var>{count}</Var> needs you
+        </T>
+      ) : (
+        <T>Needs you</T>
+      );
+    case "limited":
+      return plural ? (
+        <T>
+          <Var>{count}</Var> limited
+        </T>
+      ) : (
+        <T>Limited</T>
+      );
     case "failed":
-      return "bg-error/12 ring-1.5 ring-error/65";
+      return plural ? (
+        <T>
+          <Var>{count}</Var> failed
+        </T>
+      ) : (
+        <T>Failed</T>
+      );
   }
 }
 
 /**
- * Bespoke Studio console glyph: 3-bar live meter while working, 3-dot relay
- * while waiting, drawn emerald checkmark when finished, pulsing tally lamp
- * when needing input/approval, and a crisp fault mark on error.
+ * Static, animation-free Studio status mark designed to stay crisp inside the
+ * translucent Electron sidebar (where CSS animations are intentionally off).
  */
 export function StudioStatusGlyph({
   kind,
@@ -61,62 +100,12 @@ export function StudioStatusGlyph({
   readonly kind: ThreadStatusLabelKind;
   readonly className?: string;
 }) {
-  if (kind === "working" || kind === "preparing") {
-    return (
-      <span
-        aria-hidden
-        className={cn("inline-flex h-2.5 w-3 shrink-0 items-end justify-center gap-0.5", className)}
-      >
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-meter="1"
-          className="h-full w-0.5 rounded-full bg-info"
-        />
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-meter="2"
-          className="h-full w-0.5 rounded-full bg-info"
-        />
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-meter="3"
-          className="h-full w-0.5 rounded-full bg-info"
-        />
-      </span>
-    );
-  }
-
   if (kind === "waiting") {
     return (
       <span
         aria-hidden
-        className={cn(
-          "inline-flex h-2.5 w-3 shrink-0 items-center justify-center gap-0.5",
-          className,
-        )}
-      >
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-relay="1"
-          className="size-0.75 rounded-full bg-muted-foreground"
-        />
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-relay="2"
-          className="size-0.75 rounded-full bg-muted-foreground"
-        />
-        <span
-          ref={observeVisibleAnimation}
-          data-visible-animation=""
-          data-studio-relay="3"
-          className="size-0.75 rounded-full bg-muted-foreground"
-        />
-      </span>
+        className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", className)}
+      />
     );
   }
 
@@ -134,8 +123,6 @@ export function StudioStatusGlyph({
           strokeWidth="1.9"
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeDasharray="12"
-          data-studio-check=""
         />
       </svg>
     );
@@ -159,24 +146,16 @@ export function StudioStatusGlyph({
     );
   }
 
-  const dotClass = studioStatusDotClassName(kind);
   return (
     <span
       aria-hidden
-      className={cn("relative inline-flex size-3 shrink-0 items-center justify-center", className)}
-    >
-      <span
-        ref={observeVisibleAnimation}
-        data-visible-animation=""
-        className={cn("size-2 rounded-full motion-safe:animate-status-pulse", dotClass)}
-      />
-    </span>
+      className={cn("size-1.5 shrink-0 rounded-full", studioStatusDotClassName(kind), className)}
+    />
   );
 }
 
 /**
- * Compact Studio console capsule: purely iconographic (plus optional count when
- * multiple Studio threads share the state), distinct from regular text thread rows.
+ * Compact Studio status pill: Live, Waiting, Ready, Needs you, Failed, or Limited.
  */
 export function StudioSignalPill({
   status,
@@ -187,71 +166,19 @@ export function StudioSignalPill({
   readonly count?: number | undefined;
   readonly className?: string;
 }) {
-  const m = useMessages();
-  const label = m(status.label);
-  const showCount = count !== undefined && count > 1;
   return (
     <span
       role="status"
       data-testid="studio-signal-pill"
       data-studio-status={status.kind}
-      aria-label={showCount ? `${label} (${count})` : label}
       className={cn(
-        "inline-flex h-4.5 shrink-0 items-center gap-1 rounded-full px-1.5 ring-1 ring-inset",
+        "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 text-2xs leading-none font-medium whitespace-nowrap",
         studioPillTone(status.kind),
         className,
       )}
     >
       <StudioStatusGlyph kind={status.kind} />
-      {showCount ? (
-        <span className="text-3xs leading-none font-semibold tabular-nums">{count}</span>
-      ) : null}
-    </span>
-  );
-}
-
-/**
- * Frames a Studio's sidebar icon with a subtle status halo + corner beacon when
- * active, needing attention, failed, or newly finished. Clean when caught up.
- */
-export function StudioIconHalo({
-  status,
-  className,
-  children,
-}: {
-  readonly status: StudioStatusEntry | null;
-  readonly className?: string;
-  readonly children: ReactNode;
-}) {
-  const m = useMessages();
-  const pulses =
-    status !== null &&
-    (status.kind === "approval" ||
-      status.kind === "input" ||
-      status.kind === "action" ||
-      status.kind === "request");
-  return (
-    <span
-      data-studio-halo={status?.kind ?? "idle"}
-      className={cn(
-        "relative flex shrink-0 items-center justify-center rounded-md transition-shadow",
-        status !== null && studioHaloTone(status.kind),
-        className,
-      )}
-    >
-      {children}
-      {status !== null ? (
-        <span
-          ref={pulses ? observeVisibleAnimation : undefined}
-          data-visible-animation={pulses ? "" : undefined}
-          aria-label={m(status.label)}
-          className={cn(
-            "absolute -top-0.5 -right-0.5 size-1.75 rounded-full ring-1 ring-sidebar",
-            studioStatusDotClassName(status.kind),
-            pulses && "motion-safe:animate-status-pulse",
-          )}
-        />
-      ) : null}
+      <StudioSignalText kind={status.kind} count={count} />
     </span>
   );
 }

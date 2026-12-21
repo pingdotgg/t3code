@@ -84,7 +84,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useUiStateStore } from "~/uiStateStore";
-import { StudioIconHalo, StudioSignalPill, StudioStatusGlyph } from "./StudioStatusIndicator";
+import { StudioSignalPill, StudioStatusGlyph } from "./StudioStatusIndicator";
 import {
   collectClaimedStudioThreadKeys,
   isStudioChildThread,
@@ -92,6 +92,7 @@ import {
   resolveStudioThreadStatusLabel,
   selectVisibleStudioSidebarThreads,
   sortStudioSidebarThreads,
+  studioStatusDotClassName,
 } from "./studioThreads";
 
 const ProjectIconPickerDialog = lazy(() =>
@@ -551,13 +552,27 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                     : undefined;
 
                 const icon = (
-                  <StudioIconHalo status={rowStatus} className={SIDEBAR_ICON_SIZE}>
+                  <span
+                    className={cn(
+                      "relative flex shrink-0 items-center justify-center",
+                      SIDEBAR_ICON_SIZE,
+                    )}
+                  >
                     {studio.projectIcon || studio.faviconPath ? (
                       <ProjectFavicon project={studio} className={SIDEBAR_ICON_SIZE} />
                     ) : (
                       <LayersIcon className="size-4 text-muted-foreground" />
                     )}
-                  </StudioIconHalo>
+                    {isCompactRail && rowStatus !== null ? (
+                      <span
+                        aria-label={m(rowStatus.label)}
+                        className={cn(
+                          "absolute -top-0.5 -right-0.5 size-1.75 rounded-full ring-1 ring-sidebar",
+                          studioStatusDotClassName(rowStatus.kind),
+                        )}
+                      />
+                    ) : null}
+                  </span>
                 );
 
                 const disclosure = hasChildren ? (

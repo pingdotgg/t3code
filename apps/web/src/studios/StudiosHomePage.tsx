@@ -72,7 +72,7 @@ import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useUiStateStore } from "~/uiStateStore";
-import { StudioIconHalo, StudioStatusGlyph } from "./StudioStatusIndicator";
+import { StudioStatusGlyph } from "./StudioStatusIndicator";
 import { isStudioChildThread, resolveStudioSummaryStatus } from "./studioThreads";
 
 const ProjectIconPickerDialog = lazy(() =>
@@ -923,16 +923,13 @@ export function StudiosHomePage() {
                           onClick={() => openStudio(studio.environmentId, mainThreadId)}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                         >
-                          <StudioIconHalo
-                            status={summary.topStatus}
-                            className="size-9 rounded-xl bg-muted/70"
-                          >
+                          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/70">
                             {studio.projectIcon || studio.faviconPath ? (
                               <ProjectFavicon project={studio} className="size-5" />
                             ) : (
                               <LayersIcon className="size-4 text-muted-foreground" />
                             )}
-                          </StudioIconHalo>
+                          </span>
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-semibold text-foreground">
                               {studio.title}
