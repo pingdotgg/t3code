@@ -350,6 +350,21 @@ it.each([
   );
 });
 
+it.each([
+  ["+12 ms\n-3 ms", ["+12 ms", " -3 ms"], ["+12 ms -3 ms"]],
+  ["- 1 item\n+ 2 item", ["1 item", "2 item"], ["1 item", "2 item"]],
+  ["-1\n---", ["-1"], ["-1"]],
+  ["Total\n-\n5", ["Total", "5"], ["Total", "5"]],
+])(
+  "keeps signed numbers in %j as text and still parses list and heading markers",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
+
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
