@@ -3685,3 +3685,149 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("keeps finished parent run status when settling delegated completions", () => {
+  const threadId = ThreadId.make("thread:settle-preserve");
+  const parentRunId = RunId.make("run:settle-preserve-parent");
+  const deliveryRunId = RunId.make("run:settle-preserve-delivery");
+  const messageId = MessageId.make("message:settle-preserve-delivery");
+  const taskId = NodeId.make("node:settle-preserve-task");
+  let finishParent: Effect.Effect<void> | undefined;
+  const layer = makeTestLayer((store) => ({
+    ...store,
+    getThreadRecords: (id, fields, filter) =>
+      store.getThreadRecords(id, fields, filter).pipe(
+        Effect.tap(() => {
+          if (!finishParent || id !== threadId || !fields.some((field) => field === "subagents"))
+            return Effect.void;
+          const run = finishParent;
+          finishParent = undefined;
+          return run;
+        }),
+      ),
+  }));
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const finishedAt = DateTime.add(now, { seconds: 1 });
+    const ev = (k: string, runId: RunId, occurredAt = now) => ({
+      id: EventId.make(`event:settle:${k}`),
+      threadId,
+      runId,
+      occurredAt,
+    });
+    const base = { threadId, providerInstanceId: instanceId, providerThreadId: null };
+    const done = { status: "completed" as const, completedAt: now };
+    const meta = { threadId, createdBy: "agent" as const, updatedAt: now };
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-settle-preserve"),
+      threadId,
+      projectId: ProjectId.make("project:settle-preserve"),
+      title: "Preserve",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const cohort = { disposition: "open" as const, nextGeneration: 2, delivery: null };
+    const parentRun: OrchestrationV2Run = {
+      ...base,
+      id: parentRunId,
+      ordinal: 1,
+      modelSelection,
+      userMessageId: MessageId.make("message:settle-preserve-parent"),
+      rootNodeId: NodeId.make("node:settle-preserve-root"),
+      activeAttemptId: null,
+      status: "running",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+      delegatedCompletion: {
+        ...cohort,
+        delivery: { generation: 1, messageId, taskIds: [taskId] },
+      },
+    };
+    const msg = {
+      ...meta,
+      id: messageId,
+      runId: deliveryRunId,
+      nodeId: null,
+      role: "user" as const,
+      text: "Done",
+      attachments: [],
+      streaming: false,
+      creationSource: "server" as const,
+      createdAt: now,
+      delegatedCompletion: { parentRunId, generation: 1, taskIds: [taskId] },
+    };
+    const task = {
+      ...base,
+      ...done,
+      ...meta,
+      id: taskId,
+      runId: parentRunId,
+      parentNodeId: parentRun.rootNodeId!,
+      origin: "app_owned" as const,
+      driver: adapter.driver,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: "Work",
+      title: "Work",
+      model: null,
+      completionDelivery: { state: "claimed" as const, observedByRunId: null },
+      result: "Done",
+      startedAt: now,
+    };
+    const delivery = {
+      ...parentRun,
+      ...done,
+      id: deliveryRunId,
+      ordinal: 2,
+      userMessageId: messageId,
+      delegatedCompletion: undefined,
+    };
+    yield* eventSink.write({
+      events: [
+        { ...ev("parent", parentRunId), type: "run.created", payload: parentRun },
+        { ...ev("msg", deliveryRunId), type: "message.updated", payload: msg },
+        { ...ev("delivery", deliveryRunId), type: "run.created", payload: delivery },
+        {
+          ...ev("task", parentRunId),
+          type: "subagent.updated",
+          nodeId: taskId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          payload: task,
+        },
+      ],
+    });
+    const finish = { ...parentRun, status: "completed" as const, completedAt: finishedAt };
+    finishParent = eventSink
+      .write({
+        events: [
+          { ...ev("finish", parentRunId, finishedAt), type: "run.updated", payload: finish },
+        ],
+      })
+      .pipe(Effect.asVoid, Effect.orDie);
+    yield* orchestrator.recoverDelegatedTask(threadId, { completedRunId: deliveryRunId });
+    assert.isUndefined(finishParent);
+    const after = yield* projections.getThreadRecords(threadId, ["runs", "subagents"], {
+      runIds: [parentRunId],
+      subagentRunIds: [parentRunId],
+    });
+    const run = after.runs[0];
+    assert.deepEqual(
+      [run?.status, run?.completedAt, run?.delegatedCompletion],
+      ["completed", finishedAt, cohort],
+    );
+    assert.equal(after.subagents[0]?.completionDelivery?.state, "delivered");
+  }).pipe(Effect.provide(layer));
+});
