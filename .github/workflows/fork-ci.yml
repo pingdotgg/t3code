@@ -81,6 +81,18 @@ jobs:
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
         apps/web/src/components/ChatView.tsx
+        apps/web/src/components/Sidebar.tsx
+        apps/web/src/components/sidebar/mainAppLocation.ts
+        apps/web/src/components/swarm/SidebarSwarms.tsx
+        apps/web/src/components/swarm/Swarm.browser.test.tsx
+        apps/web/src/components/swarm/SwarmBoard.tsx
+        apps/web/src/components/swarm/SwarmImage.tsx
+        apps/web/src/components/swarm/SwarmOverview.tsx
+        apps/web/src/components/swarm/SwarmPage.tsx
+        apps/web/src/components/swarm/SwarmPeerState.tsx
+        apps/web/src/components/swarm/useSwarmMessages.ts
+        apps/web/src/routes/_chat.swarms.$swarmId.tsx
+        apps/web/src/routeTree.gen.ts
         packages/client-runtime/src/rpc/client.ts
         packages/client-runtime/src/state/orchestrationV2Projection.test.ts
         packages/client-runtime/src/state/orchestrationV2Projection.ts
@@ -137,6 +149,20 @@ jobs:
       - name: Install Chromium
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
 
+      - name: Test swarm UI in Chromium
+        working-directory: apps/web
+        env:
+          VITE_SWARM_UI_SCREENSHOTS: "1"
+        run: vp test run src/components/swarm/Swarm.browser.test.tsx
+
+      - name: Upload swarm UI screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swarm-ui
+          path: apps/web/src/components/swarm/__screenshots__/swarm-*.png
+          if-no-files-found: error
+
       - name: Test Thread details
         working-directory: apps/web
         env:
@@ -176,6 +202,7 @@ jobs:
         run: vp test run --config ../../vite.config.ts --dir . --passWithNoTests
 
       - name: Lint and typecheck changed files
+        if: ${{ !cancelled() }}
         run: vp exec effect-tsgo vp check --no-fmt $CHECK_FILES
 
   build-windows:

@@ -1390,6 +1390,11 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     );
   });
+  const swarmUpdates = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:swarm-changes",
+    subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.swarmSubscribe>) =>
+      subscribe(WS_METHODS.swarmSubscribe, input),
+  });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
     // Asks for what changed after the first list; a server older than that sends whole lists.
@@ -1523,13 +1528,30 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    swarmUpdates,
     swarmList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:swarmList",
       tag: WS_METHODS.swarmList,
+      refreshTrigger: ({ environmentId }) => swarmUpdates({ environmentId, input: {} }),
     }),
     swarmDetails: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:swarmDetails",
       tag: WS_METHODS.swarmDetails,
+      staleTimeMs: 0,
+      refreshTrigger: ({ environmentId, input }) => {
+        const changes = swarmUpdates({ environmentId, input: {} });
+        return Atom.make((get) => {
+          const event = get(changes);
+          if (
+            event._tag === "Success" &&
+            event.value.swarmId !== null &&
+            event.value.swarmId !== input.swarmId
+          ) {
+            return Option.getOrUndefined(get.self<typeof event>());
+          }
+          return event;
+        });
+      },
     }),
     swarmRead: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:swarmRead",
@@ -1542,11 +1564,6 @@ export function createServerEnvironmentAtoms<R, E>(
     swarmControl: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:swarmControl",
       tag: WS_METHODS.swarmControl,
-    }),
-    swarmUpdates: createEnvironmentSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:swarm-changes",
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.swarmSubscribe>) =>
-        subscribe(WS_METHODS.swarmSubscribe, input),
     }),
     threadMcp: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:thread-mcp",
