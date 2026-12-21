@@ -53,7 +53,6 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
-  serviceUnitProgramOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -216,6 +215,10 @@ export function renderBootServicePlist(
 
 const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
+
+// Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
+const LAUNCHD_RELOAD_SCRIPT =
+  'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
 
 function renderLaunchdHandoffPlist(input: {
   readonly label: string;
@@ -1503,6 +1506,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // one-shot agent runs the command outside that job. Only a reload picks up a rewritten plist.
   const handOffToLaunchAgent = Effect.fn("cloud.boot_service.hand_off_to_launch_agent")(function* (
     program: ReadonlyArray<string>,
+    run: typeof runSteps = runSteps,
   ) {
     const domainTarget = `gui/${uid}`;
     const runtimeDir = path.join(input.baseDir, "runtime");
@@ -1523,10 +1527,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       Effect.andThen(fs.writeFileString(plistPath, plist, { mode: 0o600 })),
       Effect.mapError((cause) => new BootServiceInstallError({ cause })),
       Effect.andThen(
-        runStep("handing off to a one-shot launch agent", "launchctl", [
-          "bootstrap",
-          domainTarget,
-          plistPath,
+        run([
+          {
+            step: "handing off to a one-shot launch agent",
+            command: "launchctl",
+            args: ["bootstrap", domainTarget, plistPath],
+          },
         ]),
       ),
       Effect.onError(() => fs.remove(plistPath, { force: true }).pipe(Effect.ignore)),
@@ -1803,14 +1809,20 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       manager.kind === "launchd" &&
       (yield* launchdJobState) !== "unloaded"
     ) {
-      // The unit's own program surely exists; this CLI's version may not be staged.
-      yield* handOffToLaunchAgent([
-        serviceUnitProgramOf(unit.value) ?? launcherPaths.entryPath,
-        "service",
-        "restart",
-        "--base-dir",
-        input.baseDir,
-      ]);
+      const domainTarget = `gui/${uid}`;
+      yield* handOffToLaunchAgent(
+        [
+          "/bin/sh",
+          "-c",
+          LAUNCHD_RELOAD_SCRIPT,
+          "_",
+          `${domainTarget}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
+          domainTarget,
+          unitPath,
+        ],
+        // Marked like the other queued restarts, so the outgoing server keeps its relay tunnel.
+        (steps) => stopForRestart(steps, true),
+      );
       return "queued" as const;
     }
     // Writes no state, and the launcher lets an update transition in flight

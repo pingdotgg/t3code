@@ -1369,18 +1369,24 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* fs.remove(handoffPlistPath);
 
       // Restart hands off too: only a reload picks up a plist a deferred update rewrote.
-      // The one-shot runs the installed unit's program, not this CLI's newer version.
+      // It runs no t3 executable, and marks the restart for the outgoing server.
+      const relayMarker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       const takeRestartHandoff = Effect.gen(function* () {
         commands.length = 0;
         invocations.length = 0;
         expect(yield* inside.restart).toBe("queued");
         expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
         const plistPath = invocations.find(({ args }) => args[0] === "bootstrap")!.args[2]!;
-        expect(yield* fs.readFileString(plistPath)).toContain(
-          [path.join(baseDir, "runtime", "launcher", "t3"), "service", "restart", "--base-dir"]
+        const plist = yield* fs.readFileString(plistPath);
+        expect(plist).toContain("launchctl bootout --wait");
+        expect(plist).toContain(
+          [target, "gui/501", plan.unitPath]
             .map((argument) => `<string>${argument}</string>`)
             .join("\n    "),
         );
+        expect(plist).not.toContain(`${path.sep}t3</string>`);
+        expect(yield* fs.exists(relayMarker)).toBe(true);
+        yield* fs.remove(relayMarker);
         yield* fs.remove(plistPath);
       });
       yield* takeRestartHandoff;
