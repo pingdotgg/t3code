@@ -105,6 +105,14 @@ describe("installHttp1FetchDispatcher", () => {
     keepOutboundFetchOnHttp1({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://127.0.0.1:9" });
     expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
 
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ https_proxy: "", HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ http_proxy: "", HTTP_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
     for (const invalid of [
       "socks5h://127.0.0.1:1080",
       "127.0.0.1:8080",
@@ -160,6 +168,16 @@ describe("installHttp1FetchDispatcher", () => {
         HTTPS_PROXY: "socks5h://127.0.0.1:1080",
       }),
     ).toBe(false);
+    expect(shouldUseEnvProxy({ https_proxy: "", HTTPS_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(shouldUseEnvProxy({ https_proxy: "  ", HTTPS_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(shouldUseEnvProxy({ http_proxy: "", HTTP_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(
+      shouldUseEnvProxy({
+        https_proxy: "",
+        HTTPS_PROXY: "socks5h://127.0.0.1:1080",
+        HTTP_PROXY: "http://proxy:3128",
+      }),
+    ).toBe(true);
   });
 });
 

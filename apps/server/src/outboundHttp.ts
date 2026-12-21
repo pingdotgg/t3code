@@ -21,6 +21,14 @@ const firstNonEmpty = (...values: ReadonlyArray<string | undefined>): string | u
   return undefined;
 };
 
+const resolveProxyUrl = (
+  lower: string | undefined,
+  upper: string | undefined,
+): string | undefined => {
+  const trimmed = (lower ?? upper)?.trim();
+  return trimmed || undefined;
+};
+
 /**
  * The automatic env-proxy dispatcher we installed and its proxy options, so derived
  * dispatchers keep the same loopback bypass and repeated installs do not mistake our
@@ -77,8 +85,8 @@ const automaticProxyOptions = (
   env: NodeJS.ProcessEnv,
 ): Undici.EnvHttpProxyAgent.Options | undefined => {
   if (env.NODE_USE_ENV_PROXY !== undefined) return undefined;
-  const httpProxy = firstNonEmpty(env.http_proxy, env.HTTP_PROXY);
-  const httpsProxy = firstNonEmpty(env.https_proxy, env.HTTPS_PROXY);
+  const httpProxy = resolveProxyUrl(env.http_proxy, env.HTTP_PROXY);
+  const httpsProxy = resolveProxyUrl(env.https_proxy, env.HTTPS_PROXY);
   if (httpProxy === undefined && httpsProxy === undefined) return undefined;
   if (httpProxy !== undefined && !isSupportedAutomaticProxyUrl(httpProxy)) return undefined;
   if (httpsProxy !== undefined && !isSupportedAutomaticProxyUrl(httpsProxy)) return undefined;
