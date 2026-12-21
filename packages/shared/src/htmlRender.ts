@@ -525,10 +525,11 @@ function bootstrapMarkup(markup: string): string {
   ].join("");
 }
 
-// Blank inert content without shifting offsets so it cannot receive the bootstrap.
+// Blank inert content without shifting offsets so it cannot receive the bootstrap. A tag name ends
+// at whitespace, `/` or `>`, so `<title-bar>` is a custom element and stays markup.
 const blankNonMarkup = (html: string) => {
   const scan = html.replace(
-    /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
+    /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<plaintext(?=[\s/>])[\s\S]*$/gi,
     (match) => " ".repeat(match.length),
   );
   const parts: string[] = [];
