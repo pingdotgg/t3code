@@ -247,10 +247,13 @@ const make = Effect.gen(function* () {
     requested: {
       readonly driverKind: ProviderDriverKind;
       readonly providerInstanceId: ProviderInstanceId | undefined;
-      readonly inheritedInstanceId: ProviderInstanceId;
+      readonly model: string | undefined;
+      readonly inherited: { readonly instanceId: ProviderInstanceId; readonly model: string };
     },
   ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
+    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
+      search: requested.model ?? requested.inherited.model,
+    });
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
@@ -266,10 +269,25 @@ const make = Effect.gen(function* () {
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
     );
-    const chosen =
-      candidates.find(
-        (provider) => provider.providerInstanceId === requested.inheritedInstanceId,
-      ) ?? candidates[0];
+    // As a task here: first an instance offering the model it would run with quota left, then a
+    // spent one, then one without it; the inherited instance wins a tie.
+    const rank = (provider: (typeof candidates)[number]) => {
+      const model =
+        requested.model ??
+        (provider.providerInstanceId === requested.inherited.instanceId
+          ? requested.inherited.model
+          : undefined);
+      const listed = provider.models.find((candidate) => candidate.id === model);
+      return listed === undefined ? 2 : listed.usageLimited === true ? 1 : 0;
+    };
+    const chosen = [
+      ...candidates.filter(
+        (provider) => provider.providerInstanceId === requested.inherited.instanceId,
+      ),
+      ...candidates.filter(
+        (provider) => provider.providerInstanceId !== requested.inherited.instanceId,
+      ),
+    ].toSorted((left, right) => rank(left) - rank(right))[0];
     if (chosen === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "provider_unavailable",
@@ -315,7 +333,8 @@ const make = Effect.gen(function* () {
           : yield* resolveRemoteInstance(scope, target.environmentId, {
               driverKind: target.driverKind,
               providerInstanceId: target.providerInstanceId,
-              inheritedInstanceId: inherited.instanceId,
+              model: target.model,
+              inherited,
             });
       const model =
         target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);

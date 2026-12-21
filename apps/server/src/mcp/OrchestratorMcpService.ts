@@ -2023,19 +2023,12 @@ const make = Effect.gen(function* () {
       const inheritedCandidate = healthyCandidates.find(
         (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
       );
-      // Prefer instances that offer the requested model and still have quota remaining for the
-      // model they would run, then spent ones, then instances that do not advertise the model.
+      // Prefer instances that offer the model they would run and still have quota for it, then
+      // spent ones, then instances without that model.
       const nowMs = yield* Clock.currentTimeMillis;
       const requestedModel = input.target?.model;
       const ranks = new Map<ServerProvider, number>();
       for (const candidate of healthyCandidates) {
-        const offers =
-          requestedModel === undefined ||
-          candidate.models.length === 0 ||
-          advertisedModel(candidate, requestedModel) !== undefined ||
-          antigravitySuffixedModel(candidate, requestedModel) !== undefined ||
-          modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options) !==
-            undefined;
         const model =
           requestedModel === undefined
             ? candidate.instanceId === input.parent.thread.modelSelection.instanceId
@@ -2046,6 +2039,14 @@ const make = Effect.gen(function* () {
             : (antigravitySuffixedModel(candidate, requestedModel)?.model ??
               advertisedModel(candidate, requestedModel)?.slug ??
               requestedModel);
+        const offers =
+          requestedModel === undefined
+            ? model !== undefined
+            : candidate.models.length === 0 ||
+              advertisedModel(candidate, requestedModel) !== undefined ||
+              antigravitySuffixedModel(candidate, requestedModel) !== undefined ||
+              modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options) !==
+                undefined;
         const spent =
           input.skipProjectEnablementFilter !== true &&
           exhaustedUsageWindow(candidate, nowMs, model) !== undefined;
@@ -3292,6 +3293,7 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const nowMs = yield* Clock.currentTimeMillis;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -3342,6 +3344,9 @@ const make = Effect.gen(function* () {
                   : { label: model.name }),
                 ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                ...(exhaustedUsageWindow(provider, nowMs, model.slug) === undefined
+                  ? {}
+                  : { usageLimited: true as const }),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),

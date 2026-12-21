@@ -3580,6 +3580,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             spent: ["inherited"],
             model: "gpt-5.4",
           },
+          // A peer with no model to run ranks after a spent instance that has one.
+          {
+            name: "spent-inherited-beats-peer-without-a-catalog",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            peerWithoutCatalog: true,
+          },
           // A retry of an accepted delegation stays on the instance it was accepted on.
           {
             name: "retry-keeps-committed-instance",
@@ -3712,7 +3723,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               assert.equal(request.modelSelection.model, "gpt-5.4", testCase.name);
             } else if (
               testCase.name === "healthy-inherited" ||
-              testCase.name === "all-spent-keeps-inherited"
+              testCase.name === "all-spent-keeps-inherited" ||
+              testCase.name === "spent-inherited-beats-peer-without-a-catalog"
             ) {
               assert.deepEqual(request.modelSelection, parentModelSelection, testCase.name);
             } else {
@@ -3732,7 +3744,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   providerSnapshot({
                     instanceId: codexAltInstanceId,
                     driver: testCase.candidateDriver,
-                    model: "codex-alt-model",
+                    ...("peerWithoutCatalog" in testCase ? {} : { model: "codex-alt-model" }),
                     enabled: testCase.peerEnabled,
                     ...(isSpent(testCase, "peer")
                       ? { usageLimits: spentLimits }
