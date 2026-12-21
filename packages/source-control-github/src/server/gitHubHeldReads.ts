@@ -57,6 +57,11 @@ const SHARED_MS = 1_000;
 const SILENT_MS = 30 * 60_000;
 /** Enough to ask everything at once. */
 const MAX_BUDGET = 6;
+/**
+ * How long before the end of GitHub's hour nothing is paid any more: a question can wait for a
+ * free connection, and this server's clock can be behind.
+ */
+const RESET_MARGIN_MS = 30_000;
 /** For all logins together. GitHub allows each 900 requests a minute, and free ones count. */
 const MAX_ASKED_PER_MINUTE = 300;
 
@@ -172,7 +177,7 @@ export const make = Effect.gen(function* () {
       .toSorted((a, b) => changedAt(b) - changedAt(a));
     while (due.length > 0) {
       const now = yield* Clock.currentTimeMillis;
-      if (now >= reads.budgetEndsAt) reads.budget = 0;
+      if (now >= reads.budgetEndsAt - RESET_MARGIN_MS) reads.budget = 0;
       if (Math.floor(now / 60_000) !== minute) {
         minute = Math.floor(now / 60_000);
         askedInMinute = 0;

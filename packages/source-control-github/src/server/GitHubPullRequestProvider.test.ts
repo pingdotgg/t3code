@@ -576,7 +576,6 @@ describe("held reads", () => {
     checkRunsAre: "readable" | "refused" | "too many" | "missing" = "readable",
     detail: GitHubPullRequestCore = openDetail,
   ) => {
-    const changedAt = new Map<string, number>();
     const seenAt = new Map<string, number>();
     const count = { detail: 0, requests: 0 };
     const state = { title: "Pull request 7", account: "own", refusesApp: false, hasRuns: true };
@@ -585,8 +584,7 @@ describe("held reads", () => {
         yield* Effect.yieldNow;
         if (path === checkRuns && checkRunsAre === "missing") return yield* Effect.never;
         const now = yield* Clock.currentTimeMillis;
-        const seen = seenAt.get(path);
-        const charged = seen === undefined || (changedAt.get(path) ?? 0) > seen;
+        const charged = !seenAt.has(path);
         if (charged) count.requests++;
         if (path === checkRuns && checkRunsAre === "refused") {
           return yield* new GitHubRequestPolicy.GitHubApiResponseError({
@@ -608,8 +606,8 @@ describe("held reads", () => {
       count,
       state,
       change: (path: string) =>
-        Effect.map(Clock.currentTimeMillis, (now) => {
-          changedAt.set(path, now);
+        Effect.sync(() => {
+          seenAt.delete(path);
           state.title = path;
         }),
       layer: mockApi(
@@ -686,9 +684,13 @@ describe("held reads", () => {
         expect(next.map(({ requests }) => requests)).toEqual([1, 0, 0, 0]);
       }
 
-      // What was saved does not pay in GitHub's next hour. Only the full read asks for its list.
-      for (const path of paths) yield* host.change(path);
-      expect(yield* poll(host, read, 60 * 60)).toMatchObject({ detail: 1, requests: 1 });
+      // What was saved does not pay right before the end of GitHub's hour, when a question could
+      // still wait until then, and not in the next one. Only the full read asks for its list.
+      const untilTheEnd = (hour - (yield* Clock.currentTimeMillis)) / 1000;
+      for (const seconds of [untilTheEnd - 20, 60 * 60]) {
+        for (const path of paths) yield* host.change(path);
+        expect(yield* poll(host, read, seconds)).toMatchObject({ detail: 1, requests: 1 });
+      }
     }).pipe(Effect.provide(host.layer));
   });
 
