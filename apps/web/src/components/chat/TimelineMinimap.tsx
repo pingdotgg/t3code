@@ -4,9 +4,9 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type FocusEvent,
   type MouseEvent,
   type Ref,
+  type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
@@ -86,13 +86,21 @@ export function TimelineMinimap({
   // The painted layer is not a descendant of the hit targets, so CSS :hover and :focus can't reach it.
   const [hoveredControl, setHoveredControl] = useState<MinimapControl | null>(null);
   const [focus, setFocus] = useState<{ control: MinimapControl; visible: boolean } | null>(null);
-  const trackControl = (control: MinimapControl) => ({
-    onMouseEnter: () => setHoveredControl(control),
-    onMouseLeave: () => setHoveredControl(null),
-    onFocus: (event: FocusEvent<HTMLElement>) =>
-      setFocus({ control, visible: event.target.matches(":focus-visible") }),
-    onBlur: () => setFocus(null),
-  });
+  const trackControl = (control: MinimapControl) => {
+    const updateFocus = (event: SyntheticEvent<HTMLElement>) =>
+      setFocus({
+        control,
+        visible: event.target instanceof Element && event.target.matches(":focus-visible"),
+      });
+    return {
+      onMouseEnter: () => setHoveredControl(control),
+      onMouseLeave: () => setHoveredControl(null),
+      onFocus: updateFocus,
+      // A key press makes a mouse-focused control :focus-visible without another focus event.
+      onKeyDown: updateFocus,
+      onBlur: () => setFocus(null),
+    };
+  };
 
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
