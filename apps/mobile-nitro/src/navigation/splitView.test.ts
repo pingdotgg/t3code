@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
+import { goBackIfFocused } from "../features/thread/threadWorkspaceNavigation.ts";
+
 import {
   autoRevealInspectorVisibility,
   clearTabSplitLayout,
@@ -491,5 +493,33 @@ describe("inspector visibility state machine", () => {
     const closed = closeInspectorVisibility(portraitSheet);
     expect(closed.showsColumn).toBe(false);
     expect(closed.sheetRouteKey).toBeNull();
+  });
+});
+
+describe("goBackIfFocused", () => {
+  it("goes back when navigation is still focused", () => {
+    const stack = ["Home", "Thread", "ThreadWorkspace"];
+    const navigation = {
+      isFocused: () => stack.at(-1) === "ThreadWorkspace",
+      goBack: () => {
+        stack.pop();
+      },
+    };
+    expect(goBackIfFocused(navigation)).toBe(true);
+    expect(stack).toEqual(["Home", "Thread"]);
+  });
+
+  it("does not pop the underlying screen when dismissed before completion", () => {
+    const stack = ["Home", "Thread", "ThreadWorkspace"];
+    const navigation = {
+      isFocused: () => stack.at(-1) === "ThreadWorkspace",
+      goBack: () => {
+        stack.pop();
+      },
+    };
+    // User dismisses the sheet while the async move is in flight.
+    stack.pop();
+    expect(goBackIfFocused(navigation)).toBe(false);
+    expect(stack).toEqual(["Home", "Thread"]);
   });
 });
