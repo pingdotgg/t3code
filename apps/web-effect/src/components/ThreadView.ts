@@ -90,6 +90,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { M } from "gt-i18n";
 
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { I18n } from "../i18n/I18n.ts";
 import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -6234,12 +6235,14 @@ function findServer($: {
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
     readonly thread: Parameters<typeof snapshotOf>[0];
   };
+  readonly reads: { readonly i18n: { readonly locale: string } };
 }): FindServer {
   const snapshot = snapshotOf($.queries.thread);
   return findServerOf(Option.getOrNull(AsyncResult.value($.queries.config)), {
     theme: $.props.theme,
     provider: snapshot?.detail.provider ?? $.props.fallbackThread?.provider,
     cwd: snapshot?.meta.worktreePath ?? $.props.cwd,
+    noneSelectedLabel: noneSelectedLabel(messagesFor($.reads.i18n.locale)),
   });
 }
 

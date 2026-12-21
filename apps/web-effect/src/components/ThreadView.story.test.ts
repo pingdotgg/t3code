@@ -1755,6 +1755,7 @@ describe("ThreadView handoff follower", () => {
 const serverFind: FindServer = {
   progressive: true,
   theme: "dark",
+  noneSelectedLabel: "None selected",
   providerInstanceId: ProviderInstanceId.make("devReplay"),
   skills: null,
 };
