@@ -77,18 +77,11 @@ const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
 // Node's lookup order for a relative `require`, with TypeScript sources standing in for the `.js`
 // they emit. An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
+const REQUIRE_EXTENSIONS = [".js", ".ts", ".tsx", ".json", ".node"];
 const REQUIRE_SUFFIXES = [
   "",
-  ".js",
-  ".ts",
-  ".tsx",
-  ".json",
-  ".node",
-  "/index.js",
-  "/index.ts",
-  "/index.tsx",
-  "/index.json",
-  "/index.node",
+  ...REQUIRE_EXTENSIONS,
+  ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
 function importedPaths(
@@ -115,24 +108,26 @@ function importedPaths(
       if (specifier === "" || resolvedPath === null) continue;
       // `.` or `..` that lands on the repository root can only mean its index file, and a required
       // directory such as `./config/` never means `config.js` beside it.
-      const modulePath =
-        resolvedPath === ""
-          ? "index"
-          : isRelativeRequire && DIRECTORY_REQUEST.test(specifier)
-            ? `${resolvedPath}/index`
-            : resolvedPath;
+      const isDirectory =
+        resolvedPath === "" || (isRelativeRequire && DIRECTORY_REQUEST.test(specifier));
+      const indexPath = resolvedPath === "" ? "index" : `${resolvedPath}/index`;
+      const modulePath = isDirectory ? indexPath : resolvedPath;
+      // Node never loads a directory's extensionless `index`.
+      const suffixes = isDirectory ? REQUIRE_EXTENSIONS : REQUIRE_SUFFIXES;
       const required = isRelativeRequire
-        ? REQUIRE_SUFFIXES.map((suffix) => modulePath + suffix).find((candidate) =>
-            exactPaths.has(candidate),
-          )
+        ? suffixes
+            .map((suffix) => modulePath + suffix)
+            .find((candidate) => exactPaths.has(candidate))
         : undefined;
-      const resolved = stripModuleExtension(modulePath);
+      const resolved = stripModuleExtension(resolvedPath);
       const target =
         required ??
-        (exactPaths.has(modulePath) ? modulePath : undefined) ??
-        byModulePath.get(resolved) ??
-        byModulePath.get(`${resolved}/index`) ??
-        (isRelative ? undefined : byModuleName.get(moduleName(resolved)));
+        (isDirectory
+          ? byModulePath.get(indexPath)
+          : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
+            byModulePath.get(resolved) ??
+            byModulePath.get(`${resolved}/index`) ??
+            (isRelative ? undefined : byModuleName.get(moduleName(resolved)))));
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
