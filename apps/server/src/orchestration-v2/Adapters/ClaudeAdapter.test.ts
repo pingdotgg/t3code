@@ -5578,6 +5578,50 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("sends a streamed reply's unchanged running node once, not on every flush", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Count to three");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "count" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+      ]);
+      let text = "";
+      for (const part of ["one ", "two ", "three"]) {
+        text += part;
+        yield* h.claude.emitAndWait(
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: part },
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+        const expected = text;
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === expected,
+        );
+      }
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.assistantText(text, { messageId: "count" }),
+        F.result({ result: "" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.deepEqual(
+        h.harness
+          .eventsOf("node.updated")
+          .flatMap((e) => (e.node.kind === "assistant_message" ? [e.node.status] : [])),
+        ["running", "completed"],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     "streamed retry",
     "non-streaming fallback",
