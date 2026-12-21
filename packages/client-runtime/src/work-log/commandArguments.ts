@@ -207,6 +207,9 @@ function scriptWrappedCommand(tokens: ReadonlyArray<string>, index: number) {
   return null;
 }
 
+// macOS has no `timeout`, so agents write `perl -e 'alarm shift; exec @ARGV' 30 CMD`.
+const PERL_TIMEOUT = /^\s*alarm[\s(]+(shift|\d+)\)?\s*;\s*exec\s+@ARGV[\s;]*$/u;
+
 export function wrappedCommand(
   wrapper: string,
   tokens: ReadonlyArray<string>,
@@ -238,6 +241,13 @@ export function wrappedCommand(
   }
 
   if (wrapper === "script") return scriptWrappedCommand(tokens, index);
+
+  if (wrapper === "perl") {
+    const seconds = tokens[index + 1] === "-e" && PERL_TIMEOUT.exec(tokens[index + 2] ?? "")?.[1];
+    if (!seconds) return null;
+    const target = index + (seconds === "shift" ? 4 : 3);
+    return tokens[target] === undefined ? null : target;
+  }
 
   if (wrapper === "arch") {
     let target = index + 1;

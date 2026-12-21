@@ -117,6 +117,16 @@ const SKIPPABLE_SUDO_PROBES = new Set(["[", "[[", "test", "true"]);
 const NON_PROGRAM_PREFIX_CHARACTERS = "<>(){}[];|&$`#!%@:";
 const NON_PROGRAM_SUFFIX_CHARACTERS = "){]}`";
 
+// Small first steps. The next command says more about the work, when there is one to name.
+const LEAD_IN_PROGRAMS = new Set([
+  "date",
+  "echo",
+  "mkdir",
+  "printf",
+  "pwd",
+  "write-host",
+  "write-output",
+]);
 const NON_DESCRIPTIVE_SHELL_PROGRAMS = new Set([
   "!",
   "#",
@@ -1746,6 +1756,21 @@ function parseCommandProgramName(
       /^[A-Za-z_][A-Za-z0-9_]*\(\)\{$/u.test(tokenProgram)
     ) {
       return null;
+    }
+    if (
+      LEAD_IN_PROGRAMS.has(tokenProgram.toLowerCase()) &&
+      // `echo … > file` writes something, so it keeps its own label.
+      (tokenProgram === "mkdir" || redirections.size === 0) &&
+      commandSplit.remainingCommand &&
+      !commandSplit.separator?.startsWith("|")
+    ) {
+      const next = commandProgramNameInternal(
+        commandSplit.remainingCommand,
+        depth,
+        "shell",
+        segmentsRemaining - 1,
+      );
+      if (typeof next === "string" && !LEAD_IN_PROGRAMS.has(next.toLowerCase())) return next;
     }
     return programForSegment(tokenProgram, commandSplit.remainingCommand);
   }
