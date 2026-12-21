@@ -8,24 +8,29 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 
 type PatchAtom = Atom.Writable<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>;
-const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
-vi.mock("~/state/review", () => ({
-  reviewEnvironment: {
-    diffFilePatch: (target: {
-      input: { cacheKey: string; request: { file: { path: string } } };
-    }) => {
-      const key = JSON.stringify([target.input.cacheKey, target.input.request.file.path]);
-      let atom = state.patches.get(key);
-      if (!atom) {
-        atom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
-          AsyncResult.initial(),
-        );
-        state.patches.set(key, atom);
-      }
-      return atom;
+const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>(), lookups: 0 }));
+vi.mock("~/state/review", async (original) => {
+  const actual = await original<typeof import("~/state/review")>();
+  return {
+    ...actual,
+    reviewEnvironment: {
+      diffFilePatch: (target: {
+        input: { cacheKey: string; request: { file: { path: string } } };
+      }) => {
+        state.lookups += 1;
+        const key = JSON.stringify([target.input.cacheKey, target.input.request.file.path]);
+        let atom = state.patches.get(key);
+        if (!atom) {
+          atom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
+            AsyncResult.initial(),
+          );
+          state.patches.set(key, atom);
+        }
+        return atom;
+      },
     },
-  },
-}));
+  };
+});
 
 import { useReviewFilePatches } from "./useReviewFilePatches";
 
@@ -44,20 +49,30 @@ function source(paths: string[], hash: string): ReviewDiffPreviewSource {
   };
 }
 
-function Probe({ source }: { source: ReviewDiffPreviewSource }) {
+function Probe({
+  source,
+  theme = "dark",
+  onFiles,
+}: {
+  source: ReviewDiffPreviewSource;
+  theme?: "light" | "dark";
+  onFiles?: (files: ReadonlyArray<{ readonly hunks: ReadonlyArray<unknown> }>) => void;
+}) {
   const files = useReviewFilePatches({
     environmentId: EnvironmentId.make("environment"),
     cwd: "/project",
     source,
     baseRef: "HEAD",
     ignoreWhitespace: false,
-    theme: "dark",
+    theme,
     previewInput: { cwd: "/project", metadataOnly: true },
     preview: null,
   });
+  onFiles?.(files.renderableFiles);
   return (
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
+      <button onClick={() => files.requestFile("g.txt")}>Open g</button>
       {files.renderableFiles.map((file) => (
         <div key={`${file.name}:${file.type}`}>
           <span>
@@ -124,4 +139,30 @@ it("retains automatic and explicitly opened files through metadata insertion, re
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
   await act(() => registry.set(atom, loaded));
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
+});
+
+it("reuses patch lookups and placeholders across requests and theme switches", async () => {
+  state.patches.clear();
+  state.lookups = 0;
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const large = source(["b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt"], "reuse");
+  const placeholders = new Set<object>();
+  const view = (theme: "light" | "dark") => (
+    <RegistryContext.Provider value={registry}>
+      <Probe
+        source={large}
+        theme={theme}
+        onFiles={(files) => {
+          for (const file of files) if (!file.hunks.length) placeholders.add(file);
+        }}
+      />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(view("dark"));
+  await userEvent.click(screen.getByRole("button", { name: "Open f" }));
+  await userEvent.click(screen.getByRole("button", { name: "Open g" }));
+  await screen.rerender(view("light"));
+  expect(state.lookups, "diffFilePatch lookups").toBe(6);
+  expect(placeholders.size, "pending placeholder objects").toBe(6);
 });
