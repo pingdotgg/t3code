@@ -49,7 +49,7 @@ async function handleEntryContextMenuSelection(input: {
   if (clicked === "open-preview") return input.onOpenFilePreview?.(panelPath);
   if (clicked === "upload-files") return input.onUploadFiles(relativePath);
   if (clicked === "upload-folder") return input.onUploadFolder(relativePath);
-  if (clicked === "download") return input.downloadFile?.(cwd, relativePath);
+  if (clicked === "download") return input.downloadFile?.(cwd, panelPath);
   if (clicked === "copy-path" || clicked === "copy-mention") {
     const copyingPath = clicked === "copy-path";
     try {
