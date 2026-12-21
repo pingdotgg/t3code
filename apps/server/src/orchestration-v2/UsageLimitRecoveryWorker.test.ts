@@ -10,12 +10,15 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -28,6 +31,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -208,12 +212,18 @@ describe("limitRecoveryCommand arming", () => {
   });
 
   it.effect.each([
-    { cancel: "after its limit", cancelStatus: "failed", resumed: false },
-    { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
-    { cancel: "never", cancelStatus: null, resumed: true },
+    { cancel: "after its limit", reset: "1 minute", cancelStatus: "failed", resumed: false },
+    {
+      cancel: "as its limit lands",
+      reset: "1 minute",
+      cancelStatus: "cancel_requested",
+      resumed: false,
+    },
+    { cancel: "never", reset: "1 minute", cancelStatus: null, resumed: true },
+    { cancel: "never", reset: "3 days", cancelStatus: null, resumed: true },
   ] as const)(
-    "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
-    ({ cancel, cancelStatus, resumed }) =>
+    "a delegated child limited for $reset whose task is cancelled $cancel resumes at the reset: $resumed",
+    ({ cancel, reset, cancelStatus, resumed }) =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("claudeAgent");
         const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -230,11 +240,41 @@ describe("limitRecoveryCommand arming", () => {
           turns,
           onInterrupt: () => Effect.suspend(() => limitInFlight),
         });
+        const provider: ServerProvider = {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: "test",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-09-13T00:00:00.000Z",
+          models: [
+            {
+              slug: modelSelection.model,
+              name: "Claude Test",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        };
+        const instance = {
+          instanceId,
+          driverKind: driver,
+          snapshot: { getSnapshot: Effect.succeed(provider) },
+        } as unknown as ProviderInstance;
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
           prefix: "t3-task-cancel-usage-limit-",
           name: "task-cancel-usage-limit",
           adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          providerRegistry: ProviderRegistryMock.layer([provider]),
+          providerInstances: {
+            listInstances: Effect.succeed([instance]),
+            getInstance: () => Effect.succeed(instance),
+          },
           settings: { autoResumeLimitedThreads: true },
           environmentDescriptor: descriptorOf(
             EnvironmentId.make("environment:task-cancel-limit"),
@@ -328,18 +368,6 @@ describe("limitRecoveryCommand arming", () => {
             createdBy: "agent",
             creationSource: "mcp",
           } as const;
-          yield* orchestrator.dispatch(delegation);
-          yield* worker.drain();
-          yield* Fiber.join(childRunning);
-          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
-          const childThreadId = task.childThreadId!;
-          const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
-          const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
-            .providerTurns[0]!;
-          const sweep = Effect.andThen(
-            Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
-            worker.drain(),
-          );
           const scope: McpInvocationScope = {
             environmentId: EnvironmentId.make("environment:task-cancel-limit"),
             requestNamespace: "provider-session:task-cancel-limit",
@@ -352,6 +380,24 @@ describe("limitRecoveryCommand arming", () => {
             capabilities: new Set(["orchestration"]),
             issuedAt: 1,
           };
+          const viaTool = {
+            task: delegation.task,
+            mode: "async",
+            clientRequestId: "accepted",
+          } as const;
+          if (reset === "3 days") yield* service.delegateTask(scope, viaTool);
+          else yield* orchestrator.dispatch(delegation);
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+          const childThreadId = task.childThreadId!;
+          const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+          const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
+            .providerTurns[0]!;
+          const sweep = Effect.andThen(
+            Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
+            worker.drain(),
+          );
           const cancelTask = Effect.gen(function* () {
             const result = yield* service.cancelTask(scope, {
               taskId: task.id,
@@ -361,6 +407,9 @@ describe("limitRecoveryCommand arming", () => {
             return result.status;
           });
           const now = yield* DateTime.now;
+          const resetAt = DateTime.formatIso(
+            DateTime.addDuration(now, Duration.fromInputUnsafe(reset)),
+          );
           const childFailed = yield* watch(
             (event) =>
               event.type === "run.updated" &&
@@ -387,7 +436,7 @@ describe("limitRecoveryCommand arming", () => {
                   message: "Claude usage limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  resetAt,
                 },
                 threadDisposition: "reusable",
               },
@@ -410,6 +459,7 @@ describe("limitRecoveryCommand arming", () => {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
             const siblings = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+            const waiting = siblings.find((item) => item.id !== task.id)!;
             const parked = yield* Deferred.make<void>();
             const start = yield* worker
               .runOnce({
@@ -417,22 +467,92 @@ describe("limitRecoveryCommand arming", () => {
               })
               .pipe(Effect.forkScoped);
             yield* Deferred.await(parked);
-            yield* TestClock.adjust("59 seconds");
-            yield* orchestrator.dispatch(sibling);
-            assert.deepEqual(
-              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
-                (item) => item.id,
-              ),
-              siblings.map((item) => item.id),
-            );
-            assert.lengthOf(turns, 2);
-            yield* service.cancelTask(scope, {
-              taskId: siblings.find((item) => item.id !== task.id)!.id,
-              clientRequestId: "cancel-waiting",
-            });
-            yield* Fiber.join(start);
-            yield* TestClock.adjust("1 second");
-            assert.lengthOf(turns, 2);
+            if (reset === "3 days") {
+              // A reset this far out fails the start instead of holding it for days.
+              yield* Fiber.join(start);
+              const refused = yield* orchestrator.getThreadProjection(waiting.childThreadId!);
+              assert.deepEqual(
+                refused.runs.map((run) => [run.status, run.startedAt]),
+                [["failed", null]],
+              );
+              assert.deepEqual(
+                refused.turnItems.flatMap((item) =>
+                  item.type === "error" ? [[item.failure.class, item.failure.resetAt]] : [],
+                ),
+                [["usage_limit", resetAt]],
+              );
+              assert.lengthOf(turns, 2);
+              const delivery = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!
+                .delegatedCompletion!.delivery!;
+              // The wake ProviderContinuationService dispatches; this layer stubs its queue.
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("wake-parent"),
+                threadId: parentThreadId,
+                messageId: delivery.messageId,
+                text: "",
+                attachments: [],
+                dispatchMode: { type: "queue_after_active" },
+                createdBy: "agent",
+                creationSource: "server",
+                delegatedCompletion: {
+                  parentRunId: parentRun.id,
+                  generation: delivery.generation,
+                  taskIds: delivery.taskIds,
+                },
+              });
+              const wake = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.find(
+                (message) => message.id === delivery.messageId,
+              )!;
+              assert.include(
+                wake.text,
+                `[failed] in child thread ${waiting.childThreadId} (…${waiting.id.slice(-4)}):\nclaudeAgent has reached its usage limit for claude-test, so this task did not start. The limit resets at ${resetAt}.`,
+              );
+              const refusal = yield* service
+                .delegateTask(scope, { task: "Review again", mode: "async" })
+                .pipe(Effect.flip);
+              assert.equal(refusal.code, "provider_unavailable");
+              assert.include(refusal.message, `resets at ${resetAt}`);
+              assert.lengthOf(
+                (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
+                2,
+              );
+              assert.equal((yield* service.delegateTask(scope, viaTool)).taskId, task.id);
+              assert.equal(
+                (yield* service.capabilities(scope)).providers[0]!.usageLimitResetAt,
+                resetAt,
+              );
+              yield* sweep;
+              yield* TestClock.adjust(reset);
+              yield* sweep;
+              assert.deepEqual(
+                (yield* orchestrator.getThreadProjection(waiting.childThreadId!)).messages.map(
+                  (message) => message.text,
+                ),
+                ["Review the change", "Continue where you left off."],
+              );
+            } else {
+              assert.deepEqual((yield* service.taskStatus(scope, waiting.id)).startHeld, {
+                until: resetAt,
+                reason: "usage_limit",
+              });
+              yield* TestClock.adjust("59 seconds");
+              yield* orchestrator.dispatch(sibling);
+              assert.deepEqual(
+                (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
+                  (item) => item.id,
+                ),
+                siblings.map((item) => item.id),
+              );
+              assert.lengthOf(turns, 2);
+              yield* service.cancelTask(scope, {
+                taskId: waiting.id,
+                clientRequestId: "cancel-waiting",
+              });
+              yield* Fiber.join(start);
+              yield* TestClock.adjust("1 second");
+              assert.lengthOf(turns, 2);
+            }
           }
           assert.equal(cancelled, cancelStatus);
           if (cancel !== "never") yield* TestClock.adjust("1 minute");

@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -185,6 +186,201 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a confirmed reset over five minutes away refuses a delegated start, and a nearer one queues it",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const slot = { capacity: 4, release: Effect.void };
+      const context = { timedRetries: new Map<string, number>() };
+      const resetIn = (duration: Duration.Input) =>
+        Effect.map(DateTime.now, (now) =>
+          DateTime.formatIso(DateTime.addDuration(now, Duration.fromInputUnsafe(duration))),
+        );
+      const limited = Effect.fnUntraced(function* (instance: ProviderInstanceId, resetAt: string) {
+        const now = yield* DateTime.now;
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make(`limit:${instance}`),
+            providerThreadId,
+            startedAt: now,
+            status: "failed",
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              code: "usageLimitExceeded",
+              message: "You've hit your usage limit.",
+              retryable: false,
+              resetAt,
+            },
+          },
+          context,
+        );
+      });
+      const start = (instance: ProviderInstanceId, attempt: string) =>
+        launches.acquire(instance, threadId, RunAttemptId.make(attempt), slot).pipe(
+          Effect.flatMap((admission) =>
+            admission.limitedUntil === undefined
+              ? Effect.as(admission.valid, "started" as const)
+              : Effect.succeed(DateTime.formatIso(DateTime.makeUnsafe(admission.limitedUntil))),
+          ),
+          Effect.scoped,
+        );
+
+      // After a restart the stored limit is only a candidate: one start probes it.
+      const weekly = ProviderInstanceId.make("codex");
+      const reset = yield* resetIn("3 days");
+      yield* launches.observe(weekly, {
+        resetAt: reset,
+        updatedAt: yield* DateTime.now,
+        model: "gpt-test",
+      });
+      const probe = RunAttemptId.make("probe");
+      const probing = yield* launches.acquire(weekly, threadId, probe, slot);
+      assert.isTrue(yield* probing.valid);
+      const sibling = yield* start(weekly, "sibling").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 minute");
+      assert.isUndefined(sibling.pollUnsafe());
+      assert.deepEqual(yield* launches.startHold(RunAttemptId.make("sibling")), {
+        until: null,
+        reason: "provider_busy",
+      });
+      // The probe's failure confirms the reset while the sibling waits.
+      yield* limited(weekly, reset);
+      yield* launches.finish(probe, false);
+      assert.equal(yield* Fiber.join(sibling), reset);
+      assert.equal(yield* start(weekly, "later"), reset);
+
+      const hourly = ProviderInstanceId.make("claudeAgent");
+      const soon = yield* resetIn("4 minutes");
+      yield* limited(hourly, soon);
+      const queued = yield* start(hourly, "queued").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("3 minutes");
+      assert.isUndefined(queued.pollUnsafe());
+      assert.deepEqual(yield* launches.startHold(RunAttemptId.make("queued")), {
+        until: Date.parse(soon),
+        reason: "usage_limit",
+      });
+      yield* TestClock.adjust("1 minute");
+      assert.equal(yield* Fiber.join(queued), "started");
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
+it.effect("a short account hold does not hide a longer model reset from new delegations", () => {
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const instance = {
+    instanceId,
+    driverKind: "claudeAgent",
+    snapshot: {
+      getSnapshot: Effect.succeed({
+        models: [{ slug: "claude-opus" }, { slug: "claude-haiku" }],
+      }),
+    },
+  } as unknown as ProviderInstance;
+  const instances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+      ...empty,
+      getInstance: () => Effect.succeed(instance),
+      listInstances: Effect.succeed([instance]),
+    })),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    const at = (duration: Duration.Input) =>
+      DateTime.formatIso(DateTime.addDuration(now, Duration.fromInputUnsafe(duration)));
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("limit:opus"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Opus weekly limit reached.",
+          retryable: false,
+          resetAt: at("3 days"),
+        },
+      },
+      {
+        timedRetries: new Map(),
+        modelCooldown: {
+          model: "claude-opus",
+          resetAt: at("3 days"),
+          accountResetAt: at("2 minutes"),
+        },
+      },
+    );
+    const blocks = yield* launches.quotaBlocks;
+    assert.deepInclude(blocks, [instanceId, null, null]);
+    assert.deepInclude(blocks, [instanceId, "claude-opus", Date.parse(at("3 days"))]);
+    assert.deepInclude(blocks, [instanceId, "claude-haiku", null]);
+  }).pipe(Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(instances))));
+});
+
+it.effect("a long OpenCode reset on a workspace-only model refuses new delegations to it", () => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const instance = {
+    instanceId,
+    driverKind: "opencode",
+    snapshot: { getSnapshot: Effect.succeed({ models: [] }) },
+  } as unknown as ProviderInstance;
+  const instances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+      ...empty,
+      getInstance: () => Effect.succeed(instance),
+      listInstances: Effect.succeed([instance]),
+    })),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { days: 3 }));
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("limit:workspace-model"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Rate limit reached.",
+          retryable: false,
+          resetAt,
+        },
+      },
+      { timedRetries: new Map(), model: "project/model" },
+    );
+    const refused = yield* launches.refusedUntil(instanceId);
+    assert.equal(refused("project/model"), Date.parse(resetAt));
+    assert.isUndefined(refused("other/model"));
+    assert.isFalse((yield* launches.quotaBlocks).some(([, model]) => model === null));
+    const admission = yield* launches
+      .acquire(
+        instanceId,
+        threadId,
+        RunAttemptId.make("workspace-model"),
+        { capacity: 4, release: Effect.void },
+        "project/model",
+      )
+      .pipe(Effect.scoped);
+    assert.equal(admission.limitedUntil, Date.parse(resetAt));
+  }).pipe(Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(instances))));
+});
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
