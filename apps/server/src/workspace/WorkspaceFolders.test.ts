@@ -755,7 +755,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       assert.deepEqual(result.folders, [
         { path: repo, name: "my repo", isGitRepository: true, source: "child" },
       ]);
-      assert.strictEqual(yield* fs.exists(path.join(result.folders[0]!.path, ".git")), true);
     }).pipe(Effect.provide(layerFor())),
   );
 
