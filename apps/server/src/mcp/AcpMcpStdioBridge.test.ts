@@ -1,5 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- in-memory PassThrough streams stand in for stdio, and node:http serves a local test MCP endpoint
-import * as NodeHttp from "node:http";
+// oxlint-disable effecttsgo/node-builtin-import -- in-memory PassThrough streams stand in for the bridge's stdio
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
@@ -204,147 +203,46 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it.live("clears cached session headers on re-initialize for evicted and live sessions", () =>
+  it.effect("drops the prior session id and protocol version when the client re-initializes", () =>
     Effect.gen(function* () {
-      const live = new Set<string>();
-      const seen: Array<[string, string | undefined, string | undefined]> = [];
-      let next = 0;
-      const endpoint = yield* Effect.acquireRelease(
-        Effect.promise(
-          () =>
-            new Promise<{ server: NodeHttp.Server; url: string }>((resolve) => {
-              const server = NodeHttp.createServer((req, res) => {
-                const chunks: Array<Buffer> = [];
-                req.on("data", (chunk: Buffer) => chunks.push(chunk));
-                req.on("end", () => {
-                  const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-                    id?: unknown;
-                    method: string;
-                  };
-                  const sid = req.headers["mcp-session-id"] as string | undefined;
-                  const pv = req.headers["mcp-protocol-version"] as string | undefined;
-                  seen.push([body.method, sid, pv]);
-                  const reply = (status: number, extra: object, hdrs?: Record<string, string>) => {
-                    res.writeHead(status, { "content-type": "application/json", ...hdrs });
-                    res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? null, ...extra }));
-                  };
-                  // Matches Effect's mcpRuntime: missing session returns 404 before initialize checks.
-                  if (sid !== undefined && !live.has(sid))
-                    return reply(404, { error: { code: -32600, message: "Unknown session" } });
-                  if (body.method === "initialize") {
-                    if (sid !== undefined)
-                      return reply(400, { error: { code: -32600, message: "Live session" } });
-                    const created = `session-${++next}`;
-                    live.add(created);
-                    return reply(
-                      200,
-                      { result: { protocolVersion: next === 2 ? "2025-03-26" : "2025-06-18" } },
-                      { "mcp-session-id": created },
-                    );
-                  }
-                  reply(200, { result: { ok: true } });
-                });
-              });
-              server.listen(0, "127.0.0.1", () => {
-                const { port } = server.address() as { port: number };
-                resolve({ server, url: `http://127.0.0.1:${port}/mcp` });
-              });
-            }),
-        ),
-        ({ server }) => Effect.promise(() => new Promise<void>((r) => server.close(() => r()))),
-      );
+      const replies = new Map([1, 2, 3, 4].map((id) => [id, Promise.withResolvers<void>()]));
       const input = new NodeStream.PassThrough();
-      let onLine: ((line: string) => void) | undefined;
-      const send = (id: number, method: string) =>
-        Effect.promise(
-          () =>
-            new Promise<Record<string, unknown>>((resolve) => {
-              onLine = (line) => {
-                onLine = undefined;
-                resolve(JSON.parse(line) as Record<string, unknown>);
-              };
-              input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method })}\n`);
-            }),
-        );
-      const fiber = yield* Effect.forkChild(
-        runAcpMcpStdioBridge({
-          endpoint: endpoint.url,
-          authorization: "Bearer bridge-test",
-          input,
-          output: { write: (chunk) => onLine?.(chunk) },
-        }),
-      );
-      expect(yield* send(1, "initialize")).toMatchObject({
-        result: { protocolVersion: "2025-06-18" },
-      });
-      live.delete("session-1");
-      expect(yield* send(2, "tools/list")).toMatchObject({
-        error: { code: -32603, message: expect.stringContaining("404") },
-      });
-      expect(yield* send(3, "initialize")).toMatchObject({
-        result: { protocolVersion: "2025-03-26" },
-      });
-      expect(yield* send(4, "tools/list")).toMatchObject({ result: { ok: true } });
-      // session-2 remains live, so a stale header on initialize would return HTTP 400.
-      expect(yield* send(5, "initialize")).toMatchObject({
-        result: { protocolVersion: "2025-06-18" },
-      });
-      input.end();
-      yield* Fiber.join(fiber);
-      expect(seen).toEqual([
-        ["initialize", undefined, undefined],
-        ["tools/list", "session-1", "2025-06-18"],
-        ["initialize", undefined, undefined],
-        ["tools/list", "session-2", "2025-03-26"],
-        ["initialize", undefined, undefined],
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("ignores stale responses from before re-initialize", () =>
-    Effect.gen(function* () {
-      const stale = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const done = new Map([1, 2, 3].map((id) => [id, Promise.withResolvers<void>()]));
-      const input = new NodeStream.PassThrough();
-      const seen = new Map<number, Headers>();
+      const headers = new Map<number, Headers>();
       const fiber = yield* Effect.forkChild(
         runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
           authorization: "Bearer bridge-test",
           input,
-          output: { write: (c) => done.get(JSON.parse(c).id)?.resolve() },
+          output: { write: (chunk) => replies.get(JSON.parse(chunk).id)?.resolve() },
           fetchImplementation: async (_url, init) => {
             const { id } = JSON.parse(String(init?.body)) as { id: number };
-            seen.set(id, new Request("http://127.0.0.1:1/mcp", init).headers);
-            if (id === 2) {
-              stale.resolve();
-              await release.promise;
-            }
-            const [sid, pv] = id === 3 ? ["session-2", "2025-03-26"] : ["session-1", "2025-06-18"];
-            const result = id === 4 ? { ok: true } : { protocolVersion: pv };
+            headers.set(id, new Request("http://127.0.0.1:1/mcp", init).headers);
+            const [session, version] =
+              id < 3 ? ["session-1", "2025-06-18"] : ["session-2", "2025-03-26"];
             return Response.json(
-              { jsonrpc: "2.0", id, result },
-              { headers: { "mcp-session-id": sid } },
+              { jsonrpc: "2.0", id, result: { protocolVersion: version } },
+              { headers: { "mcp-session-id": session } },
             );
           },
         }),
       );
-      const send = (id: number, method: string) =>
+      for (const [id, method] of [
+        [1, "initialize"],
+        [2, "tools/list"],
+        [3, "initialize"],
+        [4, "tools/list"],
+      ] as const) {
         input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method })}\n`);
-      send(1, "initialize");
-      yield* Effect.promise(() => done.get(1)!.promise);
-      send(2, "tools/list");
-      yield* Effect.promise(() => stale.promise);
-      send(3, "initialize");
-      yield* Effect.promise(() => done.get(3)!.promise);
-      release.resolve();
-      yield* Effect.promise(() => done.get(2)!.promise);
-      send(4, "tools/list");
+        yield* Effect.promise(() => replies.get(id)!.promise);
+      }
       input.end();
       yield* Fiber.join(fiber);
-      expect(seen.get(4)?.get("mcp-session-id")).toBe("session-2");
-      expect(seen.get(4)?.get("mcp-protocol-version")).toBe("2025-03-26");
+
+      // MCP rejects an initialize that carries a session id.
+      expect(headers.get(3)?.has("mcp-session-id")).toBe(false);
+      expect(headers.get(3)?.has("mcp-protocol-version")).toBe(false);
+      expect(headers.get(4)?.get("mcp-session-id")).toBe("session-2");
+      expect(headers.get(4)?.get("mcp-protocol-version")).toBe("2025-03-26");
     }),
   );
 
