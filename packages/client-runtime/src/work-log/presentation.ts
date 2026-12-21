@@ -37,10 +37,39 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
+import { commandIsLoneSearch } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
+
+/** rg, grep and git grep exit 1 when nothing matched; providers report that as a failed command. */
+function commandSearchFoundNothing(item: OrchestrationV2TurnItem | undefined): boolean {
+  return (
+    item?.type === "command_execution" &&
+    item.status === "failed" &&
+    item.exitCode === 1 &&
+    commandIsLoneSearch(item.input)
+  );
+}
+
+export function turnItemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycleStatus {
+  switch (item.status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "inProgress";
+    case "idle":
+      return "idle";
+    case "completed":
+      return "completed";
+    case "failed":
+      return commandSearchFoundNothing(item) ? "completed" : "failed";
+    case "cancelled":
+    case "interrupted":
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
+  }
+}
 
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -377,6 +406,7 @@ function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
 ): boolean {
+  if (commandSearchFoundNothing(entry.structuredPayload)) return false;
   if (
     entry.tone === "error" ||
     entry.toolLifecycleStatus === "failed" ||

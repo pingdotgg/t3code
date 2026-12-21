@@ -33,6 +33,7 @@ import {
   isCommandCompletion,
   liveThoughtLine,
   toolItemForDisplay,
+  turnItemLifecycleStatus,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
   liveActivityToolStatus,
@@ -588,26 +589,8 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
     return item.status === "completed" ? "success" : "neutral";
   }
   if (!itemIsToolLike(item)) return null;
-  if (item.status === "failed") return "failure";
-  return item.status === "completed" ? "success" : "neutral";
-}
-
-function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycleStatus {
-  switch (item.status) {
-    case "pending":
-    case "running":
-    case "waiting":
-      return "inProgress";
-    case "idle":
-      return "idle";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-    case "interrupted":
-      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
-  }
+  const status = turnItemLifecycleStatus(item);
+  return status === "failed" ? "failure" : status === "completed" ? "success" : "neutral";
 }
 
 function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["tone"] {
@@ -899,7 +882,7 @@ function toWorkLogEntry(
     label: summary,
     tone: itemWorkLogTone(item),
     itemType: item.type,
-    toolLifecycleStatus: itemLifecycleStatus(item),
+    toolLifecycleStatus: turnItemLifecycleStatus(item),
     structuredPayload: item,
     ...(item.type === "user_input_request" && item.questionAnswer
       ? { questionAnswer: item.questionAnswer }
@@ -1216,7 +1199,7 @@ function toFeedActivity(
         : workEntryDisplayIndicatesToolFailure(workEntry)
           ? "failure"
           : itemStatus(item),
-    lifecycleStatus: itemLifecycleStatus(item),
+    lifecycleStatus: turnItemLifecycleStatus(item),
     workEntry,
     projectedItem: row,
   };

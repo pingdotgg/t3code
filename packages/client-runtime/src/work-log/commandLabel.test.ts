@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   commandDisplayText,
   commandHighlightLanguage,
+  commandIsLoneSearch,
   commandProgramName,
 } from "./commandLabel.ts";
 
@@ -224,5 +225,32 @@ describe("commandHighlightLanguage", () => {
     ["case $x in a) echo a;& b) echo b;; esac", "shellscript"],
   ] as const)("detects %s as %s", (command, language) => {
     expect(commandHighlightLanguage(command)).toBe(language);
+  });
+});
+
+describe("commandIsLoneSearch", () => {
+  it.each([
+    `rg -n "needle" src`,
+    `/bin/bash -lc 'rg -n "needle" src'`,
+    `grep -rn "a|b" src 2>/dev/null`,
+    "/usr/bin/grep -c needle file.txt",
+    "git grep -n needle",
+    "git --no-pager grep -n needle -- src",
+    "rg.exe needle",
+  ])("accepts %s", (command) => {
+    expect(commandIsLoneSearch(command)).toBe(true);
+  });
+
+  it.each([
+    "rg needle src | head",
+    "cd src && rg needle",
+    "rg needle src; exit 1",
+    "rg needle src\ntest -f out",
+    "git status",
+    "git -c grep.lineNumber=true status",
+    "ls grep",
+    "",
+  ])("rejects %s", (command) => {
+    expect(commandIsLoneSearch(command)).toBe(false);
   });
 });

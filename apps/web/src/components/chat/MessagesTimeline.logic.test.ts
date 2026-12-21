@@ -972,6 +972,82 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it.each([
+    { exitCode: 1, status: "completed" },
+    { exitCode: 2, status: "failed" },
+  ] as const)(
+    "shows a search that exits $exitCode as a $status command row",
+    ({ exitCode, status }) => {
+      const threadId = ThreadId.make("search-thread");
+      const runId = RunId.make("search-run");
+      const at = (second: number) =>
+        DateTime.makeUnsafe(new Date(Date.UTC(2026, 10, 2, 9, 0, second)).toISOString());
+      const base = (id: string, ordinal: number, second: number) => ({
+        id: TurnItemId.make(id),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: null,
+        startedAt: at(second),
+        completedAt: at(second),
+        updatedAt: at(second),
+      });
+      const items = [
+        {
+          ...base("prompt", 1, 0),
+          type: "user_message" as const,
+          messageId: MessageId.make("prompt"),
+          text: "Search",
+          attachments: [],
+          inputIntent: "turn_start" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        },
+        {
+          ...base("search", 2, 1),
+          type: "command_execution" as const,
+          status: "failed" as const,
+          input: `/bin/bash -lc 'rg -n "this-string-does-not-exist" src'`,
+          exitCode,
+        },
+        {
+          ...base("answer", 3, 2),
+          type: "assistant_message" as const,
+          messageId: MessageId.make("answer"),
+          text: "No matches.",
+          streaming: false,
+        },
+      ].map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      }));
+      const rows = deriveMessagesTimelineRows({
+        toolCallVisibility: "showAll",
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items,
+          optimisticMessages: [],
+        }),
+        latestRun: null,
+        isWorking: false,
+        expandedRunIds: new Set([runId]),
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const shown = rows.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
+      expect(shown).toMatchObject([{ id: "search", toolLifecycleStatus: status }]);
+    },
+  );
+
   it("keeps answered questions in their own row outside tool groups and turn folds", () => {
     const threadId = ThreadId.make("answered-question-thread");
     const runId = RunId.make("answered-question-run");

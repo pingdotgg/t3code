@@ -718,6 +718,30 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it.each([
+    { exitCode: 1, status: "success", lifecycleStatus: "completed" },
+    { exitCode: 2, status: "failure", lifecycleStatus: "failed" },
+  ] as const)(
+    "reads a search that exits $exitCode as $lifecycleStatus",
+    ({ exitCode, status, lifecycleStatus }) => {
+      // Antigravity keeps its own exit summary as output, which the wire omits.
+      const search: OrchestrationV2TurnItem = {
+        ...base("item-search", "2026-06-20T00:00:02.000Z", 1),
+        type: "command_execution",
+        status: "failed",
+        input: 'rg -n "this-string-does-not-exist" src',
+        exitCode,
+        outputIndicatesFailure: true,
+        outputOmitted: true,
+      };
+      const feed = buildThreadFeed([projected(userMessage(), 0), projected(search, 1)]);
+      const activities = feed.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      );
+      expect(activities).toMatchObject([{ status, lifecycleStatus }]);
+    },
+  );
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {
