@@ -656,9 +656,11 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let pendingRelease: Promise<void> | undefined;
     try {
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
+      else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -795,7 +797,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(pendingRelease);
     }
   }
 
@@ -806,8 +808,9 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
+    if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);

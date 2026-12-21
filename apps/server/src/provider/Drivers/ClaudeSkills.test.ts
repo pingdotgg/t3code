@@ -623,9 +623,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
 
-      for (const [description, comment] of [
-        ["Browser automation + AI test authoring via kane-cli: run browser objectives, ...", ""],
-        ['Read C:\\skills\\guide#tag: continue with "quoted".', " # trailing: comment"],
+      for (const [description, comment, extraLine] of [
+        [
+          "Browser automation + AI test authoring via kane-cli: run browser objectives, ...",
+          "",
+          "",
+        ],
+        ['Read C:\\skills\\guide#tag: continue with "quoted".', " # trailing: comment", ""],
+        ["Run: now", "   ", "foo:bar: [baz]"],
+        ["Steps:", "   ", ""],
       ] as const) {
         yield* writeSkill(
           path.join(configDir, "skills"),
@@ -634,6 +640,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
             "---",
             "name: frontmatter-alias",
             `description: ${description}${comment}`,
+            ...(extraLine ? [extraLine] : []),
             "allowed-tools: [Read, Write]",
             "disable-model-invocation: yes",
             "user-invocable: no",
