@@ -1044,6 +1044,10 @@ function threadSettlement(
   };
 }
 
+function isoOrNull(at: DateTime.Utc | null | undefined): string | null {
+  return at == null ? null : DateTime.formatIso(at);
+}
+
 function threadSnooze(
   thread: Parameters<typeof isSnoozed>[0],
   nowMs: number,
@@ -1149,6 +1153,7 @@ function listItemFromShell(
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
+    lastVisitedAt: isoOrNull(shell.lastVisitedAt),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
@@ -1253,6 +1258,7 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
+    lastVisitedAt: isoOrNull(projection.thread.lastVisitedAt),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),

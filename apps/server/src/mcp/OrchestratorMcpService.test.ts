@@ -4718,6 +4718,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       ...shell("thread:c-settled", "project:c", false),
       settledOverride: "settled",
       settledAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-01-02T00:00:05Z"),
     },
     {
       ...shell("thread:c-awaiting-command", "project:c", false),
@@ -4792,6 +4793,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
               { taskId: "task-tests", kind: "command", awaited: true },
             ],
           ],
+        ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("lists when the user last opened each thread", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:c") });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [thread.threadId, thread.lastVisitedAt]),
+        [
+          ["thread:c-settled", "2026-01-02T00:00:05.000Z"],
+          ["thread:c-awaiting-command", null],
         ],
       );
     }).pipe(Effect.provide(service)),
