@@ -14,7 +14,10 @@ import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration"
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import { decideGuestMessageSend, decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import { queuedRunCancellationEvents } from "@t3tools/shared/orchestrationV2QueuedRuns";
-import { isActivityRunForShell } from "@t3tools/shared/orchestrationV2ThreadShell";
+import {
+  isActivityRunForShell,
+  isInterruptibleRunForShell,
+} from "@t3tools/shared/orchestrationV2ThreadShell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -443,6 +446,41 @@ export const install = (
               providerInstanceId: projection.thread.providerInstanceId,
               occurredAt: now,
               payload: decided.success,
+            },
+          ]);
+        }
+        case "run.interrupt":
+        case "thread.stop": {
+          // The server records the Stop on the run; the provider confirms it or the server marks
+          // it unresponsive later, which a story emits.
+          const projection = threads.projection(command.threadId);
+          const run =
+            command.type === "run.interrupt"
+              ? projection?.runs.find((candidate) => candidate.id === command.runId)
+              : projection?.runs.filter(isInterruptibleRunForShell).at(-1);
+          if (projection === undefined || run === undefined) break;
+          const { item } = Timeline.item(
+            command.threadId,
+            Math.max(-1, ...projection.turnItems.map((other) => other.ordinal)) + 1,
+            {
+              id: `interrupt-${command.commandId}`,
+              type: "run_interrupt_request",
+              runId: run.id,
+              status: "running",
+              title: "Interrupt",
+              message: "Stopped by user",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          );
+          return threads.emit(command.threadId, [
+            {
+              type: "turn-item.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: item,
             },
           ]);
         }

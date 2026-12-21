@@ -1,4 +1,5 @@
 import {
+  type OrchestrationV2CommandOutputFrame,
   EventId,
   type OrchestrationV2DomainEvent,
   ORCHESTRATION_V2_WS_METHODS,
@@ -48,6 +49,10 @@ export interface FakeTimeline {
    * history gaps loads on request; none unless set.
    */
   readonly gap?: FakeHistoryPage;
+  /** What a command's output stream sends first, by the command's item id. */
+  readonly commandOutput?: Readonly<
+    Record<string, ReadonlyArray<OrchestrationV2CommandOutputFrame>>
+  >;
 }
 
 /** Thread detail: each thread's timeline, and the prompt the server suggests next. */
@@ -199,6 +204,15 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       return [snapshot, { kind: "synchronized" }];
     },
   );
+  const commandOutputs = subscription(
+    ctx.host,
+    ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+    ({ threadId, itemId }) => {
+      const frames = timelines[threadId]?.commandOutput?.[itemId];
+      if (frames === undefined) ctx.miss(`output of command ${itemId} on ${threadId}`);
+      return frames ?? [];
+    },
+  );
   const projectionReads = answer(
     ctx.host,
     ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
@@ -220,9 +234,18 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         : [{ runId: RunId.make("run-1"), text: options.suggestion }],
   );
 
+  // A timeline's row starts as the server derives it, so its goal, work and run agree.
+  for (const threadId of Object.keys(timelines)) {
+    const projection = projectionOf(threadId);
+    if (projection !== undefined) {
+      shell.setRow(threadShellFromProjection(projection, threadPullRequestsOf));
+    }
+  }
+
   return {
     loads,
     historyReads,
+    commandOutputs,
     historyPage,
     snapshotOf,
     streams,

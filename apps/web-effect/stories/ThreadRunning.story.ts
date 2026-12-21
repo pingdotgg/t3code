@@ -1,0 +1,151 @@
+import { ORCHESTRATION_V2_WS_METHODS, ProviderThreadId, RunId } from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import type { FakeTimeline } from "../testkit/server/Threads.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import { PlayServers } from "../testkit/PlayApp.ts";
+import { threadApp } from "../testkit/ThreadHost.ts";
+
+const THREAD = "thread-1";
+const PROVIDER_THREAD = "provider-thread-1";
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const button = (name: string) => HtmlLocator.role("button", { name });
+
+/** The audit the first turn left running in the background. */
+const audit = Turns.item(4, {
+  id: "bash-1",
+  type: "command_execution",
+  title: "Audit",
+  input: "python3 audit.py -j 6",
+  output: "",
+  status: "running",
+  completedAt: null,
+});
+
+/** The clamp thread with `runs`, its provider conversation holding a paused goal. */
+const appWith = (
+  runs: NonNullable<NonNullable<FakeTimeline["projection"]>["runs"]>,
+  extra: Partial<FakeTimeline> = {},
+  backgroundAudit = false,
+) =>
+  threadApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+      threads: {
+        timelines: {
+          [THREAD]: {
+            projection: {
+              ...clampTurn,
+              runs,
+              turnItems: [
+                ...clampTurn.visibleTurnItems.map((row) => row.item),
+                ...(backgroundAudit ? [audit.item] : []),
+              ],
+              providerThreads: [
+                Timeline.providerThread(THREAD, PROVIDER_THREAD, {
+                  lastRunOrdinal: runs.length,
+                  goal: { objective: "Ship the release", status: "paused" },
+                }),
+              ],
+            },
+            record: { activeProviderThreadId: ProviderThreadId.make(PROVIDER_THREAD) },
+            ...extra,
+          },
+        },
+      },
+      answers: {
+        // The server stops the turn, but the agent's process is still going.
+        [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: () => ({
+          outcome: "releasing",
+          sharedWithThreadIds: [],
+        }),
+      },
+    },
+  });
+
+it.effect(
+  "work a finished turn left running streams its output under its command, and the goal opens its objective",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Running · Audit")).toExist();
+
+      // apps/web shows the work inline under the line, not in a dialog.
+      yield* play.click(button("Details"));
+      yield* play.expect(HtmlLocator.role("region", { name: "Background work" })).toExist();
+      yield* play.expect(button("Hide")).toHaveAttributes({ "aria-expanded": "true" });
+      // The command reads as words whether or not the grammar has loaded.
+      yield* play.expect(Locator.text("audit.py")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("region", { name: "Output" }))
+        .toHaveText("Earlier output not showncollecting 6 modules");
+      yield* play.click(button("Hide"));
+      yield* play.expect(HtmlLocator.role("region", { name: "Background work" })).toBeAbsent();
+      yield* play.expect(button("Details")).toHaveAttributes({ "aria-expanded": "false" });
+
+      yield* play.click(button("Goal paused"));
+      yield* play
+        .expect(HtmlLocator.role("dialog", { name: "Goal objective" }))
+        .toHaveText("Ship the release");
+    }).pipe(
+      Effect.provide(
+        appWith(
+          [Turns.run("run-1", 1, "completed", "msg-user")],
+          {
+            commandOutput: {
+              [audit.item.id]: [
+                { kind: "replace", text: "collecting 6 modules\n", truncated: true, running: true },
+              ],
+            },
+          },
+          true,
+        ),
+      ),
+    ),
+);
+
+it.effect("a Stop goes from Stopping to unanswered, and Force stop says what it did", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.click(button("Stop generation"));
+    yield* play.expect(Locator.text("Stopping")).toExist();
+    yield* play.expect(button("Force stop")).toBeAbsent();
+
+    // The provider never confirms, so the server marks the Stop unanswered.
+    const request = server.threads
+      .projection(THREAD)
+      ?.turnItems.find((item) => item.type === "run_interrupt_request");
+    assert.strictEqual(request?.runId, "run-2");
+    server.threads.emit(THREAD, [
+      {
+        type: "turn-item.updated",
+        threadId: request!.threadId,
+        runId: RunId.make("run-2"),
+        occurredAt: Timeline.at(30),
+        payload: { ...request!, unresponsiveAt: Timeline.at(30) },
+      },
+    ]);
+    yield* play.expect(HtmlLocator.role("alert")).toExist();
+    yield* play.expect(Locator.text("Agent not responding to Stop")).toExist();
+    yield* play.click(button("Force stop"));
+    yield* play.expect(Locator.text("Turn stopped; the agent is still shutting down")).toExist();
+  }).pipe(
+    Effect.provide(
+      appWith([
+        Turns.run("run-1", 1, "completed", "msg-user"),
+        Turns.run("run-2", 2, "running", "msg-user", { completedAt: null }),
+      ]),
+    ),
+  ),
+);

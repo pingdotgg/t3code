@@ -5,6 +5,7 @@ import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -42,6 +43,7 @@ const decodeMessage = Schema.decodeSync(OrchestrationV2ConversationMessage);
 const decodeCheckpointScope = Schema.decodeSync(OrchestrationV2CheckpointScope);
 const decodeCheckpoint = Schema.decodeSync(OrchestrationV2Checkpoint);
 const decodeProviderSession = Schema.decodeSync(OrchestrationV2ProviderSession);
+const decodeProviderThread = Schema.decodeSync(OrchestrationV2ProviderThread);
 
 /** 2026-11-01 12:00 plus `seconds`. */
 export const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));
@@ -306,5 +308,30 @@ export const providerSession = (
     createdAt: at(0),
     updatedAt: at(0),
     lastError: null,
+    ...fields,
+  });
+
+/** The provider's conversation behind `threadId`, active in the Replay instance. */
+export const providerThread = (
+  threadId: string,
+  id: string,
+  fields: Partial<typeof OrchestrationV2ProviderThread.Encoded> = {},
+) =>
+  decodeProviderThread({
+    id,
+    driver: "devReplay",
+    providerInstanceId: "devReplay",
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: at(0),
+    updatedAt: at(0),
     ...fields,
   });
