@@ -64,17 +64,23 @@ export function resolvePendingHandoff(
     )
       started = run;
   }
-  // A fresh session starts without the earlier conversation, so nothing is handed off to it,
-  // from `/clear` until its run starts (including when later runs are queued behind it). A fresh
-  // run cancelled before starting no longer counts, and a scheduled task's fresh run is a side
-  // conversation that leaves the thread's in place.
+  // A fresh session starts without the earlier conversation, so nothing is handed off while it is
+  // starting or queued behind an active run. On an idle thread a manual send runs ahead of held or
+  // usage-limited queued runs; cancelled or scheduled fresh runs leave the conversation intact.
+  const hasActiveRun = projection.runs.some(
+    (run) =>
+      run.status === "preparing" ||
+      run.status === "starting" ||
+      run.status === "running" ||
+      run.status === "waiting",
+  );
   const startedOrdinal = started?.ordinal ?? 0;
   if (
     projection.runs.some(
       (run) =>
         run.freshContext === true &&
         run.startedAt === null &&
-        (run.status === "queued" ||
+        ((hasActiveRun && run.status === "queued") ||
           ((run.status === "preparing" || run.status === "starting") &&
             run.ordinal > startedOrdinal)) &&
         !isScheduledFresh(run),
