@@ -23923,5 +23923,14 @@
   "8b20245acb50edfd": "Mes siguiente",
   "053bc9c11b69207e": "Actualiza este entorno para consultar ventanas personalizadas de más de 24 horas.",
   "ffb910c63274fbd4": ["Hoy, ", ["date"]],
-  "747726b231f0889c": [["label"], ", seleccionado"]
+  "747726b231f0889c": [["label"], ", seleccionado"],
+  "92675206a6fb51c0": "Esfera de reloj",
+  "30a296254584725e": "Digital",
+  "2a7e206d7711667b": "Selector de hora",
+  "48c0f0701862c6b7": "Restablecer el selector de hora al valor predeterminado",
+  "cc9758fb5f6e2f66": "Elige las horas en una esfera de reloj o en listas digitales.",
+  "ccd2549ced4be19f": "reloj esfera analógico digital lista hora minuto",
+  "a8a31561d15077a0": "Minuto",
+  "dce44aec1cd0bc97": "AM o PM",
+  "2828a9eb023d965e": "Elegir hora"
 }

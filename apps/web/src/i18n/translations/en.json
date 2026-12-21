@@ -23615,5 +23615,14 @@
   "8b20245acb50edfd": "Next month",
   "053bc9c11b69207e": "Update this environment to report custom windows longer than 24 hours.",
   "ffb910c63274fbd4": ["Today, ", ["date"]],
-  "747726b231f0889c": [["label"], ", selected"]
+  "747726b231f0889c": [["label"], ", selected"],
+  "92675206a6fb51c0": "Clock dial",
+  "30a296254584725e": "Digital",
+  "2a7e206d7711667b": "Time picker",
+  "48c0f0701862c6b7": "Reset time picker to default",
+  "cc9758fb5f6e2f66": "Choose times on a clock dial or from digital lists.",
+  "ccd2549ced4be19f": "clock dial analog digital list hour minute",
+  "a8a31561d15077a0": "Minute",
+  "dce44aec1cd0bc97": "AM or PM",
+  "2828a9eb023d965e": "Choose time"
 }

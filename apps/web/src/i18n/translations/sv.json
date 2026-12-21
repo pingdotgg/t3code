@@ -23756,5 +23756,14 @@
   "8b20245acb50edfd": "Nästa månad",
   "053bc9c11b69207e": "Uppdatera den här miljön för att visa användning för anpassade perioder som är längre än 24 timmar.",
   "ffb910c63274fbd4": ["Idag, ", ["date"]],
-  "747726b231f0889c": [["label"], ", vald"]
+  "747726b231f0889c": [["label"], ", vald"],
+  "92675206a6fb51c0": "Urtavla",
+  "30a296254584725e": "Digital",
+  "2a7e206d7711667b": "Tidsväljare",
+  "48c0f0701862c6b7": "Återställ tidsväljaren till standard",
+  "cc9758fb5f6e2f66": "Välj tider på en urtavla eller i digitala listor.",
+  "ccd2549ced4be19f": "klocka urtavla analog digital lista timme minut",
+  "a8a31561d15077a0": "Minut",
+  "dce44aec1cd0bc97": "AM eller PM",
+  "2828a9eb023d965e": "Välj tid"
 }

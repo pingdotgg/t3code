@@ -23994,5 +23994,14 @@
   "8b20245acb50edfd": "Nächster Monat",
   "053bc9c11b69207e": "Aktualisiere diese Umgebung, damit sie benutzerdefinierte Zeiträume von mehr als 24 Stunden melden kann.",
   "ffb910c63274fbd4": ["Heute, ", ["date"]],
-  "747726b231f0889c": [["label"], ", ausgewählt"]
+  "747726b231f0889c": [["label"], ", ausgewählt"],
+  "92675206a6fb51c0": "Zifferblatt",
+  "30a296254584725e": "Digital",
+  "2a7e206d7711667b": "Uhrzeitauswahl",
+  "48c0f0701862c6b7": "Uhrzeitauswahl auf Standard zurücksetzen",
+  "cc9758fb5f6e2f66": "Wähle Uhrzeiten auf einem Zifferblatt oder in digitalen Listen.",
+  "ccd2549ced4be19f": "uhr zifferblatt analog digital liste stunde minute",
+  "a8a31561d15077a0": "Minute",
+  "dce44aec1cd0bc97": "AM oder PM",
+  "2828a9eb023d965e": "Uhrzeit wählen"
 }

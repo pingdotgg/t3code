@@ -8,8 +8,8 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Calendar } from "../ui/calendar";
-import { Input } from "../ui/input";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { TimePicker } from "../ui/time-picker";
 import {
   cachedFormatter,
   customUsageBoundsError,
@@ -66,12 +66,14 @@ export function UsageCustomWindow({
     start === null || end === null
       ? "invalidTime"
       : nextBounds && customUsageBoundsError(nextBounds, now.getTime());
+  const errorMessages = {
+    invalidTime: m(ERROR_MESSAGES.invalidTime),
+    future: m(ERROR_MESSAGES.future),
+    order: m(ERROR_MESSAGES.order),
+    duration: m(ERROR_MESSAGES.duration(MAX_CUSTOM_USAGE_WINDOW_MS / (24 * 60 * 60 * 1_000))),
+  };
   const status = error
-    ? m(
-        error === "duration"
-          ? ERROR_MESSAGES.duration(MAX_CUSTOM_USAGE_WINDOW_MS / (24 * 60 * 60 * 1_000))
-          : ERROR_MESSAGES[error],
-      )
+    ? errorMessages[error]
     : nextBounds
       ? gt`Local time`
       : editing === "start"
@@ -154,17 +156,15 @@ export function UsageCustomWindow({
                     <span className="text-xs font-normal text-muted-foreground">{dateLabel}</span>
                   </span>
                 </Button>
-                <Input
+                <TimePicker
                   ref={endpoint === "start" ? startTimeRef : endTimeRef}
-                  nativeInput
                   size="compact"
-                  type="time"
                   aria-label={endpoint === "start" ? gt`Start time` : gt`End time`}
                   aria-invalid={instant === null || (instant !== undefined && instant > now)}
                   value={time}
                   disabled={day === undefined}
-                  onChange={(event) => {
-                    setDraft({ ...draft, [endpoint]: { day, time: event.target.value } });
+                  onChange={(next) => {
+                    setDraft({ ...draft, [endpoint]: { day, time: next } });
                     setNow(new Date());
                   }}
                 />
@@ -201,23 +201,34 @@ export function UsageCustomWindow({
           }}
         />
         <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-          <span
-            role="status"
-            className={cn(
-              "me-auto text-xs",
-              error ? "text-destructive-foreground" : "text-muted-foreground",
-            )}
-          >
-            {status}
+          {/* Every error holds its space: pressing Save commits a typed time, and a status that
+              rewrapped then would move Save away from the click. */}
+          <span className="me-auto grid min-w-0 items-center text-xs">
+            {Object.values(errorMessages).map((message) => (
+              <span key={message} aria-hidden className="invisible col-start-1 row-start-1">
+                {message}
+              </span>
+            ))}
+            <span
+              role="status"
+              className={cn(
+                "col-start-1 row-start-1",
+                error ? "text-destructive-foreground" : "text-muted-foreground",
+              )}
+            >
+              {status}
+            </span>
           </span>
           <PopoverClose render={<Button variant="ghost" size="sm" />}>
             <T>Cancel</T>
           </PopoverClose>
           <Button
             size="sm"
-            disabled={!nextBounds || Boolean(error)}
+            // Not `disabled`: a typed time commits when focus leaves its field, and a disabled
+            // button would swallow the click that does so.
+            aria-disabled={!nextBounds || Boolean(error) || undefined}
             onClick={() => {
-              if (!nextBounds) return;
+              if (!nextBounds || error) return;
               const saveNow = new Date();
               setNow(saveNow);
               if (customUsageBoundsError(nextBounds, saveNow.getTime())) return;

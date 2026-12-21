@@ -24031,5 +24031,14 @@
   "8b20245acb50edfd": "Mois suivant",
   "053bc9c11b69207e": "Mettez cet environnement à jour pour consulter des périodes personnalisées de plus de 24 heures.",
   "ffb910c63274fbd4": ["Aujourd’hui, ", ["date"]],
-  "747726b231f0889c": [["label"], ", sélectionné"]
+  "747726b231f0889c": [["label"], ", sélectionné"],
+  "92675206a6fb51c0": "Cadran d’horloge",
+  "30a296254584725e": "Numérique",
+  "2a7e206d7711667b": "Sélecteur d’heure",
+  "48c0f0701862c6b7": "Réinitialiser le sélecteur d’heure à la valeur par défaut",
+  "cc9758fb5f6e2f66": "Choisissez les heures sur un cadran d’horloge ou dans des listes numériques.",
+  "ccd2549ced4be19f": "horloge cadran analogique numérique liste heure minute",
+  "a8a31561d15077a0": "Minute",
+  "dce44aec1cd0bc97": "AM ou PM",
+  "2828a9eb023d965e": "Choisir l’heure"
 }

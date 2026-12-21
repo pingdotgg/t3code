@@ -23932,5 +23932,14 @@
   "8b20245acb50edfd": "Próximo mês",
   "053bc9c11b69207e": "Atualize este ambiente para consultar períodos personalizados de mais de 24 horas.",
   "ffb910c63274fbd4": ["Hoje, ", ["date"]],
-  "747726b231f0889c": [["label"], ", selecionado"]
+  "747726b231f0889c": [["label"], ", selecionado"],
+  "92675206a6fb51c0": "Mostrador de relógio",
+  "30a296254584725e": "Digital",
+  "2a7e206d7711667b": "Seletor de horário",
+  "48c0f0701862c6b7": "Redefinir o seletor de horário para o padrão",
+  "cc9758fb5f6e2f66": "Escolha horários em um mostrador de relógio ou em listas digitais.",
+  "ccd2549ced4be19f": "relógio mostrador analógico digital lista hora minuto",
+  "a8a31561d15077a0": "Minuto",
+  "dce44aec1cd0bc97": "AM ou PM",
+  "2828a9eb023d965e": "Escolher horário"
 }

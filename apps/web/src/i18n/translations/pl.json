@@ -25628,5 +25628,14 @@
   "8b20245acb50edfd": "Następny miesiąc",
   "053bc9c11b69207e": "Zaktualizuj to środowisko, aby wyświetlać użycie z niestandardowych okresów dłuższych niż 24 godziny.",
   "ffb910c63274fbd4": ["Dzisiaj, ", ["date"]],
-  "747726b231f0889c": [["label"], ", wybrano"]
+  "747726b231f0889c": [["label"], ", wybrano"],
+  "92675206a6fb51c0": "Tarcza zegara",
+  "30a296254584725e": "Cyfrowy",
+  "2a7e206d7711667b": "Wybór godziny",
+  "48c0f0701862c6b7": "Zresetuj wybór godziny do domyślnego",
+  "cc9758fb5f6e2f66": "Wybieraj godziny na tarczy zegara lub z cyfrowych list.",
+  "ccd2549ced4be19f": "zegar tarcza analogowy cyfrowy lista godzina minuta",
+  "a8a31561d15077a0": "Minuta",
+  "dce44aec1cd0bc97": "AM lub PM",
+  "2828a9eb023d965e": "Wybierz godzinę"
 }

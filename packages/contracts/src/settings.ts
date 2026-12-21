@@ -85,6 +85,10 @@ export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"])
 export type TimestampFormat = typeof TimestampFormat.Type;
 const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
 
+export const TimePickerStyle = Schema.Literals(["dial", "digital"]);
+export type TimePickerStyle = typeof TimePickerStyle.Type;
+const DEFAULT_TIME_PICKER_STYLE: TimePickerStyle = "dial";
+
 export const DiffLayout = Schema.Literals(["stacked", "split"]);
 export type DiffLayout = typeof DiffLayout.Type;
 const DEFAULT_DIFF_LAYOUT: DiffLayout = "stacked";
@@ -624,6 +628,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   timestampFormat: TimestampFormat.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIMESTAMP_FORMAT)),
+  ),
+  timePickerStyle: TimePickerStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIME_PICKER_STYLE)),
   ),
   // Superseded by voiceMicrophones; read only to seed an empty order.
   voiceMicrophone: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),

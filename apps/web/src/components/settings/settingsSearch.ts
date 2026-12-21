@@ -912,6 +912,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("timestamp clock locale system browser os 12 hour 24 hour")],
   },
   {
+    id: "time-picker",
+    title: msg("Time picker"),
+    to: "/settings/general",
+    searchTerms: [msg("clock dial analog digital list hour minute")],
+  },
+  {
     id: "response-streaming",
     title: msg("Response streaming"),
     to: "/settings/threads",

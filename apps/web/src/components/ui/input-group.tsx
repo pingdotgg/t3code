@@ -14,6 +14,7 @@ const inputGroupVariants = cva(
     variants: {
       size: {
         default: null,
+        compact: "rounded-md before:rounded-[calc(var(--radius-md)-1px)]",
         lg: "h-9",
       },
       variant: {
