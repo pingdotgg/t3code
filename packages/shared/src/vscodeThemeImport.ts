@@ -524,7 +524,7 @@ export function pairVsCodeThemes(
       .replace(/^[\s\-–—:/|·•]+|[\s\-–—:/|·•]+$/g, "");
   };
 
-  type Group = { label: string; light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
+  type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
   const groups = new Map<string, Group>();
   const passthrough: Array<{ theme: ThemeDefinition; order: number }> = [];
   themes.forEach((theme, order) => {
@@ -533,14 +533,13 @@ export function pairVsCodeThemes(
       passthrough.push({ theme, order });
       return;
     }
-    const groupKey = key.toLowerCase();
-    const group = groups.get(groupKey) ?? { label: key, light: [], dark: [], order };
+    const group = groups.get(key) ?? { light: [], dark: [], order };
     group[theme.appearance].push(theme);
-    groups.set(groupKey, group);
+    groups.set(key, group);
   });
 
   const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     const [light] = group.light;
     const [dark] = group.dark;
     // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
@@ -552,7 +551,7 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
-        const generatedId = themeIdFromName(group.label);
+        const generatedId = themeIdFromName(key);
         paired.push({
           order: group.order,
           theme: parseThemeFile({
@@ -562,7 +561,7 @@ export function pairVsCodeThemes(
               : isReservedThemeId(generatedId)
                 ? { id: `${generatedId}-vscode` }
                 : {}),
-            name: group.label,
+            name: key,
             appearance: "light",
             colors: light.colors,
             variants: { dark: dark.colors },

@@ -236,7 +236,7 @@ describe("VS Code theme import", () => {
     expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
   });
 
-  it("pairs non-Latin names case-insensitively and leaves non-alphanumeric bases unpaired", () => {
+  it("pairs non-Latin names and leaves non-alphanumeric bases unpaired", () => {
     const make = (name: string, type: "light" | "dark") =>
       parseVsCodeThemeFile({
         name,
@@ -252,7 +252,7 @@ describe("VS Code theme import", () => {
       make("海 Light", "light"),
       make("海 Dark", "dark"),
       make("Москва Light", "light"),
-      make("москва Dark", "dark"),
+      make("Москва Dark", "dark"),
     ]);
 
     expect(paired.map((theme) => theme.label)).toEqual(["桜", "海", "Москва"]);
@@ -272,6 +272,14 @@ describe("VS Code theme import", () => {
         make("Dark", "dark"),
       ]).map((theme) => theme.label),
     ).toEqual(["*** Light", "*** Dark", "Light", "Dark"]);
+
+    expect(
+      pairVsCodeThemes([
+        make("Solar Light", "light"),
+        make("Solar Dark", "dark"),
+        make("Light SOLAR", "light"),
+      ]).map((theme) => theme.label),
+    ).toEqual(["Solar", "Light SOLAR"]);
   });
 
   it("tells same-named variants apart by their file names", () => {
