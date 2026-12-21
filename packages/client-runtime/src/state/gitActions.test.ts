@@ -1,6 +1,6 @@
 import { type VcsStatusResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveQuickAction } from "./gitActions.ts";
+import { buildMenuItems, getGitActionDisabledReason, resolveQuickAction } from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -44,5 +44,52 @@ describe("git action copy", () => {
       kind: "run_action",
       action: "push",
     });
+  });
+
+  it("hides push and PR actions when tracking a local branch with no remote", () => {
+    const localTracking = status({ hasPrimaryRemote: false, hasUpstream: true, aheadCount: 1 });
+    const items = buildMenuItems(localTracking, false, false);
+    const pushItem = items.find((item) => item.id === "push");
+    const prItem = items.find((item) => item.id === "pr");
+    expect(pushItem?.disabled).toBe(true);
+    expect(prItem?.disabled).toBe(true);
+    expect(
+      getGitActionDisabledReason({
+        item: pushItem!,
+        gitStatus: localTracking,
+        isBusy: false,
+        hasOriginRemote: false,
+      }),
+    ).toBe('Add an "origin" remote before pushing.');
+    expect(
+      getGitActionDisabledReason({
+        item: prItem!,
+        gitStatus: localTracking,
+        isBusy: false,
+        hasOriginRemote: false,
+      }),
+    ).toBe('Add an "origin" remote before creating a PR.');
+    expect(
+      resolveQuickAction({ ...localTracking, hasWorkingTreeChanges: true }, false, false, false),
+    ).toMatchObject({ kind: "run_action", action: "commit", disabled: false });
+    expect(resolveQuickAction(localTracking, false, false, false)).toMatchObject({
+      kind: "show_hint",
+      label: "Push",
+      disabled: true,
+    });
+    expect(
+      resolveQuickAction(
+        { ...localTracking, aheadCount: 0, aheadOfDefaultCount: 1 },
+        false,
+        false,
+        false,
+      ),
+    ).toMatchObject({ kind: "show_hint", label: "Push", disabled: true });
+    expect(
+      resolveQuickAction({ ...localTracking, aheadCount: 0, behindCount: 1 }, false, false, false),
+    ).toMatchObject({ kind: "run_pull", label: "Pull", disabled: false });
+    expect(
+      resolveQuickAction({ ...localTracking, hasPrimaryRemote: true }, false, false, true),
+    ).toMatchObject({ kind: "run_action", action: "create_pr", disabled: false });
   });
 });
