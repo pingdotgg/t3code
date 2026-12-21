@@ -2680,9 +2680,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
+        let inFlightTurnStarts = 0;
         const retireAppServerIfDrained = Effect.gen(function* () {
           if (pendingRetirementCause === undefined) return;
-          if ((yield* Ref.get(activeTurns)).size > 0) return;
+          if (inFlightTurnStarts > 0 || (yield* Ref.get(activeTurns)).size > 0) return;
           yield* retireAppServer(pendingRetirementCause);
         });
         const scheduleRevocationRetirement = Effect.suspend(() => {
@@ -8761,14 +8762,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       never,
                       ProviderAdapter.ProviderAdapterProtocolError
                     >();
-                    const claimed = yield* turnTerminalizationPermit.withPermits(1)(
+                    const outcome = yield* turnTerminalizationPermit.withPermits(1)(
                       Effect.gen(function* () {
                         if (
                           (yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context ||
                           goalStops.has(nativeThreadId) ||
                           (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
                         )
-                          return false;
+                          return "skip" as const;
+                        if (retired) return "finalize" as const;
                         turnContinuations.set(nativeThreadId, {
                           context,
                           retry: state,
@@ -8776,10 +8778,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           unloaded: Deferred.makeUnsafe(),
                         });
                         yield* finalizeCodexTurn({ ...terminal, continueRun: true });
-                        return true;
+                        return "continue" as const;
                       }),
                     );
-                    if (!claimed) return;
+                    if (outcome === "finalize") {
+                      yield* finalizeCodexTurn(terminal);
+                      return;
+                    }
+                    if (outcome !== "continue") return;
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
@@ -9364,45 +9370,56 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       turnInput.modelSelection.model,
                     );
             }
-            pendingTurn.hasPrompt = input.length > 0;
-            pendingTurn.startSent = true;
-            const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
-            const started = yield* client
-              .request("turn/start", {
-                ...turnStartParams,
-                input,
-                ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
-              })
-              .pipe(withAppServerDeadline("turn/start"), (request) =>
-                continuation === undefined
-                  ? request
-                  : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
-              );
-            const previousTurn =
-              previousTurns.get(started.turn.id) ??
-              (yield* Ref.get(activeTurns)).get(started.turn.id);
-            if (
-              previousTurn !== undefined &&
-              previousTurn.input.attemptId !== turnInput.attemptId
-            ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CODEX_PROVIDER,
-                detail:
-                  "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
+            yield* rejectIfRetired;
+            inFlightTurnStarts += 1;
+            yield* Effect.gen(function* () {
+              pendingTurn.hasPrompt = input.length > 0;
+              pendingTurn.startSent = true;
+              const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
+              const started = yield* client
+                .request("turn/start", {
+                  ...turnStartParams,
+                  input,
+                  ...(turnTrigger === undefined ? {} : { turnTrigger }),
+                  // Retries and continuations resend no prompt, so they carry no steers to confirm.
+                  ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
+                    ? {}
+                    : { clientUserMessageId: turnInput.message.messageId }),
+                })
+                .pipe(withAppServerDeadline("turn/start"), (request) =>
+                  continuation === undefined
+                    ? request
+                    : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+                );
+              const previousTurn =
+                previousTurns.get(started.turn.id) ??
+                (yield* Ref.get(activeTurns)).get(started.turn.id);
+              if (
+                previousTurn !== undefined &&
+                previousTurn.input.attemptId !== turnInput.attemptId
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail:
+                    "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.",
+                });
+              }
+              // A turn/started notification may have registered and completed this turn already.
+              if ((yield* Ref.get(pendingRootTurns)).get(threadId) !== pendingTurn) return;
+              yield* registerRootTurn({
+                ...pendingTurn,
+                nativeTurnId: started.turn.id,
+                startedAt: codexTimestamp(started.turn.startedAt),
+                waitForNativeStart: started.turn.startedAt === null,
               });
-            }
-            // A turn/started notification may have registered and completed this turn already.
-            if ((yield* Ref.get(pendingRootTurns)).get(threadId) !== pendingTurn) return;
-            yield* registerRootTurn({
-              ...pendingTurn,
-              nativeTurnId: started.turn.id,
-              startedAt: codexTimestamp(started.turn.startedAt),
-              waitForNativeStart: started.turn.startedAt === null,
-            });
+            }).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  inFlightTurnStarts -= 1;
+                  return retireAppServerIfDrained;
+                }),
+              ),
+            );
           },
           (effect, turnInput) =>
             effect.pipe(
