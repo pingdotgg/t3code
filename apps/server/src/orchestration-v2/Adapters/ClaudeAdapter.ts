@@ -6,7 +6,10 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  canSuggestPrompt,
+  offerablePromptSuggestion,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   commandDescription,
@@ -161,7 +164,6 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
-  isDelegatedAppThread,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -4705,6 +4707,14 @@ function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {
   return claudeNativeToolOutputText(output);
 }
 
+// Claude Code reports a failed command's exit code only as the first line of its error text.
+const CLAUDE_COMMAND_EXIT_CODE = /^(?:Error: )?Exit code (\d{1,9})(?:\n|$)/;
+
+function claudeCommandExitCode(outputText: string): number | undefined {
+  const match = CLAUDE_COMMAND_EXIT_CODE.exec(outputText);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
 // WebFetch's structured result carries the fetched summary in `result` beside HTTP metadata.
 function claudeWebFetchOutputText(output: ClaudeNativeToolOutput): string {
   const value = claudeNativeToolOutputValue(output);
@@ -8674,6 +8684,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : input.classification.normalizedName === "webfetch"
                   ? claudeWebFetchOutputText(input.output)
                   : claudeNativeToolOutputText(input.output);
+          const exitCode =
+            itemType === "command_execution" && input.status === "failed"
+              ? claudeCommandExitCode(outputText)
+              : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -8682,6 +8696,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput),
                   ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
+                  ...(exitCode === undefined ? {} : { exitCode }),
                 }
               : itemType === "file_change"
                 ? {
@@ -12586,7 +12601,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
             if (
               settled === undefined ||
-              isClaudeProviderContinuationTurn(settled.input) ||
+              !liveQuery.options.promptSuggestions ||
+              !canSuggestPrompt(settled.input) ||
+              !(yield* promptSuggestionsEnabled) ||
               (yield* Ref.get(activeTurn)) !== null
             ) {
               return;
@@ -15457,7 +15474,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
-          let replaceStaleProcess = false;
+          const promptSuggestions =
+            canSuggestPrompt(turnInput) && (yield* promptSuggestionsEnabled);
+          let replaceIdleProcess = false;
           if (
             !turnInput.resume &&
             existing !== null &&
@@ -15475,14 +15494,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            if (yield* liveProcessMissedTranscriptMessages(existing)) {
+            // The SDK fixes suggestions at launch. Resume with the new option only when no work would be lost.
+            if (
+              existing.options.promptSuggestions !== promptSuggestions &&
+              !keepsWork &&
+              !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
+              !sessionCronsByNativeThread.has(nativeThreadId) &&
+              goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0
+            ) {
+              replaceIdleProcess = true;
+            } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
                   { threadId: turnInput.threadId, nativeThreadId },
                 );
               } else {
-                replaceStaleProcess = true;
+                replaceIdleProcess = true;
               }
             }
           }
@@ -15525,7 +15554,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping &&
-            !replaceStaleProcess &&
+            !replaceIdleProcess &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
             canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
             (existing.selection.apiModelId === compiledSelection.apiModelId ||
@@ -15540,7 +15569,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping &&
-            !replaceStaleProcess &&
+            !replaceIdleProcess &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
@@ -15623,6 +15652,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (closingExisting !== null) {
             closingExisting.stopping = true;
             yield* closingExisting.query.close.pipe(Effect.ignore);
+            // close() starts shutdown. The old CLI can still be writing the transcript we resume.
+            if (replaceIdleProcess && closingExisting.query.exited !== undefined) {
+              yield* closingExisting.query.exited.pipe(
+                Effect.timeout("10 seconds"),
+                Effect.mapError((cause) => queryRunnerError(cause, "close")),
+              );
+            }
             if (closingExisting.nativeThreadId !== nativeThreadId) {
               yield* clearWakeStateForNativeThread(closingExisting.nativeThreadId);
               yield* resetBackgroundTaskStateForNativeThreadProcess(
@@ -15660,9 +15696,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
             settings: adapterOptions.settings,
-            // Delegated threads have no one typing, so they never ask for suggestions.
-            promptSuggestions:
-              !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+            promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
               {
