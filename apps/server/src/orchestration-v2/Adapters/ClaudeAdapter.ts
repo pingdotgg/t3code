@@ -6021,7 +6021,7 @@ interface ClaudeLiveQueryContext {
   permissionMode: PermissionMode;
   /** Whether the last turn that could restart this process may suggest. */
   suggestsPrompts: boolean;
-  /** What T3 last switched suggestions to: undefined before that, null after a failed switch. */
+  /** What T3 last switched suggestions to: undefined before that, null until Claude confirms it. */
   suggestionSwitch: string | null | undefined;
   stopping: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
@@ -15413,6 +15413,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             value = readEnv(name) ?? "";
           }
           if (value === live.suggestionSwitch) return;
+          // Claude can apply it late, or after a Stop. Without its answer the next turn switches again.
+          live.suggestionSwitch = null;
           yield* live.query
             .applyFlagSettings({
               // It replaces the whole `env` that the process started with.
@@ -15421,14 +15423,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .pipe(
               Effect.timeout("10 seconds"),
               Effect.andThen(Effect.sync(() => (live.suggestionSwitch = value))),
-              Effect.catch((cause) => {
-                // Claude can still apply it late, so the next turn has to switch again.
-                live.suggestionSwitch = null;
-                return Effect.logWarning(
-                  "orchestration-v2.claude-prompt-suggestions-switch-failed",
-                  { cause },
-                );
-              }),
+              Effect.catch((cause) =>
+                Effect.logWarning("orchestration-v2.claude-prompt-suggestions-switch-failed", {
+                  cause,
+                }),
+              ),
             );
         });
         const applySelectionLive = (
