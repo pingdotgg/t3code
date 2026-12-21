@@ -5250,7 +5250,16 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 ),
               );
 
-          // Accept + late duplicate response rejected
+          const sessionOffer = {
+            ...approvalOnly,
+            requestedSchema: {
+              type: "object",
+              properties: { approval: { type: "string", enum: ["once", "session"] } },
+              required: ["approval"],
+            },
+          } satisfies ElicitationRequest;
+
+          // Accept + late duplicate response rejected; plain empty-schema form offers no session grant
           const first = yield* h.claude.requestElicitation(approvalOnly).pipe(Effect.forkScoped);
           const req1 = yield* nextReq();
           assert.equal(req1.kind, "mcp-elicitation");
@@ -5268,7 +5277,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             options: [
               { decision: "cancel", label: "Cancel" },
               { decision: "decline", label: "Decline" },
-              { decision: "acceptForSession", label: "Always allow this session" },
               { decision: "accept", label: "Approve" },
             ],
           });
@@ -5288,23 +5296,34 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req2.id, decision: "cancel" });
           assert.deepEqual(yield* Fiber.join(cancelled), { action: "cancel" });
 
-          // Session grant answers exact match without a card, prompts for different message/server
+          // Session grant applies only to forms that offer one: reuses for exact match, still prompts for plain form or different message
           const grantedFiber = yield* h.claude
-            .requestElicitation(approvalOnly)
+            .requestElicitation(sessionOffer)
             .pipe(Effect.forkScoped);
           const req3 = yield* nextReq();
           yield* h.runtime.respondToRuntimeRequest({
             requestId: req3.id,
             decision: "acceptForSession",
           });
-          const granted = { action: "accept", content: {} } satisfies ElicitationResult;
+          const granted = {
+            action: "accept",
+            content: { approval: "once" },
+          } satisfies ElicitationResult;
           assert.deepEqual(yield* Fiber.join(grantedFiber), granted);
           const countBeforeReuse = h.harness.requests().length;
-          assert.deepEqual(yield* h.claude.requestElicitation(approvalOnly), granted);
+          assert.deepEqual(yield* h.claude.requestElicitation(sessionOffer), granted);
           assert.equal(h.harness.requests().length, countBeforeReuse);
 
+          const plainAfterGrant = yield* h.claude
+            .requestElicitation(approvalOnly)
+            .pipe(Effect.forkScoped);
+          const reqPlain = yield* nextReq();
+          assert.isUndefined(plainAfterGrant.pollUnsafe());
+          yield* h.runtime.respondToRuntimeRequest({ requestId: reqPlain.id, decision: "decline" });
+          assert.deepEqual(yield* Fiber.join(plainAfterGrant), { action: "decline" });
+
           const otherMsg = yield* h.claude
-            .requestElicitation({ ...approvalOnly, message: "Deploy api?" })
+            .requestElicitation({ ...sessionOffer, message: "Deploy api?" })
             .pipe(Effect.forkScoped);
           const req4 = yield* nextReq();
           assert.isUndefined(otherMsg.pollUnsafe());

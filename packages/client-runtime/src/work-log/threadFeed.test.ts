@@ -1163,6 +1163,30 @@ describe("buildThreadFeed", () => {
     },
   );
 
+  it("labels a retry row by its attempt and outcome instead of its stale message", () => {
+    const message = "You've used today's free messages.";
+    const activityFor = (status: "running" | "completed") =>
+      buildThreadFeed([
+        projected(
+          {
+            ...base("item-retry", "2026-06-20T00:00:03.000Z", 2),
+            type: "error",
+            status,
+            title: status === "running" ? "Provider retry" : "Provider recovered",
+            failure: { class: "usage_limit", message, code: null, retryable: true },
+            retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+          },
+          0,
+        ),
+      ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))[0]!;
+
+    const running = activityFor("running");
+    expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    const recovered = activityFor("completed");
+    expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
+  });
+
   it("names the fold that hides a progress message, with or without a run", () => {
     const middle = {
       ...assistantMessage("2026-06-20T00:00:02.500Z"),
