@@ -332,16 +332,19 @@ function renderDirectiveMatches(
 ): string {
   const matches: DirectiveMatch[] = [];
   collectDirectiveMatches(parseCodexMarkdown(markdown, gfm), matches, bomLength(markdown));
-  let rendered = markdown;
-  for (const match of matches.sort((left, right) => right.start - left.start)) {
+  const chunks: string[] = [];
+  let cursor = 0;
+  for (const match of matches.sort((left, right) => left.start - right.start)) {
     const replacement = match.labelRange
       ? renderLabel(markdown.slice(...match.labelRange))
       : replacementFor(match);
     if (replacement !== undefined) {
-      rendered = rendered.slice(0, match.start) + replacement + rendered.slice(match.end);
+      chunks.push(markdown.slice(cursor, match.start), replacement);
+      cursor = match.end;
     }
   }
-  return rendered;
+  chunks.push(markdown.slice(cursor));
+  return chunks.join("");
 }
 
 /**

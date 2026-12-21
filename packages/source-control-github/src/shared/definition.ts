@@ -19,16 +19,17 @@ import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
-const CHECKOUT_COMMAND = /^gh\s+pr\s+checkout\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$/i;
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)(?:[/?#].*)?$/i;
 
 // GitHub Enterprise Server runs on any hostname, so the `<owner>/<repo>/pull/<n>` route alone
 // identifies a GitHub pull request.
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
+const COMMIT_PATH =
+  /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/(?:commits|changes))\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
@@ -72,6 +73,7 @@ export const definition = defineSourceControl({
     tokenAccess: "read and write access to pull requests and contents",
     newTokenUrl: (host) => `https://${host}/settings/personal-access-tokens/new`,
     appSignIn: APP_SIGN_IN,
+    accountRules: true,
   },
   changeRequest: {
     shortLabel: "PR",
@@ -139,6 +141,8 @@ export const definition = defineSourceControl({
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,
   changeRequestChecksUrl: (changeRequestUrl) => `${changeRequestUrl.replace(/\/+$/u, "")}/checks`,
+  changeRequestArtifactsUrl: (url) =>
+    url.startsWith("https://github.com/") ? changeRequestUrlBelow(url, "artifacts") : null,
   // Before servers reported their actions, GitHub was the only host they acted on from a list.
   changeRequestActionsWhenUnreported: new Set(["close", "merge", "ready", "reopen"] as const),
   // One search reads every repository on the host.

@@ -30,15 +30,13 @@ const spawnerLayer = (input: {
   readonly calls?: Array<ReadonlyArray<string>>;
 }) => {
   const live = new Set(input.liveLoopbackPorts ?? []);
-  const unused = Effect.die("unused in dev-share tests");
-  const net = Layer.succeed(NetService.NetService, {
-    hasListenerOnHost: (port: number) => Effect.succeed(live.has(port)),
-    canListenOnHost: () => unused,
-    probeListenOnHost: () => unused,
-    isPortAvailableOnLoopback: () => unused,
-    reserveLoopbackPort: () => unused,
-    findAvailablePort: () => unused,
-  });
+  const net = Layer.succeed(
+    NetService.NetService,
+    NetService.NetService.of({
+      ...NetService.make(),
+      hasListenerOnHost: (port: number) => Effect.succeed(live.has(port)),
+    }),
+  );
   const spawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) => {

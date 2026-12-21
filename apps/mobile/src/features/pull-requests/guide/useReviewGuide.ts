@@ -6,6 +6,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useMessages, msg } from "gt-react-native";
 import { useRef, useState } from "react";
 import { usePullRequestConnected } from "../usePullRequestConnected";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { composerPullRequests } from "../../../state/pull-requests";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
@@ -23,7 +24,8 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const m = useMessages();
   const target = pullRequestTarget(params);
   const enabled = useReviewGuidesEnabled(params);
-  const query = useEnvironmentQuery(enabled ? composerPullRequests.reviewGuide(target) : null);
+  const guideAtom = enabled ? composerPullRequests.reviewGuide(target) : null;
+  const query = useEnvironmentQuery(guideAtom);
   const connected = usePullRequestConnected(target.environmentId);
   const permitted = useAtomValue(
     composerPullRequests.generateReviewGuide.permissionAtom(target.environmentId),
@@ -39,10 +41,14 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const running = starting || (!query.error && query.data?.run?._tag === "Running");
   const refresh = query.refresh;
   useFocusEffect(() => {
-    if (!enabled || !visible) return;
+    if (!guideAtom || !visible) return;
     refresh();
     if (!running) return;
-    const timer = setInterval(refresh, 5_000);
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (appAtomRegistry.get(guideAtom).waiting) return;
+      refresh();
+    }, 5_000);
     return () => clearInterval(timer);
   });
   const write = async () => {

@@ -25,9 +25,8 @@ export function PrimaryButton(props: {
   const foreground = props.enabled ? enabledForeground : theme.tertiary;
   return (
     <Pressable
-      onPress={() => {
-        if (props.enabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={!props.enabled}
       layout={{
         height: 50,
         flexDirection: "row",

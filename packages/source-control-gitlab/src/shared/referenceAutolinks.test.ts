@@ -29,10 +29,10 @@ describe("gitLabReferenceAutolinks", () => {
     ]);
   });
 
-  it("leaves URLs, escapes, emails, words, plain numbers, @all and hex-prefixed tokens alone", () => {
+  it("leaves URLs, escapes, emails, words, plain numbers, @all, hex colors and hex-prefixed tokens alone", () => {
     expect(
       linked(
-        String.raw`https://gitlab.com/a/b/-/issues/1#note_2 user@example.com deadbeef@example.com \!12 1234567 issue#x a!1b @all gl-4 XGL-5 550e8400-e29b-41d4-a716-446655440000 deadbeef.png deadbeef.1 abcdef01/index.ts abcdef01\index.ts deadbeef-rc1 api@deadbeef.png api@deadbeef-rc1 deadbeef@deadbeef-rc1 deadbeef..cafebabe deadbeef...cafebabe deadbeef..HEAD`,
+        String.raw`https://gitlab.com/a/b/-/issues/1#note_2 user@example.com deadbeef@example.com \!12 1234567 issue#x a!1b @all gl-4 XGL-5 #1a2b3c4d #000000cc #ff00aa80 #deadbeef 550e8400-e29b-41d4-a716-446655440000 deadbeef.png deadbeef.1 abcdef01/index.ts abcdef01\index.ts deadbeef-rc1 api@deadbeef.png api@deadbeef-rc1 deadbeef@deadbeef-rc1 deadbeef..cafebabe deadbeef...cafebabe deadbeef..HEAD`,
       ),
     ).toEqual([]);
   });

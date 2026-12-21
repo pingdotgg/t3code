@@ -25,7 +25,7 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { type M, getMessages, useMessages, msg } from "gt-react";
+import { type M, getMessages, useMessages, msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
@@ -268,30 +268,36 @@ function useMarkThreadUnread() {
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
   return (target: ScopedThreadRef) => {
-    if (readEnvironmentServerConfigLoaded(target.environmentId)) {
+    const thread = readThreadShell(target);
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      (thread === null || thread.lastVisitedAt !== undefined)
+    ) {
       void markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
       return;
     }
-    const thread = readThreadShell(target);
     markThreadUnreadLocal(scopedThreadKey(target), thread?.latestRun?.completedAt);
   };
 }
 
-export function useAcknowledgeThreadWoke() {
+export function useMarkThreadVisited() {
   const visitThreadMutation = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadVisited = useUiStateStore((state) => state.markThreadVisited);
-  return (target: ScopedThreadRef, wokeAt: string) => {
-    if (readEnvironmentServerConfigLoaded(target.environmentId)) {
+  return (target: ScopedThreadRef, visitedAt: string) => {
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      readThreadShell(target)?.lastVisitedAt !== undefined
+    ) {
       void visitThreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, visitedAt: wokeAt },
+        input: { threadId: target.threadId, visitedAt },
       });
       return;
     }
-    markThreadVisited(scopedThreadKey(target), wokeAt);
+    markThreadVisited(scopedThreadKey(target), visitedAt);
   };
 }
 
@@ -314,7 +320,11 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+  if (
+    !thread?.worktreePath ||
+    thread.lineage.sideChat ||
+    config?.environment.capabilities.threadProjectFromScratch !== true
+  ) {
     return false;
   }
   const project = readProject({
@@ -1054,6 +1064,19 @@ export function useThreadActions() {
       ].join("\n"),
     );
 
+  const requestThreadsUnpinConfirmation = (count: number) =>
+    requestUnpinConfirmation(
+      [
+        m(
+          msg`${plural(
+            { count },
+            { one: part`Unpin ${{ count }} thread?`, other: part`Unpin ${{ count }} threads?` },
+          )}`,
+        ),
+        m(msg("This will move these threads out of your pinned section.")),
+      ].join("\n"),
+    );
+
   const confirmAndUnpinThread = async (
     target: ScopedThreadRef,
     confirmation?: ReturnType<typeof requestUnpinConfirmation>,
@@ -1251,6 +1274,7 @@ export function useThreadActions() {
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
+    requestThreadsUnpinConfirmation,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,

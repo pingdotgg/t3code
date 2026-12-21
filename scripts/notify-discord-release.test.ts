@@ -134,6 +134,19 @@ it("splits long notes at line boundaries without dropping changes or the compari
   }
 });
 
+it("links bare pull request numbers in generated summaries without rewriting existing links", () => {
+  const pull = "https://github.com/pingdotgg/t3code/pull";
+  const summary = `#1 first\n- Fix (#2) and #3, see [#4](${pull}/4) and [notes](https://example.com/#5); org/repo#6`;
+  const payloads = buildDiscordReleaseAnnouncement({
+    ...nightlyAnnouncement,
+    releaseNotes: `${summary}\n<details>\n* hidden\n</details>`,
+  });
+  assert.equal(
+    payloadDescription(payloads),
+    `${intro}\n\n[#1](${pull}/1) first\n- Fix ([#2](${pull}/2)) and [#3](${pull}/3), see [#4](${pull}/4) and [notes](https://example.com/#5); org/repo#6\n\n[Full changelog](${nightlyAnnouncement.releaseUrl.href})`,
+  );
+});
+
 it("suppresses everyone, here, user, and role mentions on every message", () => {
   const mentions = `@everyone @here <@123> <@!123> <@&456> <@&${nightlyAnnouncement.roleId}>`;
   const inert = mentions.replaceAll("@", "@\u200b");

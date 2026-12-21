@@ -114,6 +114,17 @@ const readFileString = Effect.fn("readJsonFile")(function* (filePath: string) {
   return yield* fs.readFileString(filePath);
 });
 
+// Protocol composition reads `.fields` synchronously; suspend hides them.
+const EAGER_STRUCT_SCHEMAS = new Set([
+  "ToolCallUpdate",
+  "NewSessionResponse",
+  "LoadSessionResponse",
+  "ForkSessionResponse",
+  "ResumeSessionResponse",
+  "UpdateSessionNotification",
+  "SessionNotification",
+]);
+
 function collectSchemaEntries(
   chunk: string,
 ): ReadonlyArray<{ readonly name: string; readonly code: string }> {
@@ -141,12 +152,23 @@ function collectSchemaEntries(
 
     entries.push({
       name: match[1],
-      code: `${typeLine}\n${constLine}`,
+      code: schemaEntryCode(typeLine, constLine, match[1]),
     });
     index += 1;
   }
 
   return entries;
+}
+
+function schemaEntryCode(typeLine: string, constLine: string, name: string): string {
+  const prefix = `export const ${name} = `;
+  if (!constLine.startsWith(prefix)) {
+    throw new Error(`Malformed generated schema constant for ${name}: ${constLine.slice(0, 160)}`);
+  }
+  if (EAGER_STRUCT_SCHEMAS.has(name)) {
+    return `${typeLine}\n${constLine}`;
+  }
+  return `${typeLine}\n${prefix}Schema.suspend(() => ${constLine.slice(prefix.length)});`;
 }
 
 function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> {

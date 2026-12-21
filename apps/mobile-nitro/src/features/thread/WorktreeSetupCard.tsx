@@ -18,7 +18,7 @@ import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -95,6 +95,7 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const theme = useTheme();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
@@ -103,7 +104,7 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text fontSize={11} color={theme.secondary}>
-      {running ? formatLiveDuration(duration, m) : formatDuration(Math.max(0, duration), m)}
+      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
     </Text>
   );
 }

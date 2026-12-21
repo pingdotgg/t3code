@@ -20,11 +20,8 @@ import { PullRequestAgentRow } from "./PullRequestAgentRow";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  allowedUpdateMethods,
-  PR_ACTION_ICONS,
-  pullRequestActionLabel,
-} from "./pullRequestActions";
+import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
   isFailingCheck,
@@ -231,7 +228,9 @@ export function PullRequestBranchRow(props: RowProps) {
   const agent = usePullRequestAgentActions(props.params, props.pr);
   const gt = useGT();
   const m = useMessages();
-  const methods = action.available("update-branch") ? allowedUpdateMethods(props.pr) : [];
+  const methods = action.available("update-branch")
+    ? allowedPullRequestUpdateMethods(props.pr)
+    : [];
   const canResolve =
     agent.canAsk && props.pr.state === "open" && props.pr.mergeability === "conflicting";
   const summary = action.busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);

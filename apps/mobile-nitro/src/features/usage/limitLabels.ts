@@ -33,15 +33,15 @@ export function refillLabel(
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") {
-    return resolve(msg({ context: "usage limit refill" })`↻ +${{ percent }}% now`);
+    return resolve(msg({ context: "usage limit refill" })`+${{ percent }}% now`);
   }
   if (countdown.kind === "momentarily") {
-    return resolve(msg`↻ +${{ percent }}% Resets momentarily`);
+    return resolve(msg`+${{ percent }}% Resets momentarily`);
   }
   return resolve(
     msg({
       context: "usage limit refill",
-    })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    })`+${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
   );
 }
 

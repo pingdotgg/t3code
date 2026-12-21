@@ -77,7 +77,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   // A file only the native viewer can show opens it as soon as the file resolves.
-  if (nativeViewer === "pending" && uri) {
+  if (nativeKind && (nativeViewer === "pending" || nativeViewer === null) && uri) {
     setNativeViewer("open");
     setNativeOpen(true);
   }

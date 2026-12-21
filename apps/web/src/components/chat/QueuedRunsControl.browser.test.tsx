@@ -30,8 +30,8 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironment: ((environmentId: string | null) =>
-    environmentId === "environment:linked" ? { environmentId } : null) as never,
+  useEnvironmentLabel: ((environmentId: string | null) =>
+    environmentId === "environment:linked" ? "Linked" : null) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({

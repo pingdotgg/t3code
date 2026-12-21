@@ -63,9 +63,8 @@ function ChoiceRow(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -164,7 +163,9 @@ function PendingHandoffRequest(props: {
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targetsData?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,

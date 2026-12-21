@@ -17,6 +17,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
+
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
  * stops at `maxUserTurns` or `maxTurnItems` rows, which keeps ordinary turns
@@ -144,6 +146,8 @@ type HistoryRow = Pick<
     readonly questionAnswer?: unknown;
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
+    /** Fold planning has not read `toolName` or `isWorkspacePreparation` for this work row. */
+    readonly workDetailsUnread?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
   };
 };
@@ -193,12 +197,31 @@ export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidT
   }
 }
 
+// Objects take the cached size, so shared items are measured once across pages.
 function bytesOfJson(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
+  return value !== null && typeof value === "object"
+    ? estimateSerializedBytes(value)
+    : estimateJsonBytes(value);
 }
 
 export function projectedRowEncodedBytes(row: HistoryRow): number {
-  return bytesOfJson(row);
+  // Size nested objects (especially `row.item`) via `estimateSerializedBytes` so shallow row
+  // clones (e.g. renumbered positions) and double-charged local snapshots reuse cached item sizes.
+  if ("toJSON" in row && typeof (row as { toJSON?: unknown }).toJSON === "function") {
+    return estimateSerializedBytes(row);
+  }
+  let total = 2;
+  let first = true;
+  const record = row as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const entry = record[key];
+    if (entry === undefined || typeof entry === "function" || typeof entry === "symbol") continue;
+    if (!first) total += 1;
+    first = false;
+    total += jsonStringBytes(key) + 1 + bytesOfJson(entry);
+  }
+  return total;
 }
 
 /** Charge local items twice because bounded snapshots also include projection.turnItems; inherited rows appear only once. */
@@ -208,7 +231,7 @@ export function projectedRowBoundedSnapshotEncodedBytes(
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
   if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
-    return rowBytes + bytesOfJson(row.item);
+    return rowBytes + estimateSerializedBytes(row.item);
   }
   return rowBytes;
 }
@@ -343,6 +366,12 @@ function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
 
 function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
   const { item } = row;
+  if (
+    item.workDetailsUnread === true &&
+    (item.type === "dynamic_tool" || item.type === "command_execution")
+  ) {
+    return { kind: "work", unread: true };
+  }
   if (item.type === "user_message") {
     return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"
       ? { kind: "steer" }
@@ -395,6 +424,7 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
   blocked: ReadonlySet<string>,
   turnFoldRunKeys?: ReadonlySet<string>,
+  onUnreadRow?: (row: Row) => void,
 ): ReadonlyMap<string, CompletedRunTurnFoldInfo<Row>> {
   const rowsByRunKey = new Map<string, Row[]>();
   for (const row of items) {
@@ -450,12 +480,22 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         : !hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0
           ? terminalBlankFallbackIndex
           : runRows.length;
-    const retainedAssistantIds = new Set(selectRetainedTurnFoldAssistantIds(replyEntries));
+    const onUnread =
+      onUnreadRow === undefined
+        ? undefined
+        : (entry: TurnFoldReplyEntry) =>
+            onUnreadRow(runRows[replyEntryRowIndex[replyEntries.indexOf(entry)]!]!);
+    const retainedAssistantIds = new Set(
+      selectRetainedTurnFoldAssistantIds(replyEntries, onUnread),
+    );
     if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
     for (const id of finalAnswerIds) retainedAssistantIds.add(id);
-    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, { includeConfirmingReply: true })) {
+    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, {
+      includeConfirmingReply: true,
+      onUnread,
+    })) {
       retainedAssistantIds.add(id);
     }
     infoByRunKey.set(key, {
@@ -621,6 +661,8 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly latestStartedRunId?: string | null | undefined;
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
+    /** Called for each row with `workDetailsUnread` whose details could change the plan. */
+    readonly onUnreadWorkRow?: ((row: Row) => void) | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
@@ -630,7 +672,12 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   const blocked = blockedTurnFoldRunIds(items);
   const runInfoByKey =
     mode === "turn"
-      ? computeCompletedRunTurnFoldInfo(items, blocked, options?.turnFoldRunKeys)
+      ? computeCompletedRunTurnFoldInfo(
+          items,
+          blocked,
+          options?.turnFoldRunKeys,
+          options?.onUnreadWorkRow,
+        )
       : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();

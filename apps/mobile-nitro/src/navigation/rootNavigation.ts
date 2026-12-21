@@ -409,7 +409,16 @@ export function openAppLink(link: AppLink): void {
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
     case "usage":
-      container.navigate("Tabs", { screen: hasTab("UsageTab") ? "UsageTab" : "SettingsTab" });
+      if (hasTab("UsageTab")) {
+        container.navigate("Tabs", { screen: "UsageTab" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowUsage" },
+          [],
+          (route) => route.name === "OverflowUsage",
+        );
+      }
       return;
     case "workflows":
       selectForgeList("workflows");
@@ -519,6 +528,9 @@ export function openAppLink(link: AppLink): void {
         (route) =>
           route.name === (detail === null ? "Thread" : detail.name) &&
           isThread(route) &&
+          (!("deviceKey" in link) || routeParams(route).deviceKey === link.deviceKey) &&
+          (!("terminalId" in link) || routeParams(route).terminalId === link.terminalId) &&
+          (!("tabId" in link) || routeParams(route).tabId === link.tabId) &&
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
@@ -619,7 +631,7 @@ export function openAppLink(link: AppLink): void {
       }
       const environmentParams =
         "environmentId" in params
-          ? { environmentId: EnvironmentId.make(params.environmentId) }
+          ? { ...params, environmentId: EnvironmentId.make(params.environmentId) }
           : params;
       showDetailInTab(
         "SettingsTab",

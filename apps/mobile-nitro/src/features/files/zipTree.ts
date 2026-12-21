@@ -166,3 +166,12 @@ export function zipDownloadTimeLeft(
         )}`,
       );
 }
+
+export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  return (
+    mime === "application/zip" ||
+    mime === "application/x-zip-compressed" ||
+    file.name.toLowerCase().endsWith(".zip")
+  );
+}

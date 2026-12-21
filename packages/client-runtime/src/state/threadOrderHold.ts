@@ -69,7 +69,6 @@ export function createPendingThreadOrderHold(input: {
       if (refreshPendingOrder !== refresh) return;
       const current = registry.get(pendingThreadOrderAtom);
       if (current === null) return;
-      const loaded = new Set(registry.get(input.serverConfigsAtom).keys());
       const threads = registry.get(input.threadsAtom);
       const nowMs = Date.now();
       const ordered = getThreadListOrderedSection({
@@ -79,8 +78,6 @@ export function createPendingThreadOrderHold(input: {
         ...(input.queuedThreadKeysAtom
           ? { queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
           : {}),
-        settlementEnvironmentIds: loaded,
-        snoozeEnvironmentIds: loaded,
       });
       const next = reconcilePendingThreadOrder(current, ordered);
       if (next === null) {

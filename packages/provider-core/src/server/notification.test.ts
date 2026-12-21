@@ -118,4 +118,27 @@ describe("notificationTurnItem", () => {
       },
     });
   });
+
+  it("counts each outcome separately when delegated tasks end differently", () => {
+    const mixed = [
+      task("a", "Review src/math.ts", "failed"),
+      task("b", "Write tests", "completed"),
+      task("c", "Update docs", "completed"),
+    ];
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["a", "b", "c"]), mixed), {
+      outcome: "failed",
+      summary:
+        "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+    });
+    assert.deepInclude(
+      notificationTurnItem(userMessage, delivery(["a", "b"]), [
+        ...mixed.slice(0, 2),
+        task("c", "Update docs", "running"),
+      ]),
+      {
+        summary:
+          "2 of 3 delegated tasks: 1 failed (Review src/math.ts) and 1 finished (Write tests)",
+      },
+    );
+  });
 });

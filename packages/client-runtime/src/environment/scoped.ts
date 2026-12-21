@@ -35,6 +35,14 @@ export function scopedThreadKey(ref: ScopedThreadRef): string {
   return scopedRefKey(ref);
 }
 
+// Builds the key set on the first lookup so a thread list nobody queries costs nothing.
+export function lazyScopedThreadKeySet(refs: ReadonlyArray<ScopedThreadRef>): {
+  readonly has: (key: string) => boolean;
+} {
+  let keys: Set<string> | undefined;
+  return { has: (key) => (keys ??= new Set(refs.map(scopedThreadKey))).has(key) };
+}
+
 function parseScopedKey(key: string): { environmentId: EnvironmentIdType; localId: string } | null {
   const separatorIndex = key.indexOf(":");
   if (separatorIndex <= 0 || separatorIndex >= key.length - 1) {

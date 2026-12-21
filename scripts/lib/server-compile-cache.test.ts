@@ -208,6 +208,26 @@ it.each(["app"])(
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
         expect(first).toMatch(/server-fixture\.mjs was accepted/);
+
+        const server = NodePath.join(root, "first-user", "server");
+        const install = NodePath.join(server, NodeFS.readdirSync(server)[0]!);
+        const active = NodePath.join(install, NodeFS.readdirSync(install)[0]!);
+        const stale = NodePath.join(install, "v22.0.0-x64-12345678-501");
+        const recent = NodePath.join(install, "v24.0.0-x64-12345678");
+        const outside = NodePath.join(root, "outside", NodePath.basename(stale));
+        for (const path of [stale, recent, outside]) NodeFS.mkdirSync(path, { recursive: true });
+        NodeFS.symlinkSync(
+          NodePath.dirname(outside),
+          NodePath.join(server, "deadbeef"),
+          "junction",
+        );
+        for (const path of [active, stale, outside]) NodeFS.utimesSync(path, 1, 1);
+        expect(consume("first-user")).toContain("was accepted");
+        expect(NodeFS.statSync(active).mtimeMs).toBeGreaterThan(1_000);
+        expect(NodeFS.existsSync(stale)).toBe(false);
+        expect(NodeFS.existsSync(recent)).toBe(true);
+        expect(NodeFS.existsSync(outside)).toBe(true);
+
         expect(consume("appimage-user", true)).toContain("was accepted");
         expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
       } finally {
@@ -222,6 +242,22 @@ it.each(["app"])(
       }
       NodeFS.rmSync(prepared, { recursive: true });
       expect(consume("third-user")).toContain("was not initialized");
+
+      NodeFS.writeFileSync(
+        NodePath.join(producer, `${archive}.asar/apps/server/dist/binCli-stale.mjs`),
+        "export const answer = 41;",
+      );
+      const stale = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain("Ambiguous bundled CLI entry");
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }

@@ -23,7 +23,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -270,7 +270,7 @@ function EventHeader(props: {
         </Text>
       </View>
       <Text fontSize={11} color={theme.tertiary}>
-        {relativeTime(props.date, props.nowMs)}
+        {formatCompactRelativeTime(props.date, m, props.nowMs)}
       </Text>
     </View>
   );

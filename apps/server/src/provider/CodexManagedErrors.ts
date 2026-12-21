@@ -79,6 +79,11 @@ function sharingCode(value: unknown) {
   return isManagedCode(code) ? code : undefined;
 }
 
+/** Codex keeps a rejected audio input in its native thread, so every later turn there fails too. */
+export function isCodexRejectedAudioInput(failure: { code: string | null; message: string }) {
+  return failure.code === "badRequest" && failure.message.includes("The audio input is too long");
+}
+
 export function classifyCodexManagedError(value: unknown) {
   const error = unwrapError(value);
   const messages =

@@ -158,4 +158,33 @@ describe("rankModelPickerSearch", () => {
       ]),
     ).toEqual(["Alpha", "Beta"]);
   });
+
+  it("ranks a direct match in a later field above a fuzzy match in the name", () => {
+    expect(
+      search("gpt", [
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Great Purple Toad" },
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Alpha", slug: "gpt-alpha" },
+      ]),
+    ).toEqual(["Alpha", "Great Purple Toad"]);
+  });
+
+  it("ranks an exact model slug ahead of a favorite partial match", () => {
+    expect(
+      search("gpt-5.6-sol", [
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol Fast",
+          slug: "gpt-5.6-sol-fast",
+          isFavorite: true,
+        },
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol",
+          slug: "gpt-5.6-sol",
+        },
+      ]),
+    ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
+  });
 });

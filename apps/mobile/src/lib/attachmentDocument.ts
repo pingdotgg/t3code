@@ -13,7 +13,11 @@ import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
-import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import {
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@t3tools/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
@@ -148,10 +152,12 @@ export function useAttachmentDocument(input: {
       : noAttachmentText,
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
-  const contentError = AsyncResult.isFailure(text)
-    ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(text)), resolve) ??
-      resolve(msg("Could not read this file.")))
-    : null;
+  const readError = Option.getOrNull(AsyncResult.error(text));
+  const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
+  const contentError =
+    readError && !openNative
+      ? (errorDisplayMessage(readError, resolve) ?? resolve(msg("Could not read this file.")))
+      : null;
   const table =
     content && delimiter
       ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
@@ -195,7 +201,7 @@ export function useAttachmentDocument(input: {
     }
   };
   return {
-    kind,
+    kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
@@ -203,7 +209,7 @@ export function useAttachmentDocument(input: {
     content,
     table,
     error: error ?? contentError,
-    needsText,
+    needsText: needsText && !openNative,
     rendered,
     setRendered,
     revision,

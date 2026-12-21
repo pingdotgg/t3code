@@ -7,6 +7,9 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 (`~/.t3/userdata/settings.json` by default) yourself. T3 Code reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
+The mobile app's Settings → Tools lists the same servers: sign in or out, turn a server back on, or
+remove it there. Adding or editing a server is on web and desktop.
+
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
 into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
@@ -88,8 +91,9 @@ can still use it.
 
 ## Per project
 
-Ask an agent to add a server for one project only, or to switch one off there. In the file,
-`projectSettingsOverrides`, keyed by project id, changes these for one project:
+Ask an agent to add a server for one project only, or to switch one off there. Select the project
+in **Settings → Tools** to see the servers it adds, sign in to or out of one, or remove it. In the
+file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json
 {

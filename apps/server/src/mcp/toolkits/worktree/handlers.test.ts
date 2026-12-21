@@ -25,12 +25,15 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import * as BackgroundPolicy from "../../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../../background/HostPowerMonitor.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
@@ -58,21 +61,6 @@ const belowFullAccess: ReadonlyArray<Modes> = [
   { runtimeMode: "full-access", interactionMode: "plan" },
 ];
 
-const layerUnusedVcsStatusBroadcaster = Layer.succeed(
-  VcsStatusBroadcaster.VcsStatusBroadcaster,
-  VcsStatusBroadcaster.VcsStatusBroadcaster.of({
-    streamBranchStatus: () => Stream.empty,
-    refreshBranchStatus: () => Effect.die("unused"),
-    streamBranchChanges: Stream.empty,
-    getStatus: () => Effect.die("unused"),
-    refreshLocalStatus: () => Effect.die("unused"),
-    refreshAfterCheckout: () => Effect.void,
-    refreshStatus: () => Effect.die("unused"),
-    refreshPullRequestStatus: () => Effect.die("unused"),
-    streamStatus: () => Stream.empty,
-  }),
-);
-
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
@@ -98,6 +86,7 @@ const handoffFrom = <A, E>(
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
+  options?: { readonly plainFolderRepositories?: number },
 ) => {
   const scope: McpInvocationContext.McpInvocationScope = {
     environmentId,
@@ -164,10 +153,10 @@ const handoffFrom = <A, E>(
           ...real,
           localStatus: () =>
             Effect.succeed({
-              isRepo: true,
+              isRepo: options?.plainFolderRepositories === undefined,
               hasPrimaryRemote: false,
-              isDefaultRef: true,
-              refName: "main",
+              isDefaultRef: options?.plainFolderRepositories === undefined,
+              refName: options?.plainFolderRepositories === undefined ? "main" : null,
               hasWorkingTreeChanges: false,
               workingTree: { files: [], insertions: 0, deletions: 0 },
             }),
@@ -188,8 +177,17 @@ const handoffFrom = <A, E>(
       ),
     ).pipe(Layer.provide(layerTaskFolders)),
   );
+  const layerVcsStatusBroadcaster = VcsStatusBroadcaster.layer.pipe(
+    Layer.provide(
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(HostPowerMonitor.layer),
+        Layer.provide(DesktopTelemetryReceiver.layer),
+      ),
+    ),
+    Layer.provide(layerWithSetupRecorder),
+  );
   const layerWorktree = WorktreeMcpService.layer.pipe(
-    Layer.provideMerge(layerUnusedVcsStatusBroadcaster),
+    Layer.provideMerge(layerVcsStatusBroadcaster),
     Layer.provideMerge(layerWithSetupRecorder),
     Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
   );
@@ -207,12 +205,23 @@ const handoffFrom = <A, E>(
       driver.execute({ operation: "handoff-test", cwd, args });
     const project = path.join(tmp, "project");
     yield* fileSystem.makeDirectory(project, { recursive: true });
-    yield* run(project, "init", "-b", "main");
-    yield* run(project, "config", "user.email", "handoff@example.test");
-    yield* run(project, "config", "user.name", "Handoff");
-    yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
-    yield* run(project, "add", ".");
-    yield* run(project, "commit", "-m", "initial");
+    if (options?.plainFolderRepositories !== undefined) {
+      for (let index = 1; index <= options.plainFolderRepositories; index += 1) {
+        const repo = path.join(project, `repo${index}`);
+        yield* fileSystem.makeDirectory(repo, { recursive: true });
+        yield* run(repo, "init", "-b", "main");
+        yield* run(repo, "config", "user.email", "handoff@example.test");
+        yield* run(repo, "config", "user.name", "Handoff");
+        yield* run(repo, "commit", "--allow-empty", "-m", "initial");
+      }
+    } else {
+      yield* run(project, "init", "-b", "main");
+      yield* run(project, "config", "user.email", "handoff@example.test");
+      yield* run(project, "config", "user.name", "Handoff");
+      yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "initial");
+    }
 
     yield* projectStore.apply({
       sequence: 1,
@@ -404,4 +413,22 @@ it.live("t3_worktree_handoff neither runs nor approves a layout command nobody a
         assert.isFalse(yield* layoutRan);
       }),
   ),
+);
+
+it.live(
+  "t3_worktree_handoff in a plain folder with more than 8 repositories checks out all of them",
+  () =>
+    handoffFrom(
+      fullAccess,
+      ({ handoff }) =>
+        Effect.gen(function* () {
+          const result = yield* handoff;
+
+          assert.isString(result.worktreePath, result.message);
+          const taskFolder = yield* (yield* TaskFolders.TaskFolders).find(result.worktreePath);
+          assert.lengthOf(taskFolder?.repositories ?? [], 9);
+        }),
+      undefined,
+      { plainFolderRepositories: 9 },
+    ),
 );

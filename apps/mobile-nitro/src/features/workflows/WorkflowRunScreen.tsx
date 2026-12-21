@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  askedAgo,
+  formatRelativeTimeSentence,
+  workflowStartedAgo,
+} from "@t3tools/client-runtime/relative-time";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
@@ -36,7 +41,6 @@ import {
   Facts,
   plain,
   reportFailure,
-  timeAgo,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -109,7 +113,7 @@ function QuestionCard(props: {
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {m(msg`asked ${{ time: timeAgo(question.askedAt, m) }}`)}
+            {formatRelativeTimeSentence(question.askedAt, askedAgo, m)}
           </Text>
         </View>
       )}
@@ -313,7 +317,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
 
   return (
-    <ScrollPage gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
       <View key="header" layout={{ gap: 4, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           <Text fontSize={18} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
@@ -332,7 +336,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
-            {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
+            {formatRelativeTimeSentence(run.startedAt, workflowStartedAgo(run.workflow), m)}
           </Text>
         </View>
         {run.subject === undefined ? null : (

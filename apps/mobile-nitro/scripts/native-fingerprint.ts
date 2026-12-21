@@ -49,11 +49,15 @@ function hashFile(path: string) {
 }
 
 function* walk(directory: string, relative: string): Generator<[string, string]> {
-  const names = NodeFS.readdirSync(directory).sort();
-  for (const name of names) {
+  const entries = NodeFS.readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
+  for (const entry of entries) {
+    const name = entry.name;
     const absolute = NodePath.join(directory, name);
     const key = `${relative}/${name}`;
-    if (NodeFS.statSync(absolute).isDirectory()) yield* walk(absolute, key);
+    if (entry.isDirectory() || (entry.isSymbolicLink() && NodeFS.statSync(absolute).isDirectory()))
+      yield* walk(absolute, key);
     else yield [key, hashFile(absolute)];
   }
 }

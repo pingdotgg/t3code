@@ -392,7 +392,12 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+type TraitsPickerProps = TraitsSelectionInput & { closeOnClick?: boolean };
+
+const TraitsMenuContent = memo(function TraitsMenuContentImpl({
+  closeOnClick = true,
+  ...props
+}: TraitsPickerProps) {
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
   const {
@@ -454,7 +459,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   key={option.id}
                   value={option.id}
                   hideIndicator
-                  closeOnClick
+                  closeOnClick={closeOnClick}
                   disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
                 >
                   <span className="flex w-full min-w-0 flex-col">
@@ -486,7 +491,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
               onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
             >
               {(["on", "off"] as const).map((value) => (
-                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick>
+                <MenuRadioItem key={value} value={value} hideIndicator closeOnClick={closeOnClick}>
                   <span className="flex w-full min-w-0 items-center justify-between gap-3">
                     <span>
                       {value === "on" ? (
@@ -511,7 +516,7 @@ export const TraitsPicker = memo(function TraitsPicker({
   hidden = false,
   disabled = false,
   ...props
-}: TraitsSelectionInput & {
+}: TraitsPickerProps & {
   size?: ComposerControlSize;
   hidden?: boolean;
   disabled?: boolean;

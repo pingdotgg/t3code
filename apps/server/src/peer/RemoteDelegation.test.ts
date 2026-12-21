@@ -16,6 +16,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  RuntimeRequestId,
   ProviderThreadId,
   ProviderTurnId,
   type Project,
@@ -35,6 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -51,7 +54,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -150,8 +153,7 @@ interface BoxThread {
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
   readonly sent: Ref.Ref<ReadonlyArray<string>>;
-  /** The queued run started there; one wait on it then ends without it, as a timed-out wait does. */
-  readonly queuedStarted: Deferred.Deferred<void>;
+  readonly queuedStarted: Deferred.Deferred<"started" | "promoted">;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
   /** Once set, the box's thread calls go to this real orchestration. */
@@ -192,7 +194,7 @@ const makeBoxThread = Effect.gen(function* () {
     readStarted: yield* Deferred.make<void>(),
     releaseRead: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
-    queuedStarted: yield* Deferred.make<void>(),
+    queuedStarted: yield* Deferred.make<"started" | "promoted">(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
   } satisfies BoxThread;
@@ -375,7 +377,14 @@ const boxToolkitLayer = (thread: BoxThread) => {
         }
         // The queued run's own task stays open while the follow-up ahead of it settles.
         if (input.runId === boxQueuedRunId) {
-          yield* Deferred.await(thread.queuedStarted);
+          if ((yield* Deferred.await(thread.queuedStarted)) === "promoted") {
+            yield* Deferred.await(thread.laterFinished);
+            return {
+              threadId: input.threadId,
+              run: runOf("completed", boxLaterRunId),
+              timedOut: false,
+            };
+          }
           if (queuedStartSeen) return yield* Effect.never;
           queuedStartSeen = true;
           return {
@@ -2245,6 +2254,89 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
   return { thread, a, b, started, queued, remoteThreadId, send };
 });
 
+it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
+      const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const request = {
+        id: RuntimeRequestId.make("request:node-version"),
+        nodeId: run.rootNodeId!,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: {
+          type: "live",
+          providerSessionId: ProviderSessionId.make("session:box"),
+        },
+        createdAt: now,
+        resolvedAt: null,
+      } as const;
+      const event = {
+        id: EventId.make("event:question"),
+        type: "runtime-request.updated",
+        threadId: remoteThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: request,
+      } as const;
+      yield* a.sink.write({ events: [event] });
+      const wakes = a.orchestrator.streamStoredEventsFrom({
+        threadId: parentThreadId,
+        afterSequence: 0,
+        eventType: "message.updated",
+      });
+      const wake = yield* wakes.pipe(
+        Stream.filterMap(({ event }) =>
+          event.type === "message.updated" && event.payload.text.includes(request.id)
+            ? Result.succeed(event.payload)
+            : Result.failVoid,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(wake.text).toContain(box.environmentId);
+      expect(wake.text).toContain(remoteThreadId);
+      expect(wake.notification?.sourceRunId).toBe(parentRunId);
+      expect(wake.notification?.source).toMatchObject({
+        kind: "delegated_task",
+        taskIds: [started],
+      });
+      yield* a.sink.write({
+        events: [
+          {
+            ...event,
+            id: EventId.make("event:answered"),
+            payload: { ...request, status: "resolved", resolvedAt: now },
+          },
+        ],
+      });
+      yield* a.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === wake.id &&
+              event.payload.status === "cancelled",
+          ),
+          Stream.runHead,
+        );
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      expect(parent.messages.filter((message) => message.text.includes(request.id))).toHaveLength(
+        1,
+      );
+      expect(parent.subagents.find((task) => task.id === started)?.result).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "cancelling a queued remote task leaves the rest of the queue unheld after a failed read",
   () =>
@@ -2376,7 +2468,7 @@ it.effect("a follow-up queued there runs here once its run starts there", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, a, queued } = yield* followUpsBehindEachOther();
-      yield* Deferred.succeed(thread.queuedStarted, undefined);
+      yield* Deferred.succeed(thread.queuedStarted, "started");
       const started = yield* a.orchestrator
         .streamStoredEventsFrom({
           threadId: parentThreadId,
@@ -2401,6 +2493,33 @@ it.effect("a follow-up queued there runs here once its run starts there", () =>
       ).toBe("running");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("remote follow-ups promoted into one turn read and deliver its answer once", () =>
+  Effect.gen(function* () {
+    const { reads, fetch } = captureThreadReads(yield* FetchHttpClient.Fetch);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a, started, queued } = yield* followUpsBehindEachOther();
+        reads.length = 0;
+        yield* Ref.set(thread.pageSize, 100);
+        // A different turn gave the same answer. It still gets its own delivery.
+        yield* Ref.set(thread.laterReply, "All green.");
+        yield* Deferred.succeed(thread.queuedStarted, "promoted");
+        yield* Deferred.succeed(thread.laterFinished, undefined);
+        const tasks = yield* Effect.all([taskResult(a, started), taskResult(a, queued!)]);
+        for (const task of tasks) {
+          expect(task).toMatchObject({ status: "completed", result: "All green." });
+        }
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const deliveries = parent.runs.flatMap(
+          (run) => run.delegatedCompletion?.delivery?.taskIds ?? [],
+        );
+        expect(deliveries.filter((id) => id === started || id === queued)).toHaveLength(1);
+        expect(reads).toHaveLength(1);
+      }),
+    ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a follow-up ends here when its own run ends there, with another queued behind it", () =>

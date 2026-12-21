@@ -30,6 +30,8 @@ export interface TreeRowProps {
   readonly accessibilityHint?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
   readonly stop?: TreeRowStop | null;
+  /** Precomputed ancestor vertical trunk lines for flattened virtualized rows. */
+  readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
 }
 
 export interface TreeBranchProps {

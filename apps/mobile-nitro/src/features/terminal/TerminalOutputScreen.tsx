@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
@@ -16,6 +17,7 @@ import { addComposerDraftRecord, readComposerDraft } from "../../state/composerD
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -30,7 +32,8 @@ import { queueComposerDraft } from "../thread/Composer.tsx";
 export function TerminalOutputScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const footerBottom = useFloatingBottom(0, 16);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadTerminalOutput"];
   const [lines] = useState(() => params.text.replace(/\n+$/, "").split("\n"));
@@ -64,8 +67,12 @@ export function TerminalOutputScreen() {
       return;
     }
     const draft = readComposerDraft(draftKey).text;
-    const separator = draft === "" || /\s$/.test(draft) ? "" : " ";
-    queueComposerDraft(threadRef, `${draft}${separator}${formatComposerContextReference(record)} `);
+    const separator = leadingBoundary(draft, draft.length);
+    queueComposerDraft(
+      threadRef,
+      `${draft}${separator}${formatComposerContextReference(record)} `,
+      "append",
+    );
     // Back past the terminal to the thread, whose composer now holds the chip.
     navigation.pop(2);
   };
@@ -124,7 +131,7 @@ export function TerminalOutputScreen() {
           paddingLeft: insets.left + 20,
           paddingRight: insets.right + 20,
           paddingTop: 16,
-          paddingBottom: Math.max(16, insets.bottom),
+          paddingBottom: footerBottom,
         }}
       >
         {tooLarge ? (

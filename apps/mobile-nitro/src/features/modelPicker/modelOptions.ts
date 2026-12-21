@@ -3,7 +3,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ModelCapabilities,
   type ModelSelection,
   type ProjectId,
@@ -83,7 +83,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -97,6 +97,21 @@ export function buildModelOptions(
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
+/** The selection changes the list only when it keeps a hidden model listed. */
+function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
+  const hidden = current
+    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
+    : undefined;
+  if (!current || !hidden?.length) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === current.instanceId,
+  );
+  const model = findSelectedModel(provider, current.model);
+  return model && !model.isCustom && hidden.includes(model.slug)
+    ? [current.instanceId, model.slug]
+    : null;
+}
+
 function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
@@ -107,7 +122,7 @@ function computeModelOptions(
     (!isProviderDriverKind(provider.driver) ||
       isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
     (config?.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
@@ -216,7 +231,7 @@ export function isModelSelectionUnavailable(
   if (
     provider !== undefined &&
     !(config.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled)
   ) {
     return true;

@@ -19,6 +19,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: vi.fn(() => vi.fn()) as never,
 }));
+const settingsScope = vi.hoisted(() => ({ kind: "environment" }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -34,7 +35,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     };
     return {
-      scope: { kind: "environment" },
+      scope: { kind: settingsScope.kind, members: [] },
       environment,
       environments: [environment],
       connectedEnvironments: [environment],
@@ -43,6 +44,21 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
+// Mounting every default row takes seconds on a loaded CI runner and timed these tests out.
+const shownCommands = new Set([
+  "sidebar.toggle",
+  "composer.sendBackground",
+  "chat.citeSelection",
+  "terminal.toggle",
+]);
+vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
+  const logic = await original();
+  return {
+    ...logic,
+    buildKeybindingRows: (...args) =>
+      logic.buildKeybindingRows(...args).filter((row) => shownCommands.has(row.command)),
+  };
+});
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
@@ -87,6 +103,20 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       });
     },
   );
+});
+
+it("keeps environment-wide keybindings read-only while a project is selected", async () => {
+  settingsScope.kind = "project";
+  try {
+    await using screen = await render(<KeybindingsSettingsPanel />);
+
+    await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
+    await expect
+      .element(screen.getByText("Environment-wide setting. Select All projects to change it."))
+      .toBeVisible();
+  } finally {
+    settingsScope.kind = "environment";
+  }
 });
 
 it("finds a command with no shortcut in search and assigns one", async () => {

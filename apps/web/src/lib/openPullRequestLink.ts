@@ -39,11 +39,14 @@ export function usePullRequestPreviewTarget(
   projectId: ProjectId | undefined,
 ) {
   const projects = useProjects();
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const pullRequestsEnabled = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config !== null,
+  );
   return resolvePullRequestPreviewTarget({
     environmentId,
     projects,
-    pullRequestsEnabled: serverConfig !== null,
+    pullRequestsEnabled,
     url,
     projectId,
   });

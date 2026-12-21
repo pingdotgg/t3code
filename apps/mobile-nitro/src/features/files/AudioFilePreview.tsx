@@ -140,7 +140,7 @@ function AudioFilePreviewSession(props: {
       {status.error ? (
         <View layout={{ alignItems: "center", gap: 12 }}>
           <Text fontSize={14} color={theme.foreground} textAlign="center" numberOfLines={0}>
-            {m(msg("Open it in Safari or share it to another app."))}
+            {m(msg("This audio could not be played. Try again or save it to open in another app."))}
           </Text>
           <Button label={m(msg("Try again"))} tone="secondary" onPress={props.onRetry} />
         </View>

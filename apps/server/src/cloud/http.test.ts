@@ -34,7 +34,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectHttp from "./http.ts";
@@ -81,18 +81,12 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
   Layer.provide(ServerHttp.layerApiBodyLimit),
-  Layer.provide(CloudLink.layer),
+  Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
   Layer.provide(EnvironmentKeys.layer),
-  Layer.provide(
-    Layer.succeed(
-      ConnectReachability.ConnectReachability,
-      ConnectReachability.ConnectReachability.of({
-        check: Effect.die("unused"),
-        latest: () => Effect.succeedNone,
-      }),
-    ),
-  ),
+  Layer.provide(ConnectReachability.layer),
+  Layer.provide(CliTokenManager.layer),
+  Layer.provide(ExternalLauncher.layer),
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
     ManagedPolicy.layerTest(),
@@ -122,25 +116,6 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
         restartConnector: () => Effect.succeed(false),
         tunnelConnected: Stream.never,
         withLinkStateLock: (effect) => effect,
-      }),
-    ),
-    Layer.succeed(
-      CliTokenManager.CloudCliTokenManager,
-      CliTokenManager.CloudCliTokenManager.of({
-        get: Effect.die("unused"),
-        getExisting: Effect.succeedNone,
-        hasCredential: Effect.succeed(false),
-        store: () => Effect.void,
-        clear: Effect.void,
-      }),
-    ),
-    Layer.succeed(
-      AgentAwarenessRelay.AgentAwarenessRelay,
-      AgentAwarenessRelay.AgentAwarenessRelay.of({
-        publishThread: () => Effect.void,
-        drain: Effect.void,
-        requestCatchUp: () => Effect.void,
-        start: () => Effect.void,
       }),
     ),
     Layer.succeed(

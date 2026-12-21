@@ -216,19 +216,27 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
     model: "restart-model-a",
   };
 
-  it.effect.each(["pooled", "exclusive"] as const)(
-    "[#22971] [#39410] a workspace handoff on a %s session completes its run and starts the queued continuation",
-    (mode) =>
+  it.effect.each([
+    { mode: "pooled", continuationMode: "explicit prompt" },
+    { mode: "exclusive", continuationMode: "explicit prompt" },
+    { mode: "pooled", continuationMode: "automatic resume" },
+    { mode: "exclusive", continuationMode: "automatic resume" },
+  ] as const)(
+    "[#22971] [#39410] a workspace handoff on a $mode session continues with $continuationMode",
+    ({ mode, continuationMode }) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace(`story-handoff-${mode}`);
         const handoffCwd = yield* checkpointWorkspace(`story-handoff-${mode}-target`);
         const exclusive = mode === "exclusive";
+        const automatic = continuationMode === "automatic resume";
+        let nativeThreadId: string | undefined;
         const story = Story.make({
           name: `workspace-handoff-${mode}`,
           defaultModel: codexModel,
           providers: {
             codex: {
               driver: "codex",
+              scriptResumeThread: automatic,
               capabilities: exclusive
                 ? {
                     sessions: {
@@ -249,6 +257,10 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           Story.call(Provider.startTurn, { threadId: t1, text: "move to a worktree", cwd }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(t1)),
+          Story.projection(t1, (p) => {
+            nativeThreadId = p.providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
+            assert.isDefined(nativeThreadId);
+          }),
           ...(exclusive
             ? [
                 Story.emit(
@@ -269,7 +281,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             Thread.updateMetadata(t1, {
               branch: "repro-handoff",
               worktreePath: handoffCwd,
-              continuation: { text: "continue in the worktree" },
+              continuation: automatic ? "resume" : { text: "continue in the worktree" },
             }),
           ),
           // Pooled sessions interrupt and unload the old turn; the server settles the handoff run as completed.
@@ -282,9 +294,17 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
                 Story.call(Provider.unloadThread, { threadId: t1 }),
                 Story.succeed(Provider.unloadThread),
               ]),
+          ...(automatic
+            ? [
+                Story.call(Provider.resumeThread, { threadId: t1, nativeThreadId: /^native:/ }),
+                Story.succeed(Provider.resumeThread),
+              ]
+            : []),
           Story.call(Provider.startTurn, {
             threadId: t1,
-            text: /continue in the worktree/,
+            text: automatic
+              ? /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./
+              : /continue in the worktree/,
             cwd: handoffCwd,
           }),
           Story.succeed(Provider.startTurn),
@@ -294,6 +314,21 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           Story.runs(t1, ["completed", "completed"]),
           Story.projection(t1, (p) => {
             assert.equal(p.thread.worktreePath, handoffCwd);
+            assert.deepEqual(
+              p.turnItems.filter((item) => item.type === "user_message").map((item) => item.text),
+              automatic
+                ? ["move to a worktree"]
+                : ["move to a worktree", "continue in the worktree"],
+            );
+            if (automatic) {
+              assert.isTrue(
+                p.turnItems.some(
+                  (item) => item.type === "notification" && item.summary === "Resumed thread",
+                ),
+              );
+              assert.equal(p.runs[1]?.providerThreadId, p.runs[0]?.providerThreadId);
+              assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
+            }
             assert.isFalse(
               p.turnItems.some(
                 (item) => item.type === "run_interrupt_result" || item.type === "error",

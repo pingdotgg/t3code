@@ -29,7 +29,7 @@ const MEDIA_WIDTH = 320;
 const MEDIA_RADIUS = 20;
 const COLLAGE_HEIGHT = 192;
 const HAIRLINE = 1 / 3;
-const FILE_CARD_WIDTH = 280;
+export const FILE_CARD_WIDTH = 280;
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 export function isImageAttachment(attachment: ChatAttachment): boolean {

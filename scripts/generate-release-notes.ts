@@ -102,9 +102,9 @@ export function formatReleaseSummary(
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
-  const remaining = commits.flatMap(({ subject }, index) => {
-    if (covered.has(index + 1)) return [];
-    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(subject)?.[1]?.toLowerCase() ?? [];
+  const remaining = commits.flatMap((commit, index) => {
+    if (covered.has(index + 1) || !isReleaseNoteCommit(commit)) return [];
+    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(commit.subject)?.[1]?.toLowerCase() ?? [];
   });
   if (remaining.length === 0) return Option.some(bullets.join("\n"));
 

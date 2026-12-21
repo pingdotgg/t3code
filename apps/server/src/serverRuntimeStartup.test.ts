@@ -38,6 +38,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
@@ -343,14 +344,28 @@ const layerStartupDependencies = (options: {
   const layerAuth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provide(layerCoreBase),
+  );
+  const layerServerEnvironment = Layer.succeed(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
+      getDescriptor: Effect.succeed({
+        environmentId: EnvironmentId.make("startup-test-environment"),
+        label: "Test environment",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0-test",
+        capabilities: { repositoryIdentity: true },
+      }),
+    }),
   );
 
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
     layerAuth,
+    layerServerEnvironment,
     ServerLifecycleEvents.layer,
     layerGit,
     layerWorkflow,
@@ -369,27 +384,12 @@ const layerStartupDependencies = (options: {
         resolveAvailable: () => Effect.succeed([]),
       }),
     ),
-    Layer.succeed(
-      AgentAwarenessRelay.AgentAwarenessRelay,
-      AgentAwarenessRelay.AgentAwarenessRelay.of({
-        publishThread: () => Effect.void,
-        drain: Effect.void,
-        requestCatchUp: () => Effect.void,
-        start: () => Effect.void,
-      }),
-    ),
-    Layer.succeed(
-      ServerEnvironment.ServerEnvironment,
-      ServerEnvironment.ServerEnvironment.of({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("startup-test-environment")),
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("startup-test-environment"),
-          label: "Test environment",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: true },
-        }),
-      }),
+    AgentAwarenessRelay.layer.pipe(
+      Layer.provide(EnvironmentKeys.layer),
+      Layer.provide(layerProjectService),
+      Layer.provide(layerServerEnvironment),
+      Layer.provide(layerAuth),
+      Layer.provide(layerCoreBase),
     ),
     Layer.succeed(
       ThreadLaunch.ThreadLaunchService,
@@ -427,25 +427,17 @@ const layerStartupDependencies = (options: {
           prepareTrial: () => Effect.undefined,
         }),
     ),
-    Layer.succeed(
-      AnalyticsService.AnalyticsService,
-      AnalyticsService.AnalyticsService.of({
-        record: () => Effect.succeed(false),
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
-      }),
+    AnalyticsService.layer.pipe(
+      Layer.provide(
+        ManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Test",
+          limits: { telemetry: false },
+        }),
+      ),
+      Layer.provide(layerCoreBase),
     ),
-    Layer.succeed(
-      ExternalLauncher.ExternalLauncher,
-      ExternalLauncher.ExternalLauncher.of({
-        resolveAvailableEditors: () => Effect.succeed([]),
-        resolveFileManagerRevealKind: () => Effect.undefined,
-        resolveSettledAvailableEditors: () => Effect.succeed([]),
-        resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        launchBrowser: () => Effect.void,
-        launchEditor: () => Effect.void,
-      }),
-    ),
+    ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
     Layer.succeed(
       HttpServer.HttpServer,
       HttpServer.make({
@@ -828,7 +820,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    // Roots are checked concurrently, so the read order is not fixed.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

@@ -135,6 +135,55 @@ describe("review comment serialization", () => {
     }
   });
 
+  it("keeps inline triple backticks in a legacy review comment note", () => {
+    const text =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nUse ```ts``` here\n```diff\n+x\n```\n</review_comment>';
+    const comment = { text: "Use ```ts``` here", diff: "+x", fenceLanguage: "diff" };
+    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+      { kind: "review-comment", comment },
+    ]);
+    expect(parseReviewInlineComments(text)).toMatchObject([comment]);
+  });
+
+  it("keeps literal closing tags inside a fenced legacy review comment diff", () => {
+    const text = [
+      "Before",
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">',
+      "Check this",
+      "```diff",
+      "+</review_comment>",
+      "```",
+      "</review_comment>",
+      "After",
+    ].join("\n");
+    const comment = {
+      filePath: "f.ts",
+      text: "Check this",
+      diff: "+</review_comment>",
+      fenceLanguage: "diff",
+    };
+    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+      { kind: "text", text: "Before\n" },
+      { kind: "review-comment", comment },
+      { kind: "text", text: "\nAfter" },
+    ]);
+    expect(parseReviewInlineComments(text)).toMatchObject([comment]);
+  });
+
+  it("ignores review comment markup inside other legacy context blocks", () => {
+    for (const tag of ["terminal_context", "element_context", "preview_annotation"]) {
+      const text = [
+        `<${tag}>`,
+        '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">ignored</review_comment>',
+        `</${tag}>`,
+      ].join("\n");
+      expect(parseReviewCommentMessageSegments(text)).toEqual([
+        { kind: "text", id: "review-comment-text:0", text },
+      ]);
+      expect(parseReviewInlineComments(text)).toEqual([]);
+    }
+  });
+
   it("parses source-language review comments created by the web file viewer", () => {
     const [segment] = parseReviewCommentMessageSegments(
       [

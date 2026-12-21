@@ -183,7 +183,7 @@ function resolveCompletionShell(shell: string): CompletionShell | null {
   if (name === "cmd") return null;
   if (name === "fish") return "fish";
   if (name === "nu") return "nushell";
-  if (name === "pwsh" || name === "powershell") return "powershell";
+  if (name === "pwsh" || name === "pwsh-preview" || name === "powershell") return "powershell";
   return "posix";
 }
 
@@ -293,7 +293,10 @@ export const make = Effect.gen(function* () {
       readonly terminalId: string;
       readonly sentinel: string;
       readonly sentinelPattern: RegExp;
-      /** The shell echoes typed input; lines ending with these are the wrapper, not output. */
+      /**
+       * The shell echoes typed input after its prompt or indent; a line ending with one of these
+       * there is the wrapper. Output that only ends like a script line (`}`, `end`) is not.
+       */
       readonly echoedWrapperLines: ReadonlyArray<string>;
       readonly onOutputLine: ((line: string) => Effect.Effect<void>) | undefined;
     }) {
@@ -336,7 +339,10 @@ export const make = Effect.gen(function* () {
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
-            input.echoedWrapperLines.some((echoed) => cleaned.endsWith(echoed)) ||
+            input.echoedWrapperLines.some(
+              (echoed) =>
+                cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
+            ) ||
             input.onOutputLine === undefined
           ) {
             return Effect.void;
@@ -687,26 +693,40 @@ export const make = Effect.gen(function* () {
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
-          Effect.andThen(terminalManager.close({ threadId: input.threadId, terminalId })),
+          Effect.andThen(
+            shellPid === null
+              ? Effect.void
+              : terminalManager.close({
+                  threadId: input.threadId,
+                  terminalId,
+                  expectedPid: shellPid,
+                }),
+          ),
           Effect.ignore,
         ),
       ),
       Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0) return Effect.void;
+        if (exitCode !== 0 || shellPid === null) return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {
-          return terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("failed to close settle script terminal", {
-                ...errorContext,
-                terminalId,
-                error: error.message,
-              }),
-            ),
-          );
+          return terminalManager
+            .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("failed to close settle script terminal", {
+                  ...errorContext,
+                  terminalId,
+                  error: error.message,
+                }),
+              ),
+            );
         }
-        return terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+        return terminalManager.closeIdle({
+          threadId: input.threadId,
+          terminalId,
+          expectedPid: shellPid,
+        });
       }),
     );
 

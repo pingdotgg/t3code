@@ -14,7 +14,6 @@ import {
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  type VcsStatusLocalResult,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
@@ -36,6 +35,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -96,19 +96,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       ...overrides,
     };
   };
-
-  const makeLocalStatus = (refName: string, isDefaultRef: boolean): VcsStatusLocalResult => ({
-    isRepo: true,
-    hasPrimaryRemote: true,
-    isDefaultRef,
-    refName,
-    hasWorkingTreeChanges: false,
-    workingTree: {
-      files: [],
-      insertions: 0,
-      deletions: 0,
-    },
-  });
 
   const checkpointCapturedEvent = (
     threadId: ThreadId,
@@ -528,12 +515,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               dispatched.push(command);
             },
             gitManager: {
-              localStatus: ({ cwd }) =>
+              readNonDefaultBranch: (cwd) =>
                 Effect.succeed(
-                  makeLocalStatus(
-                    cwd.endsWith("/api") ? "feature/api" : branch === null ? "main" : "other",
-                    !cwd.endsWith("/api") && branch === null,
-                  ),
+                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
                 ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
@@ -817,6 +801,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];
+      const observedBackground: Array<boolean> = [];
       const dependencies = makeHarnessLayer({
         projects: [project],
         threads: [thread],
@@ -827,7 +812,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         // Only the fresh read disagrees with the remembered detection.
         gitManager: {
           branchPullRequest: (_input, options) =>
-            Effect.succeed(options?.freshGitState === true ? fresh : mergedPullRequest43),
+            Effect.gen(function* () {
+              observedBackground.push(yield* VcsProcess.Background);
+              return options?.freshGitState === true ? fresh : mergedPullRequest43;
+            }),
         },
         resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
         backgroundPolicy: {
@@ -843,6 +831,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.drain;
       }).pipe(Effect.provide(dependencies));
 
+      expect(observedBackground.length).toBeGreaterThan(0);
+      expect(observedBackground.every(Boolean)).toBe(true);
       expect(
         commands.map((command) =>
           command.type === "thread.pull-request.sync" ? command.branchPullRequest : command.type,

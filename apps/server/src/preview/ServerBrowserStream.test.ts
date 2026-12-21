@@ -406,6 +406,9 @@ it.effect("serves a tab's download only to an authorized session", () =>
     expect(yield* Effect.promise(() => response.text())).toBe("report contents");
     const missing = yield* serve([AuthOrchestrationReadScope], `${base}&id=other`);
     expect(missing.status).toBe(404);
+    yield* fs.remove(path);
+    const deleted = yield* serve([AuthOrchestrationReadScope], `${base}&id=download-1`);
+    expect(deleted.status).toBe(404);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

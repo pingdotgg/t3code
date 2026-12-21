@@ -18,7 +18,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   type NewThreadLink,
@@ -36,7 +39,7 @@ import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newProjectId } from "~/lib/utils";
-import { useProjects, useThreadShells, waitForProject } from "~/state/entities";
+import { readThreadShells, useProjects, waitForProject } from "~/state/entities";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
@@ -68,7 +71,7 @@ type LinkState =
 type LinkLaunch =
   | {
       readonly kind: "thread";
-      readonly thread: Pick<ReturnType<typeof useThreadShells>[number], "environmentId" | "id">;
+      readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id">;
     }
   | { readonly kind: "draft"; readonly project: EnvironmentProject }
   | { readonly kind: "scratch" };
@@ -112,7 +115,6 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const navigate = useNavigate();
   const ready = useAtomValue(allReachableShellsLiveAtom);
   const projects = useProjects();
-  const threads = useThreadShells();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
@@ -127,7 +129,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const [launch, setLaunch] = useState<LinkLaunch | null>(null);
   const launchedRef = useRef<LinkLaunch | null>(null);
 
-  const recentProjects = () =>
+  const recentProjects = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
     sortScopedProjectsForSidebar(
       projects.filter((project) => project.isScratch !== true),
       threads,
@@ -135,8 +137,8 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     );
 
   const lastActiveEnvironmentId = () => {
-    let latest: (typeof threads)[number] | undefined;
-    for (const thread of threads) {
+    let latest: EnvironmentThreadShell | undefined;
+    for (const thread of readThreadShells()) {
       if (latest === undefined || thread.updatedAt > latest.updatedAt) latest = thread;
     }
     return latest?.environmentId ?? primaryEnvironmentId;
@@ -284,18 +286,16 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     await openDraft(project);
   };
 
+  const deciding = ready && state.status === "opening" && !started;
+  const decisionThreads = deciding ? readThreadShells() : [];
   const localPullRequestThread =
-    ready && link.kind === "pull-request"
-      ? findPromptLinkPullRequestThread(threads, link.pullRequest)
+    deciding && link.kind === "pull-request"
+      ? findPromptLinkPullRequestThread(decisionThreads, link.pullRequest)
       : undefined;
   // Mounted only while deciding, so "Open it again" asks the server again.
   const lookupProjects =
-    ready &&
-    state.status === "opening" &&
-    !started &&
-    link.kind === "pull-request" &&
-    localPullRequestThread === undefined
-      ? findPromptLinkProjects(recentProjects(), link.pullRequest.repository)
+    deciding && link.kind === "pull-request" && localPullRequestThread === undefined
+      ? findPromptLinkProjects(recentProjects(decisionThreads), link.pullRequest.repository)
       : [];
   const serverPullRequestThread = useAtomValue(
     link.kind === "pull-request" && lookupProjects.length > 0
@@ -309,12 +309,14 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       : NO_PULL_REQUEST_THREAD_LOOKUP,
   );
 
-  if (ready && serverPullRequestThread !== undefined && state.status === "opening" && !started) {
+  if (deciding && serverPullRequestThread !== undefined) {
     setStarted(true);
     const pullRequestThread = localPullRequestThread ?? serverPullRequestThread ?? undefined;
     const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
     const project =
-      repository === null ? undefined : findPromptLinkProjects(recentProjects(), repository)[0];
+      repository === null
+        ? undefined
+        : findPromptLinkProjects(recentProjects(decisionThreads), repository)[0];
     if (pullRequestThread !== undefined) {
       setState({ status: "opened" });
       setLaunch({ kind: "thread", thread: pullRequestThread });

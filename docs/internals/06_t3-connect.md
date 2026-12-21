@@ -78,6 +78,16 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
+Postgres caches verified address digests across Worker isolates for listing requests. A removed
+address can briefly show a request, so approve and reject always check Clerk again.
+
+A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
+uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests
+without storing the IP or identifying the same network across accounts. At capacity, a new
+request displaces the oldest pending request from the largest group, counting the arrival and
+breaking ties against its own group. This keeps one network from reserving every slot. Many
+distinct networks can still displace each other.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat

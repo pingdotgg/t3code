@@ -1,12 +1,36 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
+import { recordRpcStream } from "../../testkit/story/Runner.ts";
+import * as Story from "../../testkit/story/Story.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
+import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
+  layer,
+  ThreadViewing,
+  ThreadVisits,
   VISIT_DISPATCH_THROTTLE_MS,
   VISIT_RETRY_THROTTLE_MS,
 } from "./threadVisits.ts";
@@ -27,7 +51,6 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-// claimThreadOpen dedupes per thread in module state, so each test opens its own thread.
 function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
@@ -42,7 +65,9 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
+    threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
@@ -63,6 +88,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const registry = AtomRegistry.make();
   return {
     ref,
+    threadOpens,
     visits,
     localVisits,
     attempts,
@@ -192,6 +218,161 @@ it("retries rejected opens only once per connection generation", async () => {
   await vi.advanceTimersByTimeAsync(3 * VISIT_DISPATCH_THROTTLE_MS);
   expect(t.attempts).toHaveLength(2);
 });
+
+const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+
+effectIt.effect(
+  "tracks a thread as a service through real runtime, respecting viewing gate and session retry",
+  () => {
+    const box = Story.Host.define("env-visits-service", {
+      label: "Visits Box",
+      httpBaseUrl: "https://env-visits-service.example.test",
+    });
+    const threadId = ThreadId.make("thread-service");
+    const thread = { ...v2ThreadShell, id: threadId };
+    let rejectNextVisit = false;
+
+    return Story.make({ name: "thread-visits-service", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do(
+        "verify viewing gate with connected transport and rejected-visit session retry",
+        (state) =>
+          Effect.gen(function* () {
+            const host = state.host(box);
+            const commands = yield* Queue.unbounded<OrchestrationV2Command>();
+            const viewing = yield* SubscriptionRef.make(false);
+            const shellStream = yield* recordRpcStream(
+              host,
+              ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+              { encode: encodeShellStreamItem },
+            );
+            host.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ({ socket, request }) =>
+              Effect.gen(function* () {
+                const command = request.payload as OrchestrationV2Command;
+                yield* Queue.offer(commands, command);
+                if (rejectNextVisit) {
+                  rejectNextVisit = false;
+                  socket.sendExitDie(request.id, "rejected");
+                } else {
+                  socket.sendExitSuccess(request.id, { sequence: 2 });
+                }
+              }),
+            );
+            const visitsLayer = layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  state.runtimeLayer(),
+                  Layer.succeed(ThreadViewing, { changes: SubscriptionRef.changes(viewing) }),
+                  ThreadOpens.layer,
+                ),
+              ),
+            );
+            const services = yield* Layer.build(visitsLayer);
+            const visits = Context.get(services, ThreadVisits);
+            const shells = Context.get(state.runtimeContext(), EnvironmentShells.EnvironmentShells);
+
+            // 1. Viewing gate WITH live transport: while hidden, fresh live shells must not send visits.
+            yield* visits
+              .track({ environmentId: box.environmentId, threadId })
+              .pipe(Effect.forkScoped);
+            const sub1 = yield* shellStream.take();
+            sub1.send(
+              {
+                kind: "snapshot",
+                snapshot: {
+                  ...v2ShellSnapshot,
+                  snapshotSequence: 1,
+                  threads: [
+                    {
+                      ...thread,
+                      updatedAt: DateTime.makeUnsafe(at(10)),
+                      lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                    },
+                  ],
+                },
+              },
+              { kind: "synchronized" },
+            );
+            yield* shells.changes(box.environmentId).pipe(
+              Stream.filter((current) =>
+                Option.exists(current.snapshot, (snap) => snap.snapshotSequence >= 1),
+              ),
+              Stream.runHead,
+            );
+            yield* TestClock.adjust("1 second");
+            expect(yield* Queue.size(commands)).toBe(0);
+
+            sub1.send({
+              kind: "snapshot",
+              snapshot: {
+                ...v2ShellSnapshot,
+                snapshotSequence: 2,
+                threads: [
+                  {
+                    ...thread,
+                    updatedAt: DateTime.makeUnsafe(at(20)),
+                    lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                  },
+                ],
+              },
+            });
+            yield* shells.changes(box.environmentId).pipe(
+              Stream.filter((current) =>
+                Option.exists(current.snapshot, (snap) => snap.snapshotSequence >= 2),
+              ),
+              Stream.runHead,
+            );
+            yield* TestClock.adjust("1 second");
+            expect(yield* Queue.size(commands)).toBe(0);
+
+            // 2. Becoming visible sends only the current watermark (never the earlier hidden at(10)).
+            rejectNextVisit = true;
+            yield* SubscriptionRef.set(viewing, true);
+            expect(yield* Queue.take(commands)).toMatchObject({
+              type: "thread.visit",
+              threadId,
+              visitedAt: at(20),
+              opened: true,
+            });
+
+            // 3. A rejected visit waits for a newer session generation even after the retry throttle expires.
+            sub1.send({
+              kind: "snapshot",
+              snapshot: {
+                ...v2ShellSnapshot,
+                snapshotSequence: 3,
+                threads: [
+                  {
+                    ...thread,
+                    updatedAt: DateTime.makeUnsafe(at(20)),
+                    lastVisitedAt: DateTime.makeUnsafe(at(0)),
+                    title: "Still on session 1",
+                  },
+                ],
+              },
+            });
+            yield* shells.changes(box.environmentId).pipe(
+              Stream.filter((current) =>
+                Option.exists(current.snapshot, (snap) => snap.snapshotSequence >= 3),
+              ),
+              Stream.runHead,
+            );
+            yield* TestClock.adjust(`${VISIT_RETRY_THROTTLE_MS} millis`);
+            expect(yield* Queue.size(commands)).toBe(0);
+
+            // 4. Reconnecting starts generation 2 and retries now that the throttle has already elapsed.
+            yield* Story.Client.reconnect(box, { minGeneration: 2 }).run(state);
+            expect(yield* Queue.take(commands)).toMatchObject({
+              type: "thread.visit",
+              threadId,
+              opened: true,
+            });
+          }),
+      ),
+    );
+  },
+);
 it("coalesces streaming updates to at least 60s while clearing unseen completions immediately", () => {
   expect(VISIT_DISPATCH_THROTTLE_MS).toBeGreaterThanOrEqual(60_000);
   using t = setup("thread-coalesce-60s", {

@@ -28,15 +28,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fingerprint:
-    name: Native fingerprint diff
+  detect:
+    name: Detect native fingerprint inputs
     if: github.event.action != 'edited' || github.event.changes.base
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-    env:
-      APP_VARIANT: production
-      NODE_OPTIONS: --max-old-space-size=8192
+    outputs:
+      relevant: ${{ steps.changes.outputs.relevant }}
+      base_sha: ${{ steps.changes.outputs.base_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -45,6 +46,9 @@ jobs:
           # and compare against its first parent, rather than the event's base.
           ref: ${{ github.sha }}
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: .github/workflows/mobile-fingerprint-check.yml
+          sparse-checkout-cone-mode: false
 
       - id: changes
         name: Detect native fingerprint inputs
@@ -62,8 +66,49 @@ jobs:
             echo "No native fingerprint inputs changed; clearing any stale native change label." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # mobile-fingerprint-label.yml reads this from main with a write token
+      # and syncs the label; when no native inputs changed, emit the empty
+      # result here so the 8-vCPU runner never boots.
+      - name: Record unchanged platforms
+        if: steps.changes.outputs.relevant == 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fingerprint-result"
+          printf '\n' > "$RUNNER_TEMP/fingerprint-result/changed-platforms"
+
+      - name: Upload unchanged platforms
+        if: steps.changes.outputs.relevant == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fingerprint-result
+          path: ${{ runner.temp }}/fingerprint-result
+          if-no-files-found: error
+          retention-days: 1
+
+  fingerprint:
+    name: Native fingerprint diff
+    needs: detect
+    if: needs.detect.outputs.relevant == 'true'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      APP_VARIANT: production
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The merge ref can advance after the event is queued. Pin its commit
+          # and compare against its first parent, rather than the event's base.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
       - name: Setup Vite+
-        if: steps.changes.outputs.relevant == 'true'
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
@@ -73,7 +118,6 @@ jobs:
               - --filter=@t3tools/mobile...
 
       - name: Expose pnpm
-        if: steps.changes.outputs.relevant == 'true'
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
           vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
@@ -81,7 +125,6 @@ jobs:
           "$vp_pnpm_bin/pnpm" --version
 
       - name: Fingerprint merge result
-        if: steps.changes.outputs.relevant == 'true'
         working-directory: apps/mobile
         run: |
           mkdir -p "$RUNNER_TEMP/fp/head" "$RUNNER_TEMP/fp/base"
@@ -90,9 +133,8 @@ jobs:
           done
 
       - name: Fingerprint base
-        if: steps.changes.outputs.relevant == 'true'
         env:
-          BASE_SHA: ${{ steps.changes.outputs.base_sha }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
         run: |
           git checkout --quiet "$BASE_SHA"
           # Re-sync node_modules to the base commit's lockfile before
@@ -106,7 +148,6 @@ jobs:
 
       - id: compare
         name: Compare fingerprints
-        if: steps.changes.outputs.relevant == 'true'
         run: |
           changed=""
           {

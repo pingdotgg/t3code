@@ -69,17 +69,16 @@ export function alignerSpelling(word: string) {
 }
 
 /**
- * The words of `text` in `span`, timed from `aligned`: the aligner's times for the words it
- * spelled, given in order, and the rest spread between their timed neighbors.
+ * A stretch's `words`, timed from `aligned`: the aligner's times for the words it spelled, given
+ * in order, and the rest spread between their timed neighbors.
  */
 function timeSpanWords(
   text: string,
-  span: SpeechSpan,
+  words: ReturnType<typeof textWords>,
   spelled: ReadonlyArray<boolean>,
   aligned: ReadonlyArray<{ readonly startSeconds: number; readonly endSeconds: number }>,
   audio: { readonly startSeconds: number; readonly endSeconds: number },
 ): SpeechSynthesisWord[] {
-  const words = textWords(text).filter((word) => word.start >= span.start && word.end <= span.end);
   const out: SpeechSynthesisWord[] = [];
   let next = 0;
   let untimed: Array<{ readonly start: number; readonly end: number }> = [];
@@ -129,9 +128,10 @@ const make = Effect.gen(function* () {
       }
       const startSeconds = first.startSeconds + MP3_ENCODER_DELAY_SAMPLES / rate;
       const bounds = { startSeconds, endSeconds: startSeconds + length / rate };
-      const words = textWords(text).filter(
-        (word) => word.start >= span.start && word.end <= span.end,
-      );
+      const words = textWords(text.slice(span.start, span.end)).map((word) => ({
+        start: span.start + word.start,
+        end: span.start + word.end,
+      }));
       const spellings = words.map((word) => alignerSpelling(text.slice(word.start, word.end)));
       const spelled = spellings.map((spelling) => !!spelling);
       const transcript = spellings.filter((spelling) => !!spelling).join(" ");
@@ -153,7 +153,7 @@ const make = Effect.gen(function* () {
       const complete = aligned.length === spelled.filter(Boolean).length;
       return timeSpanWords(
         text,
-        span,
+        words,
         complete ? spelled : spelled.map(() => false),
         complete ? aligned : [],
         bounds,

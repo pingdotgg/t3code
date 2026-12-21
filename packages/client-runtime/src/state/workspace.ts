@@ -77,13 +77,14 @@ function overallConnectionState(
  * and do not answer, while another machine is connected or can connect. Next to blocked
  * machines alone, such a machine is still the user's workspace.
  */
-function leftOutEnvironmentIds(
+export function leftOutEnvironmentIds(
   environments: ReadonlyArray<WorkspaceEnvironment>,
 ): ReadonlySet<EnvironmentId> {
   const active = environments.filter((environment) => environment.isEnabled);
   const hasAlternative = active.some(
     (environment) =>
       !environment.isExpectedOffline &&
+      !environment.awaitingApproval &&
       (environment.connectionState === "connected" ||
         environment.connectionState === "connecting" ||
         environment.connectionState === "reconnecting"),

@@ -2,13 +2,12 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, PlatformError, Redacted, Schema, Stdio } from "effect"
 import { Primitive } from "effect/cli"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole } from "effect/testing"
-import * as MockTerminal from "./services/MockTerminal.ts"
+import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
+const TerminalLayer = TestTerminal.layer()
 const StdioLayer = Stdio.layerTest({})
 const ChildProcessSpawnerLayer = Layer.succeed(
   ChildProcessSpawner.ChildProcessSpawner,

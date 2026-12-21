@@ -111,6 +111,7 @@ export function PairingRouteSurface({
             onChange={(event) => setCredential(event.currentTarget.value)}
             placeholder={gt`Paste a one-time token or pairing secret`}
             spellCheck={false}
+            data-broadcast-field
             value={credential}
           />
         </div>

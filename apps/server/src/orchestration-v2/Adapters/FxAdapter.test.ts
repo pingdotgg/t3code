@@ -2,7 +2,11 @@ import { describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import { FxSettings } from "@t3tools/provider-fx/settings";
-import { FX_DRIVER_KIND, makeFxAdapter } from "@t3tools/provider-fx/testing";
+import {
+  FX_ACP_CANCEL_BEHAVIOR,
+  FX_DRIVER_KIND,
+  makeFxAdapter,
+} from "@t3tools/provider-fx/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -237,6 +241,129 @@ describe("FxAdapter", () => {
         }),
       { discard: true },
     ).pipe(Effect.provide(testLayer)),
+  );
+
+  // fx documents that `session/cancel` only stops waiting for subagent reports, while
+  // `session/close` stops the work its subagents are running (fx.sh/docs/using-fx/acp).
+  const stopAsyncSubagent = (scenario: string, closeAnswer: ReturnType<typeof AcpScript.answer>) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const replayDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: `t3-fx-${scenario}-`,
+      });
+      const statusPath = path.join(replayDir, "status.json");
+      const sent =
+        '{"ok":true,"result":"Sent to writer, which works on it now. Do not call wait; its report arrives on its own."}';
+      const transcript = yield* decodeAcpReplayTranscript(
+        AcpScript.transcript({
+          provider: FX_DRIVER_KIND,
+          scenario,
+          entries: [
+            ...initialize,
+            AcpScript.outbound("session/new", {
+              cwd: "<workspace>",
+              mcpServers: "<any>",
+              _meta: { fx: { profileMcpServers: true } },
+            }),
+            AcpScript.answer(
+              "session/new",
+              fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES }),
+            ),
+            ...setConfig(
+              "mode",
+              "full-access",
+              fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES, mode: "full-access" }),
+            ),
+            AcpScript.outbound("session/prompt"),
+            AcpScript.update(SESSION_ID, {
+              sessionUpdate: "tool_call",
+              toolCallId: "parent_1",
+              name: "subagent",
+              title: "Subagent · writer",
+              kind: "other",
+              status: "pending",
+              rawInput: {
+                action: "message",
+                agent: "writer",
+                message: "Run sleep 20, then create after-stop.txt",
+              },
+            }),
+            AcpScript.update(SESSION_ID, {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "parent_1",
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: sent } }],
+            }),
+            {
+              type: "expect_outbound",
+              label: "session/cancel",
+              frame: {
+                kind: "notification",
+                method: "session/cancel",
+                params: { sessionId: SESSION_ID },
+              },
+            },
+            AcpScript.answer("session/prompt", { stopReason: "cancelled" }),
+            AcpScript.outbound("session/close", { sessionId: SESSION_ID }),
+            closeAnswer,
+          ],
+        }),
+        FX_DRIVER_KIND,
+      );
+      const instanceId = ProviderInstanceId.make(`fx-${scenario}`);
+      const adapter = yield* makeFxAdapter({
+        instanceId,
+        settings: ENABLED_FX_SETTINGS,
+        environment: {},
+        selfInvocation: yield* resolveSelfInvocation(),
+        defaultChoice: () => Effect.succeed({ backend: "gateway", model: FX_DEFAULT_MODEL }),
+        makeRuntime: makeAcpReplayRuntime({
+          transcript,
+          statusPath,
+          scriptPath: yield* path.fromFileUrl(
+            new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
+          ),
+          childProcessSpawner,
+          fileSystem,
+          cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+        }),
+      });
+      const selection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value: "xhigh" }],
+      };
+      yield* Effect.gen(function* () {
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: ThreadId.make(`thread-fx-${scenario}`),
+          cwd: replayDir,
+          runtimeMode: "full-access",
+          modelSelection: selection,
+        });
+        const thread = yield* harness.ensureThread();
+        const turn = yield* thread.startTurn("Delegate to writer", { modelSelection: selection });
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (event) => event.subagent.status === "running",
+        );
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        // Stop has returned: fx must already have been told to end the subagent's work.
+        yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+      }).pipe(Effect.scoped);
+    }).pipe(Effect.provide(testLayer));
+
+  it.effect("Stop ends a subagent fx still runs after the parent's message call", () =>
+    stopAsyncSubagent("stop-async-subagent", AcpScript.answer("session/close", {})),
+  );
+
+  // The turn has already ended as stopped, so Stop ends the fx process instead of failing.
+  it.effect("Stop still succeeds when fx refuses to close the session", () =>
+    stopAsyncSubagent(
+      "stop-async-subagent-close-refused",
+      AcpScript.errorAnswer("session/close", { code: -32603, message: "close failed" }),
+    ),
   );
 
   it.effect("keeps supervised sessions in the mode set by their runtime policy", () =>

@@ -22,10 +22,9 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
-import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
@@ -122,6 +121,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       detail: formatFailureDetail(detail, cause),
       cause,
     });
+  // The runtime and probe pull in the ACP client and generated schemas; an instance that never
+  // signs in must not load them.
+  const load = <A>(operation: string, module: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: module,
+      catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
+    });
   const resolve = catalog
     .resolve(options.settings, options.cwd, options.environment)
     .pipe(
@@ -133,8 +139,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
+        const AcpRuntime = yield* load(
+          "start",
+          () => import("@t3tools/provider-acp/server/AcpSessionRuntime"),
+        );
         const context = yield* Layer.build(
-          AcpSessionRuntime.layer({
+          AcpRuntime.layer({
             spawn,
             cwd: options.cwd,
             authenticateOnAuthRequired: false,
@@ -154,9 +164,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             ),
           ),
         );
-        return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
-          Effect.provide(context),
-        );
+        return yield* Effect.service(AcpRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
       }).pipe(
         Effect.mapError((cause) =>
           failure("start", "Could not start the selected ACP agent.", cause),
@@ -189,6 +197,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             failure("methods", "Could not discover this agent's sign-in methods.", cause),
           ),
         );
+      const { normalizeAcpRegistryAuthMethods } = yield* load(
+        "methods",
+        () => import("./probe.ts"),
+      );
       const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
         .filter(
           (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
@@ -317,6 +329,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       return yield* failure("start", "Enable this provider before signing in.");
     const login = Effect.scoped(
       Effect.gen(function* () {
+        const { normalizeAcpRegistryWebUrl } = yield* load("start", () => import("./probe.ts"));
         const resolved = yield* resolve;
         const runtimeScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));

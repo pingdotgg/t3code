@@ -66,6 +66,14 @@ describe("diffPanelStore", () => {
       filePath: "src/app.ts",
     });
     expect(persistWrite).toHaveBeenCalledOnce();
+
+    store.selectBranchBaseRef(ref, "origin/dev");
+    store.selectTurn(ref, latestTurnId);
+    store.reconcileTurnSelection(ref, []);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref)).toEqual({
+      kind: "branch",
+      baseRef: "origin/dev",
+    });
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {

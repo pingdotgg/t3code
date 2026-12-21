@@ -68,7 +68,8 @@ export const ForgejoPullRequest = Schema.Struct({
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
   comments: Schema.optional(Schema.Int),
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
-  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
+  // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
+  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
 export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
 
@@ -118,6 +119,9 @@ export const ForgejoCommit = Schema.Struct({
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -165,7 +169,9 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     updatedAt: toIsoUtc(pr.updated_at),
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
-    reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
+    reviewRequestLogins: (pr.requested_reviewers ?? []).flatMap((user) =>
+      user === null ? [] : [user.login],
+    ),
     labels: (pr.labels ?? []).map((label) => ({
       name: label.name,
       color: label.color ?? null,
@@ -227,7 +233,10 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
   return {
     oid: commit.sha,
     messageHeadline: commit.commit.message.split("\n")[0] ?? "",

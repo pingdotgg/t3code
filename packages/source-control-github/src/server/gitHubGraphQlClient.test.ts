@@ -12,6 +12,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import { PullRequestBatchesGraphQLGroup } from "./pullRequestBatches.graphql.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 
@@ -136,6 +137,94 @@ describe("GitHubGraphQlAuth", () => {
         ]);
         expect(requests[0]?.headers["authorization"]).toBe("Bearer secret");
         expect(requests[0]?.headers["x-github-api-version"]).toBe("2022-11-28");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "batches a repository's lookups only with lookups read as the same account, which a rule picks over the app",
+    () => {
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const layer = GitHubRest.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(GitHubCredentials.GitHubCredentials, {
+              // A rule reads `acme` as `work`; every other repository as the host's own login.
+              get: (host, repository) =>
+                Effect.succeed({
+                  host,
+                  token: Redacted.make(repository === "acme/web" ? "work-token" : "personal-token"),
+                  source: "gh" as const,
+                  fingerprint: `${host}:${repository === "acme/web" ? "work" : "personal"}`,
+                  ...(repository === "acme/web" ? { ruled: true } : {}),
+                }),
+              saved: () => Effect.succeedNone,
+              fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+              invalidate: () => Effect.void,
+            }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                requests.push(request);
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    json({
+                      data: {
+                        _0_repository: { pullRequest: stats },
+                        _1_repository: { pullRequest: stats },
+                      },
+                    }),
+                  ),
+                );
+              }),
+            ),
+            GitHubQuota.layer,
+            SourceControlRateLimit.layer,
+            Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+              enabled: true,
+              token: () => Effect.succeedSome("app-token"),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+        const client = yield* GraphQLClient.make(
+          PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+        ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+        const resolver = GraphQLResolver.aliased(client.PullRequestStats, {
+          batchKey: GitHubGraphQlClient.batchKey,
+        });
+        const lookup = (owner: string, number: number) =>
+          policy.withRepositoryAccount(
+            { host: "github.com", repository: `${owner}/web` },
+            GraphQLResolver.request({ owner, name: "web", number }, resolver).pipe(
+              Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
+                host: "github.com",
+                operation: "stats",
+              }),
+            ),
+          );
+        yield* Effect.all([lookup("acme", 1), lookup("someone", 2), lookup("other", 3)], {
+          concurrency: "unbounded",
+        });
+        const bodyFor = (token: string) => {
+          const body = requests.find(
+            (request) => request.headers["authorization"] === `Bearer ${token}`,
+          )?.body;
+          return body?._tag === "Uint8Array" ? new TextDecoder().decode(body.body) : "";
+        };
+        expect(requests.map((request) => request.headers["authorization"]).toSorted()).toEqual([
+          "Bearer app-token",
+          "Bearer work-token",
+        ]);
+        expect(bodyFor("work-token")).toContain('"acme"');
+        expect(bodyFor("work-token")).not.toContain('"someone"');
+        expect(bodyFor("app-token")).toContain('"someone"');
+        expect(bodyFor("app-token")).toContain('"other"');
+        expect(bodyFor("app-token")).not.toContain('"acme"');
       }).pipe(Effect.provide(layer));
     },
   );

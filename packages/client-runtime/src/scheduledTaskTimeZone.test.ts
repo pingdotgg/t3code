@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { nextLocalHour } from "./scheduledTaskTimeZone.ts";
+import { nextLocalHour, scheduleTimeZoneLabel } from "./scheduledTaskTimeZone.ts";
 
 const originalTimeZone = process.env.TZ;
 
@@ -23,5 +23,15 @@ describe("nextLocalHour", () => {
     expect(nextLocalHour(Date.parse("2026-10-03T14:40:00Z")).toISOString()).toBe(
       "2026-10-03T16:00:00.000Z",
     );
+  });
+});
+
+describe("scheduleTimeZoneLabel", () => {
+  it("labels each run with its own seasonal offset and falls back to the generic name", () => {
+    const zone = "America/Los_Angeles";
+    expect(scheduleTimeZoneLabel(zone, "2026-01-15T17:00:00Z")).toBe("PST");
+    expect(scheduleTimeZoneLabel(zone, "2026-07-15T17:00:00Z")).toBe("PDT");
+    expect(scheduleTimeZoneLabel(zone)).toBe("PT");
+    expect(scheduleTimeZoneLabel(zone, "2026-01-16T17:00:00Z")).toBe("PST");
   });
 });

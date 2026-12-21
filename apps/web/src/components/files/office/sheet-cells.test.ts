@@ -61,18 +61,21 @@ describe("settleMerges", () => {
     } = {},
   ) =>
     keys.reduce((selection, key) => {
+      const limits = {
+        rows: Math.max((used?.bottom ?? lastCell.row) + 1, selection.focus.row + 1),
+        cols: Math.max((used?.right ?? lastCell.col) + 1, selection.focus.col + 1),
+        rowsPerPage: 10,
+      };
       const action = selectionKeyReducer(
         selection,
         { key, shiftKey, ctrlKey, metaKey: false },
-        {
-          rows: Math.max((used?.bottom ?? lastCell.row) + 1, selection.focus.row + 1),
-          cols: Math.max((used?.right ?? lastCell.col) + 1, selection.focus.col + 1),
-          rowsPerPage: 10,
-        },
+        limits,
       );
       if (action.type !== "move") throw new Error(`expected a move for ${key}`);
-      const settled = settleMerges(selection, action.selection, merges, hidden, !ctrlKey);
-      return skipHidden(selection.focus, settled, hidden, merges);
+      const jump = ctrlKey && key !== "Enter" && key !== "PageDown" && key !== "PageUp";
+      const settled = settleMerges(selection, action.selection, merges, hidden, !jump);
+      const bounds = jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined;
+      return skipHidden(selection.focus, settled, hidden, merges, bounds);
     }, start);
   const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
 
@@ -118,6 +121,19 @@ describe("settleMerges", () => {
     });
   });
 
+  it("keeps a Ctrl+Arrow jump inside the used range when its last row or column is hidden", () => {
+    const used = { bottom: 2, right: 2 };
+    const jump = { used, shiftKey: false, ctrlKey: true };
+    const lastHidden = [{ start: 2, end: 2 }];
+    const a1 = selectionAt(cell(0, 0));
+    expect(
+      press(a1, ["ArrowRight"], [], { ...jump, hidden: { rows: [], columns: lastHidden } }),
+    ).toEqual(selectionAt(cell(0, 1)));
+    expect(
+      press(a1, ["ArrowDown"], [], { ...jump, hidden: { rows: lastHidden, columns: [] } }),
+    ).toEqual(selectionAt(cell(1, 0)));
+  });
+
   it("keeps a range that cannot step past a merged cell at the sheet's edge", () => {
     const start = selectionAt(cell(0, lastCell.col - 2));
     expect(press(start, ["ArrowRight"], [box(0, lastCell.col - 2, 0, lastCell.col)])).toEqual(
@@ -160,5 +176,12 @@ describe("settleMerges", () => {
     expect(press(toB1, ["ArrowRight"], b1e1, { ...table, shiftKey: false })).toEqual(
       selectionAt(cell(0, 1)),
     );
+  });
+
+  it("keeps Ctrl+Arrow jumps inside a merged cell at the used range edge", () => {
+    const jump = { used: { bottom: 19, right: 4 }, shiftKey: false, ctrlKey: true };
+    const a1 = selectionAt(cell(0, 0));
+    expect(press(a1, ["ArrowRight"], [box(0, 0, 0, 4)], jump)).toEqual(a1);
+    expect(press(a1, ["Enter"], [box(0, 0, 2, 0)], jump)).toEqual(selectionAt(cell(3, 0)));
   });
 });

@@ -1,10 +1,11 @@
 package com.t3tools.nitrotrial
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import androidx.core.view.WindowCompat
-import com.margelo.nitro.app.t3clerk.HybridT3Clerk
 import com.margelo.nitro.app.t3platform.HybridT3Platform
 import com.margelo.nitro.app.t3uikit.HybridT3UIKit
 import com.margelo.nitro.navigation.AndroidNavigationChrome
@@ -21,6 +22,11 @@ class MainActivity : NitroActivity() {
       clearNavigationIntent()
     }
     super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      // Tab and back swaps toggle large subtrees GONE/VISIBLE; skip AiAi ContentCapture walks on traversal.
+      window.decorView.importantForContentCapture =
+        View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+    }
     WindowCompat.setDecorFitsSystemWindows(window, false)
     AndroidNavigationChrome.applyWindowChrome(this)
     if (savedInstanceState == null && !launchedFromHistory) {
@@ -67,13 +73,6 @@ class MainActivity : NitroActivity() {
     var consumed = false
     val url = intent.dataString
     if (url != null) {
-      if (
-        (url.startsWith("t3nitro://") || url.startsWith("t3nitro-dev://")) &&
-        HybridT3Clerk.handleOAuthCallback(url)
-      ) {
-        clearNavigationIntent()
-        return
-      }
       if (
         url.startsWith("t3nitro://") ||
         url.startsWith("t3nitro-dev://") ||

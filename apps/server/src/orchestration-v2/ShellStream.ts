@@ -15,9 +15,9 @@ import type {
 import {
   isListedThreadLineage,
   isLiveSubagentShell,
+  isMovedThreadId,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
-  OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -348,6 +348,8 @@ function omitOlderSettledShellsWith(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
+      // Clients hide the copy a move left in the linked environment only while they hold this row.
+      isMovedThreadId(thread.id) ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
@@ -439,6 +441,7 @@ function selectSubscriberThreads(
           beforeMs === undefined ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
           entry.pinnedAt != null ||
+          isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
@@ -735,17 +738,13 @@ export function dedupeShellEnrichment<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    let previous:
-      | {
-          readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-          readonly roots: ReadonlySet<string>;
-        }
-      | undefined;
+    // Refresh rounds split into frames by size and timing, so compare each root with what this
+    // subscriber was last sent for it rather than with the previous frame.
+    const sent = new Map<string, ReadonlyArray<OrchestrationProjectShell>>();
     return stream.pipe(
       Stream.filter((item) => {
         if (item.kind !== "snapshot") {
-          if (item.kind === "project.updated" || item.kind === "project.removed")
-            previous = undefined;
+          if (item.kind === "project.updated" || item.kind === "project.removed") sent.clear();
           return true;
         }
         if (
@@ -753,19 +752,21 @@ export function dedupeShellEnrichment<E, R>(
           item.snapshot.threads.length > 0 ||
           item.snapshot.archivedThreads.length > 0
         ) {
-          previous = undefined;
+          sent.clear();
           return true;
         }
-        const roots = new Set(item.resolvedRepositoryIdentityRoots);
-        const prior = previous;
-        if (
-          prior !== undefined &&
-          roots.size === prior.roots.size &&
-          [...roots].every((root) => prior.roots.has(root)) &&
-          sameProjects(prior.projects, item.snapshot.projects)
-        )
-          return false;
-        previous = { projects: item.snapshot.projects, roots };
+        const byRoot = new Map(
+          item.resolvedRepositoryIdentityRoots.map((root) => [
+            root,
+            item.snapshot.projects.filter((project) => project.workspaceRoot === root),
+          ]),
+        );
+        const unchanged = [...byRoot].every(([root, projects]) => {
+          const prior = sent.get(root);
+          return prior !== undefined && sameProjects(prior, projects);
+        });
+        if (unchanged) return false;
+        for (const [root, projects] of byRoot) sent.set(root, projects);
         return true;
       }),
     );
@@ -851,8 +852,6 @@ export function shellStreamItemsFromResumeSnapshot(input: {
   return [enrichmentSnapshotItem(input.snapshot, input.resolvedRepositoryIdentityRoots)];
 }
 
-const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
-
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
@@ -877,14 +876,14 @@ function shellValuesEqual(left: unknown, right: unknown): boolean {
   const leftObj = left as Readonly<Record<string, unknown>>;
   const rightObj = right as Readonly<Record<string, unknown>>;
   let leftCount = 0;
-  for (const key of Object.keys(leftObj)) {
-    if (leftObj[key] === undefined) continue;
+  for (const key in leftObj) {
+    if (!Object.hasOwn(leftObj, key) || leftObj[key] === undefined) continue;
     leftCount++;
     if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
   }
   let rightCount = 0;
-  for (const key of Object.keys(rightObj)) {
-    if (rightObj[key] !== undefined) rightCount++;
+  for (const key in rightObj) {
+    if (Object.hasOwn(rightObj, key) && rightObj[key] !== undefined) rightCount++;
   }
   return leftCount === rightCount;
 }
@@ -900,14 +899,14 @@ export function diffThreadShell(
   if (previous.id !== next.id) return null;
   const prevRecord = previous as Readonly<Record<string, unknown>>;
   const nextRecord = next as Readonly<Record<string, unknown>>;
-  for (const key of Object.keys(prevRecord)) {
-    if (key === "id") continue;
+  for (const key in prevRecord) {
+    if (key === "id" || !Object.hasOwn(prevRecord, key)) continue;
     if (prevRecord[key] !== undefined && nextRecord[key] === undefined) return null;
   }
   const patch: Record<string, unknown> = {};
   let changed = 0;
-  for (const key of Object.keys(nextRecord)) {
-    if (key === "id") continue;
+  for (const key in nextRecord) {
+    if (key === "id" || !Object.hasOwn(nextRecord, key)) continue;
     const nextValue = nextRecord[key];
     if (nextValue === undefined) continue;
     if (shellValuesEqual(prevRecord[key], nextValue)) continue;
@@ -1007,21 +1006,20 @@ export function applyShellStreamWireOptions<E, R>(
                 }
                 const previous = lastSent.get(item.thread.id);
                 if (previous !== undefined) {
-                  if (
-                    !acknowledgesCommand &&
-                    now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-                    sameThreadShell(
-                      { ...item.thread, updatedAt: previous.thread.updatedAt },
-                      previous.thread,
-                    )
-                  ) {
-                    break;
-                  }
                   const patch = diffThreadShell(previous.thread, item.thread);
                   if (patch !== null) {
+                    const patchKeys = Object.keys(patch);
+                    if (
+                      !acknowledgesCommand &&
+                      now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+                      (patchKeys.length === 0 ||
+                        (patchKeys.length === 1 && patchKeys[0] === "updatedAt"))
+                    ) {
+                      break;
+                    }
                     rememberSentThread(lastSent, item.thread, now);
                     sent.push(
-                      Object.keys(patch).length === 0
+                      patchKeys.length === 0
                         ? { kind: "cursor" as const, sequence: item.sequence }
                         : {
                             kind: "thread.patched" as const,
@@ -1047,6 +1045,29 @@ export function applyShellStreamWireOptions<E, R>(
         }),
     ),
   );
+}
+
+function sameThreadShellIgnoringUpdatedAt(
+  left: OrchestrationV2ThreadShell,
+  right: OrchestrationV2ThreadShell,
+): boolean {
+  const leftObj = left as Readonly<Record<string, unknown>>;
+  const rightObj = right as Readonly<Record<string, unknown>>;
+  let leftCount = 0;
+  for (const key in leftObj) {
+    if (!Object.hasOwn(leftObj, key) || key === "updatedAt" || leftObj[key] === undefined) {
+      continue;
+    }
+    leftCount++;
+    if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in rightObj) {
+    if (Object.hasOwn(rightObj, key) && key !== "updatedAt" && rightObj[key] !== undefined) {
+      rightCount++;
+    }
+  }
+  return leftCount === rightCount;
 }
 
 /** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
@@ -1076,10 +1097,7 @@ export function skipUnchangedThreadShells<E, R>(
             previous !== undefined &&
             !("acknowledgesCommand" in item) &&
             now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-            sameThreadShell(
-              { ...item.thread, updatedAt: previous.thread.updatedAt },
-              previous.thread,
-            )
+            sameThreadShellIgnoringUpdatedAt(item.thread, previous.thread)
           ) {
             return false;
           }

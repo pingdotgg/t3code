@@ -43,11 +43,13 @@ import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
+  atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
 
@@ -2114,6 +2116,23 @@ describe("environment query lifecycle", () => {
     }),
   );
 
+  it.effect("does not refetch when the live socket answers a resume probe", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => (executions += 1)));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({ confirmedResumes: 1 }),
+      );
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      expect(executions).toBe(1);
+    }),
+  );
+
   it.effect("retains the last successful value while reconnecting", () =>
     Effect.gen(function* () {
       const refreshStarted = Latch.makeUnsafe();
@@ -2491,4 +2510,21 @@ describe("persisted environment queries", () => {
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
+});
+
+describe("atomCommandFailureMessage", () => {
+  class RefusedError extends Schema.TaggedError<RefusedError>()("RefusedError", {
+    message: Schema.String,
+  }) {}
+
+  it("shows a tagged error's message without its class name", () => {
+    const cause = Cause.fail(new RefusedError({ message: "The peer refused." }));
+
+    expect(String(squashAtomCommandFailure({ cause }))).toBe("RefusedError: The peer refused.");
+    expect(atomCommandFailureMessage({ cause })).toBe("The peer refused.");
+  });
+
+  it("falls back to the error's text when it has no message", () => {
+    expect(atomCommandFailureMessage({ cause: Cause.fail(42) })).toBe("42");
+  });
 });

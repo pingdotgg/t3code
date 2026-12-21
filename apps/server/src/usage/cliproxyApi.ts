@@ -411,7 +411,8 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
   [
     "xai",
     {
-      driver: ProviderDriverKind.make("grok"),
+      // Grok Build logins report as the cursor driver; the legacy grok driver is retired.
+      driver: ProviderDriverKind.make("cursor"),
       header: () => ({
         Authorization: "Bearer $TOKEN$",
         "x-xai-token-auth": "xai-grok-cli",

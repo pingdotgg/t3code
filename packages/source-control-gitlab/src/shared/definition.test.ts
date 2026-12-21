@@ -25,6 +25,7 @@ describe("GitLab change request URLs", () => {
 
   it("recognizes only merge request URLs it can parse", () => {
     for (const url of [
+      "https://gitlab.com/groups/gitlab-org/-/merge_requests/7",
       "https://gitlab.com/g/p?x=/-/merge_requests/5",
       "https://gitlab.com/g/p#/-/merge_requests/5",
       "https://gitlab.com?x=/g/p/-/merge_requests/5",
@@ -35,13 +36,14 @@ describe("GitLab change request URLs", () => {
       expect(definition.isChangeRequestReference(url), url).toBe(false);
       expect(parse(url), url).toBeNull();
     }
-    for (const url of [
-      "https://code.acme.test/a/b/c/-/merge_requests/7?tab=diffs",
-      "http://git.internal/a/b/c/-/merge_requests/7#note_1",
-      "https://code.acme.test/a/b/c/-/merge_requests/7/diffs",
-    ]) {
+    for (const [url, repository] of [
+      ["https://code.acme.test/a/b/c/-/merge_requests/7?tab=diffs", "a/b/c"],
+      ["http://git.internal/a/b/c/-/merge_requests/7#note_1", "a/b/c"],
+      ["https://code.acme.test/a/b/c/-/merge_requests/7/diffs", "a/b/c"],
+      ["https://gitlab.com/org/groups/project/-/merge_requests/7", "org/groups/project"],
+    ] as const) {
       expect(definition.isChangeRequestReference(url), url).toBe(true);
-      expect(parse(url), url).toMatchObject({ repository: "a/b/c", number: 7 });
+      expect(parse(url), url).toMatchObject({ repository, number: 7 });
     }
   });
 

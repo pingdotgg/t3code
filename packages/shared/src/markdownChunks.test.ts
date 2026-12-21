@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
@@ -86,6 +86,40 @@ describe("splitMarkdown", () => {
       "<div>",
       "# heading",
     ]);
+  });
+
+  it("scans prose lines without retrying every block opener", () => {
+    const section = [
+      "## Section",
+      "",
+      "Wrapped prose with a [link](https://example.com) and $x^2$ math that",
+      "continues over a few lines, like most of a large handbook does.",
+      "",
+      "- an item",
+      "  continued",
+      "",
+      "```sh",
+      "echo hi",
+      "```",
+      "",
+      "> a quote",
+      "",
+      "| a | b |",
+      "| - | - |",
+      "| 1 | 2 |",
+      "",
+    ];
+    const text = Array.from({ length: 200 }, () => section)
+      .flat()
+      .join("\n");
+    const exec = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      splitMarkdown(text, undefined, { math: true, mathHtmlBlocks: true });
+      const perLine = exec.mock.calls.length / (section.length * 200);
+      expect(perLine, "regex executions per source line").toBeLessThan(16);
+    } finally {
+      exec.mockRestore();
+    }
   });
 
   it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
@@ -556,6 +590,7 @@ describe("chunked Markdown footnotes", () => {
     ["multiline TeX math in prose", "See \\( x\n[^1] \\) and \\[\ny[^1]\n\\] plus[^2].", ["2"]],
     ["escaped backslash before TeX paren", "See \\\\( x[^1] \\) and real[^2].", ["1", "2"]],
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    ["escaped pipe in body", "| a | b |\n| --- | --- |\n| x \\| y | [^1] |", ["1"]],
     [
       "math after a short HTML comment",
       "| a | b |\n| --- | --- |\n| <!--> $x|y$ --> | [^1] |",

@@ -132,8 +132,13 @@ const ScheduledTaskWebhookDedupe = Schema.Struct({
 
 export const MAX_WEBHOOK_FILTERS = 16;
 
-const WebhookFilterPath = TrimmedNonEmptyString.check(
+/** Accept legacy empty or trailing dot segments so existing saved tasks stay readable. */
+const LegacyWebhookFilterPath = TrimmedNonEmptyString.check(
   Schema.isPattern(/^(body|headers|query)(\.|$)/),
+);
+
+const WebhookFilterPath = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^(body|headers|query)(\.\s*[^.\s][^.]*)*$/),
 );
 
 /**
@@ -144,30 +149,39 @@ const WebhookFilterListValue = Schema.String.check(
   Schema.isPattern(/^[^,\s](?:[^,]*[^,\s])?$/),
 ).annotate({ description: "Non-empty, without commas or surrounding whitespace." });
 
-export const ScheduledTaskWebhookFilter = Schema.Union([
-  Schema.Struct({
-    path: WebhookFilterPath,
-    op: Schema.Literals(["equals", "notEquals", "startsWith"]),
-    value: Schema.String,
-  }),
-  Schema.Struct({
-    path: WebhookFilterPath,
-    op: Schema.Literal("in"),
-    value: Schema.Array(WebhookFilterListValue).check(Schema.isMinLength(1)),
-  }),
-  Schema.Struct({ path: WebhookFilterPath, op: Schema.Literal("exists") }),
-]).annotate({
-  description:
-    "Path: `headers.x-event` or `body.action`. String compare. Objects pass only 'exists'. A `[]` segment matches any array item. `notEquals` passes only if no item equals.",
-});
+const makeScheduledTaskWebhookFilter = (path: typeof WebhookFilterPath) =>
+  Schema.Union([
+    Schema.Struct({
+      path,
+      op: Schema.Literals(["equals", "notEquals", "startsWith"]),
+      value: Schema.String,
+    }),
+    Schema.Struct({
+      path,
+      op: Schema.Literal("in"),
+      value: Schema.Array(WebhookFilterListValue).check(Schema.isMinLength(1)),
+    }),
+    Schema.Struct({ path, op: Schema.Literal("exists") }),
+  ]).annotate({
+    description:
+      "Path: `headers.x-event` or `body.action`. String compare. Objects pass only 'exists'. A `[]` segment matches any array item. `notEquals` passes only if no item equals.",
+  });
+
+export const ScheduledTaskWebhookFilter = makeScheduledTaskWebhookFilter(LegacyWebhookFilterPath);
 export type ScheduledTaskWebhookFilter = typeof ScheduledTaskWebhookFilter.Type;
 export type ScheduledTaskWebhookFilterOp = ScheduledTaskWebhookFilter["op"];
 
-const ScheduledTaskWebhookFilters = Schema.Array(ScheduledTaskWebhookFilter)
-  .check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS))
-  .annotate({
+export const ScheduledTaskUpsertWebhookFilter = makeScheduledTaskWebhookFilter(WebhookFilterPath);
+
+const makeScheduledTaskWebhookFilters = (filter: typeof ScheduledTaskWebhookFilter) =>
+  Schema.Array(filter).check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS)).annotate({
     description: "All must match. Max 16. Omitted: keep stored. [] clears.",
   });
+
+const ScheduledTaskWebhookFilters = makeScheduledTaskWebhookFilters(ScheduledTaskWebhookFilter);
+const ScheduledTaskUpsertWebhookFilters = makeScheduledTaskWebhookFilters(
+  ScheduledTaskUpsertWebhookFilter,
+);
 
 const ScheduledTaskWebhookSchedule = Schema.Struct({
   type: Schema.Literal("webhook"),
@@ -198,7 +212,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
   }),
   maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
-  filters: Schema.optional(ScheduledTaskWebhookFilters),
+  filters: Schema.optional(ScheduledTaskUpsertWebhookFilters),
 }).annotate({
   description:
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
@@ -289,6 +303,8 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   /** The last run's message still waits in the thread queue, so the agent has not read it. */
   lastRunQueued: Schema.optional(Schema.Boolean),
+  /** The last run was sent and its turn has not ended, so its status is not final yet. */
+  lastRunInProgress: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
@@ -300,9 +316,15 @@ export type ScheduledTask = typeof ScheduledTask.Type;
 
 /** The last run's status, or `queued` while its accepted message still waits behind a turn. */
 export const reportedScheduledRunStatus = (
-  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued">,
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued" | "lastRunInProgress">,
 ): ScheduledTaskRunStatus | "queued" =>
-  task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? "queued" : task.lastRunStatus;
+  task.lastRunStatus !== "succeeded"
+    ? task.lastRunStatus
+    : task.lastRunQueued === true
+      ? "queued"
+      : task.lastRunInProgress === true
+        ? "running"
+        : "succeeded";
 
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;

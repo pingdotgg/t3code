@@ -30,8 +30,18 @@ describe("classifyChangedFile", () => {
     ["pnpm-lock.yaml", "generated"],
     ["convex/_generated/api.d.ts", "generated"],
     ["src/agent.eval.ts", "tests"],
+    ["packages/parser/test.js", "tests"],
+    ["src/Spec.TSX", "tests"],
+    ["scripts/test.json", "code"],
+    ["src/latest.ts", "code"],
     ["__mocks__/Button.stories.tsx", "mocks"],
     ["README.md", "docs"],
+    ["README", "docs"],
+    ["packages/example/CHANGELOG", "docs"],
+    ["LICENCE", "docs"],
+    ["__fixtures__/README", "mocks"],
+    ["src/License.ts", "code"],
+    ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import type { AppBarSearch } from "../../components/ui/AppBar.types";
 import { useSearchToolbarInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
@@ -38,10 +39,12 @@ export function PullRequestSearchSheet(props: {
         hideBottomBorder
         search={search}
       />
-      {props.children({
-        // Android's bottom inset also covers the floating workspace tabs while Settings is open.
-        paddingBottom: bottomInset + searchToolbarInset + 16,
-      })}
+      <KeyboardPaddedBody>
+        {props.children({
+          // Android's bottom inset also covers the floating workspace tabs while Settings is open.
+          paddingBottom: bottomInset + searchToolbarInset + 16,
+        })}
+      </KeyboardPaddedBody>
     </View>
   );
 }

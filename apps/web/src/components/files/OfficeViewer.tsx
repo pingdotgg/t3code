@@ -345,16 +345,16 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           {gt`${plural(
             { count: sheet.rowCount },
             {
-              one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
-              other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
+              one: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} row`,
+              other: part`${{ formatted: sheet.rowCount.toLocaleString(locale) }} rows`,
             },
           )}`}{" "}
           ·{" "}
           {gt`${plural(
             { count: sheet.columns },
             {
-              one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
-              other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
+              one: part`${{ formatted: sheet.columns.toLocaleString(locale) }} column`,
+              other: part`${{ formatted: sheet.columns.toLocaleString(locale) }} columns`,
             },
           )}`}
           {sizeDetails}

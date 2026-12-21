@@ -5,6 +5,8 @@ import {
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ScopedThreadRef,
+  type ServerConfig,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -15,11 +17,18 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
+  lazyScopedThreadKeySet,
+  parseScopedThreadKey,
+  scopeThreadRef,
+} from "../environment/scoped.ts";
+import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
+import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
+import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -81,11 +90,15 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: subscribe(WS_METHODS.peerLinksSubscribeThread, {
-                ...input,
-                acceptCompactTurnItems: true,
-                acceptDedupedBodies: true,
-              }),
+              items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
+                subscribe(WS_METHODS.peerLinksSubscribeThread, {
+                  ...input,
+                  ifSnapshotMatches,
+                  acceptCompactTurnItems: true,
+                  acceptDedupedBodies: true,
+                  ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
+                  acceptCompactItemBodies: true,
+                }),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
               previous: registry.get(kept),
@@ -236,9 +249,79 @@ export const threadAwaitsAdoption = (thread: {
 }): boolean =>
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
+/**
+ * Takes unsent drafts along when their thread moves to another machine. The thread continues
+ * under a new key there and the copy left behind redirects to it, so a draft that stayed could
+ * not be reached. A machine the user switched off is not followed, so its draft stays too.
+ */
+export function subscribeMovedThreadDrafts(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  /** Keys of drafts holding something the user wrote. */
+  readonly draftKeysAtom: Atom.Atom<ReadonlyArray<string>>;
+  readonly threadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
+  readonly threadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<EnvironmentThreadShell, "handoff"> | null>;
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  /** Leaves both drafts alone when `to` already has one of its own. */
+  readonly move: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
+}): () => void {
+  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
+  const movesAtom = Atom.make((get) => {
+    const threadKeys = get(threadKeysAtom);
+    const moves: Array<readonly [ScopedThreadRef, ScopedThreadRef]> = [];
+    for (const key of get(input.draftKeysAtom)) {
+      const ref = parseScopedThreadKey(key);
+      if (!ref || !threadKeys.has(key)) continue;
+      const handoff = get(input.threadShellAtom(ref))?.handoff;
+      if (
+        handoff?.state !== "departed" ||
+        environmentTurnedOff(get(input.catalogValueAtom), handoff.environmentId)
+      ) {
+        continue;
+      }
+      moves.push([ref, scopeThreadRef(handoff.environmentId, handoff.threadId)]);
+    }
+    return moves;
+  });
+  return input.registry.subscribe(
+    movesAtom,
+    (moves) => {
+      for (const [from, to] of moves) input.move(from, to);
+    },
+    { immediate: true },
+  );
+}
+
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
+
+export const threadCanChangeProject = (
+  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff">,
+): boolean =>
+  thread.lineage.sideChat !== true &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  threadCanStartHandoff(thread.handoff);
+
+/** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
+export const hostReportsMoveBlockers = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
+
+/** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
+export const threadCanMoveNow = (
+  thread: Pick<
+    EnvironmentThreadShell,
+    "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
+  >,
+): boolean =>
+  thread.archivedAt === null &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
+  threadCanStartHandoff(thread.handoff) &&
+  !threadRuntimeIsActive(thread.runtime) &&
+  thread.source.handoffBlocked !== true &&
+  !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,

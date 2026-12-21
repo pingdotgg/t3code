@@ -13,7 +13,7 @@ import {
   resolveMiseProviderMaintenance,
   type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { FX_DRIVER_KIND } from "./acpSupport.ts";
+import { FX_DRIVER_KIND } from "./constants.ts";
 
 /** The stable release `fx upgrade` and fx's setup script install. */
 const FX_LATEST_RELEASE_URL = "https://releases.fx.sh/latest.txt";
