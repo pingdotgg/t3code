@@ -372,6 +372,61 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each([
+  { filesystem: "XFS", mounted: "xfs", method: "writeout-only" },
+  { filesystem: "ext4", mounted: "ext4", journal: "736\n", method: "writeout-only" },
+  { filesystem: "ext4 without a journal", mounted: "ext4", journal: "<none>\n", method: "fsync" },
+  // btrfs, ZFS, overlay and network folders have no block device number of their own.
+  { filesystem: "btrfs", mounted: undefined, method: "fsync" },
+] as const)(
+  "checkpoint blobs and trees on $filesystem are written with $method on Linux",
+  ({ mounted, method, ...scenario }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const methods = new Map<string, string | undefined>();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readLink: (target) =>
+            !target.startsWith("/sys/dev/block/")
+              ? fs.readLink(target)
+              : mounted === undefined
+                ? fs.readLink("/sys/dev/block/none")
+                : Effect.succeed("../../devices/virtual/block/dm-0"),
+          exists: (target) =>
+            target.startsWith("/sys/fs/")
+              ? Effect.succeed(target === `/sys/fs/${mounted}/dm-0`)
+              : fs.exists(target),
+          readFileString: (target, encoding) =>
+            target === "/sys/fs/ext4/dm-0/journal_task" && "journal" in scenario
+              ? Effect.succeed(scenario.journal)
+              : fs.readFileString(target, encoding),
+        }),
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            const command = input.args.find((arg) => /^(?:add|[a-z]+-(?:tree|ref))$/.test(arg));
+            const flush = input.args.findLast((arg) => arg.startsWith("core.fsyncMethod="));
+            if (command && flush) methods.set(command, flush.split("=")[1]);
+            return liveProcess.run(input);
+          },
+        }),
+      );
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-flush-" });
+      const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+      assert.deepStrictEqual(Object.fromEntries(methods), {
+        add: method,
+        "write-tree": method,
+        "commit-tree": "fsync",
+        "update-ref": "fsync",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 const checkpointLfsStorageCases = [undefined, "lfs objects\u00a0"];
 
 it.effect.each(checkpointLfsStorageCases)(

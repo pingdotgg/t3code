@@ -1224,8 +1224,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
   // Set fsync first: Git 2.36 ignores unknown batch without resetting the method.
-  // Batch fully flushes refs and equals fsync on macOS HFS+/APFS and Windows NTFS/ReFS.
-  // Keep per-object fsync elsewhere; VcsProcess retries unsupported macOS full flushes with plain fsync.
+  // Batch fully flushes refs and equals fsync on macOS HFS+/APFS and Windows NTFS/ReFS; for Linux see
+  // fsyncCoversFilesystem. VcsProcess retries unsupported macOS full flushes with plain fsync.
   const durableWrite = [
     "-c",
     "core.fsync=objects,reference",
@@ -1235,6 +1235,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ? ["-c", "core.fsyncMethod=batch"]
       : []),
   ] as const;
+
+  // Whether one fsync also keeps every file written out before it through a crash. It does where it
+  // commits the whole filesystem's journal: XFS, and ext4 with one. btrfs, ZFS and F2FS keep only the
+  // fsynced file. The block device tells them apart; statfs cannot, since it hides a missing ext4
+  // journal and 9p repeats its server's type.
+  const fsyncCoversFilesystem = Effect.fnUntraced(
+    function* (directory: string) {
+      const { dev } = yield* fileSystem.stat(directory);
+      const deviceNumber = `${(dev >> 8n) & 0xfffn}:${(dev & 0xffn) | ((dev >> 12n) & 0xfff00n)}`;
+      const device = path.basename(yield* fileSystem.readLink(`/sys/dev/block/${deviceNumber}`));
+      if (yield* fileSystem.exists(`/sys/fs/xfs/${device}`)) return true;
+      // The journal thread's pid, 0 from inside a container, or "<none>".
+      const journal = yield* fileSystem.readFileString(`/sys/fs/ext4/${device}/journal_task`);
+      return /^\d/.test(journal);
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
@@ -1582,6 +1599,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           ),
       );
+      // Writes blobs and trees out without a flush each: commit-tree's own fsync then covers them,
+      // before anything is published. A preparation has no commit, so it flushes each blob.
+      const durableObjects =
+        hostPlatform === "linux" && !preparing && (yield* fsyncCoversFilesystem(privateObjects))
+          ? [...durableWrite, "-c", "core.fsyncMethod=writeout-only"]
+          : durableWrite;
       // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
       // that copy when killed. Give it storage that is removed with the capture's private objects.
       const privateLfs = path.join(privateObjects, "lfs");
@@ -2208,7 +2231,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             cwd: input.cwd,
             args: [
               ...indexConfig,
-              ...durableWrite,
+              ...durableObjects,
               ...longPaths,
               // safecrlf=true refuses LF files under CRLF conversion; capture them as Git's default does.
               "-c",
@@ -2337,7 +2360,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             : (yield* execute({
                 operation,
                 cwd: input.cwd,
-                args: [...indexConfig, ...durableWrite, "write-tree"],
+                args: [...indexConfig, ...durableObjects, "write-tree"],
                 env: commitEnv,
               })).stdout.trim();
         if (treeOid.length === 0) {
@@ -2492,7 +2515,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 const startTree = (yield* execute({
                   operation,
                   cwd: input.cwd,
-                  args: [...indexConfig, ...durableWrite, "write-tree"],
+                  args: [...indexConfig, ...durableObjects, "write-tree"],
                   env: commitEnv,
                 })).stdout.trim();
                 if (startTree === "" || startTree === tree) return null;
