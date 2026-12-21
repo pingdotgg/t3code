@@ -51,4 +51,33 @@ describe("visibleClock", () => {
     visibleClock(clock, view).subscribe(() => {});
     expect(listeners.size).toBe(0);
   });
+
+  it("drops the main window's clock when desktop reports it hidden", async () => {
+    const { view } = fakeWindow("visible");
+    let setHidden: (hidden: boolean) => void = () => {};
+    Object.assign(view, {
+      desktopBridge: {
+        onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => {
+          setHidden = listener;
+          return () => {};
+        },
+      },
+    });
+    vi.stubGlobal("window", view);
+    vi.resetModules();
+    try {
+      const { visibleClock: freshVisibleClock } = await import("./visibleClock");
+      const { clock, listeners } = fakeClock();
+      freshVisibleClock(clock, view).subscribe(() => {});
+      expect(listeners.size).toBe(1);
+
+      setHidden(true);
+      expect(listeners.size).toBe(0);
+
+      setHidden(false);
+      expect(listeners.size).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
