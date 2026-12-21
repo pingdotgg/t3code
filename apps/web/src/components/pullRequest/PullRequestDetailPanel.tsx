@@ -2527,7 +2527,9 @@ export function PullRequestDetailPanel({
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
-                    commitsPending={activityQuery.isPending}
+                    commitsPending={
+                      activityQuery.isPending || (activity === null && activityError === null)
+                    }
                     selectedCommitOid={selectedCodeCommitOid}
                     onSelectedCommitChange={selectCodeCommit}
                     pendingFinding={handoff}
