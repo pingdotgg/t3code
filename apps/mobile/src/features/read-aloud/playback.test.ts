@@ -85,12 +85,24 @@ it("falls back from a removed system voice and completes playback", async () => 
       ...DEFAULT_READ_ALOUD_SETTINGS,
       provider: "system",
       voice: "removed-voice",
+      speed: 1.5,
     });
+    expect(Speech.speak).toHaveBeenLastCalledWith(
+      "reply.",
+      expect.objectContaining({ rate: expect.closeTo(1 + 0.5 / 3, 4) }),
+    );
     expect(Speech.speak).toHaveBeenLastCalledWith(
       "reply.",
       expect.not.objectContaining({ voice: "removed-voice" }),
     );
     expect(readAloudController.getSnapshot().status).toBe("idle");
+    using _android = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+    await readAloudController.start("system-android", "reply", {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "system",
+      speed: 1.5,
+    });
+    expect(Speech.speak).toHaveBeenLastCalledWith("reply.", expect.objectContaining({ rate: 1.5 }));
   } finally {
     readAloudController.stop();
   }
