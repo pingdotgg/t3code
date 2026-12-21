@@ -541,6 +541,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["== [my dir/a.sql] FAIL", "my dir/a.sql"],
+    ["== [/tmp/my dir/models/a.sql] PASS", "/tmp/my dir/models/a.sql"],
+  ])("opens the spaced file of the SQLFluff header %j", (line, text) => {
+    expect(extractTerminalLinks(line, "/w")).toEqual([
+      { kind: "path", text, start: 4, end: 4 + text.length },
+    ]);
+  });
+
+  it.each([
     [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
     [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
   ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
@@ -1125,6 +1134,27 @@ describe("extractTerminalLinks", () => {
     ],
   ])(
     "opens the spaced source of the sanitizer summary %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
+    ["my dir/T.hs:2:7-9: Warning: Redundant bracket", "my dir/T.hs:2:7", ["dir/T.hs:2:7"]],
+    [
+      "/tmp/my dir/T.hs:3:9-22: Suggestion: Avoid lambda",
+      "/tmp/my dir/T.hs:3:9",
+      ["/tmp/my", "dir/T.hs:3:9"],
+    ],
+    ["src/my dir/T.hs:4:1: Error: Parse error", "src/my dir/T.hs:4:1", ["src/my", "dir/T.hs:4:1"]],
+  ])(
+    "opens the spaced Haskell file of the HLint hint %j, with its bare paths as fallbacks",
     (line, text, inner) => {
       expect(
         extractTerminalLinks(line).map((link) => [

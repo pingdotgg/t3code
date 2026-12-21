@@ -144,6 +144,8 @@ const RUST_PANIC_LOCATION_PATTERN = new RegExp(
 // ` ❯ tests/my dir/a.test.ts:3:13` and ` ❯ helper tests/my dir/util.ts:2:9`.
 const VITEST_FRAME_LOCATION_PATTERN =
   /^\s+❯ (?:[^\s/:]+ )?((?=[^\s:]*\/)(?=[^:]* )[^\s:"`<>](?:[^\s:"`<>]| (?! ))*:\d+:\d+)$/du;
+// SQLFluff heads each linted file with its path as given, e.g. `== [models/my dir/a.sql] FAIL`.
+const SQLFLUFF_FILE_PATTERN = /^== \[((?! )[^\]"`<>]+)\] (?:FAIL|PASS)$/du;
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -281,6 +283,12 @@ const UBSAN_LOCATION_PATTERN = new RegExp(
 // e.g. `SUMMARY: AddressSanitizer: heap-use-after-free my dir/a.c:5 in main`.
 const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: [\w-]+ )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?(?= in(?: |$))`,
+  "u",
+);
+// HLint names a Haskell file as given, before the position and severity of its hint, e.g.
+// `my dir/T.hs:2:7-9: Warning: Redundant bracket`. The path runs to the line and column, spaces included.
+const HLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.l?hs:\d+:\d+(?=(?:-\d+)?: (?:Warning|Suggestion|Error): )`,
   "u",
 );
 // Biome heads each diagnostic with the file as given, its position if any, the category and a rule,
@@ -1103,6 +1111,9 @@ function extractUnframedLinks(
   const sanitizerFile = separatedLine.startsWith("SUMMARY: ")
     ? SANITIZER_SUMMARY_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const hlintFile = separatedLine.includes("hs:")
+    ? HLINT_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const biomeFile = separatedLine.endsWith("━") ? BIOME_LOCATION_PATTERN.exec(separatedLine) : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
@@ -1197,6 +1208,7 @@ function extractUnframedLinks(
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
+    (hlintFile?.[0].includes(" ") ? hlintFile : null) ??
     (biomeFile?.[0].includes(" ") ? biomeFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
@@ -1274,6 +1286,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("--> ")
       ? null
       : RUSTC_LOCATION_PATTERN.exec(separatedLine);
+  const sqlfluffFile =
+    continues || !separatedLine.startsWith("== [")
+      ? undefined
+      : SQLFLUFF_FILE_PATTERN.exec(separatedLine)?.indices?.[1];
   const crystalFile =
     continues || !separatedLine.includes(" from ")
       ? null
@@ -1329,6 +1345,7 @@ function extractUnframedLinks(
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(dExceptionFile ? [dExceptionFile] : []),
       ...(rustcFile ? [rustcFile] : []),
+      ...(sqlfluffFile ? [{ 0: line.slice(...sqlfluffFile), index: sqlfluffFile[0] }] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
