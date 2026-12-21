@@ -1508,6 +1508,47 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("strips a diagnostic line suffix for Android Studio unless the literal path exists", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-android-suffix-" });
+    const executable = path.join(home, "Applications/Android Studio.app/Contents/MacOS/studio");
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+    const project = path.join(home, "project");
+    yield* fs.makeDirectory(project);
+    const literal = path.join(project, "a.kt:12");
+    yield* fs.writeFileString(literal, "literal");
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({
+        editor: "android-studio",
+        cwd: path.join(project, "b.kt:12"),
+      });
+      yield* launcher.launchEditor({ editor: "android-studio", cwd: literal });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { HOME: home, PATH: path.join(home, "empty") },
+          onSpawn: (command) => {
+            spawned.push(command);
+          },
+        }),
+      ),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => command.args),
+      [[path.join(project, "b.kt")], [literal]],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.skipIf(windowsHost)("does not offer Linux's xed text editor as Xcode", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

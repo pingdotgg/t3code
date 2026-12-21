@@ -145,6 +145,18 @@ function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAnd
   });
 }
 
+// Without a position, `a.js:12` is a diagnostic suffix unless that literal path exists.
+const stripDiagnosticSuffix = Effect.fn("externalLauncher.stripDiagnosticSuffix")(function* (
+  target: string,
+) {
+  const parsed = parseTargetPathAndPosition(target);
+  if (Option.isNone(parsed)) return target;
+  const literalExists = yield* (yield* FileSystem.FileSystem)
+    .exists(target)
+    .pipe(Effect.orElseSucceed(() => true));
+  return literalExists ? target : parsed.value.path;
+});
+
 function resolveCommandEditorArgs(
   editor: (typeof EDITORS)[number],
   target: string,
@@ -169,7 +181,7 @@ function resolveCommandEditorArgs(
 
   switch (editor.launchStyle) {
     case "direct-path":
-      // Only Zed reads `path:line:col`; other direct-path editors would treat the suffix as part of the name.
+      // Only Zed reads `path:line:col`; other direct-path editors get the target with any suffix already resolved.
       return [editor.id === "zed" ? positionedTarget : target];
     case "goto":
       // An existing folder wins over a position: `build:2026` is a legal folder name.
@@ -592,13 +604,23 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
       ));
+    const commandTarget =
+      editorDef.launchStyle === "direct-path" && editorDef.id !== "zed" && position === undefined
+        ? yield* stripDiagnosticSuffix(target)
+        : target;
     return {
       editor: editorDef.id,
       target: input.cwd,
       command,
       args: [
         ...baseArgs,
-        ...resolveCommandEditorArgs(editorDef, target, isDirectory, input.projectRoot, position),
+        ...resolveCommandEditorArgs(
+          editorDef,
+          commandTarget,
+          isDirectory,
+          input.projectRoot,
+          position,
+        ),
       ],
     };
   }
