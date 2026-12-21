@@ -1231,7 +1231,6 @@ class Terminal {
     ) {
       return "";
     }
-    let deleteBudget = 4 * (input.length + this.maxChars);
     let printable = 0;
     const flush = (end: number) => {
       if (end > printable) this.writeTabbed(input.slice(printable, end));
@@ -1278,9 +1277,7 @@ class Terminal {
           const run = deleteRun(input, end, Number(deletion[1]!.split(";", 1)[0]) || 1);
           const line = this.lines[this.row]!;
           const width = lineWidth(line);
-          // Bound rescans when a stream alternates deletes with other controls.
-          if (this.col < width && lineLength(line) <= deleteBudget) {
-            deleteBudget -= lineLength(line);
+          if (this.col < width) {
             const kept = sliceLine(line, 0, this.col);
             for (const part of sliceLine(line, this.col + run.count, width)) pushRun(kept, part);
             this.lines[this.row] = kept;
