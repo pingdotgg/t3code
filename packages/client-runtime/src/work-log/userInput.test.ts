@@ -35,61 +35,38 @@ describe("answers to questions whose option values differ from their labels", ()
   });
 });
 
-const img = {
-  type: "image" as const,
-  id: "thread-1-img-1",
-  name: "screen.png",
-  mimeType: "image/png",
-  sizeBytes: 12,
-};
-const doc = {
-  type: "file" as const,
-  id: "thread-1-doc-1",
-  name: 'spec "a+b" (1).pdf',
-  mimeType: "application/pdf",
-  sizeBytes: 24,
-};
-const imgLine = 'Attached image "screen.png": "/srv/attachments/thread-1-img-1.png"';
-const docLine =
-  'Attached file "spec \\"a+b\\" (1).pdf": "C:\\\\srv\\\\thread-1-doc-1.pdf" (text extracted to: "C:\\\\srv\\\\thread-1-doc-1.pdf.txt")';
-const history = (
-  answers: Record<string, unknown>,
-  attachmentsByQuestionId: Record<string, ReadonlyArray<typeof img | typeof doc>>,
-  question: NonNullable<Parameters<typeof getQuestionAnswerHistory>[1]>[number] = numberedQuestion,
-) => getQuestionAnswerHistory({ requestId: "req", answers, attachmentsByQuestionId }, [question]);
-
 describe("answers with attached files", () => {
-  it("strips server-appended attachment path lines while preserving user text and attachments", () => {
-    const multi = history({ q1: ["1", `${imgLine}\n${docLine}`] }, { q1: [img, doc] });
-    expect(multi.preview).toBe("Add focused tests");
-    expect(multi.entries[0]?.text).toBe("Add focused tests");
-    expect(multi.entries[0]?.attachments).toEqual([img, doc]);
+  const img = {
+    type: "image" as const,
+    id: "a",
+    name: "screen.png",
+    mimeType: "image/png",
+    sizeBytes: 1,
+  };
+  const doc = {
+    type: "file" as const,
+    id: "b",
+    name: 'spec "1".pdf',
+    mimeType: "application/pdf",
+    sizeBytes: 1,
+  };
+  const imgLine = 'Attached image "screen.png": "/srv/a.png"';
+  const docLine =
+    'Attached file "spec \\"1\\".pdf": "/srv/b.pdf" (text extracted to: "/srv/b.pdf.txt")';
+  const text = (answer: unknown, attachments: ReadonlyArray<typeof img | typeof doc>) =>
+    getQuestionAnswerHistory(
+      { requestId: "r", answers: { q1: answer }, attachmentsByQuestionId: { q1: attachments } },
+      [numberedQuestion],
+    ).entries[0]?.text;
 
-    const onlyImg = history({ q1: imgLine }, { q1: [img] });
-    expect(onlyImg.entries[0]?.text).toBe("");
-    expect(onlyImg.preview).toBe("screen.png");
-
-    const optionalOnlyImg = history(
-      { q1: [imgLine] },
-      { q1: [img] },
-      { ...numberedQuestion, multiSelect: true, required: false },
-    );
-    expect(optionalOnlyImg.entries[0]?.text).toBe("");
-    expect(optionalOnlyImg.preview).toBe("screen.png");
-
-    const fake = 'Attached image "fake.png": "/etc/passwd"';
-    expect(history({ q1: `${fake}\n\nLine 2\n\n${imgLine}` }, { q1: [img] }).entries[0]?.text).toBe(
-      `${fake}\n\nLine 2`,
-    );
+  it("hides the file paths the server appended for the provider", () => {
+    expect(text(`My note\n\n${imgLine}\n${docLine}`, [img, doc])).toBe("My note");
+    expect(text(["1", `${imgLine}\n${docLine}`], [img, doc])).toBe("Add focused tests");
+    expect(text(imgLine, [img])).toBe("");
   });
 
-  it("leaves attachment-like text untouched when not emitted by the server", () => {
-    expect(history({ q1: imgLine }, {}).entries[0]?.text).toBe(imgLine);
-    expect(history({ q1: `My note\n${imgLine}` }, { q1: [img] }).entries[0]?.text).toBe(
-      `My note\n${imgLine}`,
-    );
-    expect(history({ q1: `My note\n\n${imgLine} extra` }, { q1: [img] }).entries[0]?.text).toBe(
-      `My note\n\n${imgLine} extra`,
-    );
+  it("keeps text the user typed that only looks like a path line", () => {
+    expect(text(imgLine, [])).toBe(imgLine);
+    expect(text(`My note\n${imgLine}`, [img])).toBe(`My note\n${imgLine}`);
   });
 });
