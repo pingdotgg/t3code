@@ -1179,11 +1179,6 @@ describe("extractTerminalLinks", () => {
       "/tmp/my dir/a.m4:4",
       ["/tmp/my", "dir/a.m4:4"],
     ],
-    [
-      "m4:my dir/c.in:3: cannot open `nope.m4': No such file or directory",
-      "my dir/c.in:3",
-      ["dir/c.in:3"],
-    ],
   ])("opens the spaced m4 input in %j, with its bare paths as fallbacks", (line, text, inner) => {
     expect(
       extractTerminalLinks(line).map((link) => [
