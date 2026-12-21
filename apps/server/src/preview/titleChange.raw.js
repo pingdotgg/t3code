@@ -23,6 +23,7 @@ void new Promise((resolve) => {
   let body;
   let root;
   let title;
+  let anyTitle;
   const observer = new MutationObserver(() => {
     if (changed()) {
       observer.disconnect();
@@ -31,7 +32,8 @@ void new Promise((resolve) => {
       head !== document.head ||
       body !== document.body ||
       root !== document.documentElement ||
-      title !== findTitle()
+      title !== findTitle() ||
+      anyTitle !== document.querySelector("title")
     ) {
       observe();
     }
@@ -43,6 +45,7 @@ void new Promise((resolve) => {
     head = document.head;
     body = document.body;
     title = findTitle();
+    anyTitle = document.querySelector("title");
     if (root) observer.observe(root, { childList: true });
     if (head) observer.observe(head, { subtree: true, childList: true, characterData: true });
     if (title && !head?.contains(title)) {
@@ -52,7 +55,7 @@ void new Promise((resolve) => {
       }
     } else if (!title) {
       // A title appended later beside an inline <svg><title> (or into <body>) becomes the document title.
-      const anchor = document.querySelector("title")?.parentElement ?? body;
+      const anchor = anyTitle?.parentElement ?? body;
       for (let ancestor = anchor; ancestor; ancestor = ancestor.parentElement) {
         observer.observe(ancestor, { childList: true });
       }
