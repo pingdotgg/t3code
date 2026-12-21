@@ -248,6 +248,22 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
+      // uresourced <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
+      // on units with ManagedOOMPreference=avoid; skip the preference when uresourced is loaded.
+      const uresourced = yield* run(systemctl, [
+        "--user",
+        "show",
+        "uresourced.service",
+        "--property=LoadState",
+      ]);
+      const uresourcedLoadState =
+        uresourced._tag === "Some" && uresourced.value.code === 0
+          ? parseKeyValues(uresourced.value.stdout).get("LoadState")
+          : undefined;
+      const supportsManagedOomPreference =
+        uresourcedLoadState !== undefined &&
+        uresourcedLoadState !== "loaded" &&
+        (yield* probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]));
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -306,12 +322,14 @@ export const make = Effect.gen(function* () {
         slice: AGENT_SLICE,
         ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
+        managedOomPreference: supportsManagedOomPreference,
       });
       return {
         systemdRun,
         systemctl,
         runtimeDir,
         supportsOomPolicy,
+        supportsManagedOomPreference,
         applyMemoryLimits,
       };
     }),
@@ -565,6 +583,9 @@ export const make = Effect.gen(function* () {
           ...SCOPE_OPTIONS,
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
+            : []),
+          ...(shared === true && scope.supportsManagedOomPreference
+            ? ["--property=ManagedOOMPreference=avoid"]
             : []),
           ...(owned ? [] : ["--collect"]),
         ],
