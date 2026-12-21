@@ -379,6 +379,32 @@ describe("ClerkTokenStore", () => {
       activeProbe = hungProbe;
       assert.equal(await storage.getItem("__clerk_client_jwt"), "in-memory-jwt");
 
+      // A removeItem while an earlier setItem is in flight must not leave the key marked as in-session.
+      const slowSet = Promise.withResolvers<void>();
+      const slowStorage = openClerkTokenStorage(
+        stateDir,
+        () => ({
+          getItem: async () => "from-disk",
+          setItem: () => slowSet.promise,
+          removeItem: () => undefined,
+        }),
+        ".",
+        {
+          getPendingAvailabilityProbe: () => activeProbe,
+        },
+      );
+      activeProbe = null;
+      const inFlightSet = Promise.resolve(slowStorage.setItem("__clerk_client_jwt", "stale"));
+      slowStorage.removeItem("__clerk_client_jwt");
+      slowSet.resolve();
+      await inFlightSet;
+
+      const laterProbe = Promise.withResolvers<boolean>();
+      activeProbe = laterProbe.promise;
+      const readAfterRemove = Promise.resolve(slowStorage.getItem("__clerk_client_jwt"));
+      laterProbe.resolve(false);
+      assert.isNull(await readAfterRemove);
+
       // Reject a symlinked token file instead of reading through it when checking for enc:.
       storage.removeItem("__clerk_client_jwt");
       const outsideFile = NodePath.join(stateDir, "outside.json");

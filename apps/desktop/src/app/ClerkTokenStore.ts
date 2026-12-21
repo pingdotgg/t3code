@@ -228,6 +228,12 @@ export function openClerkTokenStorage(
   // Keys written in this process may live in @clerk/electron's memoryFallback when OS encryption is
   // unavailable; never block those reads on a background Keychain retry or shadow them with null.
   const sessionKeys = new Set<string>();
+  const mutationVersions = new Map<string, number>();
+  const nextMutationVersion = (key: string): number => {
+    const version = (mutationVersions.get(key) ?? 0) + 1;
+    mutationVersions.set(key, version);
+    return version;
+  };
   return {
     getItem: (key) => {
       const activeProbe = sessionKeys.has(key) ? null : (getPendingAvailabilityProbe?.() ?? null);
@@ -244,6 +250,7 @@ export function openClerkTokenStorage(
       );
     },
     setItem: (key, value) => {
+      const version = nextMutationVersion(key);
       const pendingProbe = sessionKeys.has(key) ? null : (getPendingAvailabilityProbe?.() ?? null);
       const result = runAfterPendingProbe(
         "setItem",
@@ -255,14 +262,15 @@ export function openClerkTokenStorage(
       );
       if (result instanceof Promise) {
         return result.then((resolved) => {
-          sessionKeys.add(key);
+          if (mutationVersions.get(key) === version) sessionKeys.add(key);
           return resolved;
         });
       }
-      sessionKeys.add(key);
+      if (mutationVersions.get(key) === version) sessionKeys.add(key);
       return result;
     },
     removeItem: (key) => {
+      nextMutationVersion(key);
       sessionKeys.delete(key);
       return restrictAfter(
         "removeItem",

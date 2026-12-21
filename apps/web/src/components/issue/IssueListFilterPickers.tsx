@@ -335,7 +335,8 @@ function AssigneeChoices(props: {
         }))
       : [],
   );
-  const current = searchQuery.length > 0 && searchQuery === debouncedQuery;
+  const current =
+    searchQuery.length > 0 && known.assigneeSearch.length > 0 && searchQuery === debouncedQuery;
   const visible = issueFilterAssigneeChoices(
     known.assignees,
     props.value,
