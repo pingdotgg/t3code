@@ -165,6 +165,28 @@ const layerEnvironment = (
   );
 };
 
+it.effect("agents can set the pinned merge preference independently of merge settlement", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const pinned = yield* toolkit
+      .handle("t3_environment_preferences_update", { sidebarAutoSettlePinnedOnMerge: true })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(pinned.at(-1)?.result).toMatchObject({
+      sidebarAutoSettleOnMerge: false,
+      sidebarAutoSettlePinnedOnMerge: true,
+    });
+
+    yield* toolkit
+      .handle("t3_environment_preferences_update", { sidebarAutoSettleOnMerge: true })
+      .pipe(Stream.unwrap, Stream.runDrain);
+    const settings = yield* Settings.ServerSettingsService;
+    expect(yield* settings.getSettings).toMatchObject({
+      sidebarAutoSettleOnMerge: true,
+      sidebarAutoSettlePinnedOnMerge: true,
+    });
+  }).pipe(Effect.provide(layerEnvironment({ settings: { sidebarAutoSettleOnMerge: false } }))),
+);
+
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");
