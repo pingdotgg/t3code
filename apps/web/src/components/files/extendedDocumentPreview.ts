@@ -278,6 +278,7 @@ async function odfHtml(
       "svg:desc",
       "text:tracked-changes",
       "office:scripts",
+      "text:script",
       "draw:object",
       "draw:object-ole",
       "text:table-of-content-source",
