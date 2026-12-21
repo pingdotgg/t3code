@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -771,6 +772,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           );
         const captureConfigCacheEligible = (cwd: string) =>
           Effect.gen(function* () {
+            const hostEnv = yield* HostProcess.Environment;
+            if (
+              Object.entries(hostEnv).some(
+                ([key, value]) => key.toUpperCase() === "GIT_CONFIG" && value !== undefined,
+              )
+            ) {
+              return false;
+            }
             const readVar = (name: string) =>
               vcsProcess.run({
                 operation: "test.git",

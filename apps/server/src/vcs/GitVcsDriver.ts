@@ -1459,12 +1459,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const readCaptureConfigCached = Effect.fnUntraced(function* (cwd: string, gitCommonDir: string) {
     const nowMs = yield* Clock.currentTimeMillis;
     const hostEnv = yield* HostProcess.Environment;
+    const hasGitConfigOverride = Object.entries(hostEnv).some(
+      ([key, value]) => key.toUpperCase() === "GIT_CONFIG" && value !== undefined,
+    );
     const sources = yield* readGitConfigSources(cwd).pipe(Effect.orElseSucceed(() => null));
     // GIT_CONFIG selects an alternate config file that Git reads instead of the named sources;
     // relative overrides resolve from the repository root, so watching them from here can miss
     // an edit. Bypass the cache in both cases.
     if (
-      hostEnv.GIT_CONFIG !== undefined ||
+      hasGitConfigOverride ||
       sources === null ||
       sources.some((file) => !path.isAbsolute(file))
     ) {
