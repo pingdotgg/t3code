@@ -625,6 +625,33 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith("clipboard text");
   });
 
+  it("does not paste on Cmd+Alt+V or Cmd+Ctrl+V on macOS", async () => {
+    const readText = vi.fn(() => Promise.resolve("clipboard text"));
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { readText },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    key(surface, "\u221a", "KeyV", { metaKey: true, altKey: true });
+    key(surface, "v", "KeyV", { metaKey: true, ctrlKey: true });
+    key(surface, "V", "KeyV", { metaKey: true, ctrlKey: true, shiftKey: true });
+    key(surface, "\u221a", "KeyV", { metaKey: true, ctrlKey: true, altKey: true });
+    key(surface, "\u25ca", "KeyV", { metaKey: true, ctrlKey: true, altKey: true, shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readText).not.toHaveBeenCalled();
+    expect(harness.onData).not.toHaveBeenCalledWith("clipboard text");
+    key(surface, "v", "KeyV", { metaKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    key(surface, "V", "KeyV", { metaKey: true, shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    key(surface, "\u25ca", "KeyV", { metaKey: true, altKey: true, shiftKey: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readText).toHaveBeenCalledTimes(3);
+    expect(harness.onData.mock.calls.filter(([data]) => data === "clipboard text")).toHaveLength(3);
+  });
+
   it("leaves Ctrl+Alt+V on Windows and Ctrl+V on Linux to the terminal program", async () => {
     const harness = createHarness();
     const readText = vi.fn(() => Promise.resolve("echo hi"));
