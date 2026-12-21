@@ -47,6 +47,7 @@ import {
   searchableThreadCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
@@ -262,7 +263,9 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+// Inline HTML tags show as their content in the thread; a number in <sup> or <sub> as script digits.
+const SNIPPET_MARKS =
+  /`+|\*\*|\n[^\S\n]*\n|<(su[bp])>([+−-]?\d+)<\/\1>|<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -277,15 +280,15 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 }
 
 /**
- * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
- * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * `text` from `start` to `end` without the bold and code marks and HTML tags a thread hides.
+ * Stars that are not a bold pair, and tags in a code span, stay as text.
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
 function sliceWithoutMarks(text: string, start: number, end: number): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!excerpt.includes("*") && !excerpt.includes("`")) return excerpt;
+  if (!/[*`<>]/.test(excerpt)) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
@@ -294,6 +297,7 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
     at: found.index,
     mark: found[0],
+    shown: found[1] ? scriptNumber(found[1], found[2]!)! : /^<br\b/i.test(found[0]) ? " " : "",
   }));
   const codeClosers = new Map<number, number>();
   const laterRuns = new Map<string, number>();
@@ -313,6 +317,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     const { at, mark } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
+    } else if (mark.startsWith("<")) {
+      hidden.add(index);
     } else if (mark.startsWith("`")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
@@ -336,10 +342,10 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   let cursor = start - from;
   let shown = "";
   for (const index of Array.from(hidden).sort((a, b) => a - b)) {
-    const { at, mark } = marks[index]!;
+    const { at, mark, shown: replacement } = marks[index]!;
     if (at >= last) break;
     if (at + mark.length <= cursor) continue;
-    shown += context.slice(cursor, Math.max(cursor, at));
+    shown += context.slice(cursor, Math.max(cursor, at)) + (at >= cursor ? replacement : "");
     cursor = at + mark.length;
   }
   return shown + context.slice(cursor, last);
