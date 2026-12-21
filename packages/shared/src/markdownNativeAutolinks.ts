@@ -61,6 +61,15 @@ function inUnfinishedHtmlTag(source: string, start: number): boolean {
   return tag >= 0 && /^<[a-z][^<>]*=["']?$/i.test(source.slice(tag, start));
 }
 
+/**
+ * Whether a URL in `later` may be such an attribute of a tag that `earlier`, a block before it,
+ * leaves open. Text prepared in blocks then has to be rewritten whole.
+ */
+export const mayShareUnfinishedHtmlTag = {
+  earlier: (block: string): boolean => /<[a-z][^<>]*$/i.test(block),
+  later: (block: string): boolean => /^[^<>]*=["']?https?:\/\//i.test(block),
+};
+
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
 export function nativeAutolinkEdit(
   link: Link,

@@ -874,6 +874,235 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Native Linux systemd service without an agents slice or cgroup memory cap: transient service
+  // memory PSI spikes must still check host MemAvailable.
+  it.effect("does not report low memory for an unconstrained systemd service with free RAM", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.high": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.high": ["max\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("still reports low memory when an ancestor cgroup memory limit is nearly full", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.max": [`${8 * GiB}\n`],
+          "/sys/fs/cgroup/system.slice/memory.current": [`${8000 * MiB}\n`],
+          "/sys/fs/cgroup/system.slice/memory.stat": [`inactive_file ${100 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reports low memory for an unconstrained systemd service when host RAM is low", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 3145728 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.max": ["max\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "does not report low memory for a memory-capped container whose usage is reclaimable cache",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            "/proc/self/cgroup": ["0::/\n"],
+            "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+            "/sys/fs/cgroup/memory.pressure": [
+              "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+            ],
+            "/sys/fs/cgroup/memory.max": [`${8 * GiB}\n`],
+            "/sys/fs/cgroup/memory.current": [`${8000 * MiB}\n`],
+            "/sys/fs/cgroup/memory.stat": [`inactive_file ${5 * GiB}\n`],
+          }),
+        ),
+      ),
+  );
+
+  it.effect("reports low memory for a container near memory.max even when host RAM is free", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/memory.max": [`${4 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${3950 * MiB}\n`],
+          "/sys/fs/cgroup/memory.stat": [`inactive_file ${100 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reports low memory when a capped cgroup cannot read memory.current", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/memory.max": [`${4 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "does not report low memory on a hybrid cgroup systemd service without an agents slice when RAM is free",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            "/proc/self/mountinfo": [
+              [
+                "30 29 0:26 / /sys/fs/cgroup/memory rw,relatime - cgroup cgroup rw,memory",
+                "31 29 0:27 / /sys/fs/cgroup/unified rw,relatime - cgroup2 cgroup2 rw,nsdelegate",
+              ].join("\n"),
+            ],
+            "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+            "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+            "/sys/fs/cgroup/unified/system.slice/t3code.service/memory.pressure": [
+              "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+            ],
+          }),
+        ),
+      ),
+  );
+
+  it.effect("reports low memory when memory.high is exceeded even if memory.max is unlimited", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.high": [`${4 * GiB}\n`],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.current": [`${4300 * MiB}\n`],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.stat": [`inactive_file 0\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reports low memory when memory.max is 0", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["0\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "clears severe memory pressure once host RAM recovers even while PSI avg10 decays",
+    () =>
+      Effect.gen(function* () {
+        const hostResources = yield* HostResources.HostResources;
+        const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* TestClock.adjust("5 seconds");
+        const [first, second] = yield* Fiber.join(samples);
+        expect(first?.memory).toBe("severe");
+        expect(second?.memory).toBe("none");
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+            "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+            "/proc/meminfo": [
+              "MemTotal: 62914560 kB\nMemAvailable: 3145728 kB\n",
+              "MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n",
+            ],
+            "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+              "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+              "some avg10=8.00 avg60=6.40\nfull avg10=6.00 avg60=6.30\n",
+            ],
+            "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          }),
+        ),
+      ),
+  );
+
   // systemd's hybrid layout mounts cgroup v2, and so the slice's PSI, beside the v1 controllers.
   it.effect("grades the agents' memory pressure, not the host's, on a hybrid cgroup host", () =>
     Effect.gen(function* () {
