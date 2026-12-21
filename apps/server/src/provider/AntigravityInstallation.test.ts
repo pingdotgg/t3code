@@ -768,9 +768,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
   it.effect("resumes a download after the connection drops mid-stream", () =>
     Effect.gen(function* () {
-      const archive = Buffer.concat([completeArchive, Buffer.alloc(4096, 7)]);
+      const archive = completeArchive;
       const asset = yield* releaseAsset(archive);
-      const dropAfter = 100;
+      const dropAfter = 10;
       let attempts = 0;
       const { installation } = yield* makeHarness({
         archive,
