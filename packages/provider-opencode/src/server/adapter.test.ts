@@ -1000,7 +1000,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ev.user(promptIds[1]!),
           ev.status("busy"),
           retryEvent(1, retryNext),
-          ev.error("APIError", { message: "Provider rejected request", statusCode: 429 }),
+          ev.error("APIError", { message: "Rate limit exceeded" }),
         );
         const terminal = yield* failedTurn.awaitTerminal();
         assert.equal(terminal.status, "failed");

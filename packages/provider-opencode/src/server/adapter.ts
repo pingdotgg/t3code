@@ -138,10 +138,17 @@ interface ActiveOpenCodeRetry {
 }
 
 // OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
-const claudeUsageLimit = (message: string | undefined) =>
-  message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
-    ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
+const usageLimitFromMessage = (message: string | undefined) => {
+  if (!message) return undefined;
+  if (/^You've hit your [^\n·]*\blimit\b/.test(message)) {
+    return { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null };
+  }
+  return /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
+    message,
+  )
+    ? { resetAt: null }
     : undefined;
+};
 
 const withRetryResetAt = (
   failure: OrchestrationV2ProviderFailure | undefined,
@@ -159,18 +166,13 @@ const openCodeRetryFailure = (
 ): Pick<ActiveOpenCodeRetry, "failure"> & { readonly retryDelayMs: number } => {
   const message = readableProviderErrorMessage(status.message);
   const reason = status.action?.reason;
-  const claudeLimit = claudeUsageLimit(message);
+  const limit = usageLimitFromMessage(message);
   const usageLimit =
-    reason === "account_rate_limit" ||
-    reason === "free_tier_limit" ||
-    claudeLimit !== undefined ||
-    /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
-      message ?? "",
-    );
+    reason === "account_rate_limit" || reason === "free_tier_limit" || limit !== undefined;
   const next = Number.isFinite(status.next) ? status.next : nowMs;
   // OpenCode words a Go limit's "reset in" and schedules its retry from the same retry-after header.
   const resetAt =
-    claudeLimit?.resetAt ??
+    limit?.resetAt ??
     (reason === "account_rate_limit" && /\breset in \d/iu.test(message ?? "") && next > nowMs
       ? DateTime.formatIso(DateTime.makeUnsafe(next))
       : null);
@@ -3611,9 +3613,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       (state): state is OpenCodeThreadState => state !== undefined,
                     );
               const error = event.properties.error;
-              const usageLimit = error?.name === "APIError" && error.data.statusCode === 429;
+              const message = openCodeErrorMessage(event);
+              const limit =
+                error?.name === "APIError" && error.data.statusCode !== 402
+                  ? usageLimitFromMessage(message)
+                  : undefined;
+              const usageLimit =
+                limit !== undefined ||
+                (error?.name === "APIError" && error.data.statusCode === 429);
               const failure = makeProviderFailure({
-                message: openCodeErrorMessage(event),
+                message,
+                resetAt: limit?.resetAt ?? null,
                 code: error?.name ?? null,
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
