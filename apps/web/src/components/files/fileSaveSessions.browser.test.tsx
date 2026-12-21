@@ -154,6 +154,7 @@ describe("file save sessions in React", () => {
   });
 
   it("never writes over a change from outside until the person chooses", async () => {
+    disk.text = "read";
     runAtomCommand.mockReset().mockImplementation(async (_registry, _command, { input }) => {
       if (input.ifRevisions && !input.ifRevisions.includes(fileContentRevision(disk.text))) {
         const failure = "changed_on_disk";
