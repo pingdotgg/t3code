@@ -304,7 +304,7 @@ export const parseAntigravityCliUsageOutput = Effect.fn("parseAntigravityCliUsag
   },
 );
 
-export function buildAntigravityUsageEnv(input: {
+function buildAntigravityUsageEnv(input: {
   readonly baseEnv: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
   readonly tempDirectory: string;
