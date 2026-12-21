@@ -9143,6 +9143,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("removes a worktree when cwd is a symlink to a tracked subdirectory", () =>
+      Effect.gen(function* () {
+        const root = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(root);
+        const pathService = yield* Path.Path;
+        yield* writeTextFile(root, "packages/app/README.md", "app\n");
+        yield* git(root, ["add", "packages/app/README.md"]);
+        yield* git(root, ["commit", "-m", "add package"]);
+        const linkParent = yield* makeTmpDir("git-worktree-cwd-link-");
+        const symlinkCwd = pathService.join(linkParent, "app-link");
+        NodeFS.symlinkSync(pathService.join(root, "packages/app"), symlinkCwd, "dir");
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "from-link");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd: symlinkCwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/from-link",
+        });
+
+        yield* driver.removeWorktree({ cwd: symlinkCwd, path: worktreePath });
+
+        assert.isFalse(NodeFS.existsSync(worktreePath));
+        assert.notInclude(yield* git(root, ["worktree", "list", "--porcelain"]), worktreePath);
+      }),
+    );
+
     it.effect("refuses to remove a worktree through a repository that does not own it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

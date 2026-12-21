@@ -218,8 +218,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     (yield* gitOutput(worktreePath, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
   );
   if (!(yield* samePath(input.cwd, commonDir))) {
+    const physicalCwd = yield* fileSystem
+      .realPath(input.cwd)
+      .pipe(Effect.orElseSucceed(() => input.cwd));
     const cwdCommonDir = path.resolve(
-      input.cwd,
+      physicalCwd,
       (yield* gitOutput(input.cwd, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
     );
     if (!(yield* samePath(cwdCommonDir, commonDir))) return yield* notAWorktree;
