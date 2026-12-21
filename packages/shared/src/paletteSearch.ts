@@ -218,7 +218,7 @@ function letterEnd(text: string, at: number): number {
   return end < text.length &&
     KANA_VOICING_MARK.test(text[end]!) &&
     (text[at]! + text[end]).normalize("NFC").length === 1
-    ? end + 1
+    ? skipAccents(text, end + 1)
     : end;
 }
 
