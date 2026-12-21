@@ -44,6 +44,10 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -549,7 +553,7 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
-it("a rejected send leaves a queued message alone that was opened for an edit meanwhile", async () => {
+it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
   const history = threadWithHistory("rejected-send-edit", 1);
   const queuedRun = {
     ...history.runs[0]!,
@@ -579,13 +583,19 @@ it("a rejected send leaves a queued message alone that was opened for an edit me
   });
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
-  await userEvent.keyboard("Failed prompt{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
-  );
+  await userEvent.keyboard("Failed prompt");
+  // The send waits for this image, so it clears its draft after the edit opened.
+  const image = { id: "image", name: "shot.png", file: new File([PNG], "shot.png"), hidden: false };
+  const draftKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  addPreparingComposerImages(draftKey, [image]);
+  await userEvent.keyboard("{Enter}");
   await userEvent.click(page.getByLabelText("Edit queued message"));
   // The placeholder of a queued run whose message is not loaded.
   await expect.element(editor).toHaveTextContent("Queued message");
+  removePreparingComposerImages(draftKey, new Set([image.id]));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
 
   await rejectPendingCommand("The message was refused.");
   await expect.element(page.getByText("The message was refused.")).toBeVisible();

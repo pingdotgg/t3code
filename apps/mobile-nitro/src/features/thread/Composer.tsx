@@ -532,6 +532,8 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 const draftLoaders = new Map<
   string,
   {
+    /** The draft in the editor: the thread's, or that of a queued message being edited. */
+    readonly draftKey: string;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -540,6 +542,13 @@ const draftLoaders = new Map<
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+
+/** Puts `text` in the thread's composer if that shows the draft now, else in the saved draft. */
+function writeDraft(composerKey: string, draftKey: string, text: string) {
+  const loader = draftLoaders.get(composerKey);
+  if (loader?.draftKey === draftKey) loader.replace(text);
+  else setComposerDraftText(draftKey, text);
+}
 
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
@@ -563,9 +572,7 @@ export function queueComposerDraft(
     return;
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
-  const loader = draftLoaders.get(key);
-  if (loader) loader.replace(text);
-  else setComposerDraftText(key, text);
+  writeDraft(key, key, text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -656,7 +663,14 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
-  const shownDraftKey = useRef(draftKey);
+  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
+  const latestDraftKey = useRef<string | null>(draftKey);
+  useLayoutEffect(() => {
+    latestDraftKey.current = draftKey;
+    return () => {
+      latestDraftKey.current = null;
+    };
+  });
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -749,22 +763,19 @@ export const Composer = memo(function Composer(props: {
     setTrigger((current) => (sameTrigger(current, next) ? current : next));
   };
 
-  const replaceDraft = (
-    text: string,
-    selectionStart = text.length,
-    selectionEnd = selectionStart,
-  ) => {
-    // A send can end while the editor shows another draft, such as a queued message being edited.
-    if (shownDraftKey.current !== draftKey) {
-      setComposerDraftText(draftKey, text);
-      return;
-    }
+  const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
     editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+  };
+  // A send can end after this composer closed, or while it shows another draft, such as a queued
+  // message being edited. Then the text goes where the draft is now.
+  const replaceDraft: typeof showDraft = (text, ...range) => {
+    if (latestDraftKey.current === draftKey) showDraft(text, ...range);
+    else writeDraft(composerKey, draftKey, text);
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
@@ -827,6 +838,7 @@ export const Composer = memo(function Composer(props: {
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, draftKey]);
   // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
+  const shownDraftKey = useRef(draftKey);
   useLayoutEffect(() => {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
@@ -865,14 +877,6 @@ export const Composer = memo(function Composer(props: {
     serverEnvironment.storePastedSecret.permissionAtom(environmentId),
   );
   const canAddSecret = canOperate && mayStorePastedSecret && supportsPastedSecretFiles;
-  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
-  const latestDraftKey = useRef<string | null>(draftKey);
-  useLayoutEffect(() => {
-    latestDraftKey.current = draftKey;
-    return () => {
-      latestDraftKey.current = null;
-    };
-  });
   const latestAddSecret = useRef(() => {});
   useLayoutEffect(() => {
     // The sheet is async; the reference goes where the caret was if the draft is unchanged.
@@ -1818,7 +1822,7 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { replace: replaceDraft, selection, editor });
+        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
