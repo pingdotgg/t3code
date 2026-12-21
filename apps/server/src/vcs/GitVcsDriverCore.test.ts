@@ -10596,6 +10596,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           .pushCurrentBranch(cwd, null, { expectedBranch: "feature/other" })
           .pipe(Effect.flip);
         assert.include(refused.detail, "feature/other is no longer checked out");
+        const repointed = yield* driver
+          .pushCurrentBranch(cwd, null, {
+            expectedBranch: "feature/push",
+            expectedRemote: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: `${remote}-previous`,
+            },
+          })
+          .pipe(Effect.flip);
+        assert.include(repointed.detail, "configured push destination");
         assert.equal(yield* git(cwd, ["ls-remote", "origin", "refs/heads/feature/push"]), "");
 
         const pushed = yield* driver.pushCurrentBranch(cwd, null, {

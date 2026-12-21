@@ -20,6 +20,7 @@ import {
   VcsProcessExitError,
   VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
+  type RepositoryIdentityLocator,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -492,6 +493,8 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        /** Refuse a different push destination, including a separate push URL. */
+        readonly expectedRemote?: RepositoryIdentityLocator | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */

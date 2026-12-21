@@ -5,6 +5,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PositiveInt,
+  ProjectId,
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
@@ -811,22 +812,22 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+    "Push as needed. Open or reuse and link the PR. With projectId or repository, pass a pushed or checked-out head. Stacks by default.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    repository: PullRequestTargetInput.fields.repository,
+    host: Schema.optional(TrimmedNonEmptyString),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
-      description:
-        "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
+      description: "Writers only. Never pushes to origin. Needs host support.",
     }),
     labels: Schema.optional(UpdateNames),
-    stack: Schema.optional(Schema.Boolean).annotate({
-      description: "false: don't join the base PR's stack.",
-    }),
+    stack: Schema.optional(Schema.Boolean),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
@@ -836,8 +837,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
   description:

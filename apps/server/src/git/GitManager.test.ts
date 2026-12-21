@@ -3824,7 +3824,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         expect(created(sibling.providerCalls)).toMatchObject([{ headSelector: "feature/sibling" }]);
 
-        // A branch no worktree has checked out is refused, never swapped for the caller's own.
+        // No checkout and no matching remote ref: never push the caller's own branch.
         const refused = yield* makeManager();
         expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
           "feature/idle is not checked out in any worktree",
@@ -3833,6 +3833,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* open(refused, "feature").pipe(Effect.flip)).message).toContain(
           "no local branch feature.",
         );
+        yield* runGit(repoDir, ["push", "origin", "feature/idle"]);
+        const published = yield* makeManager();
+        yield* open(published, "feature/idle");
+        yield* runGit(repoDir, ["branch", "-f", "feature/idle", "main"]);
+        expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
+          "different commit",
+        );
+        yield* runGit(repoDir, ["branch", "-D", "feature/idle"]);
+        yield* open(published, "feature/idle");
+        expect(created(published.providerCalls).map((call) => call.headSelector)).toEqual([
+          "feature/idle",
+          "feature/idle",
+        ]);
         // A worktree moved by hand leaves its old path listed; another repository there is not it.
         NodeFS.renameSync(siblingDir, `${siblingDir}-moved`);
         yield* initRepo(siblingDir);
@@ -3841,7 +3854,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "is not a worktree of this repository now",
         );
         expect(created(refused.providerCalls)).toEqual([]);
-        expect(yield* remoteHead("feature/idle")).toBe("");
+        expect(yield* remoteHead("feature/idle")).toBe(yield* remoteHead("feature/sibling"));
         expect(yield* remoteHead("feature/thread")).toBe("");
       }),
   );
@@ -4400,6 +4413,26 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
       const viaFork = yield* makeManager();
+      const explicit = viaFork.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        headBranch: "topic",
+        targetRemote: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@github.com:pingdotgg/codething-mvp.git",
+        },
+      });
+      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
+      yield* runGit(repoDir, ["config", "--unset", "remote.pushDefault"]);
+      yield* runGit(repoDir, ["config", "remote.origin.pushurl", forkDir]);
+      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
+      expect((yield* runGit(repoDir, ["ls-remote", "fork", "refs/heads/topic"])).stdout).toBe("");
+      expect(created(viaFork.providerCalls)).toEqual([]);
+      yield* runGit(repoDir, ["config", "--unset", "remote.origin.pushurl"]);
+      yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
       const result = yield* createPr(viaFork.manager);
       expect(result.status).toBe("created");
       expect(

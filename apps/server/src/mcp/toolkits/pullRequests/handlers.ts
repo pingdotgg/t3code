@@ -535,7 +535,13 @@ const make = Effect.gen(function* () {
         ),
       );
     const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
+    if (repositories.length === 0) {
+      return yield* new PullRequestForgeError({
+        local: "not_a_repository",
+        detail: "This thread has no Git repository. Pass projectId or repository and head.",
+      });
+    }
+    if (repositories.length === 1) return repositories[0]!.path;
     return yield* new PullRequestForgeError({
       local: "several-repositories",
       detail: `This project's folder is not a repository and holds several (${repositories
@@ -1402,13 +1408,47 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined, false).pipe(
           Effect.mapError(projectUnreadable),
         );
-        const project = yield* projectOf(thread, PullRequestForgeError).pipe(
-          Effect.mapError(projectUnreadable),
-        );
-        if (project === undefined) {
-          return yield* new PullRequestProjectNotFoundError({ repository: "" });
+        const explicit = input.projectId !== undefined || input.repository !== undefined;
+        if (!explicit && (yield* McpInvocationContext.McpInvocationContext).forge === false) {
+          return yield* new PullRequestForgeError({
+            detail: "This project has no supported forge. Pass projectId or repository and head.",
+          });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        if (input.host !== undefined && input.repository === undefined) {
+          return yield* new PullRequestForgeError({ detail: "Pass repository with host." });
+        }
+        if (explicit && input.head === undefined) {
+          return yield* new PullRequestForgeError({
+            local: "branch-missing",
+            detail: "Pass head with projectId or repository.",
+          });
+        }
+        const candidates = explicit
+          ? yield* pullRequests
+              .creationCheckouts(input)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new PullRequestForgeError({ local: "project-unreadable", cause }),
+                ),
+              )
+          : [
+              yield* projectOf(thread, PullRequestForgeError).pipe(
+                Effect.mapError(projectUnreadable),
+              ),
+            ];
+        const [project] = candidates;
+        if (project === undefined) {
+          return yield* new PullRequestForgeError({
+            detail: "No project checkout matches the requested repository or projectId.",
+          });
+        }
+        if (candidates.length > 1) {
+          return yield* new PullRequestForgeError({
+            local: "several-repositories",
+            detail: "Several checkouts match. Specify projectId and repository to select one.",
+          });
+        }
+        const cwd = explicit ? project.workspaceRoot : yield* pullRequestCwd(thread, project);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1418,6 +1458,7 @@ const make = Effect.gen(function* () {
             .createPullRequest({
               cwd,
               headBranch: input.head,
+              targetRemote: explicit ? project.repositoryIdentity?.locator : undefined,
               projectId: project.id,
               title: input.title,
               body: input.body,

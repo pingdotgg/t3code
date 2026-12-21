@@ -158,6 +158,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly forge?: boolean;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -347,10 +348,10 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(
-        McpInvocationContext.McpInvocationContext,
-        invocation(capabilities, inThread),
-      ),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities, inThread),
+        ...(options.forge === undefined ? {} : { forge: options.forge }),
+      }),
       Effect.provide(layerDependencies),
     );
   return { commands, guideRequests, syncRequests, call };
@@ -1404,6 +1405,76 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.link", number: 43, source: "created" },
+        ]);
+      }),
+    );
+
+    it.effect("requires a head and one target checkout, linking its PR to the calling thread", () =>
+      Effect.gen(function* () {
+        const target = { ...makeProject(), id: ProjectId.make("other"), workspaceRoot: "/other" };
+        const args = { title: "Tools", body: "Tools", repository: "t3tools/t3code" };
+        const harness = yield* makeHarness({
+          forge: false,
+          thread: { ...makeThread([]), worktreePath: "/scratch" },
+          project: makeProject(null),
+          pullRequests: {
+            creationCheckouts: ({ projectId }) =>
+              Effect.succeed(projectId === target.id ? [target] : [target, makeProject()]),
+          },
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                expect(input).toMatchObject({
+                  cwd: "/other",
+                  projectId: target.id,
+                  headBranch: "tools",
+                  targetRemote: target.repositoryIdentity?.locator,
+                });
+                return {
+                  status: "opened_existing" as const,
+                  url: "https://github.com/t3tools/t3code/pull/43",
+                  number: 43,
+                  baseBranch: "main",
+                  headBranch: "tools",
+                  title: input.title,
+                };
+              }),
+          },
+        });
+        const selected = { ...args, head: "tools", projectId: target.id };
+        expect(
+          (yield* harness
+            .call("pull_request_create", { title: "Tools", body: "Tools" })
+            .pipe(Effect.flip)).message,
+        ).toContain("no supported forge");
+        const outsideThread = yield* harness
+          .call("pull_request_create", selected, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(outsideThread.message).toBe(
+          "This tool requires a T3 thread: this MCP client is not running inside one.",
+        );
+        expect(
+          (yield* harness.call("pull_request_create", selected, []).pipe(Effect.flip))._tag,
+        ).toBe("McpCapabilityUnavailableError");
+        expect(
+          (yield* harness
+            .call("pull_request_create", { ...args, projectId: target.id })
+            .pipe(Effect.flip)).message,
+        ).toContain("Pass head");
+        expect(
+          (yield* harness.call("pull_request_create", { ...args, head: "tools" }).pipe(Effect.flip))
+            .message,
+        ).toContain("Several checkouts");
+        expect(yield* harness.call("pull_request_create", selected)).toMatchObject({
+          created: false,
+        });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.link",
+            threadId: THREAD_ID,
+            repository: "t3tools/t3code",
+            number: 43,
+          },
         ]);
       }),
     );

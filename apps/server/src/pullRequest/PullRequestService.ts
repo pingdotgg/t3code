@@ -293,6 +293,11 @@ export class PullRequestService extends Context.Service<
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
+    readonly creationCheckouts: (input: {
+      readonly projectId?: ProjectId | undefined;
+      readonly repository?: string | undefined;
+      readonly host?: string | undefined;
+    }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
       mode?: "conversation",
@@ -417,6 +422,7 @@ interface IndexedProjectRepo {
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+  readonly checkouts: ReadonlyArray<Pick<SupportedProject, "project" | "repository" | "kind">>;
   readonly supported: ReadonlyArray<SupportedProject>;
   readonly unimplemented: ReadonlyMap<
     string,
@@ -1236,6 +1242,7 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
+    const checkouts: Array<Pick<SupportedProject, "project" | "repository" | "kind">> = [];
     const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
     const unimplemented = new Map<
       string,
@@ -1292,6 +1299,8 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
+      // Reads deduplicate clones of a repository. For creation they can have different local heads.
+      if (api !== null) checkouts.push({ project, repository, kind });
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1371,6 +1380,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
+      checkouts,
       supported: yield* Effect.forEach(supported, withCredentialScope, {
         concurrency: REPOSITORY_CONCURRENCY,
       }),
@@ -1515,17 +1525,33 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
+  const refinedProject = ({ project, kind }: Pick<SupportedProject, "project" | "kind">) => {
+    const identity = project.repositoryIdentity;
+    return identity == null || identity.provider === kind
+      ? project
+      : { ...project, repositoryIdentity: { ...identity, provider: kind } };
+  };
+
+  const creationCheckouts: PullRequestService["Service"]["creationCheckouts"] = Effect.fn(
+    "PullRequestService.creationCheckouts",
+  )(function* ({ projectId, repository, host }) {
+    const { checkouts } = yield* listWorkspaceProjects({ projectId, host });
+    return checkouts
+      .filter(
+        (candidate) =>
+          repository === undefined ||
+          candidate.repository.toLowerCase() === repository.toLowerCase(),
+      )
+      .map(refinedProject);
+  });
+
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
         // One of several tracked repositories is no default for a pull request named by number.
         const own = supported.find((candidate) => candidate.project === root);
-        if (own === undefined) return root;
-        const identity = own.project.repositoryIdentity;
-        return identity == null || identity.provider === own.kind
-          ? own.project
-          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
+        return own === undefined ? root : refinedProject(own);
       }),
     );
 
@@ -5220,6 +5246,7 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    creationCheckouts,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

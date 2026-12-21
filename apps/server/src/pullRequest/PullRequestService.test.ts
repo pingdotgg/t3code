@@ -318,6 +318,17 @@ it.effect(
       );
       yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
+      const target = { repository: "acme/api", host: "github.com" };
+      assert.deepStrictEqual(
+        (yield* service.creationCheckouts(target)).map((checkout) => checkout.workspaceRoot),
+        ["/ws/api", "/api"],
+      );
+      assert.deepStrictEqual(
+        (yield* service.creationCheckouts({ ...target, projectId: "p2" as ProjectId })).map(
+          (checkout) => checkout.workspaceRoot,
+        ),
+        ["/api"],
+      );
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),

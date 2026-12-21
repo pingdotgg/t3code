@@ -38,6 +38,7 @@ import {
   VcsStatusResult,
   ModelSelection,
   type ProjectId,
+  type RepositoryIdentityLocator,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type PullRequestDetail,
@@ -290,11 +291,9 @@ export class GitManager extends Context.Service<
     /** Pushes the checkout's branch when needed, then opens its PR or returns the one already open. */
     readonly createPullRequest: (input: {
       readonly cwd: string;
-      /**
-       * Opens the PR from this branch's worktree of `cwd`'s repository instead of from `cwd`.
-       * Fails when no worktree has the branch checked out.
-       */
+      /** Use this branch's worktree, or its verified remote ref without pushing. */
       readonly headBranch?: string | undefined;
+      readonly targetRemote?: RepositoryIdentityLocator | undefined;
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
@@ -1080,8 +1079,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
+    expectedRemote?: RepositoryIdentityLocator,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      expectedRemote,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -3123,12 +3126,15 @@ export const make = Effect.gen(function* () {
 
   const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
     cwd: string,
-    branch: string,
+    branch: string | null,
     target: { readonly remoteName: string; readonly branchName: string } | null,
   ) {
     if (target) {
       const remoteRef = `refs/heads/${target.branchName}`;
-      const { commitSha } = yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` });
+      const commitSha =
+        branch === null
+          ? null
+          : (yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` })).commitSha;
       const result = yield* gitCore.execute({
         operation: "GitManager.verifyPublishedPrHead",
         cwd,
@@ -3148,7 +3154,7 @@ export const make = Effect.gen(function* () {
         .split("\n")
         .map((line) => line.split("\t"))
         .find(([, ref]) => ref === remoteRef)?.[0];
-      if (published === commitSha) {
+      if (published && (commitSha === null || published === commitSha)) {
         return {
           remoteName: target.remoteName,
           upstreamRef: `${target.remoteName}/${target.branchName}`,
@@ -3186,13 +3192,20 @@ export const make = Effect.gen(function* () {
       readonly baseRef: string;
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
-    expectedBranch?: string,
+    head?: string | { readonly publishedBranch: string },
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* gitCore.statusDetails(cwd, { includeNumstat: false });
-    yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
-    const branch = details.branch ?? fallbackBranch;
+    const details =
+      typeof head === "object"
+        ? null
+        : yield* gitCore.statusDetails(cwd, { includeNumstat: false });
+    if (typeof head === "string") {
+      yield* requireHeadBranch({ cwd, headBranch: head }, details?.branch ?? null);
+    }
+    const branch =
+      typeof head === "object" ? head.publishedBranch : (details?.branch ?? fallbackBranch);
+    const upstreamRef = details?.upstreamRef ?? null;
     if (!branch) {
       return yield* new GitManagerError({
         operation: "runPrStep",
@@ -3203,25 +3216,26 @@ export const make = Effect.gen(function* () {
     }
     // A restricted fetch refspec can leave a published branch without a local upstream.
     // In that case Git's ahead count is relative to the base, so verify the actual PR head.
-    const headRef = details.hasUpstream
-      ? pushRemoteRef
-      : yield* verifyPublishedPrHead(
-          cwd,
-          branch,
-          pushRemoteRef
-            ? {
-                remoteName: pushRemoteRef.remoteName,
-                branchName: extractBranchNameFromRemoteRef(pushRemoteRef.upstreamRef, {
+    const headRef =
+      details?.hasUpstream !== false
+        ? pushRemoteRef
+        : yield* verifyPublishedPrHead(
+            cwd,
+            branch,
+            pushRemoteRef
+              ? {
                   remoteName: pushRemoteRef.remoteName,
-                }),
-              }
-            : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
-        );
+                  branchName: extractBranchNameFromRemoteRef(pushRemoteRef.upstreamRef, {
+                    remoteName: pushRemoteRef.remoteName,
+                  }),
+                }
+              : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
+          );
 
     // A separate push remote receives the commits while the branch keeps tracking its upstream.
     const headContext = yield* resolveBranchHeadContext(
       cwd,
-      headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
+      headRef ? { branch, ...headRef } : { branch, upstreamRef },
     );
 
     // A head can have open PRs into several bases; only one into the requested base is this PR.
@@ -3239,7 +3253,7 @@ export const make = Effect.gen(function* () {
 
     // A PR opened from the remote branch would leave out commits not pushed yet. The ahead
     // count is against the upstream, which a push to a separate push remote leaves behind.
-    if (details.hasUpstream && !pushRemoteRef && details.aheadCount > 0) {
+    if (details?.hasUpstream && !pushRemoteRef && details.aheadCount > 0) {
       return yield* new GitManagerError({
         operation: "runPrStep",
         cwd,
@@ -3247,7 +3261,7 @@ export const make = Effect.gen(function* () {
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
       });
     }
-    const resolved = yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
+    const resolved = yield* resolvePrBase(cwd, branch, upstreamRef, headContext);
     const baseBranch = requestedBase ?? resolved.baseBranch;
     const generated = yield* content({
       provider,
@@ -3574,7 +3588,12 @@ export const make = Effect.gen(function* () {
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
-      ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch).pipe(
+      ? yield* pushCurrentBranch(
+          input.cwd,
+          status.branch,
+          input.headBranch,
+          input.targetRemote,
+        ).pipe(
           Effect.mapError(
             (cause) =>
               pushHooksUnapproved(status.branch ?? "HEAD", cause) ??
@@ -3598,13 +3617,20 @@ export const make = Effect.gen(function* () {
           detail: `Pushed ${status.branch} to ${push.upstreamBranch}, but could not record it as the branch's upstream. Set the upstream, then try again.`,
         });
       }
+      const headRef =
+        input.targetRemote && input.headBranch
+          ? yield* verifyPublishedPrHead(input.cwd, input.headBranch, {
+              remoteName: input.targetRemote.remoteName,
+              branchName: input.headBranch,
+            })
+          : push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
+            ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
+            : undefined;
       const opened = openPrFromBranch(
         input.cwd,
         null,
         () => Effect.void,
-        push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
-          ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
-          : undefined,
+        headRef,
         input.baseBranch,
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
@@ -3645,21 +3671,12 @@ export const make = Effect.gen(function* () {
       args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
     });
     // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
+    if (listed.stdoutTruncated)
+      return yield* fail("branch-missing", "Could not determine the branch worktree.");
     const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
     const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
-    if (index === -1) {
-      return yield* fail(
-        "branch-missing",
-        `This repository has no local branch ${branch}. Nothing was pushed.`,
-      );
-    }
-    const worktree = fields[index + 1] ?? "";
-    if (worktree === "") {
-      return yield* fail(
-        "branch-not-checked-out",
-        `${branch} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`,
-      );
-    }
+    const worktree = index === -1 ? "" : (fields[index + 1] ?? "");
+    if (!worktree) return { cwd, unchecked: { branch, local: index !== -1 } };
     // Git keeps the path of a worktree that was moved by hand, and anything may be there now.
     const commonDir = Effect.fn("GitManager.worktreeOfBranch.commonDir")(
       function* (checkout: string) {
@@ -3683,7 +3700,7 @@ export const make = Effect.gen(function* () {
         `${worktree}, where Git lists ${branch}, is not a worktree of this repository now. Nothing was pushed. Run git worktree repair or prune, then try again.`,
       );
     }
-    return worktree;
+    return { cwd: worktree, unchecked: undefined };
   });
 
   // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
@@ -3692,12 +3709,79 @@ export const make = Effect.gen(function* () {
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
   )(function* (request) {
-    const input =
+    const { cwd, unchecked } =
       request.headBranch === undefined
-        ? request
-        : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
-    const opening =
-      input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
+        ? { cwd: request.cwd, unchecked: undefined }
+        : yield* worktreeOfBranch(request.cwd, request.headBranch);
+    const input = { ...request, cwd };
+    const opening = Effect.gen(function* () {
+      if (input.targetRemote) {
+        const { remoteName, remoteUrl } = input.targetRemote;
+        const remote = yield* resolveRemoteRepositoryContext(cwd, remoteName);
+        const { context, provider } = yield* sourceControlProviders.resolveHandle({ cwd });
+        if (
+          provider.kind === "unknown" ||
+          remote.remoteUrlKey === null ||
+          remote.remoteUrlKey !== sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl) ||
+          (context !== null &&
+            sourceControlDefinitions.repositoryKeyFromRemote(context.remoteUrl) !==
+              remote.remoteUrlKey) ||
+          !(yield* targetsRemote(cwd, remoteName, remote))
+        ) {
+          return yield* new GitManagerError({
+            operation: "createPullRequest",
+            cwd,
+            reason: "worktree-stale",
+            detail: "The checkout does not target the selected repository. Nothing was pushed.",
+          });
+        }
+      }
+      if (!unchecked) {
+        return yield* input.private === true
+          ? openPrivatePullRequest(input)
+          : pushAndOpenPullRequest(input);
+      }
+      const { branch, local } = unchecked;
+      const unavailable = new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        reason: local ? "branch-not-checked-out" : "branch-missing",
+        detail: local
+          ? `${branch} is not checked out in any worktree of this repository. Check it out before trying again.`
+          : `This repository has no local branch ${branch}. No verified remote head is available. Nothing was pushed.`,
+      });
+      if (input.private) return yield* unavailable;
+      const remotes = input.targetRemote
+        ? [input.targetRemote.remoteName]
+        : yield* readLookupRemotes(cwd, "GitManager.createPullRequest.remotes");
+      const remoteName = remotes.includes("origin")
+        ? "origin"
+        : remotes.length === 1
+          ? remotes[0]
+          : undefined;
+      if (!remoteName) return yield* unavailable;
+      const published = yield* verifyPublishedPrHead(cwd, local ? branch : null, {
+        remoteName,
+        branchName: branch,
+      }).pipe(
+        Effect.catchTags({
+          GitManagerError: (error) =>
+            Effect.fail(error.reason === "not-pushed" ? unavailable : error),
+        }),
+      );
+      const result = yield* openPrFromBranch(
+        cwd,
+        null,
+        () => Effect.void,
+        published,
+        input.baseBranch,
+        input.draft === true,
+        () => Effect.succeed({ title: input.title, body: input.body }),
+        { publishedBranch: branch },
+      );
+      if (result.status === "created") yield* invalidateStatus(cwd);
+      return result;
+    });
     const opened = yield* input.pushHooks === undefined
       ? opening
       : opening.pipe(
