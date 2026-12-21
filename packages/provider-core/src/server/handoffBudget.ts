@@ -172,6 +172,10 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool":
+      // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
+      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      break;
     case "error":
       text = item.failure.message;
       break;

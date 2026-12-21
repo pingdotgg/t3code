@@ -416,6 +416,7 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "user_message",
   "assistant_message",
   "command_execution",
+  "dynamic_tool",
   "error",
   "run_interrupt_result",
   "file_change",
