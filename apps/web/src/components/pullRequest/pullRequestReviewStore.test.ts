@@ -108,4 +108,71 @@ describe("pull request review drafts", () => {
       vi.resetModules();
     }
   });
+
+  const storageKey = "t3code:pull-request-review-drafts:v1";
+  const unknownComment = { ...comment("unknown"), position: { kind: "added", newLine: null } };
+  const partlyRestorable = JSON.stringify({
+    state: {
+      drafts: { "review-a": [comment("kept"), unknownComment] },
+      summaries: { "review-a": "Summary A" },
+      commentBodies: {},
+    },
+    version: 0,
+  });
+  const otherVersion = JSON.stringify({ state: { reviews: [] }, version: 2 });
+
+  it.each([
+    {
+      name: "writes back a comment it could not restore",
+      stored: partlyRestorable,
+      room: 1000,
+      saved: {
+        state: {
+          drafts: { "review-a": [comment("kept"), unknownComment] },
+          summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+          commentBodies: {},
+        },
+        version: 0,
+      },
+    },
+    {
+      name: "writes back a value of another version",
+      stored: otherVersion,
+      room: 1000,
+      saved: {
+        unrestored: otherVersion,
+        state: { drafts: {}, summaries: { "review-b": "Summary B" }, commentBodies: {} },
+        version: 0,
+      },
+    },
+    {
+      name: "leaves the stored value alone when storage has no room for both",
+      stored: partlyRestorable,
+      room: 10,
+      saved: JSON.parse(partlyRestorable) as unknown,
+    },
+  ])("saving a draft $name", async ({ stored, room, saved }) => {
+    const values = new Map([[storageKey, stored]]);
+    const quota = stored.length + room;
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        if (value.length > quota) throw new Error("QuotaExceededError");
+        values.set(name, value);
+      },
+      removeItem: (name: string) => void values.delete(name),
+    });
+    vi.resetModules();
+    try {
+      const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      store.getState().setSummary("review-b", "Summary B");
+
+      expect(store.getState().summaries["review-b"]).toBe("Summary B");
+      expect([...values.keys()]).toEqual([storageKey]);
+      expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

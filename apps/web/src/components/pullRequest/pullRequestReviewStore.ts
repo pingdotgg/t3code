@@ -1,7 +1,7 @@
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist, type PersistStorage } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
@@ -48,23 +48,112 @@ type PersistedReviewDrafts = Pick<
   "drafts" | "summaries" | "commentBodies"
 >;
 
-function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
-  const candidate = persisted as Partial<Record<keyof PersistedReviewDrafts, unknown>> | null;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+type Unrestored = Record<keyof PersistedReviewDrafts, Record<string, unknown>>;
+
+function restoreReviewDrafts(persisted: unknown) {
+  const candidate = isRecord(persisted) ? persisted : {};
+  const unrestored: Unrestored = { drafts: {}, summaries: {}, commentBodies: {} };
   const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-  for (const [key, comments] of Object.entries(candidate?.drafts ?? {})) {
-    const valid = Array.isArray(comments) ? comments.filter(isPendingComment) : [];
+  for (const [key, comments] of Object.entries(candidate.drafts ?? {})) {
+    if (!Array.isArray(comments)) {
+      unrestored.drafts[key] = comments;
+      continue;
+    }
+    const valid = comments.filter(isPendingComment);
     if (valid.length > 0) drafts[key] = valid;
+    if (valid.length < comments.length) {
+      unrestored.drafts[key] = comments.filter((entry) => !isPendingComment(entry));
+    }
   }
-  const summaries: Record<string, string> = {};
-  for (const [key, body] of Object.entries(candidate?.summaries ?? {})) {
-    if (typeof body === "string") summaries[key] = body;
-  }
-  const commentBodies: Record<string, string> = {};
-  for (const [key, body] of Object.entries(candidate?.commentBodies ?? {})) {
-    if (typeof body === "string") commentBodies[key] = body;
-  }
-  return { drafts, summaries, commentBodies };
+  const strings = (field: "summaries" | "commentBodies") => {
+    const bodies: Record<string, string> = {};
+    for (const [key, body] of Object.entries(candidate[field] ?? {})) {
+      if (typeof body === "string") bodies[key] = body;
+      else unrestored[field][key] = body;
+    }
+    return bodies;
+  };
+  const restored: PersistedReviewDrafts = {
+    drafts,
+    summaries: strings("summaries"),
+    commentBodies: strings("commentBodies"),
+  };
+  return { restored, unrestored };
 }
+
+function browserStorage() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const storage = resolveStorage(browserStorage());
+
+// Drafts for every PR share one stored value, so whatever this build cannot restore from it is
+// written back by each save in the same setItem: a save never erases it and needs no second key.
+const NOTHING_CARRIED: {
+  readonly envelope: Record<string, unknown>;
+  readonly state: Partial<Unrestored>;
+} = { envelope: {}, state: {} };
+let carried = NOTHING_CARRIED;
+
+function readReviewDrafts(raw: string | null) {
+  carried = NOTHING_CARRIED;
+  if (raw === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {}
+  const state = isRecord(value) && value.version === 0 ? value.state : undefined;
+  if (
+    !isRecord(value) ||
+    !isRecord(state) ||
+    [state.drafts, state.summaries, state.commentBodies].some(
+      (field) => field !== undefined && !isRecord(field),
+    )
+  ) {
+    carried = { envelope: { unrestored: raw }, state: {} };
+    return null;
+  }
+  const { restored, unrestored } = restoreReviewDrafts(state);
+  carried = { envelope: value, state: { ...state, ...unrestored } };
+  return { state: restored, version: 0 };
+}
+
+function writeReviewDrafts(state: PersistedReviewDrafts) {
+  const kept = carried.state;
+  const drafts: Record<string, unknown> = { ...kept.drafts, ...state.drafts };
+  for (const [key, comments] of Object.entries(kept.drafts ?? {})) {
+    if (Array.isArray(comments)) drafts[key] = [...(state.drafts[key] ?? EMPTY), ...comments];
+  }
+  return JSON.stringify({
+    ...carried.envelope,
+    state: {
+      ...kept,
+      drafts,
+      summaries: { ...kept.summaries, ...state.summaries },
+      commentBodies: { ...kept.commentBodies, ...state.commentBodies },
+    },
+    version: 0,
+  });
+}
+
+const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> = {
+  getItem: (name) => {
+    const raw = storage.getItem(name);
+    return raw instanceof Promise ? raw.then(readReviewDrafts) : readReviewDrafts(raw);
+  },
+  setItem: (name, value) => storage.setItem(name, writeReviewDrafts(value.state)),
+  removeItem: (name) => {
+    carried = NOTHING_CARRIED;
+    return storage.removeItem(name);
+  },
+};
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
@@ -122,11 +211,9 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     }),
     {
       name: "t3code:pull-request-review-drafts:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
-      ),
+      storage: reviewDraftStorage,
       partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
-      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
+      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted).restored }),
     },
   ),
 );
