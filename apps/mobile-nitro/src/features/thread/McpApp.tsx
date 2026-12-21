@@ -422,6 +422,7 @@ function McpAppFrame(props: {
           threadId: latest.current.props.conversationThreadId,
           text,
           followUp: "queue",
+          creationSource: "mcp",
         });
         if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });
         if (result._tag !== "Success") throw commandFailure(result);

@@ -378,6 +378,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** Set when an MCP app wrote the message, which must not count as the user typing. */
+    readonly creationSource?: "mcp";
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -439,6 +441,7 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.creationSource ? { creationSource: input.creationSource } : {}),
       },
     });
   return (

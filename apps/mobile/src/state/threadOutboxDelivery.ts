@@ -1037,7 +1037,7 @@ export function createThreadOutboxDelivery(): {
       environmentId: queuedMessage.environmentId,
       input: {
         commandId: queuedMessage.commandId,
-        creationSource: "mobile",
+        creationSource: queuedMessage.creationSource ?? "mobile",
         threadId: queuedMessage.threadId,
         message: {
           messageId: queuedMessage.messageId,
