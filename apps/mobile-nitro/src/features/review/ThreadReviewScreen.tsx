@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
+  reviewCommentUpdates,
   retryReviewCheckout,
   reviewGitRepository,
   reviewGitSectionState,
@@ -45,7 +46,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   addReviewComment,
   pendingReviewCommentsAtom,
-  relocateReviewComments,
+  updateReviewComments,
 } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -245,11 +246,20 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
   const sectionId = section?.id;
+  const records = useMemo(() => pending.map((comment) => comment.record), [pending]);
+  const recovery = useMemo(
+    () =>
+      cwd && sectionId && records.length > 0 && parsed.kind === "files"
+        ? reviewCommentUpdates(sectionId, records, parsed.files, { rootCwd: cwd })
+        : null,
+    [cwd, sectionId, records, parsed],
+  );
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
   useEffect(() => {
     if (sectionId === undefined || parsed.kind !== "files") return;
-    relocateReviewComments(threadRef, sectionId, parsed.files);
-  }, [parsed, sectionId, threadRef]);
+    const moved = reviewCommentUpdates(sectionId, records, parsed.files);
+    if (moved) updateReviewComments(threadRef, moved);
+  }, [parsed, sectionId, threadRef, records]);
   const comments = useMemo(
     () =>
       pending
@@ -535,6 +545,17 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
                   },
                 ]
               : []),
+            ...(recovery && cwd
+              ? [
+                  {
+                    id: "recover-comments",
+                    title: m(msg("Attach matching comments to this checkout")),
+                    subtitle: cwd,
+                    group: m(msg({ context: "menu section, diff selection" })`Diff`),
+                    on: false,
+                  },
+                ]
+              : []),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
@@ -543,6 +564,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             },
           ],
           onSelect: (id) => {
+            if (id === "recover-comments" && recovery)
+              return updateReviewComments(threadRef, recovery);
             if (id === "retry-repositories")
               return retryReviewCheckout(appAtomRegistry, gitRepository);
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);

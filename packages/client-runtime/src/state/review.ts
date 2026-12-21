@@ -1,5 +1,7 @@
 import {
+  type ComposerContextRecord,
   type EnvironmentId,
+  type ReviewCommentContextRecord,
   type ProjectId,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewInput,
@@ -11,6 +13,8 @@ import {
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
+import { relocateReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
@@ -221,6 +225,10 @@ export function reviewGitSectionState(
   return preview.empty && repository.options.length > 0 ? "unavailable" : null;
 }
 
+function checkoutSectionId(id: string, cwd: string) {
+  return `${id}:${Hash.string(cwd)}`;
+}
+
 /** Menu ids stay stable across repositories, but comments and file state belong to one checkout. */
 export function reviewSectionForRepository<
   T extends { readonly id: string; readonly kind: string; readonly title: string },
@@ -229,9 +237,44 @@ export function reviewSectionForRepository<
     ? section
     : {
         ...section,
-        id: `${section.id}:${Hash.string(cwd)}`,
+        id: checkoutSectionId(section.id, cwd),
         title: selected?.repositoryPath ? `${section.title} · ${selected.name}` : section.title,
       };
+}
+
+export function reviewCommentUpdates(
+  sectionId: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  files: ReadonlyArray<{
+    readonly path: string;
+    readonly rows: Parameters<typeof relocateReviewComment>[1];
+  }>,
+  // Legacy comments lack a checkout identity. Only apply these matches on explicit request.
+  recovery?: { readonly rootCwd: string },
+) {
+  const matches = new Map<string, ReviewCommentContextRecord>();
+  for (const record of records) {
+    if (record.kind !== "review-comment" || "payload" in record || record.pullRequest !== undefined)
+      continue;
+    if (recovery) {
+      if (
+        (record.sectionId !== "git:working-tree" && record.sectionId !== "git:branch-range") ||
+        checkoutSectionId(record.sectionId, recovery.rootCwd) !== sectionId
+      )
+        continue;
+    } else if (record.sectionId !== sectionId) continue;
+    const file = files.find((candidate) => candidate.path === record.filePath);
+    if (!file) continue;
+    const moved = relocateReviewComment(record, file.rows);
+    if (recovery) {
+      if (moved || findDiffExcerptInRows(file.rows, record.diff, record.startIndex).found) {
+        matches.set(record.contextId, { ...(moved ?? record), sectionId });
+      }
+    } else if (moved) {
+      matches.set(record.contextId, moved);
+    }
+  }
+  return matches.size > 0 ? matches : null;
 }
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;

@@ -1,3 +1,4 @@
+import { reviewCommentUpdates } from "@t3tools/client-runtime/state/review";
 import { useSyncExternalStore } from "react";
 import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -15,7 +16,6 @@ import {
 import {
   buildReviewCommentContextRecord,
   formatReviewCommentContext,
-  relocateReviewComment,
   type ReviewCommentTarget as SharedReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 
@@ -371,20 +371,12 @@ export function relocateDraftReviewComments(
   context: OrchestrationMessageContext | undefined,
   sectionId: string,
   files: ReadonlyArray<ReviewRenderableFile>,
+  recovery?: { readonly rootCwd: string },
 ): { text: string; context: OrchestrationMessageContext } | null {
   if (!context) return null;
-  const moved = new Map<string, ReviewCommentContextRecord>();
-  const records = context.records.map((record) => {
-    if (record.kind !== "review-comment" || "payload" in record || record.sectionId !== sectionId) {
-      return record;
-    }
-    const file = files.find((candidate) => candidate.path === record.filePath);
-    const relocated = file && relocateReviewComment(record, file.rows);
-    if (!relocated) return record;
-    moved.set(record.contextId, relocated);
-    return relocated;
-  });
-  if (moved.size === 0) return null;
+  const moved = reviewCommentUpdates(sectionId, context.records, files, recovery);
+  if (!moved) return null;
+  const records = context.records.map((record) => moved.get(record.contextId) ?? record);
   return {
     text: replaceComposerContextReferences(text, (reference) => {
       const record = moved.get(reference.contextId);

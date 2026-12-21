@@ -77,6 +77,7 @@ function ReviewHeader(
   props: Parameters<typeof useReviewHeaderPresentation>[0] & {
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
     readonly showSectionToolbar: boolean;
+    readonly recoverComments: (() => void) | null;
     readonly showChangedFilesToggle: boolean;
     readonly gitRepository: ReturnType<typeof useReviewSections>["gitRepository"];
     readonly selectedRepositoryKey: string | null;
@@ -219,6 +220,16 @@ function ReviewHeader(
                     : []),
                   ...(repositoryItems.length > 0
                     ? [{ id: "repositories", title: gt`Repository`, items: repositoryItems }]
+                    : []),
+                  ...(props.recoverComments
+                    ? [
+                        {
+                          id: "recover-comments",
+                          title: gt`Attach matching comments to this checkout`,
+                          subtitle: props.selectedThreadCwd ?? undefined,
+                          onPress: props.recoverComments,
+                        },
+                      ]
                     : []),
                   ...(presentation.refreshAction ? [presentation.refreshAction] : []),
                 ],
@@ -583,6 +594,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     nativeReviewDiffData,
     parsedDiff,
     allFiles,
+    recoverComments,
     fileFilter,
     pendingReviewCommentCount,
     sectionFiles,
@@ -592,6 +604,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadKey: reviewCache.threadKey,
     environmentId,
     cwd: gitRepository.cwd,
+    rootCwd: selectedThreadCwd,
     selectedSection,
     draftMessage,
     draftContext,
@@ -883,6 +896,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         sectionMenu={sectionMenu}
         selectedSection={menuSection}
         showSectionToolbar={showSectionToolbar}
+        recoverComments={recoverComments}
         showChangedFilesToggle={showChangedFilesToggle}
         selectedRepositoryKey={selectedRepository?.key ?? null}
         onSelectRepository={handleSelectRepository}
