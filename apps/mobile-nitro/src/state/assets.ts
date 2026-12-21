@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type AssetUrlState,
+  type AssetUrlState as RuntimeAssetUrlState,
   assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  makeRevisionedAssetUrlFamily,
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
@@ -20,7 +21,7 @@ import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
-export type { AssetUrlState };
+export type AssetUrlState = RuntimeAssetUrlState & { readonly waiting?: boolean };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
@@ -29,15 +30,23 @@ const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: strin
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
 
+const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
 });
 
-function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
+function useAssetUrlQuery(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision?: string | null,
+) {
   const result = useAtomValue(
     environmentId !== null && resource !== null
-      ? assetEnvironment.createUrl({ environmentId, input: { resource } })
+      ? revision === undefined
+        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
+        : revisionedAssetUrl({ environmentId, input: { resource }, revision })
       : IDLE_RESULT_ATOM,
   );
   const connection = useAtomValue(
@@ -45,11 +54,13 @@ function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetRe
       ? environmentSession.preparedConnectionValueAtom(environmentId)
       : NONE_CONNECTION_ATOM,
   );
+  const shared = assetUrlStateFromResult(
+    result as Parameters<typeof assetUrlStateFromResult>[0],
+    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+  );
   return {
-    state: assetUrlStateFromResult(
-      result as Parameters<typeof assetUrlStateFromResult>[0],
-      connection._tag === "Some" ? connection.value.httpBaseUrl : null,
-    ),
+    shared,
+    state: result.waiting ? { ...shared, waiting: true as const } : shared,
     waiting: result.waiting,
   };
 }
@@ -58,8 +69,9 @@ function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetRe
 export function useAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
+  revision?: string | null,
 ): AssetUrlState {
-  return useAssetUrlQuery(environmentId, resource).state;
+  return useAssetUrlQuery(environmentId, resource, revision).state;
 }
 
 /**
@@ -69,8 +81,9 @@ export function useAssetUrlState(
 export function useImageAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
+  revision?: string | null,
 ): AssetUrlState {
-  const { state, waiting } = useAssetUrlQuery(environmentId, resource);
+  const { shared, waiting } = useAssetUrlQuery(environmentId, resource, revision);
   const connectionPhase = useAtomValue(
     environmentId !== null
       ? environmentPresentations.connectionPhaseAtom(environmentId)
@@ -81,11 +94,11 @@ export function useImageAssetUrlState(
   const next = retainShownAssetUrl(
     shown,
     key,
-    state,
-    isAssetUrlRefused(state, connectionPhase, waiting),
+    shared,
+    isAssetUrlRefused(shared, connectionPhase, waiting),
   );
   if (next !== shown) setShown(next);
-  return state._tag === "Success" ? state : (next?.state ?? state);
+  return shared._tag === "Success" ? shared : (next?.state ?? shared);
 }
 
 /**

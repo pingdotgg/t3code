@@ -34,6 +34,7 @@ import {
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  resolveWorkspaceAssetPreview,
   retainShownAssetUrl,
 } from "./assets.ts";
 
@@ -540,5 +541,118 @@ describe("retainShownAssetUrl", () => {
       retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
+  });
+});
+
+describe("resolveWorkspaceAssetPreview", () => {
+  const key = "env:report.pdf";
+  const initial = {
+    _tag: "Success" as const,
+    url: "https://host.example/api/assets/t1/report.pdf",
+    expiresAt: 100,
+    fileRevision: "rev-1",
+  };
+
+  it("holds off on stale waiting grants on reopen, reloads edited files, and keeps unchanged previews across disconnects and re-signs", () => {
+    // Reopening waits for the fresh grant instead of showing the pre-refresh URL.
+    const waiting = resolveWorkspaceAssetPreview({
+      shown: null,
+      key,
+      state: initial,
+      waiting: true,
+      refused: false,
+      requestRevision: "m1:open:2:0:0",
+    });
+    expect(waiting).toEqual({
+      shown: null,
+      url: null,
+      expiresAt: null,
+      contentKey: null,
+      refused: false,
+    });
+
+    const opened = resolveWorkspaceAssetPreview({
+      shown: waiting.shown,
+      key,
+      state: initial,
+      waiting: false,
+      refused: false,
+      requestRevision: "m1:open:2:0:0",
+    });
+    expect(opened.url).toBe("https://host.example/api/assets/t1/report.pdf?file-revision=rev-1");
+
+    // Transient disconnect keeps the loaded preview on screen.
+    const disconnected = resolveWorkspaceAssetPreview({
+      shown: opened.shown,
+      key,
+      state: { _tag: "Failure" },
+      waiting: false,
+      refused: false,
+      requestRevision: "m1:open:2:0:0",
+    });
+    expect(disconnected.shown).toBe(opened.shown);
+    expect(disconnected.refused).toBe(false);
+
+    // Re-signing the URL without a file change keeps the same contentKey.
+    const resigned = resolveWorkspaceAssetPreview({
+      shown: opened.shown,
+      key,
+      state: { ...initial, url: "https://host.example/api/assets/t2/report.pdf" },
+      waiting: false,
+      refused: false,
+      requestRevision: "m1:open:2:0:0",
+    });
+    expect(resigned.contentKey).toBe(opened.contentKey);
+
+    // Editing the file changes both the URL and contentKey.
+    const edited = resolveWorkspaceAssetPreview({
+      shown: opened.shown,
+      key,
+      state: {
+        ...initial,
+        url: "https://host.example/api/assets/t3/report.pdf",
+        fileRevision: "rev-2",
+      },
+      waiting: false,
+      refused: false,
+      requestRevision: "m2:open:2:0:0",
+    });
+    expect(edited.url).toBe("https://host.example/api/assets/t3/report.pdf?file-revision=rev-2");
+    expect(edited.contentKey).not.toBe(opened.contentKey);
+
+    // Explicit refresh produces a distinct URL even when fileRevision is unchanged.
+    const retried = resolveWorkspaceAssetPreview({
+      shown: edited.shown,
+      key,
+      state: {
+        ...initial,
+        url: "https://host.example/api/assets/t3/report.pdf",
+        fileRevision: "rev-2",
+      },
+      waiting: false,
+      refused: false,
+      requestRevision: "m2:open:2:0:1",
+      refreshRevision: 1,
+    });
+    expect(retried.url).toBe(
+      "https://host.example/api/assets/t3/report.pdf?file-revision=rev-2%3Arefresh%3A1",
+    );
+
+    // Host refusal (deleted file) clears the preview and reports refused.
+    const deleted = resolveWorkspaceAssetPreview({
+      shown: retried.shown,
+      key,
+      state: { _tag: "Failure" },
+      waiting: false,
+      refused: true,
+      requestRevision: "m3:open:2:0:1",
+    });
+    expect(deleted).toEqual({
+      shown: null,
+      url: null,
+      expiresAt: null,
+      contentKey: null,
+      refused: true,
+    });
   });
 });

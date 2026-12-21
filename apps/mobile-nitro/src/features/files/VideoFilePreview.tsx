@@ -299,6 +299,8 @@ export function VideoFilePreview(props: {
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
+  /** Replaces the local replay with the owner's re-mint, for files that may have changed. */
+  readonly onRetry?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -407,6 +409,10 @@ export function VideoFilePreview(props: {
             label={m(msg("Try again"))}
             tone="secondary"
             onPress={() => {
+              if (props.onRetry) {
+                props.onRetry();
+                return;
+              }
               setError(null);
               setAttempt((value) => value + 1);
             }}

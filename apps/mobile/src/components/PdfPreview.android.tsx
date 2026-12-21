@@ -57,6 +57,7 @@ export function PdfPreview(props: PdfPreviewProps) {
       key={uri}
       uri={uri}
       refreshUri={props.refreshUri}
+      onRetry={props.onRetry}
       onRefreshedUri={(next) => setRetried({ from: props.uri, uri: next })}
     />
   );
@@ -65,6 +66,7 @@ export function PdfPreview(props: PdfPreviewProps) {
 function PdfPreviewSession(props: {
   readonly uri: string;
   readonly refreshUri: PdfPreviewProps["refreshUri"];
+  readonly onRetry: PdfPreviewProps["onRetry"];
   readonly onRefreshedUri: (uri: string) => void;
 }) {
   const gt = useGT();
@@ -82,6 +84,10 @@ function PdfPreviewSession(props: {
     };
   }, []);
   const retry = async () => {
+    if (props.onRetry) {
+      props.onRetry();
+      return;
+    }
     setRetrying(true);
     const next = await props.refreshUri?.().catch(() => null);
     if (closed.current) return;

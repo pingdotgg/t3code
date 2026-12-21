@@ -38,6 +38,106 @@ function parseAssetCollectionKey(key: string) {
   return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
 
+function appendAssetRevision(
+  url: string,
+  revision: string | null,
+  kind: "file" | "workspace" = "file",
+): string {
+  if (revision === null) return url;
+  const hashIndex = url.indexOf("#");
+  const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : url.slice(hashIndex);
+  const separator = base.includes("?") ? "&" : "?";
+  return `${base}${separator}${kind}-revision=${encodeURIComponent(revision)}${hash}`;
+}
+
+export interface ShownWorkspaceAssetPreview {
+  readonly key: string;
+  readonly url: string;
+  readonly expiresAt: number;
+  /** Changes when the file's revision or an explicit refresh changes, not on URL-expiry re-signs. */
+  readonly contentKey: string;
+}
+
+export interface WorkspaceAssetPreviewResult {
+  readonly shown: ShownWorkspaceAssetPreview | null;
+  readonly url: string | null;
+  readonly expiresAt: number | null;
+  readonly contentKey: string | null;
+  readonly refused: boolean;
+}
+
+function formatWorkspaceAssetRevision(
+  baseRevision: string | null,
+  refreshRevision: number,
+): string | null {
+  if (refreshRevision <= 0) return baseRevision;
+  if (baseRevision === null) return `refresh:${refreshRevision}`;
+  return `${baseRevision}:refresh:${refreshRevision}`;
+}
+
+/**
+ * Resolves the revisioned URL a workspace file viewer should show: waits for the first fresh grant
+ * on open, keeps the shown preview across disconnects and unchanged re-signs, and clears on host refusal.
+ */
+export function resolveWorkspaceAssetPreview(input: {
+  readonly shown: ShownWorkspaceAssetPreview | null;
+  readonly key: string | null;
+  readonly state: { readonly _tag: "Loading" | "Failure" } | ResolvedAssetUrl;
+  readonly waiting: boolean;
+  readonly refused: boolean;
+  readonly requestRevision: string | null;
+  readonly refreshRevision?: number;
+}): WorkspaceAssetPreviewResult {
+  const { key, state, waiting, refused, requestRevision } = input;
+  if (key === null) {
+    return { shown: null, url: null, expiresAt: null, contentKey: null, refused: false };
+  }
+  const kept = input.shown?.key === key ? input.shown : null;
+  const refreshRevision = input.refreshRevision ?? 0;
+
+  if (state._tag === "Success" && !waiting) {
+    const baseRevision = state.fileRevision ?? requestRevision;
+    const urlRevision = formatWorkspaceAssetRevision(baseRevision, refreshRevision);
+    const url = appendAssetRevision(
+      state.url,
+      urlRevision,
+      state.fileRevision !== undefined ? "file" : "workspace",
+    );
+    const contentKey = `${key}:${urlRevision ?? state.url}`;
+    const nextShown =
+      kept !== null &&
+      kept.url === url &&
+      kept.expiresAt === state.expiresAt &&
+      kept.contentKey === contentKey
+        ? kept
+        : { key, url, expiresAt: state.expiresAt, contentKey };
+    return {
+      shown: nextShown,
+      url: nextShown.url,
+      expiresAt: nextShown.expiresAt,
+      contentKey: nextShown.contentKey,
+      refused: false,
+    };
+  }
+
+  if (refused) {
+    return { shown: null, url: null, expiresAt: null, contentKey: null, refused: true };
+  }
+
+  if (kept !== null) {
+    return {
+      shown: kept,
+      url: kept.url,
+      expiresAt: kept.expiresAt,
+      contentKey: kept.contentKey,
+      refused: false,
+    };
+  }
+
+  return { shown: null, url: null, expiresAt: null, contentKey: null, refused: false };
+}
+
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("asset-url:empty"),
 );

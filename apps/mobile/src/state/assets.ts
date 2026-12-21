@@ -113,11 +113,12 @@ function useDerivedAssetUrlState(
       result,
       preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
     );
-  return deriveAssetUrlState({
+  const derived = deriveAssetUrlState({
     connectionPhase,
     requiresConnection,
     shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
   });
+  return result.waiting ? { ...derived, waiting: true as const } : derived;
 }
 
 export function useAssetUrl(
