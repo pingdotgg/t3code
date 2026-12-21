@@ -486,6 +486,8 @@ describe("forgeMarkdownWithHtml", () => {
       "See <https://example.com>, <user@example.com>, <ModelOption>, and \\<!-- keep -->.",
       "",
       "    <strong>indented</strong>",
+      "",
+      "",
       "    <!-- indented comment -->",
       "",
       "```html",
@@ -502,6 +504,7 @@ describe("forgeMarkdownWithHtml", () => {
     expect(forgeMarkdownWithHtml(preserved)).toBe(preserved);
 
     expect(forgeMarkdownWithHtml("<code><span></code>")).toBe("`<span>`");
+    expect(forgeMarkdownWithHtml("<code>use `x`</code>")).toBe("`` use `x` ``");
     expect(forgeMarkdownWithHtml("<pre><code><span>\n```\n</span></code></pre>")).toBe(
       "````\n<span>\n```\n</span>\n````",
     );
@@ -511,6 +514,17 @@ describe("forgeMarkdownWithHtml", () => {
     expect(
       forgeMarkdownWithHtml('<a href="https://example.com/docs"><strong>Docs</strong></a>'),
     ).toBe("**[Docs](<https://example.com/docs>)**");
+    expect(
+      forgeMarkdownWithHtml(
+        '<a href="https://example.com/full.png"><img src="https://example.com/preview.png" width="600"></a>',
+      ),
+    ).toBe("![](<https://example.com/preview.png>)");
+    expect(hasVisibleForgeMarkdown("<!-- unterminated metadata\nstill hidden")).toBe(false);
+    expect(forgeMarkdownWithHtml("inline <!-- stays literal")).toBe("inline <!-- stays literal");
+    expect(stripHtmlComments("<!-- meta -->\n\n```\nA\n\n\nB\n```")).toBe("```\nA\n\n\nB\n```");
+    expect(forgeMarkdownWithHtml(`<strong ${" ".repeat(4000)}"`)).toBe(
+      `<strong ${" ".repeat(4000)}"`,
+    );
     expect(hasVisibleForgeMarkdown('<video src="https://example.com/demo.mp4"></video>')).toBe(
       true,
     );
