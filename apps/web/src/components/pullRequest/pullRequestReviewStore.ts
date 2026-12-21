@@ -1,7 +1,12 @@
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  createJSONStorage,
+  persist,
+  type PersistStorage,
+  type StorageValue,
+} from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
@@ -66,6 +71,25 @@ function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   return { drafts, summaries, commentBodies };
 }
 
+const jsonStorage = createJSONStorage<PersistedReviewDrafts>(() =>
+  resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
+);
+// Drafts for every PR share one value: until it restores, keep it intact instead of replacing it.
+let restored = false;
+const settleRestore = (value: StorageValue<PersistedReviewDrafts> | null) => {
+  restored = value === null || value.version === 0;
+  return value;
+};
+const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> | undefined = jsonStorage && {
+  getItem: (name) => {
+    restored = false;
+    const value = jsonStorage.getItem(name);
+    return value instanceof Promise ? value.then(settleRestore) : settleRestore(value);
+  },
+  setItem: (name, value) => (restored ? jsonStorage.setItem(name, value) : undefined),
+  removeItem: (name) => jsonStorage.removeItem(name),
+};
+
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
     (set) => ({
@@ -122,9 +146,7 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     }),
     {
       name: "t3code:pull-request-review-drafts:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
-      ),
+      storage: reviewDraftStorage,
       partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
       merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
     },

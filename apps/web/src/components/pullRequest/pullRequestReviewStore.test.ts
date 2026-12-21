@@ -108,4 +108,29 @@ describe("pull request review drafts", () => {
       vi.resetModules();
     }
   });
+
+  it.each([
+    ["truncated JSON", (raw: string) => raw.slice(0, -1)],
+    ["an unsupported version", (raw: string) => raw.replace('"version":0', '"version":2')],
+  ])("keeps saved drafts for other PRs when the stored value has %s", async (_, damage) => {
+    const storageKey = "t3code:pull-request-review-drafts:v1";
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    vi.resetModules();
+    try {
+      const before = await import("./pullRequestReviewStore");
+      before.usePullRequestReviewStore.getState().setSummary("review-a", "Summary A");
+      const damaged = damage(String(storage.getItem(storageKey)));
+      storage.setItem(storageKey, damaged);
+
+      vi.resetModules();
+      const after = await import("./pullRequestReviewStore");
+      after.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
+
+      expect(storage.getItem(storageKey)).toBe(damaged);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
