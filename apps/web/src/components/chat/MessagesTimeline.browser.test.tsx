@@ -1716,12 +1716,13 @@ describe("MessagesTimeline agent messages", () => {
           ]}
         />
       </SideThreadsOpenContext>,
-      { router: false },
     );
-    expect(screen.container.querySelector("a")).toBeNull();
-    await click(screen.button(/^Agent/));
-    expect(screen.text()).toContain("drops the index");
-    expect(screen.buttons("Open thread")).toHaveLength(0);
+    await expect.element(screen.getByRole("link", { name: "Agent" })).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /^Agent/ }).click();
+    await expect.element(screen.getByText(/drops the index/)).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Open thread" }))
+      .not.toBeInTheDocument();
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
