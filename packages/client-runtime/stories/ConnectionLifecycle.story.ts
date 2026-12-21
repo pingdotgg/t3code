@@ -515,6 +515,17 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         generation: 2,
         prepared: { httpBaseUrlContains: lan },
       }),
+      // Losing the preferred LAN socket must not switch us to the faster second LAN.
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      Story.advance("100 millis"),
+      Story.advance("100 millis"),
+      Story.advance("1 second"),
+      Connection.expectState(box, {
+        phase: "connected",
+        generation: 3,
+        prepared: { httpBaseUrlContains: lan },
+      }),
     );
   });
 

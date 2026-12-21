@@ -271,7 +271,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         options?.priority?.routeId === connectionRouteId(routes[start]!.target)
           ? options.priority
           : undefined;
-      if (headStart !== undefined && !priority) {
+      if (headStart !== undefined && !priority && !previous) {
         while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
           end += 1;
         }
