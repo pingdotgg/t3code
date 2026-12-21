@@ -1,4 +1,8 @@
-import { type ServerNpmRelease, WS_METHODS } from "@t3tools/contracts";
+import {
+  type ServerLifecycleLegacyThreadMigrationPayload,
+  type ServerNpmRelease,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,6 +53,11 @@ export const install = (ctx: ServerContext, options: ServerUpdatesOptions = {}) 
   return {
     releaseReads,
     updates,
+    /** The server reports how its migration of the previous version's threads is going. */
+    reportLegacyThreadMigration: (payload: ServerLifecycleLegacyThreadMigrationPayload) =>
+      lifecycle.push([
+        { version: 1, sequence: ++sequence, type: "legacyThreadMigration", payload },
+      ]),
     /** The registry publishes `release` under `spec`, as a new build lands. */
     publish: (spec: string, release: ServerNpmRelease) => {
       releases = { ...releases, [spec]: release };

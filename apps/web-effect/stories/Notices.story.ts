@@ -1,0 +1,96 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
+import type { PageStorage } from "../testkit/FakeBrowser.ts";
+import { makePlayApp, PlayServers, type PlayAppOptions } from "../testkit/PlayApp.ts";
+
+const STUDIO = EnvironmentId.make("studio");
+// TestHost runs no transitions, so a closed toast stays in its exit.
+const closing = Locator.attr("data-ending-style", "");
+const studioNotice = Locator.text("Permissions have changed for Studio");
+
+const app = (options: PlayAppOptions = {}) =>
+  Layer.mergeAll(makePlayApp(options), TestGlobalEvents.layer);
+
+// Studio was paired before permissions split: its session carries only the old scopes.
+const legacyStudio = (storage?: PageStorage) =>
+  app({
+    ...(storage === undefined ? {} : { storage }),
+    saved: [
+      {
+        environmentId: STUDIO,
+        label: "Studio",
+        transport: (host) =>
+          host.setSessionOverride({
+            authenticated: true,
+            permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          }),
+      },
+    ],
+  });
+
+it.effect(
+  "a connection on the old permissions asks to pair again, and Open Sharing & access goes there",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(studioNotice).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open Sharing & access" }));
+      yield* play.expect(closing).toExist();
+      assert.match((yield* Router.Router).location().url, /^\/settings\/access/);
+    }).pipe(Effect.provide(legacyStudio())),
+);
+
+it.effect("a dismissed permissions notice stays dismissed on the next visit", () =>
+  Effect.gen(function* () {
+    const stored = yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(studioNotice).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Dismiss" }));
+      yield* play.expect(closing).toHaveCount(1);
+      return yield* storedLocally;
+    }).pipe(Effect.scoped, Effect.provide(legacyStudio()));
+
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Studio")).toExist();
+      yield* play.expect(studioNotice).toBeAbsent();
+    }).pipe(Effect.scoped, Effect.provide(legacyStudio(stored)));
+  }),
+);
+
+it.effect("the previous version's threads show a toast while they migrate, closing when done", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const server = (yield* PlayServers).primary;
+    yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
+    server.serverUpdates.reportLegacyThreadMigration({ status: "running", totalThreadCount: 1234 });
+    yield* play
+      .expect(Locator.text("Migrating 1,234 threads from the previous version", { exact: false }))
+      .toExist();
+    server.serverUpdates.reportLegacyThreadMigration({
+      status: "complete",
+      totalThreadCount: 1234,
+    });
+    yield* play.expect(closing).toExist();
+  }).pipe(Effect.provide(app())),
+);

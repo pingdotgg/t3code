@@ -62,7 +62,14 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
       },
     ],
   }));
-  return { status, refLists };
+  // The signed-in account's stars, by repository, none at the start.
+  const starred = new Set<string>();
+  answer(ctx.host, WS_METHODS.sourceControlStarred, ({ repository }) => starred.has(repository));
+  const stars = answer(ctx.host, WS_METHODS.sourceControlStar, ({ repository }) => {
+    starred.add(repository);
+    return true;
+  });
+  return { status, refLists, stars };
 };
 
 export type FakeSourceControl = ReturnType<typeof install>;
