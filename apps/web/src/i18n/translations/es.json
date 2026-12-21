@@ -23925,7 +23925,7 @@
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
   "db97f5806fa2df30": "Nombre declarado",
-  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
-  "b2fda02e0dbdd3a9": "Reset selection actions to default",
-  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
+  "c63c7e0f18c36cd1": "Muestra Citar, Preguntar en chat lateral y Leer desde aquí cuando seleccionas texto en la respuesta de un agente. El atajo de Citar necesita esta opción activada.",
+  "b2fda02e0dbdd3a9": "Restablecer acciones de selección a los valores predeterminados",
+  "6c7f99e5fe49029c": "citar cita chat lateral leer en voz alta seleccionar texto doble clic ventana emergente barra"
 }

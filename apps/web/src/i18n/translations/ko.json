@@ -22665,7 +22665,7 @@
   "af82430ae1f4707a": "기기가 참여를 요청하면 알림을 표시합니다. 알림을 닫거나 요청을 거부하면 24시간 동안 새 알림이 표시되지 않습니다.",
   "01a419e11bbdf6df": "기기 추가",
   "db97f5806fa2df30": "기기에서 알린 이름",
-  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
-  "b2fda02e0dbdd3a9": "Reset selection actions to default",
-  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
+  "c63c7e0f18c36cd1": "에이전트 답변에서 텍스트를 선택하면 인용, 사이드 채팅에서 질문, 여기부터 읽기를 표시합니다. 인용 단축키를 사용하려면 이 설정을 켜야 합니다.",
+  "b2fda02e0dbdd3a9": "선택 항목 작업을 기본값으로 재설정",
+  "6c7f99e5fe49029c": "인용 사이드 채팅 읽기 소리내어 텍스트 선택 더블 클릭 팝업 도구 모음"
 }

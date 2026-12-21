@@ -23758,7 +23758,7 @@
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
   "db97f5806fa2df30": "Rapporterat namn",
-  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
-  "b2fda02e0dbdd3a9": "Reset selection actions to default",
-  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
+  "c63c7e0f18c36cd1": "Visar Citera, Fråga i sidochatt och Läs upp härifrån när du markerar text i ett agentsvar. Kortkommandot för Citera kräver att detta är på.",
+  "b2fda02e0dbdd3a9": "Återställ åtgärder för markering till standard",
+  "6c7f99e5fe49029c": "citera citat sidochatt läs upp markera text dubbelklick popup verktygsfält"
 }

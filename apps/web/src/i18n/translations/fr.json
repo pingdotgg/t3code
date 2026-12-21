@@ -24033,7 +24033,7 @@
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
   "db97f5806fa2df30": "Nom déclaré",
-  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
-  "b2fda02e0dbdd3a9": "Reset selection actions to default",
-  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
+  "c63c7e0f18c36cd1": "Affiche Citer, Demander en discussion annexe et Lire à partir d'ici lorsque vous sélectionnez du texte dans la réponse d'un agent. Le raccourci Citer nécessite que cette option soit activée.",
+  "b2fda02e0dbdd3a9": "Réinitialiser les actions sur la sélection",
+  "6c7f99e5fe49029c": "citer citation discussion annexe lire à voix haute sélectionner texte double clic fenêtre contextuelle barre"
 }

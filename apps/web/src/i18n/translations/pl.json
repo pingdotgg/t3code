@@ -25638,7 +25638,7 @@
   "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
   "01a419e11bbdf6df": "Dodaj maszynę",
   "db97f5806fa2df30": "Zgłoszona nazwa",
-  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
-  "b2fda02e0dbdd3a9": "Reset selection actions to default",
-  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
+  "c63c7e0f18c36cd1": "Pokazuje Zacytuj, Zapytaj w czacie bocznym i Czytaj od tego miejsca po zaznaczeniu tekstu w odpowiedzi agenta. Skrót Zacytuj wymaga włączenia tej opcji.",
+  "b2fda02e0dbdd3a9": "Przywróć domyślne działania na zaznaczeniu",
+  "6c7f99e5fe49029c": "zacytuj cytat czat boczny czytaj na głos zaznacz tekst podwójne kliknięcie wyskakujące okno pasek"
 }
