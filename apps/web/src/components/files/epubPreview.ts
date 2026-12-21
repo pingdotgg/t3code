@@ -586,12 +586,8 @@ export async function openEpub(archive: JSZip) {
   if (!archive.file("META-INF/container.xml")) throw new PreviewError({ code: "epub-no-package" });
   const container = parseXml(await readXmlText(archive, "META-INF/container.xml"));
   const fullPath = find(container, "rootfile")[0]?.attrs["full-path"] ?? "";
-  const trimmedFullPath = fullPath.trim();
   // Surrounding spaces can belong to the ZIP entry name itself.
-  const rootfile = trimmedFullPath
-    ? (archiveEntryPath(archive, "", trimmedFullPath) ??
-      (trimmedFullPath === fullPath ? null : archiveEntryPath(archive, "", fullPath)))
-    : null;
+  const rootfile = localPath(archive, "", fullPath) ?? archiveEntryPath(archive, "", fullPath);
   if (!rootfile) throw new PreviewError({ code: "epub-no-package" });
   const packageRoot = parseXml(await readXmlText(archive, rootfile));
   const pkg = find(packageRoot, "package")[0];
