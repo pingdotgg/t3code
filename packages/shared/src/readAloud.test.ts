@@ -233,8 +233,9 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     ["Log\\\nin with your Login", "Login", 0],
     ["| 1 | 2 | https://example.org/12/x | 12 |\n| - | - | - | - |", "12", 1],
     ["See https://example.com/docs/setup then run setup", "setup", 1],
+    ["See http://localhost:3773/threads/env/setup then run setup", "setup", 0],
   ] as const) {
-    const split = readAloudSpeech(reply, true);
+    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3773"] });
     const at = split.text.lastIndexOf(word);
     expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
       text: word,

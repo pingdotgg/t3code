@@ -180,6 +180,8 @@ export interface ReadAloudWords {
    * text, not as a file's chip, and is read as written.
    */
   readonly windowsDrivePaths?: boolean | undefined;
+  /** Origins whose thread routes the reply shows as the thread's title; see `parseThreadLinkHref`. */
+  readonly appOrigins?: ReadonlyArray<string> | undefined;
 }
 
 const EMOJI =
@@ -391,7 +393,7 @@ function speechOf(
   words: ReadAloudWords,
   prosePaths: boolean,
 ): ReadAloudSpeech {
-  const speakMath = words.math;
+  const { math: speakMath, appOrigins } = words;
   let text = "";
   const sources: number[] = [];
   const blocks: ReadAloudBlock[] = [];
@@ -521,8 +523,8 @@ function speechOf(
     const { file, words } = spokenUrl(href);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    // A hosted thread link shows the thread's title, not its address.
-    if (start !== undefined && end !== undefined && !parseThreadLinkHref(href))
+    // A thread link shows the thread's title, not its address.
+    if (start !== undefined && end !== undefined && !parseThreadLinkHref(href, appOrigins))
       addresses.push({ start, end, text: nodeText(node) });
     if (!file) return spread(words, node);
     const shown = start === undefined || end === undefined ? "" : markdown.slice(start, end);
