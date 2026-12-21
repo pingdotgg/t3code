@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
+  linkedEnvironmentName,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
@@ -49,6 +50,7 @@ const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
  * Its agents can read threads there, and so can a client allowed to read threads on it.
  * A `wanted` machine this app is not connected to and the names lack makes them reread.
+ * Given `wanted`, only those machines carry this app's own names; the rest keep the link's.
  */
 export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
@@ -84,13 +86,15 @@ export function useLinkedEnvironments(
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
   const linkRows = offered ? links.data?.links : undefined;
-  // Select only the linked machines' local names, as a primitive, so unrelated catalog changes do not re-render callers.
+  // Select only the named machines' local names, as a primitive, so other catalog changes do not re-render callers.
   const localNames = useAtomValue(
     linkRows && linkRows.length > 0 ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM,
     (identities) =>
       JSON.stringify(
-        identities.filter((identity) =>
-          linkRows?.some((link) => link.environmentId === identity.environmentId),
+        identities.filter(
+          (identity) =>
+            (wanted.length === 0 || wanted.includes(identity.environmentId)) &&
+            linkRows?.some((link) => link.environmentId === identity.environmentId),
         ),
       ),
   );
@@ -104,6 +108,34 @@ export function useLinkedEnvironments(
         : EMPTY_LINKED_ENVIRONMENTS,
     [linkRows, localNames],
   );
+}
+
+/**
+ * Reads, when called, the name `environmentId` links `target` by, or `undefined`. Keeps the
+ * names loaded without re-rendering on any machine's local name, for press handlers.
+ */
+export function useLinkedEnvironmentNameReader(environmentId: EnvironmentId | null) {
+  const offered = useAtomValue(
+    environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const links = useEnvironmentQuery(
+    offered && environmentId !== null
+      ? peerLinkEnvironment.names({ environmentId, input: {} })
+      : null,
+  );
+  const registry = useContext(RegistryContext);
+  const linkRows = offered ? links.data?.links : undefined;
+  return (target: EnvironmentId): string | undefined =>
+    linkRows === undefined
+      ? undefined
+      : linkedEnvironmentName({
+          links: linkRows,
+          environmentId: target,
+          localLabel:
+            registry
+              .get(environmentIdentitiesAtom)
+              .find((identity) => identity.environmentId === target)?.label ?? null,
+        });
 }
 
 /**
