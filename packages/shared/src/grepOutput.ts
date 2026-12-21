@@ -11,7 +11,9 @@ export interface GrepOutputResult {
 const PREVIEW_BUDGET_CHARS = 8_000;
 const NOTE_MAX_CHARS = 500;
 
-const SUMMARY_LINE = /^(?:Found \d+ (?:match|file)|No (?:files|matches) found)/i;
+// The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
+const SUMMARY_LINE =
+  /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
@@ -72,19 +74,7 @@ export function parseGrepOutput(
       if (ripgrepFormat === "heading") file = undefined;
       continue;
     }
-    if (
-      trimmed === "--" ||
-      trimmed === "---" ||
-      (SUMMARY_LINE.test(trimmed) &&
-        !(
-          file === undefined &&
-          ripgrepFormat !== "heading" &&
-          !/^Found \d+ (?:matches|match|files|file)(?:\s|:|$)/i.test(trimmed) &&
-          (/^Found \d+ (?:matches|match|files|file)[^\s:]+:\d+:/i.test(line) ||
-            RIPGREP_NUMBERED_LINE.test(lines[index + 1] ?? ""))
-        ))
-    )
-      continue;
+    if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
     const heading = FILE_HEADING.exec(trimmed);
     // A searched file named `File: …` is ripgrep's `-H` name, not a Gemini heading.
     const namesSearchedFile =
