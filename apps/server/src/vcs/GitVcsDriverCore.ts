@@ -3785,18 +3785,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         readsRef(`refs/remotes/${remoteName}/${name}`),
         remoteBranchExists({ cwd, remoteName, refName: name }),
       );
-    const resolveTrackedBase = Effect.fnUntraced(function* (name: string) {
-      const tracked = yield* resolveTrackedRemoteBaseRef(cwd, name);
-      if (!trace?.readsRef) return tracked;
-      // The upstream's name is known only once it resolves, so its state is recorded and then
-      // confirmed. An upstream that does not resolve names no ref to record.
-      if (tracked !== null) {
-        yield* trace.readsRef(tracked.comparisonRef);
-        if ((yield* resolveComparisonBaseRef(cwd, tracked.comparisonRef)) !== null) return tracked;
-      }
-      trace.readsUnnamedRefs?.();
-      return tracked;
-    });
+    // Git follows the upstream through symbolic refs such as a remote's HEAD and names only where
+    // it ends, so the refs this answer depends on are not known.
+    const resolveTrackedBase = (name: string) => {
+      trace?.readsUnnamedRefs?.();
+      return resolveTrackedRemoteBaseRef(cwd, name);
+    };
     const configuredBaseRef = yield* readConfigValue(cwd, `branch.${refName}.t3-merge-base-ref`);
     if (
       configuredBaseRef?.startsWith("refs/heads/") ||

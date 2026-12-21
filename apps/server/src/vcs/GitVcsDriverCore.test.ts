@@ -1117,6 +1117,18 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       yield* driver.getReviewDiffPreview({ cwd });
       yield* driver.getReviewDiffPreview({ cwd });
       assert.equal(lookups(), 1);
+
+      // A base tracked through a remote's HEAD follows it to a branch that already existed.
+      yield* git(cwd, ["remote", "add", "origin", includeDir]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/main", "main"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/trunk", "feature/x"]);
+      yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+      yield* git(cwd, ["config", "branch.feature/x.t3-merge-base", "main"]);
+      yield* git(cwd, ["config", "branch.main.remote", "origin"]);
+      yield* git(cwd, ["config", "branch.main.merge", "refs/heads/HEAD"]);
+      assert.equal((yield* driver.statusDetailsLocal(cwd)).aheadCount, 1);
+      yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+      assert.equal((yield* driver.statusDetailsLocal(cwd)).aheadCount, 0);
     }),
   ).pipe(Effect.provide(layerTest)),
 );
