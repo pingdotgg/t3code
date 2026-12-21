@@ -6148,32 +6148,32 @@
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
         "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
         "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
         "other": ["Erro do provedor após ", ["progress"], " tentativas"]
       }
     ]
