@@ -923,6 +923,121 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   );
 
   it.effect(
+    "surfaces usage-limit retries with their reset time and keeps them on terminal failure",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, push, promptIds } = yield* openHarness({
+          suffix: "usage-limit-retry",
+        });
+        const freeTierMessage =
+          "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
+        const retryEvent = (
+          message: string,
+          next: number,
+          attempt: number,
+          action?: Record<string, string>,
+        ) => ({
+          type: "session.status",
+          properties: {
+            sessionID: "root",
+            status: { type: "retry", attempt, message, next, action },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          retryEvent(freeTierMessage, next, 2),
+        );
+        const runningEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
+        );
+        const running =
+          runningEvent.turnItem.type === "error"
+            ? runningEvent.turnItem
+            : assert.fail("expected running error turn item");
+        assert.equal(running.status, "running");
+        assert.equal(running.failure.class, "usage_limit");
+        assert.equal(running.failure.message, freeTierMessage);
+        assert.isUndefined(running.failure.resetAt);
+        assert.equal(running.retry?.attempt, 2);
+        assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
+
+        yield* push(ev.text("part-recovered", "msg-assistant", "Recovered"));
+        const recoveredEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "completed",
+        );
+        const recovered =
+          recoveredEvent.turnItem.type === "error"
+            ? recoveredEvent.turnItem
+            : assert.fail("expected completed error turn item");
+        assert.equal(recovered.id, running.id);
+        yield* push(ev.status("idle"));
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        const failedTurn = yield* thread.startTurn("second");
+        const expectedRetryResetAt = "2026-12-19T22:21:00.000Z";
+        yield* push(
+          ev.user(promptIds[1]!),
+          ev.status("busy"),
+          ev.text("part-before-retry", "msg-before", "Starting"),
+          retryEvent("You've hit your session limit · Resets at 2026-12-19T21:00:00Z", next, 1),
+          retryEvent(
+            "You've hit your session limit · Resets at 2026-12-19T16:21:00-06:00",
+            next,
+            2,
+          ),
+          retryEvent("Rate limit exceeded", next, 3),
+          ev.text("part-empty", "msg-retry", ""),
+          ev.error("APIError", { message: "Rate limit exceeded" }),
+        );
+        const terminal = yield* failedTurn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (terminal.status === "failed") {
+          assert.equal(terminal.failure.class, "usage_limit");
+          assert.equal(terminal.failure.resetAt, expectedRetryResetAt);
+          assert.equal(terminal.retry?.attempt, 3);
+          assert.isDefined(terminal.retryStartedAt);
+        }
+        const failedEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "failed",
+        );
+        const failed =
+          failedEvent.turnItem.type === "error"
+            ? failedEvent.turnItem
+            : assert.fail("expected failed error turn item");
+        assert.equal(failed.retry?.attempt, 3);
+        assert.equal(failed.failure.resetAt, expectedRetryResetAt);
+
+        const goTurn = yield* thread.startTurn("third");
+        const goMessage = "Usage limit reached. It will reset in 1 hour.";
+        yield* push(
+          ev.user(promptIds[2]!),
+          ev.status("busy"),
+          retryEvent(goMessage, DateTime.toEpochMillis(yield* DateTime.now) + 60_000, 1, {
+            reason: "account_rate_limit",
+            provider: "opencode-go",
+            title: "Go limit reached",
+            message: goMessage,
+            label: "open settings",
+          }),
+          ev.error("UnknownError", { message: "too_many_requests" }),
+        );
+        const goTerminal = yield* goTurn.awaitTerminal();
+        assert.equal(goTerminal.status, "failed");
+        if (goTerminal.status === "failed") {
+          assert.equal(goTerminal.failure.class, "usage_limit");
+          assert.isUndefined(goTerminal.failure.resetAt);
+          assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
+        }
+      }),
+  );
+
+  it.effect(
     "keeps first-line indentation, applies policy changes, and moves session on worktree handoff",
     () =>
       Effect.gen(function* () {
