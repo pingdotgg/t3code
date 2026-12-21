@@ -265,6 +265,10 @@ const JSHINT_FILE_PATTERN = new RegExp(
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
+const JQ_ERROR_FILE_PATTERN = new RegExp(
+  String.raw`^jq: error: .+ at ((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*), line \d+:`,
+  "du",
+);
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
@@ -1116,6 +1120,13 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
       : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
+  const jqMatch =
+    continues || !separatedLine.startsWith("jq: error: ") || !separatedLine.includes(", line ")
+      ? null
+      : JQ_ERROR_FILE_PATTERN.exec(separatedLine);
+  const jqFile = jqMatch?.indices?.[1]
+    ? { 0: jqMatch[1] ?? "", index: jqMatch.indices[1][0] }
+    : null;
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1176,6 +1187,7 @@ function extractUnframedLinks(
       : null) ??
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
+    (jqFile?.[0].includes(" ") ? jqFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
