@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { AuthProvidersManageScope } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -918,14 +918,13 @@ function SignInLink({
 }: {
   readonly target: NonNullable<LimitNoticesList[number]["signIn"]>;
 }) {
-  const navigate = useNavigate();
   const gt = useGT();
   const canManage = useEnvironmentScope(target.environmentId, AuthProvidersManageScope);
   return canManage ? (
     <Button
       size="sm"
       variant="outline"
-      onClick={() => void navigate({ to: "/settings/providers", search: target })}
+      render={<Link to="/settings/providers" search={target} />}
     >{gt`Sign in`}</Button>
   ) : null;
 }

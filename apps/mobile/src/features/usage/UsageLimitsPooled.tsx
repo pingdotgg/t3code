@@ -34,6 +34,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
+import { useIncludeSettingsEnvironment } from "../settings/settings-environment-filter";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -541,11 +542,15 @@ function SignInLink({ environmentId }: { readonly environmentId: EnvironmentId }
   const navigation = useNavigation();
   const gt = useGT();
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const includeEnvironment = useIncludeSettingsEnvironment();
   return canManage ? (
     <Pressable
       accessibilityRole="link"
       className="min-h-11 justify-center"
-      onPress={() => navigation.navigate("SettingsProviderAccounts")}
+      onPress={() => {
+        includeEnvironment(environmentId);
+        navigation.navigate("SettingsProviderAccounts");
+      }}
     >
       <Text className="text-sm font-t3-medium text-primary">{gt`Sign in`}</Text>
     </Pressable>
