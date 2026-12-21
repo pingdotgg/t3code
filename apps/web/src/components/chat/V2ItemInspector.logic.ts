@@ -102,7 +102,7 @@ export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: stri
     case "file_search":
       return !item.results?.length && item.pattern?.trim() === text;
     case "web_search":
-      return !item.results?.length && item.patterns?.join("\n").trim() === text;
+      return !item.results?.length && item.patterns?.join(", ").trim() === text;
     default:
       return false;
   }

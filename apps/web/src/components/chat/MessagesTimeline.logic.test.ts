@@ -36,6 +36,7 @@ import {
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -4229,4 +4230,65 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
+
+describe("inspectorRepeatsLabel", () => {
+  const makeWebSearchEntry = (
+    overrides: Partial<Extract<OrchestrationV2TurnItem, { type: "web_search" }>>,
+  ) => {
+    const at = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
+    const item: Extract<OrchestrationV2TurnItem, { type: "web_search" }> = {
+      id: TurnItemId.make("web-search-1"),
+      threadId: ThreadId.make("thread-web-search"),
+      runId: RunId.make("run-web-search"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+      type: "web_search",
+      ...overrides,
+    };
+    const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: item.threadId,
+          sourceItemId: item.id,
+          item,
+        },
+      ],
+      optimisticMessages: [],
+    });
+    if (entry?.kind !== "work") throw new Error("Expected a work entry");
+    return { item, label: workEntryDisplayLabel(entry.entry, undefined) };
+  };
+
+  it("treats single-query web search without results as repeating its label", () => {
+    const { item, label } = makeWebSearchEntry({ patterns: ["alpha"] });
+    expect(label).toBe("alpha");
+    expect(inspectorRepeatsLabel(item, label)).toBe(true);
+  });
+
+  it("treats multi-query web search without results as repeating its label", () => {
+    const { item, label } = makeWebSearchEntry({ patterns: ["alpha", "beta"] });
+    expect(label).toBe("alpha, beta");
+    expect(inspectorRepeatsLabel(item, label)).toBe(true);
+  });
+
+  it("keeps multi-query web search expandable when results exist", () => {
+    const { item, label } = makeWebSearchEntry({
+      patterns: ["alpha", "beta"],
+      results: [{ title: "Example", snippet: "Result body" }],
+    });
+    expect(inspectorRepeatsLabel(item, label)).toBe(false);
+    expect(inspectorHasDetail(item)).toBe(true);
+  });
 });
