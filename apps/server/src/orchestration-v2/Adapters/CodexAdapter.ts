@@ -647,6 +647,26 @@ function isCodexNetworkPermissionRevoked(
   );
 }
 
+/**
+ * Evaluates a terminal turn failure as one observation so completion reporting and
+ * retirement stay aligned: a completion with its own message is checked only against
+ * its own error info, while a completion without a message falls back only to a prior
+ * non-retrying revocation failure on the same turn.
+ */
+function isCodexTerminalNetworkPermissionRevoked(input: {
+  readonly failureMessage?: string | undefined;
+  readonly failureErrorInfo?: CodexErrorInfo | undefined;
+  readonly latestProviderFailure?: ActiveCodexTurnContext["latestProviderFailure"];
+}): boolean {
+  if (input.failureMessage !== undefined) {
+    return isCodexNetworkPermissionRevoked(
+      input.failureMessage,
+      input.failureErrorInfo === undefined ? undefined : codexErrorInfoCode(input.failureErrorInfo),
+    );
+  }
+  return input.latestProviderFailure?.failure.message === CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE;
+}
+
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
@@ -2660,6 +2680,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
+        const retireAppServerIfDrained = Effect.gen(function* () {
+          if (pendingRetirementCause === undefined) return;
+          if ((yield* Ref.get(activeTurns)).size > 0) return;
+          yield* retireAppServer(pendingRetirementCause);
+        });
+        const scheduleRevocationRetirement = Effect.suspend(() => {
+          retired = true;
+          pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
+          return retireAppServerIfDrained;
+        });
         yield* client.awaitTermination.pipe(Effect.catch(retireAppServer), Effect.forkScoped);
         // The outcome of an unanswered request is unknown, so it fails rather than retries.
         const withAppServerDeadline =
@@ -6373,14 +6403,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               if (networkPermissionRevoked) {
-                yield* retireAppServer(new CodexAppServerNetworkPermissionRevokedError());
+                yield* scheduleRevocationRetirement;
               }
               return;
             }
             if (!payload.willRetry) {
               if (networkPermissionRevoked) {
-                // Reject new work immediately; complete stream retirement once this turn drains
-                // (whether via turn/completed or local finalization such as a retry watchdog).
+                // Reject new work immediately; complete stream retirement once active turns drain.
                 retired = true;
                 pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
               }
@@ -7750,11 +7779,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              // Only report recycling when retirement was actually triggered (non-retrying revocation
-              // or failed native completion), not from a retryable-only notice that timed out locally.
-              const networkPermissionRevoked =
-                pendingRetirementCause !== undefined ||
-                isCodexNetworkPermissionRevoked(input.failureMessage, failureCode);
+              // Evaluate completion reporting with the exact same evidence as retirement so a
+              // retryable-only timeout never claims recycling and message/code stay paired.
+              const networkPermissionRevoked = isCodexTerminalNetworkPermissionRevoked({
+                failureMessage: input.failureMessage,
+                failureErrorInfo: input.failureErrorInfo,
+                latestProviderFailure: input.context.latestProviderFailure,
+              });
               let failure = networkPermissionRevoked
                 ? makeProviderFailure({
                     message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
@@ -8559,8 +8590,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Deferred.succeed(input.context.turnRetryPending, undefined);
               }
               yield* flushReadyRootTerminals();
-              if (!input.continueRun && pendingRetirementCause !== undefined) {
-                yield* retireAppServer(pendingRetirementCause);
+              if (!input.continueRun) {
+                yield* retireAppServerIfDrained;
               }
               if (!retainSettledContext && !interruptInProgress) {
                 yield* Ref.update(runningCommandItemsByTurn, (current) => {
@@ -8833,16 +8864,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context === undefined) {
               if (
-                pendingRetirementCause !== undefined ||
-                (mapCodexTurnStatus(payload.turn.status) === "failed" &&
-                  isCodexNetworkPermissionRevoked(
-                    payload.turn.error?.message,
-                    codexErrorInfoCode(payload.turn.error?.codexErrorInfo),
-                  ))
+                mapCodexTurnStatus(payload.turn.status) === "failed" &&
+                isCodexNetworkPermissionRevoked(
+                  payload.turn.error?.message,
+                  codexErrorInfoCode(payload.turn.error?.codexErrorInfo),
+                )
               ) {
-                yield* retireAppServer(
-                  pendingRetirementCause ?? new CodexAppServerNetworkPermissionRevokedError(),
-                );
+                yield* scheduleRevocationRetirement;
+              } else {
+                yield* retireAppServerIfDrained;
               }
               return;
             }
@@ -8877,22 +8907,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
-            const terminalFailureMessage =
-              terminal.failureMessage ?? context.latestProviderFailure?.nativeMessage;
-            const terminalFailureCode =
-              terminal.failureErrorInfo === undefined
-                ? context.latestProviderFailure?.nativeCode
-                : codexErrorInfoCode(terminal.failureErrorInfo);
             const networkPermissionRevoked =
               terminal.status === "failed" &&
-              isCodexNetworkPermissionRevoked(terminalFailureMessage, terminalFailureCode);
+              isCodexTerminalNetworkPermissionRevoked({
+                failureMessage: terminal.failureMessage,
+                failureErrorInfo: terminal.failureErrorInfo,
+                latestProviderFailure: context.latestProviderFailure,
+              });
             if (networkPermissionRevoked || !(yield* retryTerminalFailure(terminal))) {
               yield* finalizeCodexTurn(terminal);
             }
-            // A revoked shared app-server stays poisoned until recycled; retiring the stream
-            // tears it down after the terminal event above drains so the next turn starts fresh.
+            // A revoked shared app-server stays poisoned until recycled; schedule retirement so
+            // it tears down as soon as all active turns on the shared runtime have drained.
             if (networkPermissionRevoked) {
-              yield* retireAppServer(new CodexAppServerNetworkPermissionRevokedError());
+              yield* scheduleRevocationRetirement;
             }
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
