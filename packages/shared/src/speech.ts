@@ -15,6 +15,7 @@ export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;
   readonly languages: readonly string[];
+  readonly supportsStreaming?: boolean;
   readonly benchmark?: {
     readonly accuracy: Readonly<Record<string, { readonly errorPercent: number }>>;
     readonly secondsPer30s: {
@@ -49,13 +50,22 @@ export function recommendSpeechModels(
     const error = Math.exp(
       measured.reduce((sum, value) => sum + Math.log(value), 0) / measured.length,
     );
+    const worst = Math.max(...measured);
+    // A model three times as fast may make speedTradeErrorShare more errors.
+    const blended = (1 - policy.worstLanguageWeight) * error + policy.worstLanguageWeight * worst;
+    const accuracy = model.supportsStreaming
+      ? blended * (1 - policy.streamingErrorDiscount)
+      : blended;
+    const speedWeight = Math.log(1 / (1 - policy.speedTradeErrorShare)) / Math.log(3);
     return [
       {
         id: model.id,
         error,
-        worst: Math.max(...measured),
+        worst,
         wait,
-        cost: error + policy.waitWeight * Math.max(0, wait - policy.freeWaitSeconds),
+        cost:
+          Math.log(accuracy + policy.errorOffsetPercent) +
+          speedWeight * Math.log(Math.max(wait, policy.instantWaitSeconds)),
       },
     ];
   });
@@ -68,9 +78,13 @@ export function recommendSpeechModels(
       undefined,
     );
   const withinBudget = pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds);
+  const withinAccurateBudget = pool.filter((model) => model.wait <= policy.accurateMaxWaitSeconds);
+  // Past the overall budget the score decides within the Accurate budget, then the quickest wins.
   const best = (
     useful.length
-      ? lowest(withinBudget.length ? withinBudget : pool, (model) => model.cost)
+      ? (lowest(withinBudget, (model) => model.cost) ??
+        lowest(withinAccurateBudget, (model) => model.cost) ??
+        lowest(pool, (model) => model.wait + model.error / 1000))
       : lowest(pool, (model) => model.worst + model.error / 1000)
   )!;
   const quicker = pool.filter((model) => model.wait < best.wait);
@@ -339,22 +353,24 @@ export function encodeSpeechPcmRequest(
 }
 
 /** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
-export function decodeSpeechPcmRequestRaw(body: Uint8Array) {
+export function decodeSpeechUpload(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
   const pcm16 = header >= PCM16_FLAG;
-  const length = pcm16 ? header - PCM16_FLAG : header;
+  const m4a = !pcm16 && header >= 0x4000_0000;
+  const length = header - (pcm16 ? PCM16_FLAG : m4a ? 0x4000_0000 : 0);
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
   const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
   const audio = body.subarray(4 + length);
   if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
-  const encoding: SpeechAudioEncoding = pcm16 ? "pcm16" : "float32";
+  const encoding: SpeechAudioEncoding | "m4a" = m4a ? "m4a" : pcm16 ? "pcm16" : "float32";
   return { audio, encoding, options };
 }
 
-/** Returns Float32 PCM, whichever samples the request carried. */
+/** Returns Float32 PCM for an uncompressed request. */
 export function decodeSpeechPcmRequest(body: Uint8Array) {
-  const { audio, encoding, options } = decodeSpeechPcmRequestRaw(body);
+  const { audio, encoding, options } = decodeSpeechUpload(body);
+  if (encoding === "m4a") throw new Error("Expected PCM audio.");
   return { pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio, options };
 }
