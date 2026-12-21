@@ -534,6 +534,35 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolveLocalOrigin("::1", 50_123)).toBe("http://[::1]:50123");
     }),
   );
+  it.effect("reads env log levels in the spellings --log-level accepts", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-log-level-" })),
+      );
+      const resolveLevels = (env: Record<string, string>) =>
+        resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
+          Effect.map((config) => [config.logLevel, config.traceMinLevel] as const),
+          Effect.provide(
+            Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          ),
+        );
+
+      for (const [value, level] of [
+        ["debug", "Debug"],
+        ["Debug", "Debug"],
+        ["WARN", "Warn"],
+        ["warning", "Warn"],
+        [" trace ", "Trace"],
+      ] as const) {
+        expect(
+          yield* resolveLevels({ T3CODE_LOG_LEVEL: value, T3CODE_TRACE_MIN_LEVEL: value }),
+        ).toEqual([level, level]);
+      }
+
+      const error = yield* resolveLevels({ T3CODE_LOG_LEVEL: "bogus" }).pipe(Effect.flip);
+      expect(String(error)).toContain("Invalid log level. Use one of:");
+    }),
+  );
 
   it.effect("uses the automatic port selector only when no port is configured", () =>
     Effect.gen(function* () {
