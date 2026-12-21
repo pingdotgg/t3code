@@ -35,6 +35,34 @@ export function isSettingsConfigPending(environments: Iterable<SettingsEnvironme
   return pending;
 }
 
+/** Like `isSettingsConfigPending`, over the selected environments; a selected project waits only for its own. */
+export function isSettingsScopeConfigPending(
+  environments: Iterable<readonly [EnvironmentId, SettingsEnvironmentState]>,
+  scope: {
+    readonly selectedIds: ReadonlySet<EnvironmentId> | null;
+    readonly selectedProjectKey: string | null;
+    readonly projectGroups: readonly ProjectGroup[];
+  },
+): boolean {
+  const members =
+    scope.selectedProjectKey === null
+      ? null
+      : (scope.projectGroups.find((group) => group.key === scope.selectedProjectKey)?.members ??
+        []);
+  const inScope: SettingsEnvironmentState[] = [];
+  for (const [environmentId, environment] of environments) {
+    if (scope.selectedIds !== null && !scope.selectedIds.has(environmentId)) continue;
+    if (
+      members !== null &&
+      !members.some((member) => member.project.environmentId === environmentId)
+    ) {
+      continue;
+    }
+    inScope.push(environment);
+  }
+  return isSettingsConfigPending(inScope);
+}
+
 export const T3_TOOLS_TITLE = msg("T3 Code tools");
 export const alwaysAllowedCount = (count: number) => msg`${{ count }} always allowed`;
 

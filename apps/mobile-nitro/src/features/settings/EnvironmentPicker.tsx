@@ -4,7 +4,10 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  isSettingsConfigPending,
+  isSettingsScopeConfigPending,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -125,20 +128,14 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
-  // A selected project waits only for its own environments, whatever state the others are in.
-  const projectMembers = projectGroups.find((group) => group.key === selectedProjectKey)?.members;
   const scopeConfigPending = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) =>
-      isSettingsConfigPending(
-        Array.from(presentations).flatMap(([environmentId, presentation]) =>
-          (selectedIds === null || selectedIds.has(environmentId)) &&
-          (selectedProjectKey === null ||
-            projectMembers?.some((member) => member.project.environmentId === environmentId))
-            ? [presentation]
-            : [],
-        ),
-      ),
+      isSettingsScopeConfigPending(presentations, {
+        selectedIds,
+        selectedProjectKey,
+        projectGroups,
+      }),
   );
 
   const selectableProjectGroups = useMemo(

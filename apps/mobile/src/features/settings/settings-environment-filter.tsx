@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,
@@ -144,20 +144,19 @@ export function useSettingsEnvironmentFilter() {
       ),
     [availableTargets, selectedIds],
   );
-  const selectedEnvironments = environments.filter(
-    ({ environmentId }) => selectedIds === null || selectedIds.has(environmentId),
+  const environmentEntries = environments.map(
+    (environment) => [environment.environmentId, environment] as const,
   );
-  const configPending = isSettingsConfigPending(selectedEnvironments);
-  // A selected project waits only for its own environments, whatever state the others are in.
-  const projectMembers = projectGroups.find((group) => group.key === selectedProjectKey)?.members;
-  const scopeConfigPending =
-    selectedProjectKey === null
-      ? configPending
-      : isSettingsConfigPending(
-          selectedEnvironments.filter(({ environmentId }) =>
-            projectMembers?.some((member) => member.project.environmentId === environmentId),
-          ),
-        );
+  const configPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey: null,
+    projectGroups,
+  });
+  const scopeConfigPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey,
+    projectGroups,
+  });
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
