@@ -1,0 +1,18 @@
+# A throwaway Linux desktop for the computer use bench: Xfce on Xvfb (X11, so the driver needs
+# no compositor), AT-SPI for accessibility trees, SSH for the runner, and the apps the tasks use.
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar \
+      mousepad gnome-calculator xarchiver unzip zip xterm \
+      dbus-x11 at-spi2-core libatk-adaptor x11-utils xdotool \
+      openssh-server sudo ca-certificates curl python3 fonts-dejavu-core adwaita-icon-theme gnome-themes-extra \
+    && rm -rf /var/lib/apt/lists/*
+RUN useradd -m -s /bin/bash bench && echo "bench ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/bench \
+    && mkdir -p /run/sshd /home/bench/.ssh && chmod 700 /home/bench/.ssh \
+    && sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/' /etc/ssh/sshd_config
+COPY session.sh /usr/local/bin/
+COPY driver/ /opt/cua-driver/
+RUN chmod +x /usr/local/bin/session.sh && chown -R bench:bench /home/bench
+EXPOSE 22
+CMD ["/bin/sh", "-c", "/usr/sbin/sshd && exec su - bench -c /usr/local/bin/session.sh"]

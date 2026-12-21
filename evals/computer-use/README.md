@@ -1,6 +1,6 @@
 # Computer use bench
 
-Measures how well an agent gets real desktop work done on macOS through a product's computer use: whether the task ends in the right state, how long it takes, how many tool and model calls it spends, how many tokens, and how often it takes the user's focus. T3 Code runs fully automatically. Any other product (Claude's or Codex's desktop apps, other agent apps) runs through the same tasks by hand, so the numbers compare like for like.
+Measures how well an agent gets real desktop work done on macOS and Linux through a product's computer use: whether the task ends in the right state, how long it takes, how many tool and model calls it spends, how many tokens, and how often it takes the user's focus. T3 Code runs fully automatically. Any other product (Claude's or Codex's desktop apps, other agent apps) runs through the same tasks by hand, so the numbers compare like for like.
 
 ## What a task is
 
@@ -36,6 +36,18 @@ node computer-use/run.ts --vm lume@<vm-ip> --out runs/vm-opus
 
 `vm-setup.sh` installs T3 Code, writes the macOS privacy grants T3 Code would hold (plus Automation for the SSH session that runs setup and checks), and starts T3 Code's driver. The runner forwards that driver's socket over SSH, so models and the server stay on the host while every click lands in the VM. Re-clone `bench-base` for a fresh start.
 
+## Run on Linux
+
+The Linux desktop is a Podman container: Xfce on Xvfb (X11), AT-SPI, and T3 Code's driver started the way T3 Code starts it on X11. Its tasks are in `tasks-linux.ndjson`, and `app` is the window's `WM_CLASS` class, which focus steals are counted by. Run the runner on the Linux host, where the agent's shell and Claude Code or Codex also run:
+
+```sh
+evals/computer-use/linux/setup.sh 0.81.1        # CUA_DRIVER_VERSION; rerun for a fresh desktop
+node computer-use/run.ts --vm bench@127.0.0.1 --ssh-port 2222 --out runs/linux-opus
+node computer-use/run.ts --vm bench@127.0.0.1 --ssh-port 2222 --provider codex --model gpt-6.1-sol --out runs/linux-sol
+```
+
+`--t3 <path>` runs a release build's `t3` (for example a preview's `t3-<version>-linux-x64/t3`) instead of this checkout's server, so a published build can be benched as shipped. Codex token counts come from its session files in `$CODEX_HOME` (default `~/.codex`).
+
 ## Run another product
 
 ```sh
@@ -48,7 +60,7 @@ The runner prints each prompt and resets the scratch folder. Paste the prompt in
 
 `results.jsonl` has one row per sample and `summary.md` a table.
 
-- **Pass**: setup worked, the check passed, the answer (if any) was right, and the agent did not use the shell. The prompt asks for the app's own interface; a shell `mv` would otherwise pass a Finder task.
+- **Pass**: setup worked, the check passed, the answer (if any) was right, the agent did not use the shell, and (for T3 Code) it used `computer_act` at least once. The prompt asks for the app's own interface; a shell `mv` would otherwise pass a Finder task, and a model can work out a calculator answer alone.
 - **Time**: from sending the prompt to the reply, including model time.
 - **computer_act / Other tools / Model calls**: round trips. Model calls dominate the time, so fewer and bigger batches are the main lever.
 - **Tokens**: from Claude Code's transcript (cache read / cache write / output). Other providers and products don't report this yet.

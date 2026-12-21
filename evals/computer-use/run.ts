@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/global-fetch -- Standalone benchmark runner that drives real apps on this Mac.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/global-fetch, t3code/no-global-process-runtime -- Standalone benchmark runner that drives real apps on this machine or a VM.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -35,18 +35,27 @@ const { values: flags } = NodeUtil.parseArgs({
     port: { type: "string", default: "17890" },
     socket: { type: "string" },
     vm: { type: "string" },
+    "ssh-port": { type: "string", default: "22" },
+    /** A release build's `t3` to run instead of this checkout's server. */
+    t3: { type: "string" },
+    tasks: { type: "string" },
   },
 });
 if (flags.out === undefined) throw new Error("Pass --out <directory>.");
 const out = NodePath.resolve(flags.out);
 NodeFS.mkdirSync(out, { recursive: true });
 const vm = flags.vm;
+const sshOptions = ["-o", "BatchMode=yes", "-p", flags["ssh-port"]!];
+// ssh forwards LANG and LC_* by default; a locale the target lacks prints a warning into every output.
+const sshEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => name !== "LANG" && !name.startsWith("LC_")),
+);
 const ssh = (args: ReadonlyArray<string>, input?: string) =>
   new Promise<{ ok: boolean; output: string }>((resolve) => {
     const child = NodeChildProcess.spawn(
       "ssh",
-      ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", vm!, ...args],
-      { stdio: ["pipe", "pipe", "pipe"] },
+      [...sshOptions, "-o", "StrictHostKeyChecking=accept-new", vm!, ...args],
+      { stdio: ["pipe", "pipe", "pipe"], env: sshEnv },
     );
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
@@ -54,12 +63,19 @@ const ssh = (args: ReadonlyArray<string>, input?: string) =>
     child.on("close", (code) => resolve({ ok: code === 0, output: output.trim() }));
     child.stdin.end(input ?? "");
   });
-// The agent's project folder is always on this Mac; the task's files live wherever the apps run.
+const linux =
+  vm === undefined
+    ? NodeOS.platform() === "linux"
+    : // The last line: ssh can print locale warnings first.
+      /(^|\n)Linux$/.test((await ssh(["uname", "-s"])).output);
+// The agent's project folder is always on this machine; the task's files live wherever the apps run.
 const agentCwd = NodePath.join(NodeOS.homedir(), ".t3/scratch/computer-use-bench");
 const benchDir =
   vm === undefined ? agentCwd : `${(await ssh(["echo $HOME"])).output}/computer-use-bench`;
 
-const tasks = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "tasks.ndjson"), "utf8")
+const tasksFile =
+  flags.tasks ?? NodePath.join(import.meta.dirname, linux ? "tasks-linux.ndjson" : "tasks.ndjson");
+const tasks = NodeFS.readFileSync(tasksFile, "utf8")
   .split("\n")
   .filter((line) => line.trim() !== "")
   .map((line) => JSON.parse(line) as Task)
@@ -68,15 +84,19 @@ const tasks = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "tasks.ndjs
 
 // The agent must work through the app, not around it: a shell `mv` would pass a Finder task.
 const PROMPT_PREFIX =
-  "Do this through the app's own interface with the computer_* tools. Don't use the shell, AppleScript or other scripts to do the task itself.\n\n";
+  "Do this through the app's own interface with the computer_* tools. Don't use the shell or scripts to do the task itself.\n\n";
 
 const SHELL_DOES_WORK =
-  /\b(mv|cp|rm|touch|mkdir|osascript|tee|perl|python3?|node|ruby|sed -i|open)\b|[^2&]>/;
+  /\b(mv|cp|rm|touch|mkdir|osascript|tee|perl|python3?|node|ruby|sed -i|open|xdg-open|xdotool|xfconf-query|gsettings|unzip)\b|[^2&]>/;
 
 const sh = async (script: string) => {
   if (script.trim() === "") return { ok: true, output: "" };
   if (vm !== undefined)
-    return ssh(["/bin/bash", "-s"], `export BENCH_DIR=${JSON.stringify(benchDir)}\n${script}\n`);
+    return ssh(
+      ["/bin/bash", "-s"],
+      // The Linux desktop's display and session bus, for checks that read app settings.
+      `export BENCH_DIR=${JSON.stringify(benchDir)}\n[ -f ~/session.env ] && . ~/session.env\n${script}\n`,
+    );
   try {
     const { stdout, stderr } = await exec("/bin/bash", ["-c", script], {
       env: { ...process.env, BENCH_DIR: benchDir },
@@ -88,24 +108,25 @@ const sh = async (script: string) => {
 };
 
 /**
- * Records every app activation, however brief, from macOS's own notifications. T3 Code's own
- * background delivery should never change the frontmost app.
+ * Records every app activation, however brief: macOS's own notifications, or the X11 window
+ * manager's active window on Linux. T3 Code's background delivery should never change it.
  */
 const watchFrontmost = () => {
   const timeline: Array<{ readonly atMs: number; readonly app: string }> = [];
   const started = Date.now();
-  const script = NodePath.join(import.meta.dirname, "frontmost.jxa");
+  const [command, ...args] = linux ? ["bash", "-s"] : ["osascript", "-l", "JavaScript", "-"];
   const child =
     vm === undefined
-      ? NodeChildProcess.spawn("osascript", ["-l", "JavaScript", script], {
-          stdio: ["ignore", "pipe", "ignore"],
-        })
-      : NodeChildProcess.spawn(
-          "ssh",
-          ["-o", "BatchMode=yes", vm, "osascript", "-l", "JavaScript", "-"],
-          { stdio: ["pipe", "pipe", "ignore"] },
-        );
-  child.stdin?.end(NodeFS.readFileSync(script));
+      ? NodeChildProcess.spawn(command!, args, { stdio: ["pipe", "pipe", "ignore"] })
+      : NodeChildProcess.spawn("ssh", [...sshOptions, vm, command!, ...args], {
+          stdio: ["pipe", "pipe", "ignore"],
+          env: sshEnv,
+        });
+  child.stdin.end(
+    NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, linux ? "linux/frontmost.sh" : "frontmost.jxa"),
+    ),
+  );
   let buffered = "";
   child.stdout.on("data", (chunk) => {
     buffered += chunk;
@@ -127,17 +148,8 @@ const forwardVmSocket = async (remote: string) => {
   NodeFS.rmSync(local, { force: true });
   const child = NodeChildProcess.spawn(
     "ssh",
-    [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "ExitOnForwardFailure=yes",
-      "-N",
-      "-L",
-      `${local}:${remote}`,
-      vm!,
-    ],
-    { stdio: "ignore" },
+    [...sshOptions, "-o", "ExitOnForwardFailure=yes", "-N", "-L", `${local}:${remote}`, vm!],
+    { stdio: "ignore", env: sshEnv },
   );
   for (let i = 0; i < 40 && !NodeFS.existsSync(local); i++)
     await new Promise((r) => setTimeout(r, 250));
@@ -155,7 +167,10 @@ const findDriverSocket = async () => {
       : await ssh(["ps", "-axo", "command"]).then(({ output }) => ({ stdout: output }));
   const line = stdout
     .split("\n")
-    .find((l) => l.includes("cua-driver serve --embedded") && l.includes("com.t3tools.t3code "));
+    .find(
+      (l) =>
+        l.includes("cua-driver serve --embedded") && /com\.t3tools\.t3code(\.server)? /.test(l),
+    );
   const socket = line === undefined ? undefined : /--socket (\S+)/.exec(line)?.[1];
   if (socket === undefined)
     throw new Error(
@@ -164,6 +179,12 @@ const findDriverSocket = async () => {
   return vm === undefined ? socket : forwardVmSocket(socket);
 };
 
+/** This checkout's server, or a release build's `t3` with `--t3`. */
+const t3Command = (args: ReadonlyArray<string>) =>
+  flags.t3 === undefined
+    ? { file: process.execPath, args: [bin, ...args] }
+    : { file: NodePath.resolve(flags.t3), args: [...args] };
+
 const startServer = async (baseDir: string) => {
   NodeFS.mkdirSync(NodePath.join(baseDir, "userdata"), { recursive: true });
   NodeFS.writeFileSync(
@@ -171,24 +192,20 @@ const startServer = async (baseDir: string) => {
     JSON.stringify({ enableCua: true, computerDefaultPreset: "full" }, null, 2),
   );
   const socket = await findDriverSocket();
-  const server: NodeChildProcess.ChildProcess = NodeChildProcess.spawn(
-    process.execPath,
-    [
-      bin,
-      "serve",
-      "--base-dir",
-      baseDir,
-      "--host",
-      "127.0.0.1",
-      "--port",
-      flags.port!,
-      "--no-browser",
-    ],
-    {
-      env: { ...process.env, T3CODE_CUA_DRIVER_SOCKET: socket },
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
+  const serve = t3Command([
+    "serve",
+    "--base-dir",
+    baseDir,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    flags.port!,
+    "--no-browser",
+  ]);
+  const server: NodeChildProcess.ChildProcess = NodeChildProcess.spawn(serve.file, serve.args, {
+    env: { ...process.env, T3CODE_CUA_DRIVER_SOCKET: socket },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
   for (let i = 0; i < 120; i++) {
     try {
       const res = await fetch(`http://127.0.0.1:${flags.port}/`);
@@ -199,20 +216,14 @@ const startServer = async (baseDir: string) => {
     await new Promise((r) => setTimeout(r, 500));
   }
   NodeFS.mkdirSync(agentCwd, { recursive: true });
-  await exec(process.execPath, [bin, "project", "add", "--base-dir", baseDir, agentCwd]).catch(
-    () => undefined,
-  );
+  const add = t3Command(["project", "add", "--base-dir", baseDir, agentCwd]);
+  await exec(add.file, add.args).catch(() => undefined);
   return server;
 };
 
 const cli = async (baseDir: string, args: ReadonlyArray<string>) => {
-  const { stdout } = await exec(
-    process.execPath,
-    [bin, "thread", ...args, "--base-dir", baseDir, "--json"],
-    {
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
+  const command = t3Command(["thread", ...args, "--base-dir", baseDir, "--json"]);
+  const { stdout } = await exec(command.file, command.args, { maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(stdout) as Record<string, unknown>;
 };
 
@@ -239,8 +250,9 @@ const toolCalls = (baseDir: string, threadId: string) => {
       if (payload.title === "Workspace ready") continue;
       const isShell = payload.toolName === undefined && typeof payload.input === "string";
       if (isShell) shellCommands.push(payload.input as string);
+      // Claude names T3's tools mcp__t3-code__<tool>, Codex t3-code.<tool>.
       const name = (payload.toolName ?? (isShell ? "shell" : "other")).replace(
-        /^mcp__t3-code__/,
+        /^(mcp__t3-code__|t3-code\.)/,
         "",
       );
       counts[name] = (counts[name] ?? 0) + 1;
@@ -286,6 +298,38 @@ const claudeUsage = (startedAt: number) => {
   return totals;
 };
 
+/** Codex's rollout for the run: one `token_count` event per model call. */
+const codexUsage = (startedAt: number) => {
+  const root = NodePath.join(
+    process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex"),
+    "sessions",
+  );
+  if (!NodeFS.existsSync(root)) return undefined;
+  const file = (NodeFS.readdirSync(root, { recursive: true }) as Array<string>)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => NodePath.join(root, name))
+    .filter((path) => NodeFS.statSync(path).mtimeMs >= startedAt)
+    .filter((path) => NodeFS.readFileSync(path, "utf8").includes(agentCwd))
+    .sort((a, b) => NodeFS.statSync(b).mtimeMs - NodeFS.statSync(a).mtimeMs)[0];
+  if (file === undefined) return undefined;
+  const totals = { modelCalls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+  for (const line of NodeFS.readFileSync(file, "utf8").split("\n")) {
+    if (!line.includes('"token_count"')) continue;
+    const last = (
+      JSON.parse(line) as {
+        payload?: { info?: { last_token_usage?: Record<string, number> } | null };
+      }
+    ).payload?.info?.last_token_usage;
+    if (last === undefined) continue;
+    totals.modelCalls += 1;
+    totals.input += (last.input_tokens ?? 0) - (last.cached_input_tokens ?? 0);
+    totals.cacheRead += last.cached_input_tokens ?? 0;
+    totals.cacheWrite += last.cache_write_input_tokens ?? 0;
+    totals.output += last.output_tokens ?? 0;
+  }
+  return totals;
+};
+
 const runT3 = async (task: Task, baseDir: string) => {
   const prompt = PROMPT_PREFIX + task.prompt.replaceAll("$BENCH_DIR", benchDir);
   const startedAt = Date.now();
@@ -325,7 +369,12 @@ const runT3 = async (task: Task, baseDir: string) => {
       : (({ counts, shellCommands }) => ({ toolCalls: counts, shellCommands }))(
           toolCalls(baseDir, threadId),
         )),
-    usage: flags.provider === "claudeAgent" ? claudeUsage(startedAt) : undefined,
+    usage:
+      flags.provider === "claudeAgent"
+        ? claudeUsage(startedAt)
+        : flags.provider === "codex"
+          ? codexUsage(startedAt)
+          : undefined,
   };
 };
 
@@ -353,7 +402,10 @@ try {
       NodeFS.rmSync(agentCwd, { recursive: true, force: true });
       NodeFS.mkdirSync(agentCwd, { recursive: true });
       const setup = await sh(
-        `rm -rf "$BENCH_DIR" && mkdir -p "$BENCH_DIR" && cd "$BENCH_DIR"\n${task.setup}`,
+        `${
+          // The user's own window starts in front, as Finder does on macOS.
+          linux ? "xdotool search --class XTerm | head -1 | xargs -r xdotool windowactivate\n" : ""
+        }rm -rf "$BENCH_DIR" && mkdir -p "$BENCH_DIR" && cd "$BENCH_DIR"\n${task.setup}`,
       );
       const run = flags.arm === "t3" ? await runT3(task, baseDir) : await runManual(task);
       const check = await sh(`cd "$BENCH_DIR"\n${task.check}`);
@@ -369,6 +421,11 @@ try {
           ? (run.shellCommands as Array<string>).filter((command) => SHELL_DOES_WORK.test(command))
               .length
           : 0;
+      // An answer the model worked out alone is not computer use.
+      const usedApp =
+        flags.arm !== "t3" ||
+        ((("toolCalls" in run ? run.toolCalls : {}) as Record<string, number>).computer_act ?? 0) >
+          0;
       const row = {
         id: task.id,
         app: task.app,
@@ -376,7 +433,7 @@ try {
         arm: flags.arm,
         model: flags.arm === "t3" ? flags.model : undefined,
         sample,
-        pass: setup.ok && check.ok && answered && shellUsed === 0,
+        pass: setup.ok && check.ok && answered && shellUsed === 0 && usedApp,
         checkPassed: check.ok,
         answered,
         setupError: setup.ok ? undefined : setup.output,
@@ -401,7 +458,7 @@ try {
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const lines = [
-  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}${vm === undefined ? "" : ", in a VM"}`,
+  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}, ${linux ? "Linux" : "macOS"}${vm === undefined ? "" : ", in a VM"}`,
   "",
   "| Task | Pass | Time | computer_act | Other tools | Model calls | Tokens in (cache read / write) | Out | Focus steals |",
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
