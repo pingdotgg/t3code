@@ -730,7 +730,7 @@ describe("DocumentText", () => {
             {"output_type":"display_data","data":{"application/json":{"x":10000000000000001,"x":1e16}}}
           ]}]}`,
         );
-        const previous = path + "-v9.txt";
+        const previous = path + "-v10.txt";
         NodeFS.writeFileSync(
           previous,
           '{"results":[9007199254740992,9007199254740992,-9007199254740992]}',
