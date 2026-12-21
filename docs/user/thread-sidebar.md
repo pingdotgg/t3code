@@ -117,7 +117,7 @@ An agent can also designate a PR for review when it launches a dedicated thread.
 
 ## Find and reference work
 
-- **Command palette** (`Cmd/Ctrl+K`): Searches active and archived threads across connected environments by title, branch, PR, project, and message contents (use `"exact phrase"` for exact matches). Sidebar search and **Settings → Archive** also search archived thread titles and message text, opening matches read-only at the matching message with an **Unarchive** action. On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
+- **Command palette** (`Cmd/Ctrl+K`): Searches active and archived threads across connected environments by title, branch, PR, project, and message contents (use `"exact phrase"` for exact matches). The best matches come first; choose **Show more results** at the end of the list for the rest. Sidebar search and **Settings → Archive** also search archived thread titles and message text, opening matches read-only at the matching message with an **Unarchive** action. On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
 - **Copy reference**: Copies the linked PR URL if one exists, otherwise a thread link that pastes into any composer as a thread chip. Use **Copy link** in the thread menu (or **Copy thread** on mobile) to force a thread link, or **Copy other → Thread ID** for scripts and the `mn` CLI.
 
 ## Usage limits, subagents, and thread details

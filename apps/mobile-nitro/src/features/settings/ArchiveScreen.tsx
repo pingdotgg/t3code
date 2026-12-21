@@ -323,6 +323,7 @@ export function ArchiveScreen() {
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
   const archivedMessageSearch = useThreadSearch(environmentIds, query, {
     archivedOnly: true,
+    expanded: true,
   });
   const messageMatchByKey = new Map<string, EnvironmentThreadSearchMatch>(
     archivedMessageSearch.matches.map((match) => [
@@ -444,6 +445,11 @@ export function ArchiveScreen() {
             );
           })
         )}
+        {archivedMessageSearch.hasMore && groups.length > 0 ? (
+          <Note key="narrow">
+            {m(msg("Too many results to show them all. Add a word to narrow the search."))}
+          </Note>
+        ) : null}
       </SettingsPage>
     </View>
   );

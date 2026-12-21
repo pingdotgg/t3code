@@ -39,7 +39,7 @@ import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -73,6 +73,7 @@ const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   rows: [],
   archivedMatches: EMPTY_THREAD_SEARCH_MATCHES,
   archivedThreads: EMPTY_ARCHIVED_THREAD_SHELLS,
+  hasMore: false,
 }).pipe(Atom.withLabel("mobile:thread-search:empty"));
 
 const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -264,6 +265,11 @@ export function useThreadSearch(
   readonly isSettled: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
+  /** Threads past the shown ones match too. */
+  readonly hasMore: boolean;
+  /** The rest was already asked for, so what `hasMore` still leaves out takes a longer query. */
+  readonly isExpanded: boolean;
+  readonly showMore: () => void;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = normalizeThreadSearchQuery(query);
@@ -292,8 +298,14 @@ export function useThreadSearch(
         (anyOlderSettled && normalizedQuery.length >= 2) ||
         (scope.includeArchived === true && anySupportsArchived && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+  const [expandedQuery, setExpandedQuery] = useState<string | null>(null);
+  const showMore = useCallback(() => setExpandedQuery(normalizedQuery), [normalizedQuery]);
   const searchKeyOf = (searchQuery: string) =>
-    makeThreadSearchKey(environmentIds, searchQuery, scope);
+    makeThreadSearchKey(
+      environmentIds,
+      searchQuery,
+      searchQuery === expandedQuery ? { ...scope, expanded: true } : scope,
+    );
   const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
@@ -375,7 +387,9 @@ export function useThreadSearch(
       clearTimeout(timer);
     };
   }, [settleDelayMs, shownKey]);
-  const isSettled = shownKey !== null && settledKey === shownKey;
+  // Rows on screen stay put while the rest arrive below them.
+  const isSettled =
+    shownKey !== null && (settledKey === shownKey || visible.query === expandedQuery);
   return {
     matches: visible.matches,
     archivedMatches: visible.archivedMatches ?? EMPTY_THREAD_SEARCH_MATCHES,
@@ -384,6 +398,9 @@ export function useThreadSearch(
     isPending,
     isSettled,
     failed,
+    hasMore: isShowingCurrentSearch && result.hasMore,
+    isExpanded: scope.expanded === true || normalizedQuery === expandedQuery,
+    showMore,
   };
 }
 

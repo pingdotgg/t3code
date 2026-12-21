@@ -41,9 +41,11 @@ import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
+  threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
+  type ThreadSearchRemainder,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   deriveHomeEmptyState,
@@ -175,6 +177,7 @@ import {
   ListEmptyCard,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
+  SearchRemainderRow,
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
@@ -249,6 +252,11 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
+  searchRemainder: {
+    readonly remainder: Exclude<ThreadSearchRemainder, null>;
+    readonly onShowMore: () => void;
+    readonly sidebarPane: boolean;
+  };
   empty: { readonly title: string; readonly detail: string };
 };
 
@@ -297,6 +305,7 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
+  searchRemainder: ({ item }) => <SearchRemainderRow {...item.data} />,
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
 
@@ -420,6 +429,10 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.state === right.data.state &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  searchRemainder: (left, right) =>
+    left.data.remainder === right.data.remainder &&
+    left.data.onShowMore === right.data.onShowMore &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
@@ -1181,6 +1194,8 @@ function ChatsContent() {
     [projectScopes],
   );
   const rowSearchQuery = threadSearch.query;
+  const searchRemainder = searchQuery === "" ? null : threadSearchRemainder(threadSearch);
+  const showMoreSearchResults = threadSearch.showMore;
   const providersByEnvironmentId = listEnvironments.providersByEnvironmentId;
   // One resolver per provider list, so rows keep equal contexts until the providers change.
   const resolveProviderInstance = useMemo(
@@ -1535,6 +1550,17 @@ function ChatsContent() {
         });
       }
     }
+    if (searchRemainder !== null && listRows.length > 0) {
+      listRows.push({
+        type: "searchRemainder",
+        key: "search-remainder",
+        data: {
+          remainder: searchRemainder,
+          onShowMore: showMoreSearchResults,
+          sidebarPane: inSidebar,
+        },
+      });
+    }
     if (listRows.length === 0)
       listRows.push({
         type: "empty",
@@ -1610,6 +1636,8 @@ function ChatsContent() {
     hiddenSettledCount,
     olderSettledState,
     showMoreSettled,
+    searchRemainder,
+    showMoreSearchResults,
     rows,
     inSidebar,
   ]);

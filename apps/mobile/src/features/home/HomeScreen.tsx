@@ -91,6 +91,7 @@ import {
   ThreadListPendingRow,
   ThreadListRow,
   ThreadListSettledShelfHeader,
+  ThreadListSearchRemainderRow,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
@@ -445,6 +446,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     search: threadSearch,
     searchMatches: threadSearchMatchByKey,
+    remainder: searchRemainder,
     archivedThreads: archivedSearchThreads,
     archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
@@ -1142,7 +1144,15 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
+                  hasSearchQuery ? (
+                    searchRemainder !== null && threadListItems.length > 0 ? (
+                      <ThreadListSearchRemainderRow
+                        pane={sidebarSurface ? "sidebar" : "screen"}
+                        remainder={searchRemainder}
+                        onShowMore={threadSearch.showMore}
+                      />
+                    ) : null
+                  ) : settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
                     <ThreadListShowMoreRow
                       pane={sidebarSurface ? "sidebar" : "screen"}
                       hiddenCount={threadListLayout.hiddenSettledCount}

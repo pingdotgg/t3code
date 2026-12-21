@@ -154,6 +154,8 @@ export interface ThreadSearchResultsState {
   }>;
   readonly archivedMatches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly archivedThreads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Threads past these match too. Searching with `expanded` brings them, or most of them. */
+  readonly hasMore: boolean;
 }
 
 // Pickers test one query against every title, so the last query's words are kept (long pastes are not).
@@ -215,6 +217,8 @@ export const ThreadSearchScope = Schema.Struct({
   titlesOnly: Schema.optionalKey(Schema.Boolean),
   includeArchived: Schema.optionalKey(Schema.Boolean),
   archivedOnly: Schema.optionalKey(Schema.Boolean),
+  /** Asks each environment that cut its results for the rest, showing the cut ones meanwhile. */
+  expanded: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -275,6 +279,25 @@ export function threadSearchMatchKey(
 }
 
 /**
+ * What the end of a search's results says about the threads left out: "more" offers them,
+ * "loading" while they arrive, and "narrow" when only a longer query can reach the rest.
+ */
+export type ThreadSearchRemainder = "more" | "loading" | "narrow" | null;
+
+/** `listCut` is whether the caller's own row limits left matches out. */
+export function threadSearchRemainder(
+  search: { readonly isPending: boolean; readonly hasMore: boolean; readonly isExpanded: boolean },
+  listCut = false,
+): ThreadSearchRemainder {
+  if (search.isExpanded && search.isPending) return "loading";
+  if (!search.hasMore && !listCut) return null;
+  return search.isExpanded ? "narrow" : "more";
+}
+
+const resultsAreCut = (result: OrchestrationV2SearchThreadsResult) =>
+  result.hasMore === true || result.hasMoreArchived === true;
+
+/**
  * Message matches from every environment, plus, from environments whose shells omit older settled
  * threads (`olderSettledBefore` is set), the rows of the best older matches. Callers mount those
  * rows (`rows`) so their own ranking sees them, as it sees shell rows.
@@ -307,6 +330,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           rows: EMPTY_SEARCH_ROWS,
           archivedMatches: EMPTY_SEARCH_MATCHES,
           archivedThreads: EMPTY_ARCHIVED_THREADS,
+          hasMore: false,
         };
       }
 
@@ -320,6 +344,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       const rawArchivedByEnv = new Map<EnvironmentId, OrchestrationV2ThreadShell[]>();
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
       let isLoading = false;
+      let hasMore = false;
       let asked = 0;
       let failures = 0;
 
@@ -367,8 +392,16 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         isLoading ||= result.waiting;
         asked += 1;
         if (AsyncResult.isFailure(result)) failures += 1;
-        const value = AsyncResult.getOrElse(result, () => null);
+        let value = AsyncResult.getOrElse(result, () => null);
+        // Only a server that reports a cut knows how to read on past it.
+        if (scope.expanded === true && value !== null && resultsAreCut(value)) {
+          const cut = value;
+          const rest = get(options.getSearchAtom(environmentId, { ...input, expanded: true }));
+          isLoading ||= rest.waiting;
+          value = AsyncResult.getOrElse(rest, () => cut);
+        }
         if (value !== null) {
+          hasMore ||= resultsAreCut(value);
           matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
           if (value.threads !== undefined && value.threads.length > 0) {
             rows.push({
@@ -432,6 +465,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
         archivedMatches: archivedMatches.length === 0 ? EMPTY_SEARCH_MATCHES : archivedMatches,
         archivedThreads: archivedThreads.length === 0 ? EMPTY_ARCHIVED_THREADS : archivedThreads,
+        hasMore,
       };
     }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
   );

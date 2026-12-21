@@ -15,6 +15,9 @@ export type OrchestrationThreadSearchSource = typeof OrchestrationThreadSearchSo
 /** Longer queries are cut to this before they are sent. */
 export const THREAD_SEARCH_QUERY_MAX_LENGTH = 200;
 
+/** The most threads an expanded search returns from each of the active and archived lists. */
+export const THREAD_SEARCH_EXPANDED_LIMIT = 200;
+
 // The server's SQLite client is synchronous and single-connection. Bound both
 // scan input and response size so a search cannot monopolize that connection.
 export const OrchestrationSearchThreadsInput = Schema.Struct({
@@ -48,6 +51,8 @@ export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMat
 
 export const OrchestrationSearchThreadsResult = Schema.Struct({
   matches: Schema.Array(OrchestrationThreadSearchMatch),
+  /** Threads past these also match, or may: the search stopped before reading every message. */
+  hasMore: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 

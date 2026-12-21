@@ -15,6 +15,7 @@ import {
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadShellSnapshot,
   ProjectId,
+  THREAD_SEARCH_EXPANDED_LIMIT,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -109,8 +110,11 @@ const SearchRequest = Schema.Struct({
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
   archived: Schema.optionalKey(Schema.Boolean),
+  /** Reads only messages older than this row, where the page before it stopped. */
+  beforeRowid: Schema.optionalKey(Schema.Number),
 });
 const SearchRow = Schema.Struct({
+  rowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -145,6 +149,9 @@ const MESSAGE_CANDIDATE_LIMIT = 10_000;
 const HIT_THREAD_PROBE_LIMIT = 200;
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
+// How many such reads an expanded search makes. Each skips the threads already found, so even a
+// word in every message runs out of new threads long before this.
+const EXPANDED_PAGE_LIMIT = 25;
 const NON_ASCII = /[\u0080-\uffff]/;
 
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
@@ -445,6 +452,7 @@ export const messageHitsQuery = (
     projectIds,
     excludedThreadIds,
     archived,
+    beforeRowid,
   }: typeof SearchRequest.Encoded,
 ) => {
   const isArchived = archived === true;
@@ -527,6 +535,7 @@ export const messageHitsQuery = (
       indexMatch === null
         ? sql`
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -538,15 +547,21 @@ export const messageHitsQuery = (
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${isArchived ? indexedArchivedMessageCondition(sql) : indexedMessageCondition(sql)}
             -- A scan reads every message it passes, so it stops at the newest ones.
-            AND messages.rowid > (
-              SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
-            ) - ${MESSAGE_SCAN_LIMIT}
+            ${
+              beforeRowid === undefined
+                ? sql`AND messages.rowid > (
+                    SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
+                  ) - ${MESSAGE_SCAN_LIMIT}`
+                : sql`AND messages.rowid < ${beforeRowid}
+                  AND messages.rowid >= ${beforeRowid - MESSAGE_SCAN_LIMIT}`
+            }
         `
         : sql`,
           fts_hits AS (
             SELECT ${index}.rowid AS rowid
             FROM ${index}
             WHERE ${index} MATCH ${indexMatch}
+              ${beforeRowid === undefined ? sql`` : sql`AND ${index}.rowid < ${beforeRowid}`}
             ORDER BY ${index}.rowid DESC
             -- A CJK pair is common, and the words beside it are only checked below: a limit
             -- here would drop an older message holding all of them behind newer ones holding
@@ -555,6 +570,7 @@ export const messageHitsQuery = (
             ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
           )
           SELECT
+            fts_hits.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -649,13 +665,19 @@ export interface ThreadSearchHit {
   readonly archived?: boolean;
 }
 
+interface ThreadRowMatches {
+  readonly threadIds: ReadonlyArray<ThreadId>;
+  /** More titles match than the rows sent. */
+  readonly hasMore: boolean;
+}
+
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds"> & {
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "expanded"> & {
           readonly archived?: boolean | undefined;
         },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
@@ -682,7 +704,8 @@ export class ThreadSearch extends Context.Service<
       /** The caller's name for this environment, which its palette also matches. */
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
-    }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+      readonly expanded?: boolean | undefined;
+    }) => Effect.Effect<ThreadRowMatches, ThreadSearchError>;
     /**
      * Archived threads matching a query by title, branch, pull request, project, or environment,
      * followed by the archived searchable entries in `messageThreadIds`.
@@ -692,14 +715,16 @@ export class ThreadSearch extends Context.Service<
       readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
-    }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+      readonly expanded?: boolean | undefined;
+    }) => Effect.Effect<ThreadRowMatches, ThreadSearchError>;
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
 
 // Title rows a client gets per search: the best ones, since a common word can match every thread.
 // Each message hit gets its row: lists show every hit, and the search already caps the hits.
-const OLDER_SETTLED_TITLE_ROWS = 15;
-const ARCHIVED_TITLE_ROWS = 15;
+const TITLE_ROWS = 15;
+const titleRowLimit = (expanded: boolean | undefined) =>
+  expanded === true ? THREAD_SEARCH_EXPANDED_LIMIT : TITLE_ROWS;
 
 // Only the fields the palette scorer reads, so an interactive search does not decode payloads.
 const OlderSettledTitleRow = Schema.Struct({
@@ -985,6 +1010,7 @@ export const make = Effect.gen(function* () {
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
       readonly archived?: boolean | undefined;
+      readonly expanded?: boolean | undefined;
     },
   ) {
     // One message per thread: the best word match, then what the user wrote,
@@ -1004,39 +1030,60 @@ export const make = Effect.gen(function* () {
     const cjkTable = isArchived
       ? "orchestration_v2_archived_message_cjk_search"
       : "orchestration_v2_message_cjk_search";
-    const limit = input.limit ?? 50;
-    const rows = yield* read(
-      Effect.gen(function* () {
-        const indexes = yield* sql<{ readonly name: string }>`
-          SELECT name FROM sqlite_master
-          WHERE name IN (${trigramTable}, ${cjkTable})
-        `;
-        const has = (name: string) => indexes.some((index) => index.name === name);
-        const messageSearch = buildMessageSearch(input.query, has(trigramTable), has(cjkTable));
-        if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
-          projectIds: input.projectIds,
-          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-          ...(isArchived ? { archived: true } : {}),
-        });
-      }),
-    );
+    const limit = input.expanded === true ? THREAD_SEARCH_EXPANDED_LIMIT : (input.limit ?? 50);
     const best = new Map<ThreadId, Hit>();
+    /** One page of the newest hits, and the row the next page starts before, if any are left. */
+    const readPage = Effect.fn("ThreadSearch.readPage")(function* (
+      beforeRowid: number | undefined,
+    ) {
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE name IN (${trigramTable}, ${cjkTable})
+      `;
+      const has = (name: string) => indexes.some((index) => index.name === name);
+      const messageSearch = buildMessageSearch(input.query, has(trigramTable), has(cjkTable));
+      if (messageSearch === null) return { rows: [], next: null };
+      const rows = yield* searchRows({
+        ...messageSearch,
+        projectIds: input.projectIds,
+        excludedThreadIds: [...(input.excludedThreadIds ?? []), ...best.keys()],
+        ...(isArchived ? { archived: true } : {}),
+        ...(beforeRowid === undefined ? {} : { beforeRowid }),
+      });
+      if (rows.length === messageSearch.hitLimit) return { rows, next: rows.at(-1)!.rowid };
+      // Pair hits are read to the end, so a page short of its limit was the last.
+      if (messageSearch.cjkMatch !== null) return { rows, next: null };
+      // The filters may have used up the page's candidates, or its scan, before its hits.
+      const [last] =
+        messageSearch.match === null
+          ? yield* sql<{ readonly rowid: number | null }>`
+              SELECT coalesce(${beforeRowid ?? null}, max(rowid) + 1) - ${MESSAGE_SCAN_LIMIT} AS rowid
+              FROM orchestration_v2_projection_messages
+            `
+          : yield* sql<{ readonly rowid: number | null }>`
+              SELECT rowid FROM ${sql.literal(trigramTable)}
+              WHERE ${sql.literal(trigramTable)} MATCH ${messageSearch.match}
+                ${beforeRowid === undefined ? sql`` : sql`AND rowid < ${beforeRowid}`}
+              ORDER BY rowid DESC
+              LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
+            `;
+      const next = last?.rowid ?? null;
+      return { rows, next: next !== null && next > 1 ? next : null };
+    });
     // Matching messages per thread at its best quality: a thread that keeps
     // using the word ranks above a passing mention, and weaker hits ("Trust"
     // for "rust") never add to a whole word's count.
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
-    for (const row of rows) {
+    const addRow = (row: typeof SearchRow.Type) => {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
       const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
       const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
-      if (match === null) continue;
+      if (match === null) return;
       const current = best.get(row.threadId);
       if (current === undefined || match.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
@@ -1053,6 +1100,16 @@ export const make = Effect.gen(function* () {
           best.set(row.threadId, { row, text, quality: match.quality, offset: match.offset });
         }
       }
+    };
+    // Each page is its own transaction, so a long expanded search holds no reader throughout.
+    let next: number | null = null;
+    for (let page = 0; page < (input.expanded === true ? EXPANDED_PAGE_LIMIT : 1); page++) {
+      const found: { rows: (typeof SearchRow.Type)[]; next: number | null } = yield* read(
+        readPage(next ?? undefined),
+      );
+      for (const row of found.rows) addRow(row);
+      next = found.next;
+      if (next === null || best.size > limit) break;
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -1103,6 +1160,7 @@ export const make = Effect.gen(function* () {
         messageCreatedAt: row.messageCreatedAt,
         quality,
       })),
+      ...(next !== null || ranked.length > limit ? { hasMore: true } : {}),
     };
   });
 
@@ -1335,7 +1393,7 @@ export const make = Effect.gen(function* () {
 
   const searchArchived: ThreadSearch["Service"]["searchArchived"] = Effect.fn(
     "ThreadSearch.searchArchived",
-  )(function* ({ query, projectIds, environmentLabel, messageThreadIds }) {
+  )(function* ({ query, projectIds, environmentLabel, messageThreadIds, expanded }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const ranked = yield* rankTitles({
@@ -1344,7 +1402,8 @@ export const make = Effect.gen(function* () {
       now,
       picks: false,
     });
-    const titleIds = ranked.slice(0, ARCHIVED_TITLE_ROWS).map(({ item }) => item.base.id);
+    const titleRows = titleRowLimit(expanded);
+    const titleIds = ranked.slice(0, titleRows).map(({ item }) => item.base.id);
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const archived =
@@ -1358,7 +1417,10 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [...titleIds, ...messageCandidates.filter((id) => archived.has(id))];
+    return {
+      threadIds: [...titleIds, ...messageCandidates.filter((id) => archived.has(id))],
+      hasMore: ranked.length > titleRows,
+    };
   });
 
   let olderSettledSubjects = new Map<ThreadId, OlderSettledSubject>();
@@ -1424,7 +1486,7 @@ export const make = Effect.gen(function* () {
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
-  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
+  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds, expanded }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const label = environmentLabel ?? null;
@@ -1487,7 +1549,8 @@ export const make = Effect.gen(function* () {
       now,
       picks: true,
     });
-    const titleIds = ranked.slice(0, OLDER_SETTLED_TITLE_ROWS).map(({ item }) => item.base.id);
+    const titleRows = titleRowLimit(expanded);
+    const titleIds = ranked.slice(0, titleRows).map(({ item }) => item.base.id);
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const older =
@@ -1502,7 +1565,10 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
+    return {
+      threadIds: [...titleIds, ...messageCandidates.filter((id) => older.has(id))],
+      hasMore: ranked.length > titleRows,
+    };
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled, searchArchived });
@@ -1542,10 +1608,10 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   ) => Effect.Effect<OrchestrationSearchThreadsResult, E1>;
   readonly searchOlderSettled: (
     input: Parameters<ThreadSearch["Service"]["searchOlderSettled"]>[0],
-  ) => Effect.Effect<ReadonlyArray<ThreadId>, E2>;
+  ) => Effect.Effect<ThreadRowMatches, E2>;
   readonly searchArchived?: (
     input: Parameters<ThreadSearch["Service"]["searchArchived"]>[0],
-  ) => Effect.Effect<ReadonlyArray<ThreadId>, E6>;
+  ) => Effect.Effect<ThreadRowMatches, E6>;
   readonly sql: SqlClient.SqlClient;
   readonly readThreads: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -1573,12 +1639,13 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   let base: OrchestrationV2SearchThreadsResult = messages;
   if (olderSettledBefore !== undefined) {
     // Ranked before the rows' transaction, so scoring never holds the shared reader.
-    const threadIds = yield* input.searchOlderSettled({
+    const { threadIds, hasMore } = yield* input.searchOlderSettled({
       query: request.query,
       before: olderSettledBefore,
       projectIds: request.projectIds,
       environmentLabel,
       messageThreadIds: messages.matches.map((match) => match.threadId),
+      expanded: request.expanded,
     });
     const older = yield* loadOlderSettledThreadsPage({
       sql: input.sql,
@@ -1586,7 +1653,12 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
       readThreads: input.readThreads,
       latestSequence: input.latestSequence,
     });
-    base = { ...messages, snapshotSequence: older.snapshotSequence, threads: older.threads };
+    base = {
+      ...messages,
+      ...(hasMore ? { hasMore } : {}),
+      snapshotSequence: older.snapshotSequence,
+      threads: older.threads,
+    };
   }
   if (
     includeArchived !== true ||
@@ -1595,7 +1667,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   ) {
     return base;
   }
-  const archivedMessageResult =
+  const archivedMessageResult: OrchestrationSearchThreadsResult =
     titlesOnly === true
       ? { matches: [] }
       : yield* input.search({
@@ -1603,15 +1675,16 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
           limit: Math.min(request.limit ?? 50, 25),
           archived: true,
         });
-  const archivedThreadIds = yield* input.searchArchived({
+  const archived = yield* input.searchArchived({
     query: request.query,
     projectIds: request.projectIds,
     environmentLabel,
     messageThreadIds: archivedMessageResult.matches.map((match) => match.threadId),
+    expanded: request.expanded,
   });
   const archivedThreads = yield* readArchivedShellRows(
     input.sql,
-    archivedThreadIds,
+    archived.threadIds,
     input.readArchivedThreads,
   );
   const loadedIds = new Set(archivedThreads.map((thread) => thread.id));
@@ -1622,6 +1695,9 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     ...base,
     ...(archivedMatches.length > 0 ? { archivedMatches } : {}),
     ...(archivedThreads.length > 0 ? { archivedThreads } : {}),
+    ...(archived.hasMore || archivedMessageResult.hasMore === true
+      ? { hasMoreArchived: true }
+      : {}),
   };
   return combined;
 });

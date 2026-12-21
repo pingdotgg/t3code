@@ -4,6 +4,7 @@ import {
   ThreadId,
   type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -84,6 +85,7 @@ it("merges successful environments, and reports a failure only when none answere
     rows: [],
     archivedMatches: [],
     archivedThreads: [],
+    hasMore: false,
   });
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
   // With no environment answering, an empty result must not read as "no matches".
@@ -94,6 +96,7 @@ it("merges successful environments, and reports a failure only when none answere
     rows: [],
     archivedMatches: [],
     archivedThreads: [],
+    hasMore: false,
   });
 
   registry.dispose();
@@ -148,6 +151,59 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.dispose();
 });
 
+it("asks only environments that cut their results for the rest, showing the cut ones meanwhile", () => {
+  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const match = (id: string) => ({
+    threadId: ThreadId.make(id),
+    projectId: ProjectId.make("project"),
+    source: "user" as const,
+    snippet: "needle",
+    messageCreatedAt: null,
+  });
+  const rest = Atom.make<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push([environmentId, input]);
+      if (input.expanded === true) return rest;
+      return Atom.make(
+        AsyncResult.success(
+          environmentId === envA
+            ? { matches: [match("first")], hasMore: true }
+            : { matches: [match("other")] },
+        ),
+      );
+    },
+    labelPrefix: "test:thread-search-expanded",
+  });
+  const registry = AtomRegistry.make();
+  const ids = (state: { readonly matches: ReadonlyArray<{ readonly threadId: ThreadId }> }) =>
+    state.matches.map(({ threadId }) => threadId);
+
+  const cut = registry.get(search.results(makeThreadSearchKey([envA, envB], "needle")));
+  expect([ids(cut), cut.hasMore, cut.isLoading]).toEqual([["first", "other"], true, false]);
+  expect(inputs.some(([, input]) => input.expanded === true)).toBe(false);
+
+  const expanded = search.results(makeThreadSearchKey([envA, envB], "needle", { expanded: true }));
+  const release = registry.mount(expanded);
+  const waiting = registry.get(expanded);
+  expect([ids(waiting), waiting.isLoading]).toEqual([["first", "other"], true]);
+  registry.set(rest, AsyncResult.success({ matches: [match("first"), match("second")] }));
+  const whole = registry.get(expanded);
+  expect([ids(whole), whole.hasMore, whole.isLoading]).toEqual([
+    ["first", "second", "other"],
+    false,
+    false,
+  ]);
+  const wider = inputs.filter(([, input]) => input.expanded === true);
+  expect(new Set(wider.map(([environmentId]) => environmentId))).toEqual(new Set([envA]));
+  expect(wider[0]?.[1]).toEqual({ query: "needle", expanded: true });
+
+  release();
+  registry.dispose();
+});
+
 describe("searchThreadList", () => {
   const searchThread = (id: string, title: string, latestUserMessageAt: string) => ({
     environmentId: envA,
@@ -175,6 +231,7 @@ describe("searchThreadList", () => {
     expect(searchThreadList(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual({
       titleMatches: [threads[0], threads[2], threads[3]],
       contentMatches: [threads[1]],
+      titlesCut: false,
     });
   });
 
@@ -199,6 +256,7 @@ describe("searchThreadList", () => {
     });
     expect(result.titleMatches.map((thread) => thread.id)).toEqual(["thread-1"]);
     expect(result.contentMatches.map((thread) => thread.id)).toEqual(["thread-4", "thread-2"]);
+    expect(result.titlesCut).toBe(true);
   });
 });
 

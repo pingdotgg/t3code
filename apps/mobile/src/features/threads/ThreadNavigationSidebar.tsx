@@ -91,6 +91,7 @@ import {
   ThreadListPendingRow,
   ThreadListRow,
   ThreadListSettledShelfHeader,
+  ThreadListSearchRemainderRow,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
@@ -288,6 +289,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const {
     search: threadSearch,
     searchMatches: threadSearchMatchByKey,
+    remainder: searchRemainder,
+    archivedThreads: archivedSearchThreads,
+    archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   } = useThreadListSearchMatches({
@@ -386,6 +390,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
+    archivedThreads: archivedSearchThreads,
+    archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
     ...(searchEnvironmentLabelById === undefined
       ? {}
@@ -848,6 +854,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     </View>
   );
 
+  const searchFooter =
+    searching && searchRemainder !== null && threadListItems.length > 0 ? (
+      <ThreadListSearchRemainderRow
+        pane="sidebar"
+        remainder={searchRemainder}
+        onShowMore={threadSearch.showMore}
+      />
+    ) : null;
+
   const recentSearchesOverlay = (
     <RecentSearchList
       active={searchActive && !searching}
@@ -903,6 +918,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={searchFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -967,6 +983,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={searchFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

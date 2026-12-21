@@ -29,7 +29,7 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
@@ -174,6 +174,7 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   rows: [],
   archivedMatches: NO_MATCHES,
   archivedThreads: NO_ARCHIVED_THREADS,
+  hasMore: false,
 });
 
 function useDebouncedValue<A>(value: A, delayMs: number): A {
@@ -203,6 +204,11 @@ export function useThreadSearch(
   /** False until the last answer (or the settle window) has rendered once, so every timely environment ranks first. */
   readonly isSettled: boolean;
   readonly failed: boolean;
+  /** Threads past the shown ones match too. */
+  readonly hasMore: boolean;
+  /** The rest was already asked for, so what `hasMore` still leaves out takes a longer query. */
+  readonly isExpanded: boolean;
+  readonly showMore: () => void;
 } {
   const normalizedQuery = normalizeThreadSearchQuery(query);
   const projectIdsByEnvironment = scope.projectIdsByEnvironment;
@@ -232,8 +238,14 @@ export function useThreadSearch(
         (anyOlderSettled && normalizedQuery.length >= 2) ||
         (scope.includeArchived === true && anySupportsArchived && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+  const [expandedQuery, setExpandedQuery] = useState<string | null>(null);
+  const showMore = useCallback(() => setExpandedQuery(normalizedQuery), [normalizedQuery]);
   const searchKeyOf = (searchQuery: string) =>
-    makeThreadSearchKey(environmentIds, searchQuery, scope);
+    makeThreadSearchKey(
+      environmentIds,
+      searchQuery,
+      searchQuery === expandedQuery ? { ...scope, expanded: true } : scope,
+    );
   const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
   const result = useAtomValue(
     searchKey === null ? EMPTY_SEARCH_ATOM : threadSearch.results(searchKey),
@@ -309,8 +321,12 @@ export function useThreadSearch(
     archivedThreads: visible.archivedThreads ?? NO_ARCHIVED_THREADS,
     query: visible.query,
     isPending,
-    isSettled: shownKey !== null && settledKey === shownKey,
+    // Rows on screen stay put while the rest arrive below them.
+    isSettled: shownKey !== null && (settledKey === shownKey || visible.query === expandedQuery),
     failed,
+    hasMore: shownKey !== null && shownKey === searchKey && result.hasMore,
+    isExpanded: scope.expanded === true || normalizedQuery === expandedQuery,
+    showMore,
   };
 }
 

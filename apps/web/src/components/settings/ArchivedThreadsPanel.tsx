@@ -134,6 +134,7 @@ export function ArchivedThreadsPanel() {
       : null;
   const archivedMessageSearch = useThreadSearch(scope.environmentIds, searchQuery, {
     archivedOnly: true,
+    expanded: true,
     ...(selectedProjectRefs === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(selectedProjectRefs) }),
@@ -600,6 +601,11 @@ export function ArchivedThreadsPanel() {
               </SettingsSection>
             ))
           )}
+          {archivedMessageSearch.hasMore && filteredGroups.length > 0 ? (
+            <p role="status" className="px-1 text-sm text-muted-foreground">
+              <T>Too many results to show them all. Add a word to narrow the search.</T>
+            </p>
+          ) : null}
         </>
       )}
     </SettingsPageContainer>

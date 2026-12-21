@@ -2,6 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   nextShownOrder,
+  threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -9,14 +10,19 @@ import {
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
+  PALETTE_THREAD_LIMIT,
   pickedQuery,
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  THREAD_SEARCH_EXPANDED_LIMIT,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { MessageSquareIcon, ArchiveIcon } from "lucide-react";
+import { ArchiveIcon, ChevronDownIcon, MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
@@ -319,11 +325,13 @@ export function useCommandPaletteThreadItems(input: {
     ];
   });
 
+  const { isExpanded } = messageSearch;
+  const messageLimit = isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_MESSAGE_LIMIT;
   const order = nextShownOrder(
     shownOrder,
     messageSearch.query,
     rankedMessageItems.map((item) => item.value),
-    PALETTE_MESSAGE_LIMIT,
+    messageLimit,
     { locked: hasInteractedWithResults || messageSearch.isSettled },
   );
   if (order !== shownOrder) setShownOrder(order);
@@ -339,8 +347,8 @@ export function useCommandPaletteThreadItems(input: {
     ]),
   );
   const seenArchivedKeys = new Set<string>();
-  const archivedThreadItems: CommandPaletteActionItem[] = messageSearch.archivedThreads
-    .flatMap((thread) => {
+  const archivedItems: CommandPaletteActionItem[] = messageSearch.archivedThreads.flatMap(
+    (thread) => {
       const value = `thread:${thread.environmentId}:${thread.id}`;
       const key = `${thread.environmentId}:${thread.id}`;
       const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -424,13 +432,34 @@ export function useCommandPaletteThreadItems(input: {
         },
       };
       return [baseItem];
-    })
-    .slice(0, PALETTE_MESSAGE_LIMIT);
+    },
+  );
+  const remainderItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "thread-search:remainder",
+    searchTerms: [],
+    title: isExpanded
+      ? gt`Too many results to show them all. Add a word to narrow the search.`
+      : gt`Show more results`,
+    icon: <ChevronDownIcon className={ITEM_ICON_CLASS} />,
+    disabled: isExpanded,
+    keepOpen: true,
+    run: async () => messageSearch.showMore(),
+  };
+  const remainder = threadSearchRemainder(
+    messageSearch,
+    order.keys.length > order.shown || archivedItems.length > messageLimit,
+  );
 
   return {
     threadItems,
     threadMessageItems,
-    archivedThreadItems,
+    archivedThreadItems: archivedItems.slice(0, messageLimit),
+    threadLimit: isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_THREAD_LIMIT,
+    remainder: {
+      item: remainderItem,
+      threadsCut: remainder === "more" || remainder === "narrow",
+    },
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,

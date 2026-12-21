@@ -70,6 +70,7 @@ export function ArchivedThreadsRouteScreen() {
   const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
   const archivedMessageSearch = useThreadSearch(environmentIds, searchQuery, {
     archivedOnly: true,
+    expanded: true,
   });
   const messageMatchByKey = useMemo(
     () =>
@@ -134,6 +135,7 @@ export function ArchivedThreadsRouteScreen() {
       groups={groups}
       isLoading={isLoading}
       isSearchingMessages={archivedMessageSearch.isPending}
+      hasMoreMessageMatches={archivedMessageSearch.hasMore}
       messageMatchByKey={messageMatchByKey}
       onOpenThread={handleOpenThread}
       onDeleteThread={confirmDeleteThread}
