@@ -2458,13 +2458,9 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row py-1.5">
-      <div
-        data-cue-activity-capsule=""
-        className="relative flex items-center gap-2 rounded-2xl border border-border/45 bg-muted/45 px-2.5 py-1.5 transition-colors hover:bg-muted/65"
-      >
+    <div className="group/timeline-row px-1 py-1">
+      <div className="flex items-center gap-2">
         <WorkDisclosure
-          capsule
           expanded={row.expanded}
           loading={loading}
           onToggle={toggle}
@@ -2474,7 +2470,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
         <TimelineRowTimestamp
           createdAt={row.createdAt}
           timestampFormat={ctx.timestampFormat}
-          className="ms-auto shrink-0 pe-1"
+          className="ms-auto shrink-0"
         />
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
@@ -2491,34 +2487,29 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
   const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
 
   return (
-    <div className="py-1">
-      <div
-        data-cue-activity-capsule=""
-        className="rounded-2xl border border-border/45 bg-muted/35 px-2.5 py-1.5 transition-colors hover:bg-muted/55"
+    <div className="px-1 py-1">
+      <button
+        type="button"
+        aria-expanded={row.expanded}
+        data-scroll-anchor-ignore
+        data-superseded-attempt-id={row.attemptId}
+        onClick={toggle}
+        aria-busy={loading}
+        aria-label={error ? undefined : row.label}
+        aria-describedby={error ? undefined : reasonId}
+        className="-mx-1 flex cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md px-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        <button
-          type="button"
-          aria-expanded={row.expanded}
-          data-scroll-anchor-ignore
-          data-superseded-attempt-id={row.attemptId}
-          onClick={toggle}
-          aria-busy={loading}
-          aria-label={error ? undefined : row.label}
-          aria-describedby={error ? undefined : reasonId}
-          className="flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-xl px-0.5 py-0.5 text-start text-sm leading-snug text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          <span className="flex min-w-0 items-center gap-1 wrap-anywhere font-medium">
-            {row.label}
-            {error ? ` · ${error}` : ""}
-            <Chevron className="size-3.5 shrink-0" />
+        <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
+          {row.label}
+          {error ? ` · ${error}` : ""}
+          <Chevron className="size-3.5 shrink-0" />
+        </span>
+        {error ? null : (
+          <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
+            <T>Cut off by a steer</T>
           </span>
-          {error ? null : (
-            <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
-              <T>Cut off by a steer</T>
-            </span>
-          )}
-        </button>
-      </div>
+        )}
+      </button>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );

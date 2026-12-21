@@ -338,31 +338,6 @@ html[data-theme-id="cue"] [data-user-message-bubble].bg-message {
   }
 }
 
-/* Tactile activity and turn-fold capsules inside the timeline. */
-html[data-theme-id="cue"] [data-cue-activity-capsule] {
-  background-color: rgb(243 240 233 / 84%);
-  border-color: rgb(27 34 30 / 6%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 80%),
-    0 1px 3px rgb(27 34 30 / 4%);
-
-  &:hover {
-    background-color: rgb(236 232 223 / 92%);
-  }
-
-  @variant dark {
-    background-color: rgb(38 40 46 / 82%);
-    border-color: rgb(255 255 255 / 8%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 7%),
-      0 4px 12px -6px rgb(0 0 0 / 45%);
-
-    &:hover {
-      background-color: rgb(44 46 53 / 90%);
-    }
-  }
-}
-
 /* The send button uses the primary accent in light and dark; in dark the card is
  * lifted charcoal. Explicit dark overrides match `:root`'s `@variant dark`
  * specificity so the accent send button is not shadowed in dark mode. */
