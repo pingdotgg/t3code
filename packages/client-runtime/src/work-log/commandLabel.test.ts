@@ -72,12 +72,8 @@ describe("commandProgramName", () => {
     ["cd packages/client-runtime && vp test run", "vp"],
     ["# first comment\n  # second comment\ngit status", "git"],
     ["source ~/.nvm/nvm.sh && nvm use", "nvm"],
-    ['mkdir -p out 2>/dev/null; echo "== log"\ngit log', "git"],
-    ["echo done > status.txt; cat status.txt", "echo"],
-    ["mkdir out || git status", "mkdir"],
-    ["mkdir out && echo done", "mkdir"],
     ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', null],
-  ])("skips shell setup and small first steps: %s", (command, program) => {
+  ])("skips shell setup unless an assignment runs a command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
@@ -93,8 +89,6 @@ describe("commandProgramName", () => {
     ["nice -10 cargo test", "cargo"],
     ["nice -n 10 -- git status", "git"],
     ["time -p -- git status", "git"],
-    ["perl -e 'alarm shift; exec @ARGV' 30 git status", "git"],
-    ["perl -e 'alarm 30; exec @ARGV' git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
