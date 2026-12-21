@@ -21,7 +21,6 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import * as ServerSettings from "../../../../apps/server/src/serverSettings.ts";
 import { TaskAgentService } from "../agents/TaskAgentService.ts";
-import { BotService } from "../bots/BotService.ts";
 import { TaskToolContextResolver } from "../context/TaskToolContextResolver.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { AllChatsInstructionsLive } from "../persistence/AllChatsInstructions.ts";
@@ -56,10 +55,6 @@ const layer = TaskToolServiceLive.pipe(
       Layer.succeed(TaskAgentService, { scheduleAgentChanged: () => Effect.void } as never),
       Layer.succeed(ThreadManagementService, {} as never),
       Layer.succeed(TaskScheduleService, {} as never),
-      Layer.succeed(BotService, {
-        forThread: (threadId: string) =>
-          Effect.succeed(threadId === "thread-penny" ? { agent: { name: "Penny" } } : null),
-      } as never),
       Layer.succeed(InboxProject, {} as never),
       Layer.succeed(ProjectStoreV2, {} as never),
     ),
@@ -179,7 +174,7 @@ it("the update tools are served, get as a read and the rest as writes", () => {
 
 describe("instruction update tools", () => {
   it.effect(
-    "a bot reads the update and its brief, renames in bulk, reorders, switches and closes it",
+    "a chat reads the update and its brief, renames in bulk, reorders, switches and closes it",
     () =>
       Effect.gen(function* () {
         yield* existingInstall;
@@ -214,7 +209,7 @@ describe("instruction update tools", () => {
 
         const decided = yield* ok("instruction_update_decide", { id: ENTRY, state: "applied" });
         assert.strictEqual(decided.state, "applied");
-        assert.deepStrictEqual(decided.decidedBy, { kind: "chat", name: "Penny" });
+        assert.deepStrictEqual(decided.decidedBy, { kind: "chat", name: null });
         const after = yield* ok("instruction_updates_get", {});
         assert.strictEqual(after.workflowVersion, 2);
         assert.deepStrictEqual(after.statusGroupOrder, ["needs you", "queued"]);

@@ -601,9 +601,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
-    ...(settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact
-      ? [gt`Full composer in bot chats`]
-      : []),
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
@@ -756,7 +753,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
-      composerCompact: DEFAULT_UNIFIED_SETTINGS.composerCompact,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1326,27 +1322,6 @@ export function ChatSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="composer" title={gt`Composer`}>
-        <SettingsRow
-          {...setting("composer-compact")}
-          description={gt`Show the model and other controls in bot chats too, instead of one line that grows as you write.`}
-          resetAction={
-            settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset full composer in bot chats to default`}
-                onClick={() =>
-                  updateSettings({ composerCompact: DEFAULT_UNIFIED_SETTINGS.composerCompact })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={!settings.composerCompact}
-              onCheckedChange={(checked) => updateSettings({ composerCompact: !checked })}
-              aria-label={gt`Full composer in bot chats`}
-            />
-          }
-        />
         <SettingsRow
           {...setting("composer-rich-text")}
           description={gt`Show formatted Markdown as you type.`}

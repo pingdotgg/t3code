@@ -140,7 +140,7 @@ A new version of Cue can change these default instructions, the task statuses an
 order. It never changes them for you by itself. The bell shows the update instead, and it waits
 in **Settings → Instructions** until you decide:
 
-- **Discuss** opens a chat with your bot (or a new chat) with the update attached. The bot looks at
+- **Discuss** opens a new chat with the update attached. The agent looks at
   your tasks, workers and instructions first, suggests what to change and what to keep, and
   changes nothing until you agree. Then it applies the update and marks it applied.
 - **Keep mine** closes the update without changing anything. **Reopen** brings it back.

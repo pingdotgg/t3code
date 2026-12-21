@@ -1032,8 +1032,6 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
    * carried. A completed provider turn of the attempt delivers them.
    */
   promptedNotificationIds: Schema.optional(Schema.Array(TurnItemId)),
-  /** Opaque marker of the turn context this attempt's prompt carried, for sending only changes. */
-  turnContextMarker: Schema.optional(Schema.String),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
@@ -1756,11 +1754,9 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: Schema.optional(ThreadId),
     }),
     Schema.Struct({ kind: Schema.Literal("system") }),
-    // A change to an agent's memory, shown to the user. The model learns memory changes from
-    // its turn context, so these are not repeated to it as notifications.
+    // `memory` and `bot_mention` were written by the in-app bots Cue no longer has. Nothing
+    // records them now, but stored threads still hold them.
     Schema.Struct({ kind: Schema.Literal("memory") }),
-    // A bot the person addressed with `@` from this thread: their message, a question the bot
-    // asks in its own chat, and its reply. Recording these starts no turn here.
     Schema.Struct({
       kind: Schema.Literal("bot_mention"),
       agentId: TrimmedNonEmptyString,

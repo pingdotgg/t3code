@@ -1021,12 +1021,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
   },
   {
-    id: "composer-compact",
-    title: msg("Full composer in bot chats"),
-    to: "/settings/chat",
-    searchTerms: ["composer bots compact one line single line expand footer model controls"],
-  },
-  {
     id: "send-shortcut",
     title: msg("Send shortcut"),
     to: "/settings/chat",

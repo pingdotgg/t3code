@@ -103,7 +103,7 @@ test("stops retrying when release capability is unavailable", async (context) =>
     openCount += 1;
     return Promise.reject(
       new TasksWebCapabilityUnavailableError({
-        operation: "bots.subscribeReleases",
+        operation: "releases.subscribeReleases",
         reason: "Not ready",
       }),
     );

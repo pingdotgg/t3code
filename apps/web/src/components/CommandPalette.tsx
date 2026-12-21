@@ -87,7 +87,6 @@ import {
   MonitorIcon,
   PinIcon,
   PinOffIcon,
-  PlugIcon,
   CompassIcon,
   SquarePenIcon,
   TextSearchIcon,
@@ -308,7 +307,8 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { MCP_APPS } from "@t3tools/client-runtime/bot-apps";
+import { openBots } from "../bots/openBots";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
@@ -2092,29 +2092,26 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:use-in-another-app",
+    value: "action:bots",
     searchTerms: [
+      "bots",
       "mcp",
       "connector",
+      "connect",
+      "integration",
       "another app",
-      "poke",
-      "claude",
-      "chatgpt",
-      "grok",
-      "muse",
-      "instinct",
-      "openclaw",
-      "hermes",
+      ...MCP_APPS.map((app) => app.name.toLowerCase()),
     ],
-    title: gt`Use Cue in another app (MCP)`,
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+    title: gt`Connect a bot`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      openUseInAnotherApp(
-        currentProjectEnvironmentId ??
+      await openBots(navigate, {
+        machine:
+          currentProjectEnvironmentId ??
           (paletteRouteTarget?.kind === "server"
             ? paletteRouteTarget.threadRef.environmentId
-            : null),
-      );
+            : undefined),
+      });
     },
   });
 
@@ -2193,24 +2190,6 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-
-  actionItems.push({
-    kind: "action",
-    value: "action:connect-grok-bot-mcp",
-    searchTerms: ["grok", "grok bot", "mcp", "connect", "integration"],
-    title: gt`Connect Grok Bot via MCP`,
-    description: gt`Open the MCP setup wizard pre-selected for Grok Bot`,
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openUseInAnotherApp(
-        currentProjectEnvironmentId ??
-          (paletteRouteTarget?.kind === "server"
-            ? paletteRouteTarget.threadRef.environmentId
-            : null),
-        { appId: "grok-bot" },
-      );
-    },
-  });
 
   if (
     typeof window !== "undefined" &&

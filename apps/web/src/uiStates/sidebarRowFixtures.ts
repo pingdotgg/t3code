@@ -10,7 +10,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { TaskAgentId, type Bot, type TaskRunCount } from "@t3tools/tasks-contracts/v1";
+import type { TaskRunCount } from "@t3tools/tasks-contracts/v1";
 import * as DateTime from "effect/DateTime";
 
 import type { SidebarThreadSummary } from "../types";
@@ -174,44 +174,4 @@ export const RUN_COUNTS: Readonly<Record<string, ReadonlyArray<TaskRunCount>>> =
     { status: "running", count: 1 },
     { status: "completed", count: 2 },
   ],
-  "bot-runs-chat": [
-    { status: "running", count: 2 },
-    { status: "completed", count: 1 },
-  ],
-};
-
-export function bot(id: string, name: string): Bot {
-  return {
-    agent: {
-      id: TaskAgentId.make(id),
-      projectId: null,
-      name,
-      enabled: true,
-      startStatuses: [],
-      startTags: [],
-      startRunStatuses: [],
-      config: {
-        role: "Bot",
-        modelSelection: { instanceId: CODEX, model: "gpt-5.4" },
-        instructions: "Help with the project.",
-      },
-      createdAt: iso(-7 * 24 * HOUR),
-      updatedAt: iso(-7 * 24 * HOUR),
-      archivedAt: null,
-    },
-    appearance: null,
-    threadId: ThreadId.make(`${id}-chat`),
-    projectId: SCRATCH.id,
-    allowedProjectIds: [],
-  };
-}
-
-/** Each bot chat's server data, by chat thread id; a bot without one is idle. */
-export const BOT_CHAT_WIRE: Readonly<Record<string, Partial<OrchestrationV2ThreadShell>>> = {
-  "bot-working-chat": running("bot-working"),
-  "bot-attention-chat": {
-    ...running("bot-attention"),
-    status: "waiting",
-    pendingRuntimeRequest: pendingRequest("user_input"),
-  },
 };

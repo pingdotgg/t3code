@@ -10,7 +10,7 @@ import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 // Ignore null keys so the same thread does not look new during that gap.
 export interface SidebarRouteReveal {
   // The route's scope was judged once its projects loaded. A scope picked after that stands,
-  // though the thread has no row to complete the reveal (a bot's chat).
+  // though the thread has no row to complete the reveal (a Studio's chat).
   scopeJudged?: boolean;
   observedKey: string | null;
   pendingKey: string | null;

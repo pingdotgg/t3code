@@ -182,14 +182,6 @@ export function findLegacyReviewTriggerMismatches(input: {
     if (agent.startRunStatuses.length > 0) continue;
     if (agent.projectId !== null && agent.projectId !== task.projectId) continue;
     if (task.audience === "person" && agent.startTags.length === 0) continue;
-    if (
-      typeof task.metadata === "object" &&
-      task.metadata !== null &&
-      "botId" in task.metadata &&
-      task.metadata.botId !== agent.id
-    ) {
-      continue;
-    }
     const startsOnLegacy = agent.startStatuses.some((status) =>
       sameTaskStatus(status, "Needs Review"),
     );

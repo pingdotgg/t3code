@@ -102,8 +102,6 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
-  MenuItemDetail,
-  MenuItemLabel,
   MenuPopup,
   MenuSeparator,
   MenuShortcut,
@@ -140,7 +138,6 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { withoutHiddenProductSurfaces } from "~/product/productFlags";
 import {
   productRightPanelSurface,
-  useProductRightPanelThreadLaunchers,
   useShownProductRightPanelSurfaces,
 } from "~/product/ProductSlots";
 import { observeResize } from "~/lib/observeResize";
@@ -206,8 +203,6 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Opens a feature's chat, such as a bot's, as a tab; absent where the panel is not beside a thread. */
-  onOpenThreadTab?: ((threadId: ThreadId) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -285,26 +280,6 @@ interface FeatureSurfaceAction {
   readonly available: true;
   readonly disabledReason: string;
   readonly onClick: () => void;
-}
-
-/** Letters for chat launchers, in order: none of core's or the features' surface letters. */
-const THREAD_LAUNCHER_SHORTCUTS = ["G", "H", "J", "N", "O", "Q", "U", "V", "X", "Z"] as const;
-
-/** Launcher entries that open the features' chats, such as bots, as tabs. */
-function threadLauncherActions(
-  launchers: ReturnType<typeof useProductRightPanelThreadLaunchers>,
-  onOpen: ((threadId: ThreadId) => void) | undefined,
-): FeatureSurfaceAction[] {
-  if (!onOpen) return [];
-  return launchers.map((launcher, index) => ({
-    id: launcher.id,
-    label: launcher.label,
-    icon: Bot,
-    shortcut: THREAD_LAUNCHER_SHORTCUTS[index] ?? "",
-    available: true,
-    disabledReason: "",
-    onClick: () => onOpen(launcher.threadId),
-  }));
 }
 
 /** Launcher entries for the product features' surfaces, after core's. */
@@ -1475,14 +1450,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     });
   };
 
-  const threadLaunchers = useProductRightPanelThreadLaunchers(props.environmentId);
   const shownFeatureSurfaces = featureSurfaceActions(
     useShownProductRightPanelSurfaces(),
     props.onAddFeatureSurface,
     messages,
   );
-  const botLauncherActions = threadLauncherActions(threadLaunchers, props.onOpenThreadTab);
-  const featureActions = [...shownFeatureSurfaces, ...botLauncherActions];
   const workspaceCoreActions = withoutHiddenProductSurfaces([
     {
       label: msg("Browser"),
@@ -1590,8 +1562,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(sideChatAction ? [sideChatAction] : []),
     ...shownFeatureSurfaces,
   ];
-  const canAddSurface =
-    addSurfaceShortcutActions.some((action) => action.available) || botLauncherActions.length > 0;
+  const canAddSurface = addSurfaceShortcutActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1741,39 +1712,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ),
         }
       : null,
-    grokBotAction || botLauncherActions.length > 0
+    grokBotAction
       ? {
           id: "bots",
           label: gt`Bots`,
-          content: (
-            <>
-              {grokBotAction ? renderFeatureMenuAction(grokBotAction) : null}
-              {botLauncherActions.length > 0 && botLauncherActions.length <= 3 ? (
-                botLauncherActions.map((bot) => (
-                  <MenuItem key={bot.id} onClick={bot.onClick}>
-                    <Bot />
-                    <MenuItemLabel>{bot.label}</MenuItemLabel>
-                  </MenuItem>
-                ))
-              ) : botLauncherActions.length > 3 ? (
-                <MenuSub>
-                  <MenuSubTrigger className="[&>svg:last-child]:ms-0">
-                    <Bot />
-                    {gt`Your bots`}
-                    <MenuItemDetail>{botLauncherActions.length}</MenuItemDetail>
-                  </MenuSubTrigger>
-                  <MenuSubPopup className="max-w-56">
-                    {botLauncherActions.map((bot) => (
-                      <MenuItem key={bot.id} onClick={bot.onClick}>
-                        <Bot />
-                        <MenuItemLabel>{bot.label}</MenuItemLabel>
-                      </MenuItem>
-                    ))}
-                  </MenuSubPopup>
-                </MenuSub>
-              ) : null}
-            </>
-          ),
+          content: renderFeatureMenuAction(grokBotAction),
         }
       : null,
     planningActions.length > 0 || otherFeatureActions.length > 0
@@ -2238,7 +2181,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
-            featureActions={featureActions}
+            featureActions={shownFeatureSurfaces}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}

@@ -33,14 +33,6 @@ export const SIDEBAR_ICON_SIZE = "size-(--sidebar-icon-size)";
 /** A section header's chevron: a fixed 14px, not a row icon. */
 export const SIDEBAR_SECTION_CHEVRON_SIZE = "size-3.5";
 
-/**
- * A bot's face slot in a sidebar row: the icon size, so names line up with other
- * labels. The face overflows it at 1.25 times the icon size, a shape character at
- * 1.5 (`BotAvatar` draws it a fifth larger). Its pixel `size` still picks its detail.
- */
-export const SIDEBAR_BOT_FACE_SLOT =
-  "flex size-(--sidebar-icon-size) shrink-0 items-center justify-center [&>svg.cbc]:size-[calc(var(--sidebar-icon-size)*1.5)]";
-
 /** Gap from icon to text: the Search row's `gap-2`, the value of `--sidebar-control-gap`. */
 export const SIDEBAR_ICON_GAP = "gap-2";
 

@@ -39,14 +39,8 @@ import {
 import type { TasksWebRpcClient } from "../rpc/index.ts";
 import { threadRunCountsStore, type ThreadRunCountsStore } from "../state/threadRunCounts.ts";
 import { taskKey } from "./shared.ts";
-import {
-  onLightRunCountGroup,
-  RUN_COUNT_PILL,
-  RUN_COUNT_PILL_SURFACE,
-  RunCountNumbers,
-  runCountSummary,
-} from "../../../../apps/web/src/sidebarThreadRow/runCountBadge.tsx";
-import { attentionRunCountGroups, groupTaskRunCounts } from "./taskRunPresentation.ts";
+import { RunCountNumbers } from "../../../../apps/web/src/sidebarThreadRow/runCountBadge.tsx";
+import { groupTaskRunCounts } from "./taskRunPresentation.ts";
 
 const THREAD_TASKS_LIMIT = 50;
 const MENU_NOTE_CLASS = "px-2 py-1.5 text-muted-foreground text-sm";
@@ -292,85 +286,6 @@ export function TaskThreadTasksButton(props: {
       }
     />
   );
-}
-
-/**
- * Over the bot's top right in its 60px compact target, with a dot towards its head. The pill
- * starts 16px right of centre and moves left rather than past the 92px column when its counts are wide.
- */
-function RunPill({
-  client,
-  store,
-  environmentId,
-  threadId,
-  name,
-}: {
-  client: TasksWebRpcClient;
-  store: ThreadRunCountsStore;
-  environmentId: EnvironmentId;
-  threadId: ThreadId;
-  name: string;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const groups = attentionRunCountGroups(useThreadRunCountGroups(store, threadId));
-  if (groups.length === 0) return null;
-  const summary = runCountSummary(groups, m);
-  return (
-    <span className="hidden [[data-sidebar-compact=true]_&]:contents">
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute top-[10px] left-[calc(50%+13px)] size-[5px] rounded-full ${RUN_COUNT_PILL_SURFACE}`}
-      />
-      <span className="pointer-events-none absolute -top-[7px] left-[calc(50%-20px)] flex w-16">
-        <span className="basis-9" />
-        <ThreadTasksMenu
-          client={client}
-          environmentId={environmentId}
-          threadId={threadId}
-          trigger={
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        data-bot-run-pill={threadId}
-                        aria-label={gt`Tasks for ${{ name }}: ${{ summary }}`}
-                        className={`pointer-events-auto cursor-pointer outline-none hover:bg-neutral-300 focus-visible:ring-1 focus-visible:ring-ring dark:hover:bg-white ${RUN_COUNT_PILL}`}
-                        onPointerDown={stopRowEvent}
-                        onClick={stopRowEvent}
-                        onKeyDown={stopRowKeyActivation}
-                      />
-                    }
-                  />
-                }
-              >
-                <RunCountNumbers groups={groups.map(onLightRunCountGroup)} />
-              </TooltipTrigger>
-              <TooltipPopup side="right">{summary}</TooltipPopup>
-            </Tooltip>
-          }
-        />
-      </span>
-    </span>
-  );
-}
-
-/**
- * A bot's run counts as a pill for the compact sidebar, where its row shows only the face.
- * It opens the same tasks menu as the counts in the full row. Completed runs are left out.
- */
-export function TaskThreadRunPill(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly name: string;
-}) {
-  useTasksWebAccessRevision();
-  if (!readTasksWebAccess(props.environmentId).canReadTasks) return null;
-  const client = readTasksWebClient(props.environmentId);
-  return <RunPill {...props} client={client} store={threadRunCountsStore(client)} />;
 }
 
 /** The thread's tasks menu as a submenu, for a context menu. Its caller checks task access. */

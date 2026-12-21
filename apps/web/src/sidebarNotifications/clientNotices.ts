@@ -6,7 +6,7 @@ import { useEffect, useSyncExternalStore } from "react";
  * title and message are `msg()` text, where `{computer}` takes the computer's name.
  */
 export interface ClientNoticeInput {
-  /** One per problem on a computer, such as `bots:list`. */
+  /** One per problem on a computer, such as `tasks:list`. */
   readonly id: string;
   readonly environmentId: EnvironmentId;
   readonly severity: "warning" | "error";

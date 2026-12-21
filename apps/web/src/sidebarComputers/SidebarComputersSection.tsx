@@ -148,7 +148,7 @@ function compactLabel(computer: SidebarComputer, translate: (label: string) => s
 }
 
 /**
- * The narrow sidebar's pill over a computer's icon, the look of a bot's run pill. A 40px
+ * The narrow sidebar's pill over a computer's icon. A 40px
  * target has room for a few numbers only, so it shows what needs the person: approvals,
  * input and unseen failures.
  */
@@ -219,7 +219,7 @@ export function SidebarComputersSection() {
                     shortcut={computerShortcutLabel(index + 1, isMac)}
                     isActive={choice === computer.environmentId}
                   />
-                  {/* Placed as a bot's run pill: right of centre, moving left rather than past the column. */}
+                  {/* Right of centre, moving left rather than past the column. */}
                   <span className="pointer-events-none absolute -top-[7px] left-[calc(50%-20px)] hidden w-16 [[data-sidebar-compact=true]_&]:flex">
                     <span className="basis-9" />
                     <ComputerCountPill computer={computer} />
@@ -343,7 +343,7 @@ function ComputerInfo(props: {
   const groups = computerRunCountGroups(computer.counts);
   const note =
     computer.status === "offline"
-      ? gt`The sidebar shows what it had when it was last connected. New chats and bots wait until it is back.`
+      ? gt`The sidebar shows what it had when it was last connected. New chats wait until it is back.`
       : computer.unsupported
         ? gt`It runs an older Cue that can't connect. The sidebar shows what it had before; update it to see the rest.`
         : computer.status === "outdated"

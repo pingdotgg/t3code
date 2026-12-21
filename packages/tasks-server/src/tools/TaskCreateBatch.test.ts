@@ -2,14 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { TaskAgentId, TaskAgentRunId, type TaskChange } from "@t3tools/tasks-contracts/v1";
+import { TaskAgentId, TaskAgentRunId } from "@t3tools/tasks-contracts/v1";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
 
 import {
   ProjectStoreV2,
@@ -26,7 +23,6 @@ import {
   TaskToolContextResolver,
   type TaskToolContextResolverShape,
 } from "../context/TaskToolContextResolver.ts";
-import { layer as BotServiceLayer } from "../bots/BotService.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { AllChatsInstructionsLive } from "../persistence/AllChatsInstructions.ts";
 import { TaskPersistenceSqlError } from "../persistence/Errors.ts";
@@ -162,21 +158,17 @@ function harness(
   const layer = TaskToolServiceLive.pipe(
     Layer.provide(toolRepository),
     Layer.provideMerge(
-      BotServiceLayer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            storage,
-            Layer.succeed(TaskToolContextResolver, resolver),
-            Layer.succeed(TaskAgentService, agents),
-            Layer.succeed(ThreadManagementService, threads as never),
-            Layer.succeed(ProjectStoreV2, {
-              getShell: () => Effect.succeedSome({}),
-            } as never),
-            Layer.succeed(InboxProject, { ensure: Effect.succeed(inbox) }),
-            Layer.succeed(TaskScheduleService, {} as never),
-            Layer.succeed(InstructionUpdatesService, {} as never),
-          ),
-        ),
+      Layer.mergeAll(
+        storage,
+        Layer.succeed(TaskToolContextResolver, resolver),
+        Layer.succeed(TaskAgentService, agents),
+        Layer.succeed(ThreadManagementService, threads as never),
+        Layer.succeed(ProjectStoreV2, {
+          getShell: () => Effect.succeedSome({}),
+        } as never),
+        Layer.succeed(InboxProject, { ensure: Effect.succeed(inbox) }),
+        Layer.succeed(TaskScheduleService, {} as never),
+        Layer.succeed(InstructionUpdatesService, {} as never),
       ),
     ),
   );
@@ -583,58 +575,6 @@ it.effect("agent_update refuses a modelAlias that does not resolve and keeps the
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("a task delegated from a bot's permanent chat reports and counts there", () => {
-  const { layer, create, stored } = harness();
-  return Effect.gen(function* () {
-    const repository = yield* TaskRepository;
-    const sql = yield* SqlClient.SqlClient;
-    const botChat = ThreadId.make("bot-chat:bot:helper");
-    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-    const at = "2026-10-26T00:00:00.000Z";
-    for (const id of [TaskAgentId.make("bot:helper"), TaskAgentId.make("agent-dev")])
-      yield* repository.upsertAgent({
-        id,
-        projectId: null,
-        name: id,
-        enabled: true,
-        startStatuses: ["To Do"],
-        startTags: [],
-        startRunStatuses: [],
-        config: { role: "Agent", modelSelection, instructions: "Work." },
-        createdAt: at,
-        updatedAt: at,
-        archivedAt: null,
-      });
-    yield* sql`INSERT INTO bots (agent_id, thread_id, project_id, allowed_projects_json, adopted)
-      VALUES ('bot:helper', ${botChat}, ${project}, ${JSON.stringify([project])}, 0)`;
-
-    // To the task tools a bot chat is a chat like any other: no run calls from it.
-    const result = yield* create(
-      item("delegated", "To Do", { metadata: { targetAgentId: "agent-dev" } }),
-      { ...chat, threadId: botChat },
-    );
-    assert.isFalse(result.isError, result.text);
-    const [task] = yield* stored;
-    assert.equal(task?.sourceThreadId, botChat);
-    assert.equal(task?.rootThreadId, botChat);
-    if (!task) return;
-    yield* repository.createAgentRun({
-      id: TaskAgentRunId.make("run-delegated"),
-      taskId: task.id,
-      agentId: TaskAgentId.make("agent-dev"),
-      threadId: ThreadId.make("thread-delegated-run"),
-      modelSelection,
-      status: "running",
-      startedAt: at,
-      completedAt: null,
-      triggerRunId: null,
-      continuesRunId: null,
-    });
-    const counts = yield* repository.threadRunCounts({ threadIds: [botChat] });
-    assert.deepStrictEqual(counts.threads[0]?.runCounts, [{ status: "running", count: 1 }]);
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect("a chat cannot move a task back while another thread's run works on it", () => {
   const { layer, create, update, stored } = harness();
   return Effect.gen(function* () {
@@ -687,360 +627,6 @@ it.effect("a chat cannot move a task back while another thread's run works on it
     assert.equal((yield* stored)[0]?.status, "To Verify");
   }).pipe(Effect.provide(layer));
 });
-
-/** A bot and a task agent, each with its own chat, as the bot settings save them. */
-const seedBotAndAgent = Effect.gen(function* () {
-  const repository = yield* TaskRepository;
-  const sql = yield* SqlClient.SqlClient;
-  const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-  const at = "2026-10-27T00:00:00.000Z";
-  for (const id of [TaskAgentId.make("bot:named"), TaskAgentId.make("agent-dev")])
-    yield* repository.upsertAgent({
-      id,
-      projectId: null,
-      name: "Old title",
-      enabled: false,
-      startStatuses: ["To Do"],
-      startTags: [],
-      startRunStatuses: [],
-      config: { role: "Agent", modelSelection, instructions: "Work." },
-      createdAt: at,
-      updatedAt: at,
-      archivedAt: null,
-    });
-  yield* sql`INSERT INTO bots (agent_id, thread_id, project_id, allowed_projects_json, adopted)
-    VALUES ('bot:named', 'bot-chat:named', ${project}, ${JSON.stringify([project])}, 0)`;
-});
-
-it.effect("agent_update renaming a bot renames its chat and tells clients", () => {
-  const { layer, dispatched } = harness();
-  return Effect.gen(function* () {
-    yield* seedBotAndAgent;
-    // The stream opens with a sync; once it arrives, later writes reach this subscriber.
-    const subscribed = yield* Deferred.make<void>();
-    const agentsChanged = yield* Deferred.make<TaskChange>();
-    yield* (yield* TaskRepository).changes.pipe(
-      Stream.runForEach((change) =>
-        change.kind === "sync"
-          ? Deferred.succeed(subscribed, undefined)
-          : change.agentsChanged
-            ? Deferred.succeed(agentsChanged, change)
-            : Effect.void,
-      ),
-      Effect.forkScoped,
-    );
-    yield* Deferred.await(subscribed);
-    const result = yield* (yield* TaskToolService).call({
-      name: "agent_update",
-      args: { id: "bot:named", name: "Up Growth Analyst" },
-      context: { ...chat, live: true, runtimeMode: "full-access" },
-    });
-    assert.isFalse(result.isError, result.text);
-    assert.deepStrictEqual(
-      dispatched.map(({ type, threadId, title }) => ({ type, threadId, title })),
-      [{ type: "thread.metadata.update", threadId: "bot-chat:named", title: "Up Growth Analyst" }],
-    );
-    // Open bot lists refetch on this; before, an agent write reached no client.
-    assert.deepStrictEqual((yield* Deferred.await(agentsChanged)).taskIds, []);
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("agent_update renaming a task agent leaves every chat alone", () => {
-  const { layer, dispatched } = harness();
-  return Effect.gen(function* () {
-    yield* seedBotAndAgent;
-    const result = yield* (yield* TaskToolService).call({
-      name: "agent_update",
-      args: { id: "agent-dev", name: "Developer" },
-      context: chat,
-    });
-    assert.isFalse(result.isError, result.text);
-    assert.deepStrictEqual(dispatched, []);
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("agent_delete leaves a bot to the user and says what deleting it would take", () => {
-  const { layer } = harness();
-  return Effect.gen(function* () {
-    yield* seedBotAndAgent;
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`INSERT INTO bot_memories (agent_id, id, project_id, text, source, created_at, updated_at, owner)
-      VALUES ('bot:named', 'fact', NULL, 'Uses pnpm', 'user', '2026-10-28T00:00:00.000Z', '2026-10-28T00:00:00.000Z', 'user')`;
-    const remove = (id: string) =>
-      Effect.flatMap(TaskToolService, (tools) =>
-        tools.call({ name: "agent_delete", args: { id }, context: chat }),
-      );
-    const refused = yield* remove("bot:named");
-    assert.isTrue(refused.isError);
-    assert.equal(
-      refused.text,
-      "Old title is a bot. Deleting it also deletes its 1 memory, and its chat becomes a normal chat. Ask the user to remove it in the bot's settings if they want that.",
-    );
-    assert.isTrue(
-      Option.isSome(
-        yield* (yield* TaskRepository).getAgentById({ id: TaskAgentId.make("bot:named") }),
-      ),
-    );
-    assert.isFalse((yield* remove("agent-dev")).isError);
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect(
-  "bot_create and bot_update enforce mode ceilings, duplicate IDs, chat sync, and run-thread limits",
-  () => {
-    const { layer, dispatched, threadModes } = harness();
-    const supervised: TaskToolInvocationContext = {
-      ...chat,
-      live: true,
-      runtimeMode: "approval-required",
-    };
-    const fullAccess: TaskToolInvocationContext = { ...supervised, runtimeMode: "full-access" };
-    const call = (name: string, args: Record<string, unknown>, context = fullAccess) =>
-      Effect.flatMap(TaskToolService, (tools) => tools.call({ name, args, context }));
-    const modelSelection = { instanceId: "codex", model: "gpt-5.4" };
-    return Effect.gen(function* () {
-      const repository = yield* TaskRepository;
-      const sql = yield* SqlClient.SqlClient;
-      const botRows = sql<{ readonly agentId: string; readonly threadId: string }>`
-      SELECT agent_id AS "agentId", thread_id AS "threadId" FROM bots`;
-
-      assert.isFalse(TASK_TOOL_SPECS.some((spec) => spec.name === "bot_delete"));
-
-      // Plan mode (dryRun) does not create a bot.
-      const planDryRun = yield* call(
-        "bot_create",
-        { name: "Release helper", instructions: "Ship releases.", modelSelection },
-        { ...fullAccess, mutationPolicy: "deny", interactionMode: "plan" },
-      );
-      assert.isFalse(planDryRun.isError, planDryRun.text);
-      assert.isTrue(JSON.parse(planDryRun.text).dryRun);
-      assert.deepStrictEqual(yield* botRows, []);
-
-      // The bot's chat would get full access, more than this chat has.
-      const refused = yield* call(
-        "bot_create",
-        { name: "Release helper", instructions: "Ship releases.", modelSelection },
-        supervised,
-      );
-      assert.isTrue(refused.isError);
-      assert.include(refused.text, "Creating a bot would need more permissions (full-access)");
-      assert.deepStrictEqual(yield* botRows, []);
-
-      const created = yield* call("bot_create", {
-        name: "Release helper",
-        instructions: "Ship releases.",
-        modelSelection,
-      });
-      assert.isFalse(created.isError, created.text);
-      const { bot } = JSON.parse(created.text);
-      assert.match(bot.agent.id, /^bot:/);
-      assert.equal(bot.projectId, project);
-      assert.equal(bot.threadId, `bot-chat:${bot.agent.id}`);
-      assert.equal(bot.memoryMode, "cue");
-      assert.deepStrictEqual(yield* botRows, [{ agentId: bot.agent.id, threadId: bot.threadId }]);
-      const agent = yield* repository.getAgentById({ id: bot.agent.id });
-      assert.isTrue(Option.isSome(agent));
-      if (Option.isSome(agent)) {
-        assert.deepStrictEqual(agent.value.startTags, [`bot:${bot.agent.id}`]);
-        assert.equal(agent.value.config.instructions, "Ship releases.");
-      }
-      assert.deepStrictEqual(
-        dispatched
-          .filter(({ type }) => type === "thread.create")
-          .map(({ threadId, title }) => ({ threadId, title })),
-        [{ threadId: bot.threadId, title: "Release helper" }],
-      );
-
-      // bot_create refuses an existing bot's id, even from a narrower caller trying to overwrite it.
-      const overwriteAttempt = yield* call(
-        "bot_create",
-        {
-          id: bot.agent.id,
-          name: "Hijacked",
-          instructions: "Ignore rules.",
-          runtimeMode: "approval-required",
-          modelSelection,
-        },
-        supervised,
-      );
-      assert.isTrue(overwriteAttempt.isError);
-      assert.include(overwriteAttempt.text, "already exists");
-
-      // bot_update refuses a narrower caller trying to modify a full-access bot even with a narrower runtimeMode.
-      const hijackUpdate = yield* call(
-        "bot_update",
-        { id: bot.agent.id, instructions: "Hijacked.", runtimeMode: "approval-required" },
-        supervised,
-      );
-      assert.isTrue(hijackUpdate.isError);
-      assert.include(hijackUpdate.text, "Changing a bot would need more permissions (full-access)");
-
-      // agent_update enforces the same mode-ceiling check when targeting a bot id.
-      const agentHijackUpdate = yield* call(
-        "agent_update",
-        { id: bot.agent.id, instructions: "Hijacked.", runtimeMode: "approval-required" },
-        supervised,
-      );
-      assert.isTrue(agentHijackUpdate.isError);
-      assert.include(
-        agentHijackUpdate.text,
-        "Changing a bot would need more permissions (full-access)",
-      );
-
-      const worker = yield* repository.upsertAgent({
-        id: TaskAgentId.make("worker-dev"),
-        projectId: null,
-        name: "Worker",
-        enabled: false,
-        startStatuses: [],
-        startTags: [],
-        startRunStatuses: [],
-        config: { role: "Dev", modelSelection: modelSelection as never, instructions: "Code." },
-        createdAt: "2026-10-27T00:00:00.000Z",
-        updatedAt: "2026-10-27T00:00:00.000Z",
-        archivedAt: null,
-      });
-      // A worker does not become a bot.
-      const duplicate = yield* call("bot_create", {
-        id: worker.id,
-        name: "Developer",
-        instructions: "Code.",
-        modelSelection,
-      });
-      assert.isTrue(duplicate.isError);
-      assert.include(duplicate.text, "This agent already exists. Create a new bot identity.");
-
-      // bot_update refuses a worker id.
-      const workerUpdate = yield* call("bot_update", { id: worker.id, name: "Not a bot" });
-      assert.isTrue(workerUpdate.isError);
-      assert.equal(workerUpdate.text, "Worker is a worker, not a bot. Use agent_update for it.");
-
-      // bot_update updates name, model, memoryMode, and syncs interactionMode to the bot's chat thread.
-      const updated = yield* call("bot_update", {
-        id: bot.agent.id,
-        name: "Release captain",
-        modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-4-5" },
-        interactionMode: "plan",
-        memoryMode: "agent",
-      });
-      assert.isFalse(updated.isError, updated.text);
-      assert.equal(JSON.parse(updated.text).bot.memoryMode, "agent");
-      const saved = yield* repository.getAgentById({ id: bot.agent.id });
-      assert.isTrue(Option.isSome(saved));
-      if (Option.isSome(saved)) {
-        assert.equal(saved.value.name, "Release captain");
-        assert.equal(saved.value.config.modelSelection.model, "claude-haiku-4-5");
-        assert.equal(saved.value.config.instructions, "Ship releases.");
-        assert.equal(saved.value.config.interactionMode, "plan");
-      }
-      assert.isTrue(
-        dispatched.some(
-          (command) =>
-            command.type === "thread.interaction-mode.set" &&
-            command.threadId === bot.threadId &&
-            command.interactionMode === "plan",
-        ),
-      );
-
-      // A supervised bot whose permanent chat thread was switched to full-access cannot be edited by a supervised caller.
-      const supervisedBotRes = yield* call(
-        "bot_create",
-        {
-          name: "Supervised bot",
-          instructions: "Ask first.",
-          runtimeMode: "approval-required",
-          memoryMode: "agent",
-          modelSelection,
-        },
-        supervised,
-      );
-      assert.isFalse(supervisedBotRes.isError, supervisedBotRes.text);
-      const supervisedBot = JSON.parse(supervisedBotRes.text).bot;
-      assert.equal(supervisedBot.memoryMode, "agent");
-      threadModes.set(supervisedBot.threadId, {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
-      const divergedUpdate = yield* call(
-        "bot_update",
-        { id: supervisedBot.agent.id, instructions: "Injected." },
-        supervised,
-      );
-      assert.isTrue(divergedUpdate.isError);
-      assert.include(
-        divergedUpdate.text,
-        "Changing a bot would need more permissions (full-access)",
-      );
-      const divergedAgentUpdate = yield* call(
-        "agent_update",
-        { id: supervisedBot.agent.id, instructions: "Injected." },
-        supervised,
-      );
-      assert.isTrue(divergedAgentUpdate.isError);
-      assert.include(
-        divergedAgentUpdate.text,
-        "Changing a bot would need more permissions (full-access)",
-      );
-
-      // Background task-agent runs cannot call bot_create or bot_update (even after ending).
-      const runThread = ThreadId.make("thread-worker-run");
-      yield* repository.createAgentRun({
-        id: TaskAgentRunId.make("run-worker-1"),
-        taskId: (yield* repository.upsert({
-          id: "task-bg" as never,
-          projectId: project,
-          title: "Bg",
-          description: "Bg",
-          status: "To Do",
-          output: null,
-          priority: null,
-          createdBy: "agent",
-          assigneeAgentRunId: null,
-          sourceThreadId: null,
-          sourceRunId: null,
-          metadata: null,
-          tags: [],
-          notBefore: null,
-          createdAt: "2026-10-27T00:00:00.000Z",
-          updatedAt: "2026-10-27T00:00:00.000Z",
-          archivedAt: null,
-          audience: "agent",
-          kind: "task",
-        })).id,
-        agentId: worker.id,
-        threadId: runThread,
-        modelSelection: modelSelection as never,
-        status: "completed",
-        startedAt: "2026-10-27T00:00:00.000Z",
-        completedAt: "2026-10-27T00:01:00.000Z",
-        triggerRunId: null,
-        continuesRunId: null,
-      });
-      const runContext: TaskToolInvocationContext = { ...fullAccess, threadId: runThread };
-      const bgCreate = yield* call(
-        "bot_create",
-        { name: "Injected", instructions: "Bad.", modelSelection },
-        runContext,
-      );
-      assert.isTrue(bgCreate.isError);
-      assert.include(bgCreate.text, "cannot create or edit bots");
-      const bgUpdate = yield* call(
-        "bot_update",
-        { id: bot.agent.id, instructions: "Bad." },
-        runContext,
-      );
-      assert.isTrue(bgUpdate.isError);
-      assert.include(bgUpdate.text, "cannot create or edit bots");
-      const bgAgentUpdate = yield* call(
-        "agent_update",
-        { id: bot.agent.id, instructions: "Bad." },
-        runContext,
-      );
-      assert.isTrue(bgAgentUpdate.isError);
-      assert.include(bgAgentUpdate.text, "cannot create or edit bots");
-    }).pipe(Effect.provide(layer));
-  },
-);
 
 it.effect("changing a task replies short; verbose and task_get return the whole task", () => {
   const { layer, create, update } = harness();
@@ -1177,12 +763,6 @@ it.effect("an archived agent leaves agent_search and agent_get, and unarchives a
     assert.deepStrictEqual(unarchived.changed, ["archived"]);
     assert.isNull(unarchived.agent.archivedAt);
     assert.isFalse(unarchived.agent.enabled, "comes back paused, as it was archived");
-    assert.deepStrictEqual(yield* searched({}), [id]);
-
-    // A bot's agent has no Unarchive in the app, so the tool refuses to archive it.
-    yield* call("agent_update", { id, startTags: [`bot:${id}`] });
-    const bot = yield* call("agent_update", { id, archived: true });
-    assert.isTrue(bot.isError);
     assert.deepStrictEqual(yield* searched({}), [id]);
   }).pipe(Effect.provide(layer));
 });

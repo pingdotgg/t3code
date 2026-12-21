@@ -47,7 +47,6 @@ import { TaskToolService, TaskToolServiceLive } from "./TaskToolService.ts";
 import type { TaskToolInvocationContext } from "./TaskToolTypes.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { TaskScheduleService } from "../schedule/TaskScheduleService.ts";
-import { BotService } from "../bots/BotService.ts";
 import { InstructionFilesService } from "../instructions/InstructionFilesService.ts";
 import { InstructionUpdatesService } from "../instructionUpdates/InstructionUpdatesService.ts";
 
@@ -126,7 +125,6 @@ async function harness(options: { readonly allChats?: string } = {}) {
         Layer.succeed(TaskScheduleService, {} as never),
         Layer.succeed(InstructionFilesService, {} as never),
         Layer.succeed(InstructionUpdatesService, {} as never),
-        Layer.succeed(BotService, {} as never),
         Layer.succeed(ProjectStoreV2, {
           getShell: (id: string) =>
             Effect.succeed(

@@ -70,7 +70,6 @@ import { ListEmptyState } from "./ListEmptyState.tsx";
 import { GroupCount } from "./TaskStatusGroups.tsx";
 import { IconAction } from "../planner/ui/IconAction.tsx";
 import { LazyMarkdownEditor } from "../markdown/LazyMarkdownEditor.tsx";
-import { isBotAgent } from "../bots/botData.tsx";
 import { agentUpsertInput, setAgentArchived } from "./agentUpsert.ts";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
 
@@ -352,14 +351,12 @@ export function AgentsView(props: AgentsViewProps) {
       ) ?? editTarget)
     : null;
   const isCreateMode = viewMode?.kind === "create";
-  // Bots have their own sidebar section and settings page. Deep links still
-  // resolve against `props.agents`.
   const listedAgents = useMemo(
-    () => props.agents.filter((agent) => !isBotAgent(agent) && agent.archivedAt === null),
+    () => props.agents.filter((agent) => agent.archivedAt === null),
     [props.agents],
   );
   const archivedAgents = useMemo(
-    () => props.agents.filter((agent) => !isBotAgent(agent) && agent.archivedAt !== null),
+    () => props.agents.filter((agent) => agent.archivedAt !== null),
     [props.agents],
   );
   const [archivedOpen, setArchivedOpen] = useState(false);

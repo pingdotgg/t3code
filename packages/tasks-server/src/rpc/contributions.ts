@@ -47,7 +47,6 @@ import {
   armAutomationSchedule,
   normalizeAutomationTemplate,
 } from "../automations/automationWrites.ts";
-import { BotService } from "../bots/BotService.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { checkMachineTools, updateMachineTools } from "../machineTools/MachineTools.ts";
 import { InstructionFilesService } from "../instructions/InstructionFilesService.ts";
@@ -507,8 +506,6 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                 ),
               });
               yield* taskAgents.scheduleAgentChanged({ agent, reason: "upserted" });
-              if (Option.isSome(existing) && existing.value.name !== agent.name)
-                yield* (yield* BotService).nameChat(agent.id);
               if (Option.isNone(existing))
                 yield* (yield* makeFirstUseRecorder)("app.first_agent_created", { via: "app" });
               return agent;

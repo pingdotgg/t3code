@@ -115,16 +115,16 @@ describe("computer outages", () => {
   });
 
   it("lets an unreachable computer's one card stand for its other problems", () => {
-    const bots = { environmentId: mini, id: "bots:list" };
+    const workers = { environmentId: mini, id: "workers:list" };
     const tasks = { environmentId: laptop, id: "tasks:list" };
-    expect(withoutUnreachableComputers([bots, tasks], new Map([[mini, 0]]))).toEqual([tasks]);
+    expect(withoutUnreachableComputers([workers, tasks], new Map([[mini, 0]]))).toEqual([tasks]);
   });
 });
 
 describe("backgroundNoticeHref", () => {
   it("opens the link on the computer the notice came from, keeping its own query", () => {
-    expect(backgroundNoticeHref("/bots?bot=bot%3Aa", EnvironmentId.make("env-1"))).toBe(
-      "/bots?bot=bot%3Aa&environment=env-1",
+    expect(backgroundNoticeHref("/workers?agent=a", EnvironmentId.make("env-1"))).toBe(
+      "/workers?agent=a&environment=env-1",
     );
   });
 });

@@ -16,10 +16,6 @@ import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { TaskRunsNotificationCard } from "./TaskRunsNotificationCard";
-import {
-  hasProductNotificationCard,
-  ProductNotificationCard,
-} from "../../product/ProductNotificationCard";
 import { providerFailureActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { ErrorDetails } from "~/components/errors/ErrorDetails";
 import {
@@ -525,9 +521,6 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       />
     );
   }
-  if (item?.type === "notification" && hasProductNotificationCard(item.source.kind)) {
-    return <ProductNotificationCard item={item} createdAt={props.workEntry.createdAt} />;
-  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
@@ -771,7 +764,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 {action === "retry" ? <RotateCcwIcon aria-hidden /> : null}
                 {action === "switch_model"
                   ? gt`Switch provider or model`
-                  : action === "open_settings" || action === "open_bot_settings"
+                  : action === "open_settings"
                     ? gt`Open settings`
                     : // Retry sends now; the label already says when the limit resets.
                       gt`Retry`}

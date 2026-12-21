@@ -134,6 +134,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        { id: "SettingsBots", icon: "robot", label: gt`Bots`, target: "SettingsBots" },
         {
           id: "SettingsNotifications",
           icon: "bell.badge",

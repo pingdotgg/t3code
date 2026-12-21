@@ -28,10 +28,7 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
-import {
-  isTimelineMinimapTickInView,
-  useTimelineMinimapTicks,
-} from "../../timelineMinimapDays/timelineMinimapDays";
+import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -884,7 +881,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
-  const minimapItems = useTimelineMinimapTicks(rows, listIdentityKey);
+  const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex = restoringThreadPosition
     ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
@@ -1099,16 +1096,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
     for (const [index, item] of minimapItems.entries()) {
-      // A bot chat's day tick spans its own rows; any other tick spans its turn.
-      const inView =
-        item.lastRowIndex === undefined
-          ? isTimelineMinimapTurnVisible(
-              item.rowIndex,
-              minimapItems[index + 1]?.rowIndex,
-              visibleRange.start,
-              visibleRange.end,
-            )
-          : isTimelineMinimapTickInView(item, visibleRange.start, visibleRange.end);
+      const inView = isTimelineMinimapTurnVisible(
+        item.rowIndex,
+        minimapItems[index + 1]?.rowIndex,
+        visibleRange.start,
+        visibleRange.end,
+      );
       if (!inView) continue;
       const strip = minimapStripMap.get(item.id);
       if (strip) stripsInView.add(strip);

@@ -13,7 +13,7 @@ const NUMBER_BUTTON_CLASS =
 
 /**
  * Run counts as bare numbers in their status colours, in badge order. Sidebar
- * thread, bot and computer rows, the task menu and the Tasks table render these.
+ * thread and computer rows, the task menu and the Tasks table render these.
  * With `onSelect`, each number is a button for its status.
  */
 export function RunCountNumbers<Group extends RunCountGroup>(props: {
@@ -58,11 +58,10 @@ export function runCountSummary(
 }
 
 /**
- * The compact sidebar's run count pill, over a bot's face or a computer's icon:
+ * The compact sidebar's run count pill, over a computer's icon:
  * light in either theme. Its owner places it and adds any interaction.
  */
-export const RUN_COUNT_PILL_SURFACE = "bg-neutral-200 dark:bg-neutral-100";
-export const RUN_COUNT_PILL = `flex h-[18px] flex-none items-center gap-1 rounded-full px-[5.5px] text-[11.5px] leading-[18px] font-semibold tabular-nums ${RUN_COUNT_PILL_SURFACE}`;
+export const RUN_COUNT_PILL = `flex h-[18px] flex-none items-center gap-1 rounded-full px-[5.5px] text-[11.5px] leading-[18px] font-semibold tabular-nums bg-neutral-200 dark:bg-neutral-100`;
 
 /** A group's status colour as the light theme draws it, for the pill. */
 export function onLightRunCountGroup<Group extends RunCountGroup>(group: Group): Group {

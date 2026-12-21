@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useSidebar } from "../ui/sidebar";
 
 /**
- * Every navigation closes the phone sidebar sheet, so a picked bot, thread or page shows at
+ * Every navigation closes the phone sidebar sheet, so a picked page, thread or page shows at
  * once. onBeforeNavigate also fires for a tap on the entry already open, which loads the same
  * address again. A menu or popover that does not navigate leaves the sheet open.
  */

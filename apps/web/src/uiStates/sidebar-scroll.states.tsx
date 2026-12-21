@@ -2,7 +2,6 @@ import "../adaptiveSidebar/adaptiveSidebar.css";
 
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
-import { BotsSection } from "@t3tools/tasks-web/bots";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -26,17 +25,16 @@ import {
   type SidebarCompactThreadRowProps,
 } from "../sidebarThreadRow/SidebarCompactThreadRow";
 import { act } from "../../test/render";
-import { ENVIRONMENT_ID, HOUR, PROJECTS, at, bot, threadShell } from "./sidebarRowFixtures";
+import { HOUR, PROJECTS, at, threadShell } from "./sidebarRowFixtures";
 import { captureUiStateSheet, type UiState } from "./uiStateSheet";
 
 /*
  * The whole thread sidebar in a short window. It copies the composition of
- * `components/Sidebar.tsx`, whose data and stores a sheet cannot load, and draws
- * tasks-web's Bots section over a fixture list, as `SidebarBots` does.
+ * `components/Sidebar.tsx`, whose data and stores a sheet cannot load.
  */
 
-// Data sources, not UI, as in the sidebar-rows sheet: the projects, server config and
-// bot chat shells the app would load, and the Tasks server's run counts.
+// Data sources, not UI, as in the sidebar-rows sheet: the projects and server
+// config the app would load, and the Tasks server's run counts.
 vi.mock("../state/entities", async (importOriginal) => {
   const fixtures = await import("./sidebarRowFixtures");
   return {
@@ -46,10 +44,7 @@ vi.mock("../state/entities", async (importOriginal) => {
       new Map([
         [fixtures.ENVIRONMENT_ID, { scratchWorkspaceRoot: fixtures.SCRATCH_WORKSPACE_ROOT }],
       ]),
-    useThreadShell: (ref: { readonly threadId: string } | null) => {
-      const wire = ref ? fixtures.BOT_CHAT_WIRE[ref.threadId] : undefined;
-      return ref && wire ? fixtures.threadShell(ref.threadId, "Chat", wire) : null;
-    },
+    useThreadShell: () => null,
   };
 });
 vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOriginal) => {
@@ -90,21 +85,6 @@ const PROJECT_GROUPS: ReadonlyArray<SidebarProjectSnapshot> = PROJECTS.map((proj
   remoteEnvironmentLabels: [],
 })) as unknown as ReadonlyArray<SidebarProjectSnapshot>;
 
-const BOTS = [
-  bot("bot-idle", "Scout"),
-  bot("bot-working", "Builder"),
-  bot("bot-attention", "Reviewer"),
-  bot("bot-runs", "Planner"),
-  bot("bot-writer", "Writer"),
-];
-/** As many bots as the user who found the column could not scroll. */
-const MANY_BOTS = [
-  ...BOTS,
-  ...["Tester", "Designer", "Analyst", "Editor", "Scheduler", "Researcher", "Translator"].map(
-    (name) => bot(`bot-${name.toLowerCase()}`, name),
-  ),
-];
-
 const PINNED = ["Release checklist", "Weekly planning", "Pricing page copy"];
 const THREADS = [
   "Fix flaky checkout test",
@@ -122,7 +102,7 @@ const THREADS = [
   "Rotate the relay certificate",
   "Clean up the task queue",
   "Check the nightly build",
-  "Sketch the bots page",
+  "Sketch the reports page",
   "Measure the cold start",
   "Rename the settings sections",
   "Audit the analytics events",
@@ -171,7 +151,6 @@ function TrafficLights() {
 function WholeSidebar(props: {
   readonly height: number;
   readonly compact?: boolean;
-  readonly bots?: typeof BOTS;
   /** The desktop's translucent sidebar over a picture, as vibrancy shows it. */
   readonly translucent?: boolean;
 }) {
@@ -224,15 +203,6 @@ function WholeSidebar(props: {
               />
               <ProductSidebarNavigation />
               <SidebarProjectsSection projectGroups={PROJECT_GROUPS} onAddProject={noop} loaded />
-              <BotsSection
-                lists={[
-                  {
-                    environmentId: ENVIRONMENT_ID,
-                    bots: props.bots ?? BOTS,
-                    loaded: true,
-                  },
-                ]}
-              />
               <SidebarThreadsSectionHeader
                 onNewThread={noop}
                 currentEnvironmentId={null}
@@ -315,8 +285,9 @@ const threadRowTitled = (title: string) => (cell: HTMLElement) =>
     row.textContent?.includes(title),
   )!;
 
+const LIST_ROWS = "[data-sidebar=menu-button]:not([data-sidebar=footer] *)";
 const nthListRow = (index: number) => (cell: HTMLElement) =>
-  cell.querySelectorAll<HTMLElement>("[data-sidebar-list-row]")[index]!;
+  cell.querySelectorAll<HTMLElement>(LIST_ROWS)[index]!;
 
 async function scrollToEnd(cell: HTMLElement) {
   const scroll = scroller(cell);
@@ -368,15 +339,15 @@ function wheelOver(row: (cell: HTMLElement) => HTMLElement, deltaY: number) {
 
 async function wheelToEnd(cell: HTMLElement) {
   const column = scroller(cell);
-  await wheelOver(nthListRow(2), 4000)(cell);
+  await wheelOver(nthListRow(1), 4000)(cell);
   await vi.waitFor(() => expect(column.scrollTop).toBe(column.scrollHeight - column.clientHeight));
   const box = column.getBoundingClientRect();
-  const bots = cell.querySelectorAll<HTMLElement>("[data-sidebar-list-row]");
+  const rows = cell.querySelectorAll<HTMLElement>(LIST_ROWS);
   const footerButtons = cell.querySelectorAll<HTMLElement>(
     "[data-sidebar=footer] [data-sidebar=menu-button]",
   );
   for (const target of [
-    bots[bots.length - 1]!,
+    rows[rows.length - 1]!,
     cell.querySelector<HTMLElement>("[data-sidebar-compact-new-thread]")!,
     cell.querySelector<HTMLElement>("[data-track='sidebar.settings']")!,
     footerButtons[footerButtons.length - 1]!,
@@ -393,7 +364,7 @@ const COMPACT_STATES: ReadonlyArray<UiState> = [
     render: () => <WholeSidebar height={700} compact />,
   },
   {
-    name: "icon column, 420px tall, scrolled: a bot half faded under the titlebar row",
+    name: "icon column, 420px tall, scrolled: a row half faded under the titlebar row",
     render: () => <WholeSidebar height={420} compact />,
     settle: scrollRowUnderTitlebar(nthListRow(1)),
   },
@@ -403,13 +374,13 @@ const COMPACT_STATES: ReadonlyArray<UiState> = [
     settle: scrollToEnd,
   },
   {
-    name: "icon column, 700px tall, 12 bots, wheeled over a bot: the whole column scrolls",
-    render: () => <WholeSidebar height={700} compact bots={MANY_BOTS} />,
-    settle: wheelOver(nthListRow(4), 160),
+    name: "icon column, 420px tall, wheeled over a row: the whole column scrolls",
+    render: () => <WholeSidebar height={420} compact />,
+    settle: wheelOver(nthListRow(1), 160),
   },
   {
-    name: "icon column, 700px tall, 12 bots, wheeled to the end: the last bot, New thread and the footer",
-    render: () => <WholeSidebar height={700} compact bots={MANY_BOTS} />,
+    name: "icon column, 420px tall, wheeled to the end: the last row, New thread and the footer",
+    render: () => <WholeSidebar height={420} compact />,
     settle: wheelToEnd,
   },
 ];

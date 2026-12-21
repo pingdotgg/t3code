@@ -5,7 +5,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { AntigravityIcon, ClaudeAI, OpenAI } from "../components/Icons";
 import { ProviderPackageIcon } from "../components/chat/ProviderPackageIcon";
-import hermesLogo from "../components/mcp/logos/hermes.png";
+import { MCP_APP_LOGOS } from "../components/mcp/mcpAppLogos";
 import { providerClients } from "../components/settings/providerDriverMeta";
 import { InlineButton } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
@@ -384,7 +384,13 @@ const TILES: ReadonlyArray<{
     name: "Hermes",
     rotate: 8,
     lift: -3,
-    mark: <img src={hermesLogo} alt="" className="size-full rounded-[inherit] object-cover" />,
+    mark: (
+      <img
+        src={MCP_APP_LOGOS["hermes-agent"]}
+        alt=""
+        className="size-full rounded-[inherit] object-cover"
+      />
+    ),
   },
 ];
 

@@ -127,15 +127,6 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 // Feature RPCs are outside the core WS group, so the server's core scope table must not
 // list them; their server contributions declare the same scopes.
 const CLIENT_GUARDED_FEATURE_RPC_SCOPES = {
-  "cue.bots.v1.save": AuthOrchestrationOperateScope,
-  "cue.bots.v1.remove": AuthOrchestrationOperateScope,
-  "cue.bots.v1.remember": AuthOrchestrationOperateScope,
-  "cue.bots.v1.forget": AuthOrchestrationOperateScope,
-  "cue.bots.v1.acceptProposal": AuthOrchestrationOperateScope,
-  "cue.bots.v1.rejectProposal": AuthOrchestrationOperateScope,
-  "cue.bots.v1.assign": AuthOrchestrationOperateScope,
-  "cue.bots.v1.extract": AuthOrchestrationOperateScope,
-  "cue.bots.v1.mention": AuthOrchestrationOperateScope,
   "cue.user-surveys.v1.report": AuthOrchestrationOperateScope,
   "cue.user-surveys.v1.feedback": AuthOrchestrationOperateScope,
 } as const;

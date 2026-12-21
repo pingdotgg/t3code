@@ -496,13 +496,13 @@ const NOTICE_STATES: ReadonlyArray<UiState> = [
   bell("three notices: Clear all, error, warning, info", { notices: [INFO, WARNING, ERROR] }),
 ];
 
-const BOTS_DID_NOT_LOAD: ClientNoticeInput = {
-  id: "bots:list",
+const WORKERS_DID_NOT_LOAD: ClientNoticeInput = {
+  id: "workers:list",
   environmentId: ENVIRONMENT_ID,
   severity: "error",
-  title: "Bots didn't load on {computer}",
+  title: "Workers didn't load on {computer}",
   message: "The list shows what it had before.",
-  detail: "Bots are temporarily unavailable: the database is locked.",
+  detail: "Workers are temporarily unavailable: the database is locked.",
 };
 const TASKS_DID_NOT_LOAD_ON_STUDIO: ClientNoticeInput = {
   id: "tasks:list",
@@ -515,7 +515,7 @@ const TASKS_DID_NOT_LOAD_ON_STUDIO: ClientNoticeInput = {
 
 const CLIENT_STATES: ReadonlyArray<UiState> = [
   bell("a list didn't load: red tile, Retry and Details", {
-    clientNotices: [BOTS_DID_NOT_LOAD],
+    clientNotices: [WORKERS_DID_NOT_LOAD],
   }),
   bell("a computer stays unreachable: amber tile, Retry and Connections", {
     outages: [STUDIO_ID],
@@ -525,11 +525,11 @@ const CLIENT_STATES: ReadonlyArray<UiState> = [
   }),
   bell("an unreachable computer's card stands for its failed lists", {
     outages: [STUDIO_ID],
-    clientNotices: [BOTS_DID_NOT_LOAD, TASKS_DID_NOT_LOAD_ON_STUDIO],
+    clientNotices: [WORKERS_DID_NOT_LOAD, TASKS_DID_NOT_LOAD_ON_STUDIO],
   }),
   bell("this client's cards beside a server notice", {
     notices: [WARNING],
-    clientNotices: [BOTS_DID_NOT_LOAD],
+    clientNotices: [WORKERS_DID_NOT_LOAD],
   }),
 ];
 

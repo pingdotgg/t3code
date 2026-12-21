@@ -13,7 +13,6 @@
   [data-app-sidebar]
   :is(
     [data-sidebar="menu-button"],
-    [data-sidebar-list-row],
     [data-sidebar-compact-search],
     [data-sidebar-compact-new-thread]
   ) {
@@ -26,22 +25,11 @@
 }
 [data-sidebar-compact="true"]
   [data-app-sidebar]
-  :is([data-sidebar="menu-button"], [data-sidebar-list-row]):not([data-sidebar="footer"] *)
+  [data-sidebar="menu-button"]:not([data-sidebar="footer"] *)
   > :not(:first-child) {
   display: none;
 }
 
-/* Glyphs and project tiles keep their standard size; bot faces about 50px (drawn at 20px in a 16px slot). */
-[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-list-row] > :first-child {
-  zoom: 2.53;
-}
-/* A bot's target is as wide as the traffic lights (60px), its face about 50px. */
-[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-list-row] {
-  width: 3.75rem;
-  height: 3.75rem;
-  border-radius: 0.875rem;
-  overflow: visible;
-}
 /*
  * The full sidebar's footer icon buttons share its width equally, unless a labelled button
  * (Back on utility pages) is there. Checks buttons only: an open popover adds hidden spans.
@@ -63,7 +51,7 @@
   > [data-sidebar="menu-button"][data-size="icon"] {
   width: 100%;
 }
-/* The footer's last button sits as far from the bottom as the bots' targets from the sides. */
+/* The footer's last button sits as far from the bottom as the other buttons from the sides. */
 [data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar="footer"] {
   padding-bottom: 1rem;
 }

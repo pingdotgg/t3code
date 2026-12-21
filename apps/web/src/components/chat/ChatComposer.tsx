@@ -80,8 +80,6 @@ import { projectEnvironment } from "../../state/projects";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
-import { composerRecipientMention } from "../../composerRecipients/composerRecipients.logic";
-import { useComposerRecipientBanner } from "../../composerRecipients/composerRecipients";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
   detectPastedSecrets,
@@ -385,12 +383,6 @@ import {
   useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
-import {
-  compactComposerClass,
-  isComposerCompact,
-  useCompactPromptReachesFade,
-  useIsCompactComposerChat,
-} from "../../composerFooter/compactComposer";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -1473,7 +1465,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
-  const [hasLongPrompt, observeLongPrompt] = useCompactPromptReachesFade();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
@@ -2851,12 +2842,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "model" || item.type === "recipient") {
+    if (item.type === "model") {
       if (trigger.kind !== "path") return;
-      const replacement =
-        item.type === "recipient"
-          ? composerRecipientMention(item.recipientId)
-          : `${formatComposerModelMention(item.instanceId, item.model)} `;
+      const replacement = `${formatComposerModelMention(item.instanceId, item.model)} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3384,20 +3372,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
-  const isBotChat = useIsCompactComposerChat(environmentId, activeThreadId);
-  const isComposerCompactRow = isComposerCompact({
-    isBotChat,
-    enabled: settings.composerCompact,
-    hasMultilinePrompt,
-    hasLongPrompt,
-    hasAttachments: composerContextRecords.size > 0 || pendingSnapShotIds.length > 0,
-    hasPendingRequest: showComposerTopDrawer,
-    hasExpandedChrome:
-      isComposerModelPickerOpen ||
-      isDragOverComposer ||
-      composerSubmissionError !== null ||
-      providerInputSubmissionError !== null,
-  });
   // The collapsed mobile web composer keeps a second controls row inside the card.
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
@@ -3540,12 +3514,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
   const replyTo = composerDraft?.replyTo ?? null;
-  const recipientBannerItems = useComposerRecipientBanner(
-    environmentId,
-    activeThreadId,
-    prompt,
-    !activePendingProgress && !isEditingQueuedMessage,
-  );
   // A send waits for compressing images, so they count as attached.
   const holdsNoAttachedContext =
     composerImages.length + composerFiles.length + allPreparingComposerImages.length === 0 &&
@@ -3604,11 +3572,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems, ...recipientBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
-          ...recipientBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -5073,17 +5040,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
-      onPointerDownCapture={(event) => {
-        // A click anywhere on the compact row but its own controls puts the caret in its prompt.
-        if (!isComposerCompactRow) return;
-        const target = event.target;
-        if (!(target instanceof Element)) return;
-        if (target.closest('button, a, input, select, [role="button"], [role="menuitem"]')) return;
-        if (target.closest('[data-testid="composer-editor"]')) return;
-        event.preventDefault();
-        setIsComposerFocused(true);
-        scheduleComposerFocus();
-      }}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
@@ -5305,11 +5261,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               ref={(node) => {
                 setComposerMenuAnchor(node);
                 const stopObserving = observeWrappedPrompt(node);
-                const stopObservingLongPrompt = observeLongPrompt(node);
                 return () => {
                   setComposerMenuAnchor(null);
                   stopObserving?.();
-                  stopObservingLongPrompt?.();
                 };
               }}
               data-chat-composer-body="true"
@@ -5318,7 +5272,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 "pt-3.5 sm:pt-4",
                 composerLookClass("body"),
                 isComposerCollapsedMobile && "hidden",
-                compactComposerClass("body", isComposerCompactRow),
               )}
             >
               {isStashMenuOpen && !composerMenuOpen && (
@@ -5386,7 +5339,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
-                  compactComposerClass("prompt", isComposerCompactRow),
                 )}
               >
                 {previewFile && !speechInput.freezesEditor ? (
@@ -5428,13 +5380,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className={cn(
                       composerLookClass("editor"),
                       showMobilePendingAnswerActions && "max-sm:pb-12",
-                      compactComposerClass("editor", isComposerCompactRow),
                     )}
                     placeholderClassName={cn(
                       offeredPromptSuggestion === null
                         ? composerLookClass("placeholder")
                         : undefined,
-                      compactComposerClass("placeholder", isComposerCompactRow),
                     )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
@@ -5562,7 +5512,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         }
                       : null,
                     primaryActions: composerPrimaryActions,
-                    compact: isComposerCompactRow,
                     className: cn(
                       pendingUserInputs.length > 0 && "pt-2",
                       showMobilePendingAnswerActions &&

@@ -249,12 +249,6 @@ describe("hidden upstream features in the web app", () => {
     expect(areIssuesShown({ ...DEFAULT_CLIENT_SETTINGS, issuesEnabled: true })).toBe(true);
     expect(isProductSettingsSearchItemVisible({ id: "issues-page" })).toBe(true);
   });
-
-  it("offers Compact composer only with the Cue composer", () => {
-    expect(isProductSettingsSearchItemVisible({ id: "composer-compact" })).toBe(false);
-    product.hidden = true;
-    expect(isProductSettingsSearchItemVisible({ id: "composer-compact" })).toBe(true);
-  });
 });
 
 function renderSidebarHeader() {

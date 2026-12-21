@@ -1,5 +1,4 @@
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { isBotChatThread } from "@t3tools/tasks-web/feature";
 import { useGT, useMessages } from "gt-react";
 import { FolderIcon, FolderInputIcon, MessageSquareDashedIcon } from "lucide-react";
 
@@ -31,13 +30,7 @@ export function useThreadProjectMovePaletteItem(
     threadRef?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  if (
-    threadRef === null ||
-    thread === null ||
-    thread.archivedAt !== null ||
-    isBotChatThread(threadRef)
-  )
-    return null;
+  if (threadRef === null || thread === null || thread.archivedAt !== null) return null;
   const targets = threadProjectMoveTargets(projects, thread);
   const unavailableReason = canOperate
     ? m(threadProjectMoveUnavailableReason(thread, targets))

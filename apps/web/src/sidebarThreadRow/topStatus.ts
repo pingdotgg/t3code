@@ -4,7 +4,7 @@ import type { SidebarTopStatusKind } from "../components/Sidebar.logic";
 /** Upstream's kinds, plus worktree setup and action, which upstream's detailed row labels on its own. */
 export type ThreadTopStatusKind = SidebarTopStatusKind | "preparing" | "action";
 
-/** The status a compact thread row or a bot row names, or null for none. */
+/** The status a compact thread row names, or null for none. */
 export function resolveSidebarV2TopStatus(input: {
   readonly status: ThreadListStatus;
   readonly isUnread: boolean;

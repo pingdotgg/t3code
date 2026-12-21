@@ -19,7 +19,6 @@ import {
   runExperimentalFeatureMigrations,
 } from "../../../../apps/server/src/extensionApi.ts";
 import { TaskAgentService } from "../agents/TaskAgentService.ts";
-import { BotService } from "../bots/BotService.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { TASK_MIGRATION_CONTRIBUTION } from "../persistence/migrations/index.ts";
 import { TaskPromptSettingsStore } from "../persistence/TaskPromptSettingsStore.ts";
@@ -59,7 +58,6 @@ const layer = Layer.mergeAll(
     recordMilestone: (event, properties) =>
       Effect.sync(() => void milestones.push({ event, properties })),
   }),
-  Layer.mock(BotService)({ nameChat: () => Effect.void }),
 );
 
 it.effect("a task or agent made in the app is a first use; editing an agent is not", () =>

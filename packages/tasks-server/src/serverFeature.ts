@@ -31,12 +31,8 @@ import { TaskReminderSweeperLive } from "./schedule/TaskReminderSweeper.ts";
 import { TaskScheduleServiceLive } from "./schedule/TaskScheduleService.ts";
 import { TaskToolServiceLive } from "./tools/TaskToolService.ts";
 import { TaskFeatureCountsLive } from "./telemetry/featureCounts.ts";
-import * as Bots from "./bots/BotService.ts";
-import * as BotLookAround from "./bots/BotLookAroundService.ts";
-import * as BotMentions from "./bots/BotMentions.ts";
-import { BotContextLive, BOTS_RPC_CONTRIBUTION } from "./bots/contributions.ts";
-import { BotMcpToolsLive } from "./bots/BotMcpTools.ts";
 import { isParleyBridgeConfigured, ParleyRemyMcpToolsLive } from "./parley/ParleyRemyMcpTools.ts";
+import { RELEASES_RPC_CONTRIBUTION } from "./releases/contributions.ts";
 import { ReleaseMcpToolsLive } from "./releases/ReleaseMcpTools.ts";
 import { ReleaseServiceLive } from "./releases/ReleaseService.ts";
 
@@ -56,7 +52,6 @@ export const TaskServicesLive = TaskToolServiceLive.pipe(
       InboxProjectLive,
       TaskScheduleServiceLive,
       ReleaseServiceLive,
-      Layer.mergeAll(BotMentions.layer, BotLookAround.layer).pipe(Layer.provideMerge(Bots.layer)),
       InstructionFilesServiceLive,
       InstructionUpdatesServiceLive,
     ),
@@ -97,7 +92,6 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
           TaskReminderSweeperLive,
           TaskAgentOrchestrationInstructionsLive,
           TaskChatToolHintsLive,
-          BotContextLive,
           TaskFeatureCountsLive,
         ).pipe(Layer.provideMerge(TaskServicesLive)),
       ),
@@ -111,12 +105,11 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
       layer: eraseExperimentalServerLayer(
         Layer.mergeAll(
           TaskMcpToolsLive,
-          BotMcpToolsLive,
           ...(isParleyBridgeConfigured() ? [ParleyRemyMcpToolsLive] : []),
           ReleaseMcpToolsLive,
         ),
       ),
     },
   ],
-  rpc: [...TASK_RPC_CONTRIBUTIONS, BOTS_RPC_CONTRIBUTION],
+  rpc: [...TASK_RPC_CONTRIBUTIONS, RELEASES_RPC_CONTRIBUTION],
 });

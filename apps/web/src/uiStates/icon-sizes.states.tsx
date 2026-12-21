@@ -1,4 +1,3 @@
-import { defaultBotAppearance } from "@t3tools/tasks-contracts/v1";
 import { EllipsisIcon } from "lucide-react";
 import { it, vi } from "vite-plus/test";
 
@@ -24,10 +23,9 @@ import {
   PROJECT,
   SCRATCH,
   STATUS_WIRE,
-  bot,
   threadShell,
 } from "./sidebarRowFixtures";
-import { botState, noop, threadRow, threadRowProps, waitForImages } from "./sidebarRowStates";
+import { noop, threadRow, threadRowProps, waitForImages } from "./sidebarRowStates";
 import { captureUiStateSheet, type UiState } from "./uiStateSheet";
 
 // Data sources, not UI, as in sidebar-rows.states.tsx; here the favicon project's
@@ -41,10 +39,7 @@ vi.mock("../state/entities", async (importOriginal) => {
       new Map([
         [fixtures.ENVIRONMENT_ID, { scratchWorkspaceRoot: fixtures.SCRATCH_WORKSPACE_ROOT }],
       ]),
-    useThreadShell: (ref: { readonly threadId: string } | null) => {
-      const wire = ref ? fixtures.BOT_CHAT_WIRE[ref.threadId] : undefined;
-      return ref && wire ? fixtures.threadShell(ref.threadId, "Chat", wire) : null;
-    },
+    useThreadShell: () => null,
   };
 });
 vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOriginal) => {
@@ -240,16 +235,6 @@ const THREAD_STATES: ReadonlyArray<UiState> = [
   },
 ];
 
-const BOT_STATES: ReadonlyArray<UiState> = [
-  botState("portrait, idle", bot("bot-idle", "Scout")),
-  botState("portrait, working", bot("bot-working", "Builder")),
-  botState("shape character, idle", {
-    ...bot("bot-character", "Courier"),
-    appearance: { ...defaultBotAppearance("bot-character"), style: "character" },
-  }),
-  botState("hover (settings button)", bot("bot-idle", "Scout"), { hover: true }),
-];
-
 it("icon-sizes", async () => {
   await captureUiStateSheet(
     "icon-sizes",
@@ -257,7 +242,6 @@ it("icon-sizes", async () => {
       { title: "Top menu", states: TOP_MENU_STATES },
       { title: "Projects section", states: PROJECT_STATES },
       { title: "Thread rows", states: THREAD_STATES },
-      { title: "Bot rows", states: BOT_STATES },
     ],
     {
       columns: ["16px", "18px", "20px"].map((size) => ({

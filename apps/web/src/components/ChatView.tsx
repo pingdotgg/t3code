@@ -3726,15 +3726,6 @@ export default function ChatView(props: ChatViewProps) {
       composerRef.current?.openModelPicker();
       return;
     }
-    if (action === "open_bot_settings") {
-      // The bots page opens the bot whose chat this thread is.
-      if (activeThread)
-        void navigate({
-          to: "/bots",
-          search: { environment: activeThread.environmentId, thread: activeThread.id },
-        } as never);
-      return;
-    }
     if (action === "open_settings") {
       if (run !== undefined) openProviderSetupStable(run.providerInstanceId);
       else void navigate({ to: "/settings/providers" });
@@ -4356,10 +4347,6 @@ export default function ChatView(props: ChatViewProps) {
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-              // A header accessory can hide the header's content (a bot chat has
-              // none). The messages then run up under the bar (see the timeline
-              // below): it stays the window drag region, and only its controls take clicks.
-              "has-[[data-chat-header-hidden]]:-mb-[var(--workspace-topbar-height)] has-[[data-chat-header-hidden]]:pointer-events-none has-[[data-chat-header-hidden]]:z-30 has-[[data-chat-header-hidden]]:bg-transparent! has-[[data-chat-header-hidden]]:[&_[data-workspace-titlebar-controls]]:pointer-events-auto",
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -5199,12 +5186,6 @@ export default function ChatView(props: ChatViewProps) {
           onAddFeatureSurface={addFeatureSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onOpenThreadTab={
-            activeThreadRef
-              ? (threadId) =>
-                  useRightPanelStore.getState().openThread(activeThreadRef, threadId, true)
-              : undefined
-          }
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

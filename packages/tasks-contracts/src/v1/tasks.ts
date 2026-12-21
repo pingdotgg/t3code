@@ -498,8 +498,6 @@ export const TaskChange = Schema.Struct({
   scheduleDates: Schema.optional(Schema.Array(Schema.String)),
   /** Reminders due now; absent when none are. */
   reminders: Schema.optional(Schema.Array(TaskReminder)),
-  /** An agent was saved or deleted, so bot lists are stale; absent when none was. */
-  agentsChanged: Schema.optional(Schema.Boolean),
   /** The list settings changed; absent when they did not. */
   listSettingsChanged: Schema.optional(Schema.Boolean),
   /** The instruction updates' mode or an entry's state changed; absent when they did not. */

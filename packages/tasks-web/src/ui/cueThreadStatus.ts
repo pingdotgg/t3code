@@ -176,10 +176,6 @@ export function formatSidebarGreeting(
   }
 }
 
-export function isBotThreadId(id: string): boolean {
-  return id.startsWith("bot-chat:") || id.startsWith("bot-chat-");
-}
-
 export function isSubagentThread(
   shell: Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom">,
 ): boolean {
@@ -338,12 +334,7 @@ export function deriveRightSidebarActivity(
   };
 
   for (const shell of shells) {
-    if (
-      shell.archivedAt !== null ||
-      shell.deletedAt !== null ||
-      shell.sidebarHidden === true ||
-      isBotThreadId(shell.id)
-    ) {
+    if (shell.archivedAt !== null || shell.deletedAt !== null || shell.sidebarHidden === true) {
       continue;
     }
 

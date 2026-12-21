@@ -74,26 +74,13 @@ const { SidebarProvider } = await import("../components/ui/sidebar");
 // The Cue product, with or without the Tasks feature composed in.
 const product = vi.hoisted(() => ({
   tasks: true,
-  bots: [] as Array<{
-    readonly id: string;
-    readonly label: string;
-    readonly threadId: import("@t3tools/contracts").ThreadId;
-  }>,
 }));
 vi.mock("./productEntry", async () => {
   const { composeExperimentalWebFeatures } = await import("./WebProduct");
   const { TASKS_WEB_FEATURE } = await import("@t3tools/tasks-web/feature");
   const { CUE_PRODUCT_FLAGS, CUE_PRODUCT_SURFACES } = await import("@t3tools/shared/productFlags");
   const options = { flags: CUE_PRODUCT_FLAGS, surfaces: CUE_PRODUCT_SURFACES };
-  const withTasks = composeExperimentalWebFeatures(
-    [
-      {
-        ...TASKS_WEB_FEATURE,
-        useRightPanelThreadLaunchers: () => product.bots,
-      },
-    ],
-    options,
-  );
+  const withTasks = composeExperimentalWebFeatures([TASKS_WEB_FEATURE], options);
   const core = composeExperimentalWebFeatures([], options);
   return {
     WEB_PRODUCT: {
@@ -287,7 +274,6 @@ afterEach(() => {
   root = null;
   container = null;
   product.tasks = true;
-  product.bots = [];
   window.localStorage.clear();
   tasksServer.pageInputs.length = 0;
   tasksServer.second.on = false;
@@ -503,55 +489,7 @@ describe("the Tasks surface in the right panel", () => {
     expect(onAddFeatureSurface).toHaveBeenLastCalledWith("tasks.workers");
   });
 
-  it("omits unavailable Pull request and Linked items and nests user bots inside a counted Bots submenu", async () => {
-    const onOpenThreadTab = vi.fn();
-    product.bots = [
-      { id: "bot-1", label: "Reviewer", threadId: "thread-bot-1" as never },
-      { id: "bot-2", label: "Deployer", threadId: "thread-bot-2" as never },
-      { id: "bot-3", label: "Planner", threadId: "thread-bot-3" as never },
-      { id: "bot-4", label: "Tester", threadId: "thread-bot-4" as never },
-    ];
-    renderPanel([previewSurface], vi.fn(), {
-      pullRequestAvailable: false,
-      pullRequestsAvailable: false,
-      onOpenThreadTab,
-    });
-
-    await openAddSurfaceMenu();
-
-    const topLevelItems = [...document.querySelectorAll('[role="menuitem"]')];
-    expect(topLevelItems.map((item) => item.textContent)).toEqual([
-      "BrowserB",
-      "TerminalT",
-      "FilesF",
-      "DiffD",
-      "DeviceM",
-      "InstructionsC",
-      "CueK",
-      "Grok BotI",
-      "Your bots4",
-      "Tasks & Automations",
-    ]);
-
-    const botsTrigger = topLevelItems.find((item) => item.textContent === "Your bots4")!;
-    await openSubmenu(botsTrigger);
-
-    const subPopup = document.querySelector('[data-slot="menu-sub-content"]');
-    const botItems = [...subPopup!.querySelectorAll('[role="menuitem"]')];
-    expect(botItems.map((item) => item.textContent)).toEqual([
-      "Reviewer",
-      "Deployer",
-      "Planner",
-      "Tester",
-    ]);
-
-    await act(async () => {
-      (botItems[1] as HTMLElement).click();
-    });
-    expect(onOpenThreadTab).toHaveBeenCalledExactlyOnceWith("thread-bot-2");
-  });
-
-  it("omits empty groups and separators when no feature surfaces or bots are available", async () => {
+  it("omits empty groups and separators when no feature surfaces are available", async () => {
     product.tasks = false;
     renderPanel([previewSurface], undefined, {
       pullRequestAvailable: false,

@@ -97,7 +97,7 @@ function makeSubagentShell(
 }
 
 describe("deriveRightSidebarActivity", () => {
-  it("routes real user decisions into Needs you and excludes completed, idle, settled, bot, and snoozed threads", () => {
+  it("routes real user decisions into Needs you and excludes completed, idle, settled, and snoozed threads", () => {
     const approval = makeShell("t-approval", {
       title: "Approval thread",
       pendingRuntimeRequest: {
@@ -150,13 +150,6 @@ describe("deriveRightSidebarActivity", () => {
       settledOverride: "settled",
       settledAt: NOW,
     });
-    const botThread = makeShell("bot-chat:helper", {
-      title: "Bot helper",
-      status: "running",
-      activityRunStatus: "running",
-      latestRunId: RunId.make("run-bot"),
-      activeRunId: RunId.make("run-bot"),
-    });
     const snoozed = makeShell("t-snoozed", {
       title: "Snoozed plan",
       hasActionableProposedPlan: true,
@@ -165,18 +158,7 @@ describe("deriveRightSidebarActivity", () => {
     });
 
     const result = deriveRightSidebarActivity(
-      [
-        snoozed,
-        botThread,
-        settledError,
-        completed,
-        seenError,
-        unseenError,
-        plan,
-        guest,
-        input,
-        approval,
-      ],
+      [snoozed, settledError, completed, seenError, unseenError, plan, guest, input, approval],
       NOW_ISO,
     );
 

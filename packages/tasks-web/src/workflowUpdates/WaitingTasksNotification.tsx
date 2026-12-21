@@ -121,7 +121,7 @@ function taskDismissalKey(task: Pick<Task, "id" | "updatedAt">): string {
 }
 
 function codingThreadIdForTask(task: Task): ThreadId | null {
-  if (task.sourceThreadId && !task.sourceThreadId.startsWith("bot-chat:")) {
+  if (task.sourceThreadId) {
     return ThreadId.make(task.sourceThreadId);
   }
   const rawMeta =
@@ -131,7 +131,7 @@ function codingThreadIdForTask(task: Task): ThreadId | null {
   if (typeof rawMeta === "string" && rawMeta.trim().length > 0) {
     return ThreadId.make(rawMeta.trim());
   }
-  return task.sourceThreadId ? ThreadId.make(task.sourceThreadId) : null;
+  return null;
 }
 
 function waitingDetail(task: Task): string {
@@ -345,15 +345,6 @@ export function useWaitingTasksNotices(): {
   return { tasks: ready, dismiss, markDone };
 }
 
-function isLookAroundTask(task: Task): boolean {
-  return (
-    typeof task.metadata === "object" &&
-    task.metadata !== null &&
-    !Array.isArray(task.metadata) &&
-    (task.metadata as { readonly source?: unknown }).source === "look-around"
-  );
-}
-
 export function WaitingTaskNotificationCard(props: {
   readonly notice: WaitingTaskNotice;
   readonly onClose: () => void;
@@ -364,36 +355,10 @@ export function WaitingTaskNotificationCard(props: {
   const navigate = useNavigate();
   const { notice } = props;
   const { task } = notice;
-  const [starting, setStarting] = useState(false);
-  const lookAround = isLookAroundTask(task);
 
   const openTask = () => {
     props.onClose();
     openWaitingTaskNotice(notice, navigate);
-  };
-
-  const startInWorktree = async () => {
-    setStarting(true);
-    try {
-      const result = await readTasksWebClient(notice.environmentId).bots.startFinding({
-        taskId: task.id,
-      });
-      addDismissed([notice.key]);
-      props.onClose();
-      const ref = scopeThreadRef(notice.environmentId, result.threadId);
-      openTaskInPanel(ref, notice.environmentId, task.id);
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: notice.environmentId, threadId: result.threadId },
-      } as never);
-    } catch {
-      toastManager.add({
-        type: "error",
-        title: gt`Couldn't start worktree thread`,
-      });
-    } finally {
-      setStarting(false);
-    }
   };
 
   return (
@@ -407,31 +372,14 @@ export function WaitingTaskNotificationCard(props: {
       }}
       detail={waitingDetail(task)}
       action={
-        lookAround ? (
-          <NotificationButton
-            tone="primary"
-            disabled={starting}
-            onClick={() => void startInWorktree()}
-          >
-            {starting ? gt`Starting…` : gt`Start`}
-          </NotificationButton>
-        ) : (
-          <NotificationButton tone="primary" onClick={openTask}>
-            {gt`Open`}
-          </NotificationButton>
-        )
+        <NotificationButton tone="primary" onClick={openTask}>
+          {gt`Open`}
+        </NotificationButton>
       }
       links={
-        <div className="flex items-center gap-3">
-          {lookAround ? (
-            <InlineButton tone="muted" onClick={openTask}>
-              {gt`Details`}
-            </InlineButton>
-          ) : null}
-          <InlineButton tone="muted" onClick={props.onMarkDone}>
-            {gt`Mark done`}
-          </InlineButton>
-        </div>
+        <InlineButton tone="muted" onClick={props.onMarkDone}>
+          {gt`Mark done`}
+        </InlineButton>
       }
       onDismiss={props.onDismiss}
     />

@@ -573,7 +573,7 @@ export function SidebarDeployingSection(props: SidebarDeployingSectionProps) {
     if (restartingJobId === job.id) return;
     setRestartingJobId(job.id);
     try {
-      const res = await readTasksWebClient(props.environmentId).bots.restartReleaseApp({
+      const res = await readTasksWebClient(props.environmentId).releases.restartReleaseApp({
         id: job.id,
       });
       // A not-pushed deploy stays listed: restarting does not land its commits.

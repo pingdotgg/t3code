@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PlugIcon, XIcon } from "lucide-react";
 
 import type { ExperimentalWebRightPanelSurfaceProps } from "../../../../apps/web/src/product/WebFeature.ts";
-import { openUseInAnotherApp } from "../../../../apps/web/src/components/mcp/useInAnotherAppDialogStore.ts";
+import { openBots } from "../../../../apps/web/src/bots/openBots.ts";
 import { GROK_BOT_URL } from "../../../../apps/web/src/components/preview/grokBot.ts";
 import { openPreviewSession } from "../../../../apps/web/src/components/preview/openPreviewSession.ts";
 import { PreviewPanel } from "../../../../apps/web/src/components/preview/PreviewPanel.tsx";
@@ -42,6 +43,7 @@ function dismissMcpHint(): void {
 
 function GrokBotMcpBanner(props: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const [dismissed, setDismissed] = useState(readMcpHintDismissed);
   if (dismissed) return null;
 
@@ -62,7 +64,7 @@ function GrokBotMcpBanner(props: { readonly environmentId: EnvironmentId }) {
         <Button
           size="xs"
           variant="outline"
-          onClick={() => openUseInAnotherApp(props.environmentId, { appId: "grok-bot" })}
+          onClick={() => void openBots(navigate, { app: "grok-bot", machine: props.environmentId })}
         >
           {gt`Connect via MCP`}
         </Button>

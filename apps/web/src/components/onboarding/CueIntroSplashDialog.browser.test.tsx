@@ -25,7 +25,7 @@ describe("CueIntroSplashHost", () => {
   it("walks through all 3 onboarding steps, persists dismissal, and reopens at step 1", async () => {
     using _reset = resetSplashState();
     await page.viewport(1280, 900);
-    await using first = await render(<CueIntroSplashHost />);
+    await using first = await render(<CueIntroSplashHost onOpenBots={() => {}} />);
 
     // Step 1: Welcome + unofficial fork disclaimer
     await expect.element(page.getByText("Welcome to Cue")).toBeVisible();
@@ -34,10 +34,10 @@ describe("CueIntroSplashHost", () => {
 
     await page.getByRole("button", { name: "Next" }).click();
 
-    // Step 2: Bots, Grok Bot MCP + third-party disclaimer, Deploy
-    await expect.element(page.getByText("Bots, Grok Bot, and Deploy")).toBeVisible();
+    // Step 2: Tasks, connecting bots + third-party disclaimer, Deploy
+    await expect.element(page.getByText("Tasks, Bots, and Deploy")).toBeVisible();
     await expect.element(page.getByText("Step 2 of 3")).toBeVisible();
-    await expect.element(page.getByText("Connect Grok Bot over MCP (optional)")).toBeVisible();
+    await expect.element(page.getByText("Connect your bots (optional)")).toBeVisible();
     await expect.element(page.getByText("Third-party disclaimer:")).toBeVisible();
 
     await page.getByRole("button", { name: "Next" }).click();
@@ -62,7 +62,7 @@ describe("CueIntroSplashHost", () => {
 
     // Simulate a subsequent launch after dismissal.
     useCueIntroSplashStore.setState({ open: false, autoOpened: false });
-    await using second = await render(<CueIntroSplashHost />);
+    await using second = await render(<CueIntroSplashHost onOpenBots={() => {}} />);
     await expect.element(page.getByText("Welcome to Cue")).not.toBeInTheDocument();
 
     // Reopening from Settings or Command Palette starts cleanly at Step 1.

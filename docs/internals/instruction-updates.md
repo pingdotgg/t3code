@@ -17,14 +17,14 @@ judges a change small enough to skip it. Bug fixes and other code changes are no
   Those already ran and stay as they are.
 - Change the default (`DEFAULT_TASK_PROMPT_SETTINGS`, `TASK_STATUSES`,
   `DEFAULT_STATUS_GROUP_ORDER`, a workflow version) and add an entry in the same change, with
-  the before and after data, the why, how a bot looks at the user's setup and the exact steps to
+  the before and after data, the why, how an agent looks at the user's setup and the exact steps to
   apply it. Add its translated copy in `instructionUpdateCopy.ts` (tasks-web).
 - An entry is a record of what shipped: never edit one after release, and keep its id forever,
   since installs store their decision under it. Entries chain: each "before" is the previous
   "after" and the last "after" is today's default. The registry tests in tasks-contracts and
   tasks-web fail when a default changes without an entry or an old entry still points at a
   constant that moved, so write such texts out literally before changing the constant.
-- An entry that needs a step no tool can do needs that tool first: a bot applies updates only
+- An entry that needs a step no tool can do needs that tool first: an agent applies updates only
   through task tools, and each write must be revertable the way instructions history is.
 
 ## How installs take them
@@ -35,5 +35,5 @@ a row (pending, or applied when the install already runs the entry's workflow). 
 automatically" mode it then applies a pending entry as shipped only when nothing the user wrote
 would change: the entry's prompts still hold their "before" (or "after") text, and no worker
 instructions, project additions or All chats text name a status the entry renames. Everything
-else waits for the user, who applies it with a bot (the brief from `instructionUpdatesBrief`) or
+else waits for the user, who applies it with an agent (the brief from `instructionUpdatesBrief`) or
 keeps their setup.

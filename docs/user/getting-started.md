@@ -71,5 +71,5 @@ the work, and set the status to **Done**.
 
 - [Tasks and the planner](./tasks.md): statuses, tags, and your own tasks.
 - [Workers](./workers.md): how workers start, and how to talk to a run.
-- [Bots](./bots.md): a permanent chat with memory.
+- [Bots](./bots.md): connect the bots you already use.
 - [Automations](./automations.md): tasks on a schedule.

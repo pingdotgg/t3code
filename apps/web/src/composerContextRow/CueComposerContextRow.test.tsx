@@ -137,7 +137,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import type { BranchToolbarHandle } from "../components/BranchToolbar";
-import { allSidebarThreadsClaimKey, claimSidebarThreads } from "../product/sidebarThreadClaims";
+import { claimSidebarThreads } from "../product/sidebarThreadClaims";
 import type { CueComposerContextRowProps } from "./CueComposerContextRow";
 
 const { CueComposerContextRow } = await import("./CueComposerContextRow");
@@ -316,61 +316,23 @@ describe("the row under the composer", () => {
     expect(byLabel("Toggle thread details panel")).toBeNull();
   });
 
-  it("shows the bot's own folder instead of Local checkout and branch in bot chats", async () => {
-    const botThreadId = ThreadId.make("bot-chat:grok");
+  it("shows the folder instead of the checkout for a chat its own sidebar section lists", async () => {
+    const studioThreadId = ThreadId.make("thread-studio");
     state.serverThread = {
       environmentId: ENV,
-      id: botThreadId,
-      projectId: CUE.id,
-      worktreePath: null,
-    };
-    await render(
-      <CueComposerContextRow {...rowProps({ threadId: botThreadId, envLocked: true })} />,
-    );
-    expect(container.querySelector("[data-bot-folder]")?.textContent).toBe(CUE.workspaceRoot);
-    expect(visibleText(container.querySelector("[data-context-row-workspace]"))).not.toContain(
-      "Local checkout",
-    );
-    expect(container.querySelector('[data-testid="branch-selector"]')).toBeNull();
-
-    // Scratch bot chats show nothing under the composer instead of confusing checkout chrome.
-    state.serverThread = { ...state.serverThread, projectId: SCRATCH.id };
-    await render(
-      <CueComposerContextRow {...rowProps({ threadId: botThreadId, envLocked: true })} />,
-    );
-    expect(container.querySelector("[data-composer-context-row]")).toBeNull();
-  });
-
-  it("treats adopted bot threads claimed in the sidebar as bot chats, without matching wildcard loading claims", async () => {
-    const adoptedThreadId = ThreadId.make("thread-adopted-bot");
-    state.serverThread = {
-      environmentId: ENV,
-      id: adoptedThreadId,
+      id: studioThreadId,
       projectId: CUE.id,
       worktreePath: null,
     };
 
-    const releaseWildcard = claimSidebarThreads("test:loading", [allSidebarThreadsClaimKey(ENV)]);
-    try {
-      await render(
-        <CueComposerContextRow {...rowProps({ threadId: adoptedThreadId, envLocked: true })} />,
-      );
-      expect(container.querySelector("[data-bot-folder]")).toBeNull();
-      expect(visibleText(container.querySelector("[data-context-row-workspace]"))).toBe(
-        "Local checkoutmain",
-      );
-    } finally {
-      releaseWildcard();
-    }
-
-    const releaseClaim = claimSidebarThreads("test:bots", [
-      scopedThreadKey(scopeThreadRef(ENV, adoptedThreadId)),
+    const releaseClaim = claimSidebarThreads("test:studio", [
+      scopedThreadKey(scopeThreadRef(ENV, studioThreadId)),
     ]);
     try {
       await render(
-        <CueComposerContextRow {...rowProps({ threadId: adoptedThreadId, envLocked: true })} />,
+        <CueComposerContextRow {...rowProps({ threadId: studioThreadId, envLocked: true })} />,
       );
-      expect(container.querySelector("[data-bot-folder]")?.textContent).toBe(CUE.workspaceRoot);
+      expect(container.querySelector("[data-thread-folder]")?.textContent).toBe(CUE.workspaceRoot);
       expect(container.querySelector('[data-testid="branch-selector"]')).toBeNull();
     } finally {
       releaseClaim();

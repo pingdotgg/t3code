@@ -6,7 +6,7 @@
 
 <h1 align="center">Cue</h1>
 
-<p align="center">Mission control for coding agents, background bots, tasks, and local deploys.</p>
+<p align="center">Mission control for coding agents, your bots, tasks, and local deploys.</p>
 
 <p align="center">
   <a href="https://github.com/ImLukeF/cue/releases/latest"><strong>Download for macOS (Apple Silicon)</strong></a> ·
@@ -48,14 +48,14 @@ Or grab the signed macOS `.dmg` or Windows `x64` installer directly from [GitHub
 
 > **Unofficial open-source fork:** Cue is an independent, unofficial fork derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source code. Cue is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
-Cue runs the coding agents already installed on your machine (and on your linked remote servers or VPSes) and gives them one fast interface — plus a persistent automation layer for tasks, scheduled bots, voice briefings, and local merge-and-deploy workflows.
+Cue runs the coding agents already installed on your machine (and on your linked remote servers or VPSes) and gives them one fast interface — plus a persistent automation layer for tasks, scheduled workers, voice briefings, and local merge-and-deploy workflows.
 
 It works with **Claude Code, Codex, Cursor, OpenCode, Ollama (local & Cloud), Grok Build, Antigravity, Kiro, Pi, Muse Code, fx**, and any [ACP](./docs/user/providers-acp.md) agent. Bring your own subscriptions or local models; Cue does not resell tokens.
 
 ## What Cue does
 
 - **Parallel threads across repos and machines.** Run multiple agents at once in isolated git worktrees on your laptop or on linked SSH / VPS machines, and switch models mid-thread.
-- **Background Bots & Automations.** Define recurring scheduled jobs and trigger-driven task agents that watch queues, triage bugs, maintain servers, and report back when they need a decision.
+- **Workers & Automations.** Define recurring scheduled jobs and trigger-driven task agents that watch queues, triage bugs, maintain servers, and report back when they need a decision.
 - **Tasks & Plan built in.** Capture backlog ideas, group tasks by status, schedule work, and hand tasks straight to an agent without leaving the app.
 - **One-step Merge & Deploy.** Merge a thread's worktree branch into your base branch, build and install locally in a clean temp worktree, and track undeployed commits per project.
 - **Live Voice Briefings.** Hear concise spoken updates when long-running threads finish or need input, and reply, merge, deploy, or log to your plan hands-free (optional ElevenLabs / Fish / OpenAI / Gemini TTS).
@@ -64,7 +64,7 @@ It works with **Claude Code, Codex, Cursor, OpenCode, Ollama (local & Cloud), Gr
 ## How it works
 
 1. **Connect the agents you already pay for.** Sign in to Claude Code, Codex, Cursor, OpenCode, or any ACP agent on your machine — Cue drives them locally over a fast Node WebSocket server.
-2. **Isolate every job in its own git worktree.** Interactive threads and background bots work side-by-side without clobbering your checkout.
+2. **Isolate every job in its own git worktree.** Interactive threads and background workers work side-by-side without clobbering your checkout.
 3. **Review, merge, and ship from one place.** Inspect diffs, preview web apps and mobile simulators side-by-side, and merge or deploy when you're ready.
 
 ## Managing multiple threads
@@ -74,7 +74,7 @@ Running 5–10 agents in parallel usually means hunting through project trees to
 - **Needs you** — Threads waiting on a permission approval, question, or error, with inline Approve/Reply/Inspect actions right on the card.
 - **Working** — Live cards showing what each active thread is doing right now (current command, file edit, tool step, and clickable inline subagents) across local and remote machines.
 - **Merge & Deploy Queue** — Compact universal bar with an expandable dropdown tracking every running, queued, failed, restart-ready, and ready-to-deploy branch across all your projects.
-- **Recent & Schedules (optional widgets)** — Toggle on from **Widgets** whenever you want recently finished threads or recurring scheduled runs in the sidebar; persistent **Bots** also have their own dedicated chats, memories, and schedules.
+- **Recent & Schedules (optional widgets)** — Toggle on from **Widgets** whenever you want recently finished threads or recurring scheduled runs in the sidebar.
 
 ## How Deploy works
 
@@ -95,15 +95,15 @@ A dedicated Cue mobile app is planned. In the meantime, Cue stays wire-compatibl
 
 Cue stays close to upstream T3 Code's architecture and periodically merges upstream improvements, while adding an opinionated personal automation layer on top:
 
-| Area                                        | Upstream T3 Code               | Cue (this fork)                                                                        |
-| ------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
-| **Core threads, diffs & providers**         | Full multi-agent control plane | Kept in sync with upstream                                                             |
-| **Background bots & scheduled automations** | Single-run threads & workflows | Persistent **Bots**, **Tasks**, **Planner**, and trigger-driven background runs        |
-| **Local merge & deploy**                    | Git commit / push / PR         | Built-in local merge-to-base, temp-worktree **Deploy**, and undeployed commit tracking |
-| **Voice briefings & hands-free control**    | Voice dictation                | Optional live voice briefings and spoken thread control                                |
-| **Local models & providers**                | Cloud CLI & ACP agents         | Everything upstream plus isolated **Ollama & Ollama Cloud** support                    |
-| **Workspace & themes**                      | Standard T3 themes             | Custom Cue themes, Instructions tab, colour-coded activity feed, and side-panel bots   |
-| **State directory & identity**              | `~/.t3`                        | Isolated `~/.cue` and `app.cue.desktop` so Cue and T3 Code can live side by side       |
+| Area                                           | Upstream T3 Code               | Cue (this fork)                                                                        |
+| ---------------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| **Core threads, diffs & providers**            | Full multi-agent control plane | Kept in sync with upstream                                                             |
+| **Background workers & scheduled automations** | Single-run threads & workflows | **Workers**, **Tasks**, **Planner**, and trigger-driven background runs                |
+| **Local merge & deploy**                       | Git commit / push / PR         | Built-in local merge-to-base, temp-worktree **Deploy**, and undeployed commit tracking |
+| **Voice briefings & hands-free control**       | Voice dictation                | Optional live voice briefings and spoken thread control                                |
+| **Local models & providers**                   | Cloud CLI & ACP agents         | Everything upstream plus isolated **Ollama & Ollama Cloud** support                    |
+| **Workspace & themes**                         | Standard T3 themes             | Custom Cue themes, Instructions tab, and colour-coded activity feed                    |
+| **State directory & identity**                 | `~/.t3`                        | Isolated `~/.cue` and `app.cue.desktop` so Cue and T3 Code can live side by side       |
 
 ## Build and run from source
 

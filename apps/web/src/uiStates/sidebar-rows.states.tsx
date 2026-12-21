@@ -30,16 +30,15 @@ import {
   SCRATCH,
   STATUS_WIRE,
   at,
-  bot,
   iso,
   threadKeyOf,
   threadShell,
   titleRegeneration,
 } from "./sidebarRowFixtures";
-import { botState, noop, threadRow, threadRowProps, waitForImages } from "./sidebarRowStates";
+import { noop, threadRow, threadRowProps, waitForImages } from "./sidebarRowStates";
 import { captureUiStateSheet, type UiState } from "./uiStateSheet";
 
-// Data sources, not UI: the projects, server config and bot chat shells the app would
+// Data sources, not UI: the projects and server config the app would
 // load, and the Tasks server's run counts. Paths, not imports: tasks-web reaches these
 // modules by relative path.
 vi.mock("../state/entities", async (importOriginal) => {
@@ -51,10 +50,7 @@ vi.mock("../state/entities", async (importOriginal) => {
       new Map([
         [fixtures.ENVIRONMENT_ID, { scratchWorkspaceRoot: fixtures.SCRATCH_WORKSPACE_ROOT }],
       ]),
-    useThreadShell: (ref: { readonly threadId: string } | null) => {
-      const wire = ref ? fixtures.BOT_CHAT_WIRE[ref.threadId] : undefined;
-      return ref && wire ? fixtures.threadShell(ref.threadId, "Chat", wire) : null;
-    },
+    useThreadShell: () => null,
   };
 });
 vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOriginal) => {
@@ -392,20 +388,10 @@ const PINNED_SECTION_STATES: ReadonlyArray<UiState> = [
   },
 ];
 
-const BOT_STATES: ReadonlyArray<UiState> = [
-  botState("idle", bot("bot-idle", "Scout")),
-  botState("working", bot("bot-working", "Builder")),
-  botState("needs input", bot("bot-attention", "Reviewer")),
-  botState("active", bot("bot-idle", "Scout"), { active: true }),
-  botState("hover (settings button shown)", bot("bot-idle", "Scout"), { hover: true }),
-  { ...botState("task run counts", bot("bot-runs", "Planner")), settle: waitForRunCounts },
-];
-
 it("sidebar-rows", async () => {
   await captureUiStateSheet("sidebar-rows", [
     { title: "Compact thread row", states: THREAD_STATES },
     { title: "New-chat draft row", states: DRAFT_STATES },
     { title: "Pinned section", states: PINNED_SECTION_STATES },
-    { title: "Bot row", states: BOT_STATES },
   ]);
 });

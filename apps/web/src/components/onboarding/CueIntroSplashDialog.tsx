@@ -6,7 +6,7 @@ import {
   ExternalLinkIcon,
   GitBranchIcon,
   GlobeIcon,
-  PlugIcon,
+  ListTodoIcon,
   RocketIcon,
   ShieldCheckIcon,
   TerminalIcon,
@@ -15,7 +15,6 @@ import { T, useGT, Var } from "gt-react";
 import { useEffect, useId, useState } from "react";
 
 import { APP_BASE_NAME } from "../../branding";
-import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -79,7 +78,13 @@ function writeSavedUserDisplayName(name: string | null): void {
 
 export type CueIntroSplashStep = 0 | 1 | 2;
 
-export function CueIntroSplashHost({ autoOpen = true }: { readonly autoOpen?: boolean }) {
+export function CueIntroSplashHost({
+  autoOpen = true,
+  onOpenBots,
+}: {
+  readonly autoOpen?: boolean;
+  readonly onOpenBots: () => void;
+}) {
   const open = useCueIntroSplashStore((state) => state.open);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads first-launch persistence once when the authenticated shell mounts
@@ -89,16 +94,18 @@ export function CueIntroSplashHost({ autoOpen = true }: { readonly autoOpen?: bo
   }, [autoOpen]);
 
   if (!open) return null;
-  return <CueIntroSplashDialog open onDismiss={dismissCueIntroSplash} />;
+  return <CueIntroSplashDialog open onDismiss={dismissCueIntroSplash} onOpenBots={onOpenBots} />;
 }
 
 export function CueIntroSplashDialog({
   open,
   onDismiss,
+  onOpenBots,
   initialStep = 0,
 }: {
   readonly open: boolean;
   readonly onDismiss: () => void;
+  readonly onOpenBots: () => void;
   readonly initialStep?: CueIntroSplashStep;
 }) {
   const gt = useGT();
@@ -110,14 +117,14 @@ export function CueIntroSplashDialog({
     step === 0
       ? gt`Welcome to ${{ app: APP_BASE_NAME }}`
       : step === 1
-        ? gt`Bots, Grok Bot, and Deploy`
+        ? gt`Tasks, Bots, and Deploy`
         : gt`Before you start`;
 
   const stepSubtitle =
     step === 0
-      ? gt`Mission control for coding agents, background bots, tasks, and local deploys.`
+      ? gt`Mission control for coding agents, your bots, tasks, and local deploys.`
       : step === 1
-        ? gt`How Cue's automation, optional MCP integrations, and deploy workflow work.`
+        ? gt`How automation, bots, and deploys work in Cue.`
         : gt`A quick heads-up on permissions, beta software, and third-party connections.`;
 
   return (
@@ -260,49 +267,48 @@ export function CueIntroSplashDialog({
           ) : step === 1 ? (
             <div className="flex flex-col gap-2.5">
               <div className="flex items-start gap-3 rounded-xl border border-border/70 bg-background/80 p-3.5">
-                <BotIcon
+                <ListTodoIcon
                   className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">
-                    <T>Built-in Bots, Tasks, and Schedules</T>
+                    <T>Tasks and Schedules</T>
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                     <T>
-                      Create persistent bots with durable memory and their own private folder
-                      (including the Cue Companion preset) that can orchestrate threads, PRs, and
-                      tasks across your projects without interrupting active work.
+                      Workers do tasks across your projects, once or on a schedule, without
+                      interrupting your chats.
                     </T>
                   </p>
                 </div>
               </div>
 
               <div className="flex items-start gap-3 rounded-xl border border-border/70 bg-background/80 p-3.5">
-                <PlugIcon
+                <BotIcon
                   className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-foreground">
-                      <T>Connect Grok Bot over MCP (optional)</T>
+                      <T>Connect your bots (optional)</T>
                     </p>
                     <Button
                       size="xs"
                       variant="outline"
                       onClick={() => {
                         onDismiss();
-                        openUseInAnotherApp(null, { appId: "grok-bot" });
+                        onOpenBots();
                       }}
                     >
-                      <T>Connect via MCP</T>
+                      <T>Open Bots</T>
                     </Button>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                     <T>
-                      Open Grok Bot from the right panel + menu and connect it to Cue over MCP so it
-                      can read threads and kick off tasks.
+                      Grok Bot, OpenClaw, Hermes and others can read threads, make tasks and start
+                      work in Cue.
                     </T>
                   </p>
                   <p className="mt-1.5 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 text-2xs leading-relaxed text-muted-foreground">
@@ -310,9 +316,8 @@ export function CueIntroSplashDialog({
                       <T>Third-party disclaimer:</T>
                     </span>{" "}
                     <T>
-                      Experimental integration not affiliated with or endorsed by xAI. Requires your
-                      own Grok Bot install or account and only accesses what you approve in MCP
-                      permissions.
+                      These bots are made by other companies. You need your own account, and each
+                      gets only the access you approve.
                     </T>
                   </p>
                 </div>
@@ -350,7 +355,7 @@ export function CueIntroSplashDialog({
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                     <T>
-                      Coding agents and background bots can run terminal commands, edit files, and
+                      Coding agents and connected bots can run terminal commands, edit files, and
                       push git changes when granted full access. Start in supervised approval mode
                       on important repositories and review diffs before merging or deploying.
                     </T>

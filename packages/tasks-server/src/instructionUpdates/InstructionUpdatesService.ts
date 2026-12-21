@@ -50,7 +50,7 @@ export interface InstructionUpdateDetails extends InstructionUpdateStatus {
   readonly edited: EditedText;
 }
 
-/** What a bot reads before it proposes anything: the entries and the settings they touch. */
+/** What an agent reads before it proposes anything: the entries and the settings they touch. */
 export interface InstructionUpdatesDetails {
   readonly mode: InstructionUpdatesMode;
   readonly workflowVersion: TaskWorkflowVersion;

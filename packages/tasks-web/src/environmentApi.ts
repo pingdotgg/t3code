@@ -15,8 +15,7 @@ import {
   type TasksWebRpcRequest,
 } from "./rpc/index.ts";
 
-// The first check often runs while the connection is still coming up, and the sidebar holds
-// Threads for a computer's first bot list until it answers, so the first retries come soon.
+// The first check often runs while the connection is still coming up, so the first retries come soon.
 const FIRST_RETRY_WHILE_DISCONNECTED_MS = 250;
 const RETRY_WHILE_DISCONNECTED_MS = 2_000;
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);

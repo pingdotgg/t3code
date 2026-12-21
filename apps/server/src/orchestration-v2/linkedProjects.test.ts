@@ -30,7 +30,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { registerThreadProjectMoveGate } from "./ThreadProjectMoveGate.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -475,27 +474,5 @@ it.layer(testLayer)("moving a thread to another project", (it) => {
         assert.notEqual(thread.title, "Moved");
       }
     }),
-  );
-
-  it.effect("a registered gate refuses the moves it names, with its reason", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const kept = ThreadId.make("thread:move-gate-kept");
-        const free = ThreadId.make("thread:move-gate-free");
-        yield* seed(kept);
-        yield* seed(free);
-        yield* registerThreadProjectMoveGate((input) =>
-          Effect.succeed(
-            input.threadId === kept && input.projectId !== infra ? "Stays with its bot" : null,
-          ),
-        );
-        const refused = yield* move(kept, docs, "gate-refused");
-        assert.equal(refused._tag, "Failure");
-        assert.include(String(refused), "Stays with its bot");
-        assert.equal((yield* threadOf(kept)).projectId, home);
-        assert.equal((yield* move(kept, infra, "gate-admitted"))._tag, "Success");
-        assert.equal((yield* move(free, docs, "gate-free"))._tag, "Success");
-      }),
-    ),
   );
 });

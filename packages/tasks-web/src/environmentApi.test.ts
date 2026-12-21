@@ -25,9 +25,9 @@ afterEach(() => {
 });
 
 describe("Tasks access", () => {
-  it("reaches a bot view when access resolves before React subscribes", async () => {
+  it("reaches a view when access resolves before React subscribes", async () => {
     rpc.request.mockResolvedValueOnce({ runCounts: [] });
-    const environmentId = EnvironmentId.make("bots-answers-before-subscribe");
+    const environmentId = EnvironmentId.make("answers-before-subscribe");
     const seen: boolean[] = [];
     let reachEnabled = () => {};
     const enabled = new Promise<void>((resolve) => {

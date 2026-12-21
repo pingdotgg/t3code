@@ -29,7 +29,6 @@ import {
   runExperimentalFeatureMigrations,
   ThreadManagementService,
 } from "../../../../apps/server/src/extensionApi.ts";
-import { BotService } from "../bots/BotService.ts";
 import { TaskToolContextResolver } from "../context/TaskToolContextResolver.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { InstructionFilesService } from "../instructions/InstructionFilesService.ts";
@@ -98,7 +97,6 @@ function makeHarness() {
     } as never),
     Layer.succeed(InboxProject, { ensure: Effect.succeed(projectId) } as never),
     Layer.succeed(TaskScheduleService, {} as never),
-    Layer.succeed(BotService, { list: Effect.succeed([]), nameChat: () => Effect.void } as never),
     Layer.succeed(InstructionFilesService, {} as never),
     Layer.succeed(InstructionUpdatesService, {} as never),
   );

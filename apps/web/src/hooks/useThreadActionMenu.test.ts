@@ -46,15 +46,6 @@ vi.mock("../components/customSnoozeDialogStore", () => ({
 vi.mock("../components/errors/ErrorDetails", () => ({
   errorToastDescription: (error: unknown) => String(error),
 }));
-vi.mock("../product/threadActions", () => ({
-  productThreadActions: () => [
-    { id: "feature:test:act", label: "Act", run: () => recordEffect("feature") },
-  ],
-  runProductThreadAction: (
-    actions: ReadonlyArray<{ readonly id: string; readonly run: () => void }>,
-    menuId: string,
-  ) => actions.find((action) => action.id === menuId)?.run(),
-}));
 vi.mock("../components/ThreadGroupDialog", () => ({
   joinableGroups: () => [],
   openThreadGroupDialog: vi.fn(),
@@ -224,14 +215,6 @@ describe("thread menu permissions", () => {
       expect(state.effects).toEqual([]);
     },
   );
-
-  it("runs a feature entry once chosen", async () => {
-    state.granted.add("secondary");
-    state.show.mockResolvedValue("feature:test:act");
-    createMenu().openMenu(position);
-    await state.completed.promise;
-    expect(state.effects).toEqual(["feature"]);
-  });
 
   it("offers find only to a header that can open it, without task permission", async () => {
     createMenu().openMenu(position);

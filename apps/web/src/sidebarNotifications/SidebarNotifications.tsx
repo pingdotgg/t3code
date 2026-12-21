@@ -136,7 +136,7 @@ function useBackgroundNotices() {
           title: stopped ? gt`Can't connect to ${{ computer }}` : gt`Can't reach ${{ computer }}`,
           message: stopped
             ? gt`${{ appName: APP_BASE_NAME }} stopped trying. Retry, or open Connections to see why.`
-            : gt`${{ appName: APP_BASE_NAME }} keeps trying. Its chats, bots and tasks show what they had.`,
+            : gt`${{ appName: APP_BASE_NAME }} keeps trying. Its chats and tasks show what they had.`,
           ...(detail ? { detail } : {}),
           link: { label: gt`Connections`, path: "/settings/connections" },
           occurredAt: new Date(since).toISOString(),

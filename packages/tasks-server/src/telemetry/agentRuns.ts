@@ -1,7 +1,6 @@
 import type { Task, TaskAgent, TaskAgentRun, TaskAgentRunId } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import { AnalyticsService, ProviderRegistry } from "../../../../apps/server/src/extensionApi.ts";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
@@ -71,7 +70,6 @@ export const makeAgentRunFinishedRecorder = Effect.fn("makeAgentRunFinishedRecor
 ) {
   const analytics = yield* Effect.serviceOption(AnalyticsService);
   const providers = yield* Effect.serviceOption(ProviderRegistry);
-  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   return (input: { readonly runId: TaskAgentRunId; readonly reasonCode: AgentRunReasonCode }) =>
     Option.isNone(analytics)
       ? Effect.void
@@ -88,17 +86,12 @@ export const makeAgentRunFinishedRecorder = Effect.fn("makeAgentRunFinishedRecor
                 (candidate) => candidate.instanceId === run.modelSelection.instanceId,
               )?.driver
             : undefined;
-          const isBot = Option.isSome(sql)
-            ? (yield* sql.value<{ readonly found: number }>`
-                  SELECT 1 AS found FROM bots WHERE agent_id = ${run.agentId}`).length > 0
-            : false;
           yield* analytics.value.record("agent_run.finished", {
             outcome: run.status,
             reasonCode: input.reasonCode,
             provider: provider ?? "unknown",
             durationMs: Math.max(0, Date.parse(run.completedAt) - Date.parse(run.startedAt)),
             trigger: agentRunTrigger({ run, task, agent }),
-            isBot,
           });
         }).pipe(
           Effect.catchCause((cause) =>

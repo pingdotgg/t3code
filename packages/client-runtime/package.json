@@ -72,6 +72,10 @@
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
     },
+    "./bot-apps": {
+      "types": "./src/botApps.ts",
+      "default": "./src/botApps.ts"
+    },
     "./contract-labels": {
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"

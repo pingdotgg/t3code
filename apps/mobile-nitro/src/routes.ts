@@ -1,3 +1,4 @@
+import type { McpAppId } from "@t3tools/client-runtime/bot-apps";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -320,6 +321,9 @@ export type SettingsRoutes = {
   Environment: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  Bots: undefined;
+  /** Connecting one bot, or `other` for the URL and general steps. */
+  BotSetup: { readonly environmentId: EnvironmentId; readonly app: McpAppId | "other" };
   Notifications: undefined;
   General: undefined;
   Language: undefined;

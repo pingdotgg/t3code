@@ -53,7 +53,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useClientSettings } from "../hooks/useSettings";
 import { projectLinksByKey, type LinkedProjectScopeThread } from "../linkedProjects/projectScope";
-import { claimedSidebarThreadKeys, isSidebarThreadClaimed } from "../product/sidebarThreadClaims";
+import { claimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { readNavigationThreadShells, readProjects, readThreadShell } from "../state/entities";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
@@ -99,17 +99,13 @@ function readOpenChat(router: AnyRouter): LinkedProjectScopeThread | null {
   return (draft?.promotedTo ? readThreadShell(draft.promotedTo) : null) ?? draft;
 }
 
-/** The threads the Threads list can show: no side chats, subagents or bot chats. */
+/** The threads the Threads list can show: no side chats, subagents or Studio chats. */
 function readListedThreads() {
   const claimed = claimedSidebarThreadKeys();
   return readNavigationThreadShells().filter(
     (thread) =>
       isListedThreadLineage(thread.lineage) &&
-      !isSidebarThreadClaimed(
-        claimed,
-        thread.environmentId,
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      ),
+      !claimed.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
   );
 }
 

@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import type {
-  Bot,
   InstructionUpdates,
   InstructionUpdateStatus,
   InstructionUpdatesUpdateInput,
@@ -14,25 +13,21 @@ import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { ToastProvider, toastManager } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { SidebarNotifications } from "../sidebarNotifications/SidebarNotifications";
-import { bot } from "./sidebarRowFixtures";
 import { captureUiStateSheet, type UiState } from "./uiStateSheet";
 
 /*
  * Instruction updates: the bell's card and the Settings → Instructions group.
- * Each environment below is one install, with its updates and bots in the
+ * Each environment below is one install, with its updates in the
  * server's shapes. Popups portal to the body, so a state copies the open one
  * into its cell.
  */
 
 const source = vi.hoisted(() => ({
   primary: null as EnvironmentId | null,
-  servers: new Map<
-    EnvironmentId,
-    { readonly updates: InstructionUpdates; readonly bots: ReadonlyArray<Bot> }
-  >(),
+  servers: new Map<EnvironmentId, InstructionUpdates>(),
 }));
 
-// Data sources, not UI: the Tasks server's instruction updates and bots, the
+// Data sources, not UI: the Tasks server's instruction updates, the
 // primary environment, its projects, and an empty notifications feed.
 vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOriginal) => {
   const { resolveTasksWebAccess } = await import("@t3tools/tasks-web/rpc");
@@ -55,10 +50,10 @@ vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOri
           queueMicrotask(() => listener(sync));
           return () => undefined;
         },
-        getInstructionUpdates: async () => source.servers.get(environmentId)?.updates,
+        getInstructionUpdates: async () => source.servers.get(environmentId),
         // Answers without saving, so the next render starts from the same state.
         updateInstructionUpdates: async (input: InstructionUpdatesUpdateInput) => {
-          const { updates } = source.servers.get(environmentId)!;
+          const updates = source.servers.get(environmentId)!;
           return {
             mode: input.mode ?? updates.mode,
             entries: updates.entries.map((status) => {
@@ -68,7 +63,6 @@ vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOri
           };
         },
       },
-      bots: { list: async () => source.servers.get(environmentId)?.bots ?? [] },
     }),
   };
 });
@@ -98,8 +92,6 @@ vi.mock("../state/desktopUpdate", async (importOriginal) => ({
 vi.mock("../userSurvey/useUserSurvey", () => ({ useUserSurvey: () => null }));
 
 const TODAY = new Date().toISOString();
-const PENNY = bot("bot-penny", "Penny");
-const BOTS = [PENNY, bot("bot-scout", "Scout"), bot("bot-builder", "Builder")];
 
 const status = (overrides: Partial<InstructionUpdateStatus> = {}): InstructionUpdateStatus => ({
   id: "task-statuses-v2",
@@ -110,13 +102,9 @@ const status = (overrides: Partial<InstructionUpdateStatus> = {}): InstructionUp
   ...overrides,
 });
 
-function install(
-  name: string,
-  updates: InstructionUpdates,
-  bots: ReadonlyArray<Bot> = [PENNY],
-): EnvironmentId {
+function install(name: string, updates: InstructionUpdates): EnvironmentId {
   const environmentId = EnvironmentId.make(`environment-${name}`);
-  source.servers.set(environmentId, { updates, bots });
+  source.servers.set(environmentId, updates);
   return environmentId;
 }
 
@@ -125,9 +113,7 @@ const NOTHING = install("nothing", {
   mode: "ask",
   entries: [status({ state: "applied" })],
 });
-const NO_BOTS = install("no-bots", { mode: "ask", entries: [status()] }, []);
-const ONE_BOT = install("one-bot", { mode: "ask", entries: [status()] });
-const SEVERAL_BOTS = install("several-bots", { mode: "ask", entries: [status()] }, BOTS);
+const ONE_UPDATE = install("one-update", { mode: "ask", entries: [status()] });
 const DISMISSING = install("dismissing", { mode: "ask", entries: [status()] });
 const APPLIED_WITH_PENNY = install("applied-with-penny", {
   mode: "ask",
@@ -161,7 +147,7 @@ const KEPT_THEN_WAITS = install("kept-then-waits", {
     }),
   ],
 });
-const PHONE = install("phone", { mode: "ask", entries: [status()] }, BOTS);
+const PHONE = install("phone", { mode: "ask", entries: [status()] });
 
 /** Waits for a popup's opening transition, then copies it into `target`. */
 async function copyPopup(popup: HTMLElement, target: Element) {
@@ -204,7 +190,7 @@ function Bell() {
   );
 }
 
-/** The card's own popup, once its install's updates and bots arrived. */
+/** The card's own popup, once its install's updates arrived. */
 async function openBell(cell: HTMLElement, card: boolean): Promise<HTMLElement> {
   const trigger = cell.querySelector<HTMLElement>('[data-track="sidebar.notifications"]')!;
   await userEvent.click(trigger);
@@ -212,7 +198,6 @@ async function openBell(cell: HTMLElement, card: boolean): Promise<HTMLElement> 
     const id = trigger.getAttribute("aria-controls");
     const open = id ? document.getElementById(id) : null;
     if (!open?.hasAttribute("data-open")) throw new Error("The notifications popover is not open");
-    // The bots load after the updates; the button's label waits for them.
     const discuss = open.querySelector('[data-track="instruction-updates.discuss"]');
     if (card && !discuss?.textContent?.trim()) throw new Error("No card yet");
     return open;
@@ -248,20 +233,7 @@ function bell(
 
 const BELL_STATES: ReadonlyArray<UiState> = [
   bell("nothing pending: no card", NOTHING, { card: false }),
-  bell("one update, no bots: Discuss in a chat", NO_BOTS),
-  bell("one update, one bot: Discuss with Penny", ONE_BOT),
-  bell("one update, several bots: the menu open", SEVERAL_BOTS, {
-    settle: async (popup, cell) => {
-      await userEvent.click(
-        popup.querySelector<HTMLElement>('[data-track="instruction-updates.discuss"]')!,
-      );
-      const menu = await vi.waitFor(() => openPopup('[data-slot="menu-popup"]'));
-      // The popover first, then the menu under it.
-      await copyPopup(popup, cell.querySelector("[data-popup-copy]")!);
-      await copyPopup(menu, cell.querySelector("[data-popup-copy]")!);
-      await userEvent.keyboard("{Escape}");
-    },
-  }),
+  bell("one update: Discuss in a chat", ONE_UPDATE),
   bell("Apply automatically: the card says why the update waits", WAITING),
   bell("after dismiss: the card is gone, the toast says where it went", DISMISSING, {
     settle: async (popup, cell) => {
@@ -367,7 +339,7 @@ const waitForRowState = (state: string) => async (cell: HTMLElement) => {
 
 const SETTINGS_STATES: ReadonlyArray<UiState> = [
   settings("nothing pending: only the setting", NOTHING),
-  settings("one pending, collapsed: Keep mine, Discuss with Penny", ONE_BOT, async (cell) => {
+  settings("one pending, collapsed: Keep mine, Discuss with Penny", ONE_UPDATE, async (cell) => {
     await vi.waitFor(() => {
       if (!cell.querySelector('[data-track="instruction-updates.discuss"]')?.textContent?.trim())
         throw new Error("The row has not loaded");
@@ -376,7 +348,7 @@ const SETTINGS_STATES: ReadonlyArray<UiState> = [
   settings("applied today with Penny", APPLIED_WITH_PENNY, waitForRowState("applied")),
   settings("applied automatically", APPLIED_AUTOMATICALLY, waitForRowState("applied")),
   settings("kept: Kept yours, Reopen", KEPT, waitForRowState("kept")),
-  settings("mode select open", ONE_BOT, async (cell) => {
+  settings("mode select open", ONE_UPDATE, async (cell) => {
     await waitForRowState("pending")(cell);
     await userEvent.click(cell.querySelector<HTMLElement>("[data-slot=select-trigger]")!);
     const popup = await vi.waitFor(() => openPopup('[data-slot="select-popup"]'));
@@ -399,10 +371,10 @@ const SETTINGS_STATES: ReadonlyArray<UiState> = [
 ];
 
 const EXPANDED_STATES: ReadonlyArray<UiState> = [
-  settings("one pending, expanded: statuses and group order", ONE_BOT, expand, 1080),
+  settings("one pending, expanded: statuses and group order", ONE_UPDATE, expand, 1080),
   settings(
     "expanded, scrolled to an instruction text: changed words marked",
-    ONE_BOT,
+    ONE_UPDATE,
     scrollToExecutionText,
     720,
   ),
@@ -410,7 +382,7 @@ const EXPANDED_STATES: ReadonlyArray<UiState> = [
 
 const PHONE_STATES: ReadonlyArray<UiState> = [
   settings("phone: one update expanded", PHONE, expand, 1500),
-  bell("phone: the bell's card", ONE_BOT),
+  bell("phone: the bell's card", ONE_UPDATE),
 ];
 
 it("instruction-updates", async () => {

@@ -14,7 +14,7 @@ import {
 import { usePrimaryEnvironmentId } from "../../../../apps/web/src/state/environments.ts";
 import { useQuietThreadShells } from "../../../../apps/web/src/state/entities.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
-import { isBotThreadId, isSubagentThread } from "./cueThreadStatus.ts";
+import { isSubagentThread } from "./cueThreadStatus.ts";
 import { startThreadRelease, useCueReleases } from "./useCueReleases.ts";
 
 function isActiveStatus(status: string | undefined): boolean {
@@ -94,7 +94,9 @@ function ReleaseStatusSync(props: {
       threadId: ThreadId,
     ): Promise<ThreadDeployStatus | null> => {
       try {
-        const status = await readTasksWebClient(environmentId).bots.getDeployStatus({ threadId });
+        const status = await readTasksWebClient(environmentId).releases.getDeployStatus({
+          threadId,
+        });
         const deploying =
           environmentId === props.environmentId &&
           releasesRef.current.some(
@@ -128,7 +130,6 @@ function ReleaseStatusSync(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes deploy status whenever the active route thread changes so composer and Live badges stay accurate
   useEffect(() => {
     if (!routeEnvironmentId || !routeThreadId || !routeAccess.canReadAgents) return;
-    if (isBotThreadId(routeThreadId)) return;
     void refreshThreadDeployStatus(routeEnvironmentId, routeThreadId);
   }, [refreshThreadDeployStatus, routeAccess.canReadAgents, routeEnvironmentId, routeThreadId]);
 
@@ -140,7 +141,6 @@ function ReleaseStatusSync(props: {
     const prevMap = seenThreadStatesRef.current;
 
     for (const thread of props.threads) {
-      if (isBotThreadId(thread.id)) continue;
       if (isSubagentThread(thread)) continue;
       if (thread.archivedAt !== null || thread.settledAt !== null) continue;
 
@@ -235,7 +235,7 @@ function ReleaseStatusSync(props: {
                         children: gt`Auto-deploy`,
                         onClick: () => {
                           void readTasksWebClient(threadEnvironmentId)
-                            .bots.setProjectReleasePrefs({
+                            .releases.setProjectReleasePrefs({
                               projectId: ProjectId.make(deployProjectId),
                               autoDeploy: true,
                             })
@@ -344,9 +344,7 @@ function ReleaseStatusSync(props: {
     }
 
     for (const threadId of threadsToRefresh) {
-      if (!isBotThreadId(threadId)) {
-        void refreshThreadDeployStatus(props.environmentId, threadId);
-      }
+      void refreshThreadDeployStatus(props.environmentId, threadId);
     }
 
     prevReleaseStatusRef.current = nextMap;

@@ -9,8 +9,6 @@ import {
   AgentRunTranscriptInput,
   AgentSearchInput,
   AgentUpdateInput,
-  BotCreateInput,
-  BotUpdateInput,
   AUTOMATION_DRAFT_LIMIT_PER_PROJECT,
   AutomationCreateInput,
   AutomationDeleteInput,
@@ -52,8 +50,6 @@ import {
   TaskVerifyInput,
   type Task,
   type TaskActor,
-  type Bot,
-  type BotWriteInput,
   type TaskAgent,
   type TaskAgentRun,
   type TaskAudience,
@@ -75,7 +71,6 @@ import {
   CUSTOM_INSTRUCTIONS_MAX_CHARS,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   ProjectId,
-  ThreadId,
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -105,7 +100,6 @@ import {
   TaskToolContextResolver,
 } from "../context/TaskToolContextResolver.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
-import { BotService } from "../bots/BotService.ts";
 import {
   callInstructionUpdateTool,
   isInstructionUpdateTool,
@@ -161,8 +155,6 @@ const decoders = {
   agent_create: Schema.decodeUnknownEffect(AgentCreateInput),
   agent_update: Schema.decodeUnknownEffect(AgentUpdateInput),
   agent_delete: Schema.decodeUnknownEffect(AgentDeleteInput),
-  bot_create: Schema.decodeUnknownEffect(BotCreateInput),
-  bot_update: Schema.decodeUnknownEffect(BotUpdateInput),
   agent_run_get: Schema.decodeUnknownEffect(AgentRunGetInput),
   agent_run_search: Schema.decodeUnknownEffect(AgentRunSearchInput),
   agent_run_transcript: Schema.decodeUnknownEffect(AgentRunTranscriptInput),
@@ -414,15 +406,6 @@ function newTask(
   },
 ): PersistTaskInput {
   const threadId = input.context.threadId ?? null;
-  const callerIsBotChat = threadId?.startsWith("bot-chat:") ?? false;
-  const rawMetadataThreadId =
-    item.metadata && typeof item.metadata === "object" && "threadId" in item.metadata
-      ? (item.metadata as { readonly threadId?: unknown }).threadId
-      : undefined;
-  const metadataThreadId =
-    typeof rawMetadataThreadId === "string" && rawMetadataThreadId.trim().length > 0
-      ? ThreadId.make(rawMetadataThreadId.trim())
-      : null;
   return {
     id: input.id,
     projectId: input.projectId,
@@ -434,14 +417,8 @@ function newTask(
     createdBy: item.createdBy ?? "agent",
     assigneeAgentRunId: item.assigneeAgentRunId ?? null,
     originThreadId: threadId,
-    // The calling thread is normally the chat its runs report back to; bot chats
-    // orchestrate other threads, so an explicit coding thread id takes precedence.
-    sourceThreadId:
-      item.sourceThreadId === null
-        ? null
-        : callerIsBotChat
-          ? (item.sourceThreadId ?? metadataThreadId ?? threadId)
-          : (threadId ?? item.sourceThreadId ?? null),
+    // The calling thread is the chat its runs report back to.
+    sourceThreadId: item.sourceThreadId === null ? null : (threadId ?? item.sourceThreadId ?? null),
     sourceRunId: item.sourceRunId ?? null,
     metadata: item.metadata ?? null,
     tags: item.tags ?? [],
@@ -573,60 +550,12 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const inbox = yield* InboxProject;
   const schedule = yield* TaskScheduleService;
-  const bots = yield* BotService;
   const instructionUpdates = yield* InstructionUpdatesService;
   const crypto = yield* SecureRandom.SecureRandom;
   const recordFirstUse = yield* makeFirstUseRecorder;
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const randomId = (prefix: string) =>
     crypto.uuidV4().pipe(Effect.map((uuid) => `${prefix}-${uuid}`));
-  const notABot = (id: TaskAgentId) =>
-    repository
-      .getAgentById({ id })
-      .pipe(
-        Effect.map((agent) =>
-          Option.isSome(agent)
-            ? `${agent.value.name} is a worker, not a bot. Use agent_update for it.`
-            : `Bot '${id}' was not found.`,
-        ),
-      );
-  /**
-   * Same rule as `instructionsWriteAccess`: unattended task-agent runs read
-   * untrusted content and cannot create or edit bots unless explicitly opted in.
-   */
-  const botWriteAccess = Effect.fn("TaskToolService.botWriteAccess")(function* (
-    name: string,
-    context: TaskToolInvocationContext,
-  ) {
-    const run = context.threadId
-      ? yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId })
-      : Option.none<TaskAgentRun>();
-    if (Option.isNone(run)) return null;
-    const agent = yield* repository.getAgentById({ id: run.value.agentId });
-    if (Option.isSome(agent) && (agent.value.config.tools ?? []).includes(name)) return null;
-    return `Task-agent run '${run.value.id}' cannot create or edit bots: a run may be acting on untrusted content. This also applies after the run ended. Put the suggested change in your task output instead. A person can allow this agent by adding '${name}' to its tools. This guards against accidental or injected writes; it is not a security boundary.`;
-  });
-  const botEditRefusal = Effect.fn("TaskToolService.botEditRefusal")(function* (
-    context: TaskToolInvocationContext,
-    existingBot: Bot,
-    existingConfig: TaskAgent["config"],
-    nextConfig: TaskAgent["config"],
-  ) {
-    // Check existing config, requested config, and the live chat's current modes (a mode
-    // picked in the bot chat's composer can exceed the saved config).
-    const botChat = yield* threads
-      .getThreadShell(existingBot.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    return (
-      runStartRefusal(context, agentRunModes(existingConfig), "Changing a bot") ??
-      runStartRefusal(context, agentRunModes(nextConfig), "Changing a bot") ??
-      runStartRefusal(
-        context,
-        botChat ?? { runtimeMode: "full-access", interactionMode: "default" },
-        "Changing a bot",
-      )
-    );
-  });
   /**
    * Task-agent runs read untrusted content, so an injected "add to the
    * instructions" must not rewrite every agent's rules. A thread that any run
@@ -1376,23 +1305,6 @@ const make = Effect.gen(function* () {
           const existing = yield* repository.getAgentById({ id: input.id });
           if (Option.isNone(existing))
             return { isError: true, text: `Agent '${input.id}' was not found.` };
-          const existingBot = (yield* bots.list).find(
-            (item) => item.agent.id === existing.value.id,
-          );
-          if (existingBot !== undefined) {
-            const writeRefusal = yield* botWriteAccess("agent_update", context);
-            if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          }
-          const { startTags } = existing.value;
-          if (
-            input.archived === true &&
-            (existingBot !== undefined ||
-              (startTags.length === 1 && startTags[0] === `bot:${input.id}`))
-          )
-            return {
-              isError: true,
-              text: `Agent '${input.id}' belongs to a bot and can't be archived. Remove the bot in the app instead.`,
-            };
           const explicitProject = Object.prototype.hasOwnProperty.call(input, "projectId");
           const needsResolution =
             input.workspaceRoot !== undefined ||
@@ -1474,18 +1386,13 @@ const make = Effect.gen(function* () {
               }),
             };
           // Any edit of an enabled, unarchived agent lets it run again on its matching
-          // tasks (see runsAgain); disabling or archiving it starts nothing. A bot's permanent
-          // chat stays callable regardless of enabled, so bots always enforce the mode ceiling.
-          const updateRefusal =
-            existingBot !== undefined
-              ? yield* botEditRefusal(context, existingBot, existing.value.config, agent.config)
-              : agentWorks(agent)
-                ? runStartRefusal(context, agentRunModes(agent.config), "Changing an enabled agent")
-                : null;
+          // tasks (see runsAgain); disabling or archiving it starts nothing.
+          const updateRefusal = agentWorks(agent)
+            ? runStartRefusal(context, agentRunModes(agent.config), "Changing an enabled agent")
+            : null;
           if (updateRefusal !== null) return { isError: true, text: updateRefusal };
           const saved = yield* repository.upsertAgent(agent);
           yield* taskAgents.scheduleAgentChanged({ agent: saved, reason: "upserted" });
-          if (saved.name !== existing.value.name) yield* bots.nameChat(saved.id);
           return {
             isError: false,
             text: json({
@@ -1501,13 +1408,6 @@ const make = Effect.gen(function* () {
           const existing = yield* repository.getAgentById(input);
           if (Option.isNone(existing))
             return { isError: true, text: `Agent '${input.id}' was not found.` };
-          // Deleting a bot's agent would silently take its memory too; the person decides.
-          const bot = yield* bots.removal(existing.value.id);
-          if (bot !== null)
-            return {
-              isError: true,
-              text: `${bot.name} is a bot. Deleting it also deletes its ${bot.memories} ${bot.memories === 1 ? "memory" : "memories"}, and its chat becomes a normal chat. Ask the user to remove it in the bot's settings if they want that.`,
-            };
           if (isDryRun)
             return {
               isError: false,
@@ -1516,140 +1416,6 @@ const make = Effect.gen(function* () {
           yield* repository.deleteAgent(input);
           yield* taskAgents.scheduleAgentChanged({ agent: existing.value, reason: "deleted" });
           return { isError: false, text: json({ deleted: true, id: input.id }) };
-        }
-        case "bot_create": {
-          const input = yield* decoders.bot_create(args);
-          const writeRefusal = yield* botWriteAccess("bot_create", context);
-          if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          if (input.id !== undefined && (yield* bots.removal(input.id)) !== null)
-            return {
-              isError: true,
-              text: `Bot '${input.id}' already exists. Use bot_update to change it, or create a new bot.`,
-            };
-          const resolution = yield* resolver.resolve({
-            args: {
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-              ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-              ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-              ...(input.modelAlias ? { modelAlias: input.modelAlias } : {}),
-            },
-            invocationContext: context,
-          });
-          const modelDecision = resolveAgentCreateModelDecision(
-            input,
-            resolution.resolvedModel?.modelSelection,
-          );
-          if (!modelDecision.ok)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  modelDecision.reason === "missing-explicit-selection"
-                    ? "Bot creation requires an explicit model decision. Pass modelSelection or modelAlias (use modelAlias: 'project' to intentionally select the project default)."
-                    : "Unable to resolve the explicit bot model selection or alias.",
-                resolution,
-              }),
-            };
-          const projectId = input.projectId ?? resolution.resolvedProject?.project.id;
-          if (projectId === undefined)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
-                resolution,
-              }),
-            };
-          const bot: BotWriteInput = {
-            id: input.id ?? TaskAgentId.make(`bot:${yield* crypto.uuidV4()}`),
-            projectId,
-            allowedProjectIds: [projectId],
-            name: input.name,
-            config: buildAgentConfig({
-              name: input.name,
-              modelSelection: modelDecision.modelSelection,
-              patch: input,
-            }),
-            ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
-            ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
-          };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          // The bot's own tag starts it on tasks right away, as an enabled agent's would.
-          const refusal = runStartRefusal(context, agentRunModes(bot.config), "Creating a bot");
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
-        }
-        case "bot_update": {
-          const input = yield* decoders.bot_update(args);
-          const writeRefusal = yield* botWriteAccess("bot_update", context);
-          if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          const existing = (yield* bots.list).find((item) => item.agent.id === input.id);
-          if (existing === undefined) return { isError: true, text: yield* notABot(input.id) };
-          const resolution =
-            input.workspaceRoot !== undefined ||
-            input.modelSelection !== undefined ||
-            input.modelAlias !== undefined
-              ? yield* resolver.resolve({
-                  args: {
-                    ...(input.projectId ? { projectId: input.projectId } : {}),
-                    ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-                    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-                    ...(input.modelAlias ? { modelAlias: input.modelAlias } : {}),
-                  },
-                  invocationContext: context,
-                })
-              : null;
-          const projectId =
-            input.projectId ??
-            (input.workspaceRoot ? resolution?.resolvedProject?.project.id : existing.projectId);
-          if (projectId === undefined)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
-                resolution,
-              }),
-            };
-          const model = resolveAgentUpdateModelSelection(
-            input,
-            existing.agent.config.modelSelection,
-            resolution?.resolvedModel?.modelSelection,
-          );
-          if (model === undefined)
-            return {
-              isError: true,
-              text: json({
-                error: "Unable to resolve the explicit bot model selection or alias.",
-                resolution,
-              }),
-            };
-          const name = input.name ?? existing.agent.name;
-          const bot: BotWriteInput = {
-            id: existing.agent.id,
-            projectId,
-            allowedProjectIds: [projectId],
-            name,
-            config: hasAgentConfigPatch(input)
-              ? buildAgentConfig({
-                  name,
-                  existing: existing.agent.config,
-                  modelSelection: model,
-                  patch: input,
-                })
-              : existing.agent.config,
-            ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
-            ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
-          };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          const refusal = yield* botEditRefusal(
-            context,
-            existing,
-            existing.agent.config,
-            bot.config,
-          );
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
         }
         case "agent_run_get": {
           const input = yield* decoders.agent_run_get(args);
@@ -2077,7 +1843,6 @@ const make = Effect.gen(function* () {
               {
                 updates: instructionUpdates,
                 repository,
-                bots,
                 writeRefusal: (tool, caller) =>
                   Effect.map(instructionsWriteAccess(tool, caller), ({ refusal }) => refusal),
                 actor: (caller) =>

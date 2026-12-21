@@ -64,13 +64,13 @@ function startStream(environmentId: EnvironmentId, feed: ReleaseFeed): void {
     feed.jobs = jobs;
     notifyFeed(feed);
   };
-  void client.bots.listReleases({}).then(
+  void client.releases.listReleases({}).then(
     (jobs) => {
       if (!feed.hasData) publish(jobs);
     },
     () => {},
   );
-  const unsubscribe = client.bots.subscribeReleases(
+  const unsubscribe = client.releases.subscribeReleases(
     (jobs) => publish(jobs),
     () => {},
   );
@@ -124,7 +124,7 @@ export async function startThreadRelease(
   kind: ReleaseJobKind,
   trigger: ReleaseTrigger = "manual",
 ): Promise<ReleaseJob> {
-  const job = await readTasksWebClient(environmentId).bots.startRelease({
+  const job = await readTasksWebClient(environmentId).releases.startRelease({
     kind,
     threadId,
     trigger,
@@ -147,7 +147,7 @@ export function useCueReleases(environmentId: EnvironmentId) {
     async (id: string) => {
       removeLocalReleaseJob(environmentId, id);
       try {
-        await readTasksWebClient(environmentId).bots.dismissRelease({ id });
+        await readTasksWebClient(environmentId).releases.dismissRelease({ id });
       } catch {
         // Next stream snapshot reconciles.
       }
