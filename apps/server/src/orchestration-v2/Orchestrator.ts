@@ -14887,7 +14887,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   };
 
   // Steers parked while the workspace was prepared join the run before its first prompt, so the
-  // provider turn starts with them. Anything that may need its own turn stays parked as before.
+  // provider turn starts with them. The first that may need its own turn stays parked as before,
+  // with every steer after it, so steers still reach the provider in the order they were sent.
   const foldParkedSteers = Effect.fn("Orchestrator.foldParkedSteers")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.release" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -14938,7 +14939,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRun.outputSchema !== undefined ||
         !modelSelectionsEqual(queuedRun.modelSelection, state.run.modelSelection)
       ) {
-        continue;
+        break;
       }
       const cancelled = { status: "cancelled", completedAt: now } as const;
       yield* emitEvent({

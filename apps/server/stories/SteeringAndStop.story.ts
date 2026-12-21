@@ -192,7 +192,10 @@ describe("Spec: Steering & Completion Races", () => {
   });
 
   // Sends "first" to a run that waits for its workspace, steers it, then releases the run.
-  const steerDuringPreparation = (t1: ReturnType<typeof Thread.ref>, steer: string) => {
+  const steerDuringPreparation = (
+    t1: ReturnType<typeof Thread.ref>,
+    ...steers: ReadonlyArray<string>
+  ) => {
     const sendAfterPreparation: CommandBuilder = {
       _tag: "CommandBuilder",
       label: 'send "first" after workspace preparation',
@@ -210,6 +213,29 @@ describe("Spec: Steering & Completion Races", () => {
           creationSource: "web",
         }),
     };
+    // Steers aim at the run being prepared, as the composer does, not at an earlier parked steer.
+    const steerPreparingRun = (text: string): CommandBuilder => ({
+      _tag: "CommandBuilder",
+      label: `steer ${JSON.stringify(text)}`,
+      threadId: t1,
+      build: (ctx, threadId) =>
+        projectionOf(ctx.orchestrator, threadId).pipe(
+          Effect.map(({ runs }) => ({
+            type: "message.dispatch" as const,
+            commandId: ctx.nextCommandId("steer"),
+            threadId,
+            messageId: ctx.nextMessageId("steer"),
+            text,
+            attachments: [],
+            dispatchMode: {
+              type: "steer_active" as const,
+              targetRunId: runs.find((run) => run.status === "preparing")!.id,
+            },
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+          })),
+        ),
+    });
     const releasePreparedRun: CommandBuilder = {
       _tag: "CommandBuilder",
       label: "workspace ready",
@@ -228,7 +254,7 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(Thread.create(t1)),
       Story.when(sendAfterPreparation),
       Story.runs(t1, ["preparing"]),
-      Story.when(Thread.steer(t1, steer)),
+      ...steers.map((steer) => Story.when(steerPreparingRun(steer))),
       Story.when(releasePreparedRun),
     ];
   };
@@ -252,6 +278,18 @@ describe("Spec: Steering & Completion Races", () => {
       ...steerDuringPreparation(t1, "$implement the fixes"),
       Story.turnStarts(t1, "first"),
       Story.call(Provider.steerTurn, { threadId: t1, text: "$implement the fixes" }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
+
+  it.effect("a steer sent after a skill steer during workspace preparation stays behind it", () => {
+    const t1 = Thread.ref("steers-after-skill-during-preparation");
+    return story(
+      ...steerDuringPreparation(t1, "Use $HOME for the cache", "Actually use the tmp folder"),
+      Story.turnStarts(t1, "first"),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "Use $HOME for the cache" }),
+      Story.succeed(Provider.steerTurn),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "Actually use the tmp folder" }),
       Story.succeed(Provider.steerTurn),
     );
   });
