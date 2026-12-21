@@ -230,7 +230,7 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps ODT form check, radio, list, combo, and text fields in attachment text", () =>
+  it.effect("keeps ODT form control values in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const path = NodePath.join(config.attachmentsDir, "form.odt");
@@ -257,6 +257,12 @@ describe("DocumentText", () => {
           '<form:combobox form:name="Combo Box 2" xml:id="combo2" form:id="combo2" form:value="Draft"/>' +
           '<form:text form:name="City" xml:id="city" form:id="city" form:current-value="Brussels"/>' +
           '<form:text form:name="Cleared" xml:id="clearedText" form:id="clearedText" form:value="Default"/>' +
+          '<form:textarea form:name="Notes" xml:id="notes" form:id="notes" form:value="Default" form:current-value="Line 1&#x0a;Line 2"/>' +
+          '<form:textarea form:name="Cleared Notes" xml:id="clearedNotes" form:id="clearedNotes" form:value="Default"/>' +
+          '<form:formatted-text form:name="Amount" xml:id="amount" form:id="amount" form:value="0" form:current-value="1234.5"/>' +
+          '<form:formatted-text form:name="Cleared Amount" xml:id="clearedAmount" form:id="clearedAmount" form:value="99.99"/>' +
+          '<form:date form:name="Due" xml:id="due" form:id="due" form:value="2026-01-01" form:current-value="2026-12-20"/>' +
+          '<form:date form:name="Cleared Due" xml:id="clearedDue" form:id="clearedDue" form:value="2026-01-01" form:current-value="0000-00-00"/>' +
           "</form:form></office:forms>" +
           '<text:p>Invoice 42</text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control1"/> in full</text:p><text:p>Copy<draw:control text:anchor-type="as-char" draw:control="control2"/>today</text:p><text:p>Signed <draw:control text:anchor-type="as-char" draw:control="control3"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control4"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control5"/></text:p><text:p>A<draw:control text:anchor-type="as-char" draw:control="missing"/>B</text:p>' +
           '<text:p>Delivery: <draw:control text:anchor-type="as-char" draw:control="radio1"/><text:s/>/ <draw:control text:anchor-type="as-char" draw:control="radio2"/><text:s/>/ <draw:control text:anchor-type="as-char" draw:control="radio3"/><text:s/>/<text:s/><draw:control text:anchor-type="as-char" draw:control="radio4"/> / <draw:control text:anchor-type="as-char" draw:control="radio5"/></text:p>' +
@@ -264,11 +270,14 @@ describe("DocumentText", () => {
           '<text:p>Tags: <draw:control text:anchor-type="as-char" draw:control="list3"/>; Cleared:<draw:control text:anchor-type="as-char" draw:control="list4"/>done</text:p>' +
           '<text:p>Release: <draw:control text:anchor-type="as-char" draw:control="combo1"/> / <draw:control text:anchor-type="as-char" draw:control="combo2"/>end</text:p>' +
           '<text:p>Ship to:<draw:control text:anchor-type="as-char" draw:control="city"/> / <draw:control text:anchor-type="as-char" draw:control="clearedText"/>done</text:p>' +
+          '<text:p>Notes:<draw:control text:anchor-type="as-char" draw:control="notes"/> / <draw:control text:anchor-type="as-char" draw:control="clearedNotes"/>done</text:p>' +
+          '<text:p>Amount:<draw:control text:anchor-type="as-char" draw:control="amount"/> / <draw:control text:anchor-type="as-char" draw:control="clearedAmount"/>done</text:p>' +
+          '<text:p>Due:<draw:control text:anchor-type="as-char" draw:control="due"/> / <draw:control text:anchor-type="as-char" draw:control="clearedDue"/>done</text:p>' +
           "</office:text></office:body></office:document-content>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
-        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☒ Late\n☐ Open\nAB\nDelivery: ◉ Express / ○ Standard / ◉ / ○ Pickup / ○ Courier\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end\nShip to: Brussels / done",
+        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☒ Late\n☐ Open\nAB\nDelivery: ◉ Express / ○ Standard / ◉ / ○ Pickup / ○ Courier\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end\nShip to: Brussels / done\nNotes: Line 1 Line 2 / done\nAmount: 1234.5 / done\nDue: 2026-12-20 / done",
       );
     }).pipe(Effect.provide(layer)),
   );
@@ -299,7 +308,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v18.txt");
+      expect(sidecar).toBe(path + "-v19.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -1532,6 +1541,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v15.txt", "Status:");
             NodeFS.writeFileSync(path + "-v16.txt", "Ship to:");
             NodeFS.writeFileSync(path + "-v17.txt", "Delivery:");
+            NodeFS.writeFileSync(path + "-v18.txt", "Notes:");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
@@ -1601,7 +1611,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v18.txt"
+              ? path + "-v19.txt"
               : item.ext === "odp"
                 ? path + "-v10.txt"
                 : item.ext === "ods"
@@ -1617,7 +1627,7 @@ describe("DocumentText", () => {
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
-          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v17.txt");
+          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v18.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
           if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
@@ -1876,7 +1886,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v18.txt");
+        expect(odtSidecar).toBe(odtPath + "-v19.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
