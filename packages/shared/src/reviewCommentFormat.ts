@@ -21,7 +21,7 @@ export const FILE_COMMENT_SECTION_TITLE = "File comment";
 const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
 
 // Matches ReviewCommentContextRecord schema limits in @t3tools/contracts.
-const REVIEW_COMMENT_SECTION_ID_MAX_CHARS = 255;
+const REVIEW_COMMENT_SECTION_ID_MAX_CHARS = 4_096;
 const REVIEW_COMMENT_FENCE_LANGUAGE_MAX_CHARS = 64;
 const REVIEW_COMMENT_TRUNCATION_MARKER = "\n… truncated …";
 const DEFAULT_LEGACY_REVIEW_COMMENT_ID = "legacy_review-comment_1" as ComposerContextId;

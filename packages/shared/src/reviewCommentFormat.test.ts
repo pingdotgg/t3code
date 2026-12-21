@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildReviewCommentContextRecord,
+  clampReviewCommentSectionId,
   clampReviewCommentText,
   relocateReviewComment,
 } from "./reviewCommentFormat.ts";
@@ -80,5 +81,56 @@ describe("relocateReviewComment", () => {
     const moved = relocateReviewComment(comment, [line(1000, content)]);
     expect(moved?.rangeLabel).toBe("+1000");
     expect(isReviewCommentRecord(moved)).toBe(true);
+  });
+});
+
+describe("clampReviewCommentSectionId", () => {
+  it("preserves section ids longer than 255 characters and clamps at 4096", () => {
+    const isReviewCommentRecord = Schema.is(ReviewCommentContextRecord);
+    const line = {
+      change: "context" as const,
+      oldLineNumber: 1,
+      newLineNumber: 1,
+      oldPosition: 1,
+      newPosition: 1,
+      content: "const x = 1;",
+    };
+    const filePath = `src/${"a".repeat(2_044)}`;
+    const longSectionId = `pull-request-guide:${filePath}`;
+    expect(longSectionId.length).toBeGreaterThan(255);
+    expect(clampReviewCommentSectionId(longSectionId)).toBe(longSectionId);
+
+    const record = buildReviewCommentContextRecord(
+      {
+        sectionId: longSectionId,
+        sectionTitle: "Review guide",
+        filePath,
+        lines: [line],
+        startIndex: 0,
+        endIndex: 0,
+      },
+      "note",
+    );
+    expect(record.sectionId).toBe(longSectionId);
+    expect(isReviewCommentRecord(record)).toBe(true);
+
+    const oversizedSectionId = `pull-request-guide:${"a".repeat(4_100)}`;
+    const clamped = clampReviewCommentSectionId(oversizedSectionId);
+    expect(clamped).toHaveLength(4_096);
+    expect(clamped).toBe(oversizedSectionId.slice(0, 4_096));
+
+    const clampedRecord = buildReviewCommentContextRecord(
+      {
+        sectionId: oversizedSectionId,
+        sectionTitle: "Review guide",
+        filePath: "src/index.ts",
+        lines: [line],
+        startIndex: 0,
+        endIndex: 0,
+      },
+      "note",
+    );
+    expect(clampedRecord.sectionId).toBe(oversizedSectionId.slice(0, 4_096));
+    expect(isReviewCommentRecord(clampedRecord)).toBe(true);
   });
 });

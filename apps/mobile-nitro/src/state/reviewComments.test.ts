@@ -121,7 +121,7 @@ it("stores oversized file quotes and notes within the draft limits", async () =>
     { sectionTitle: "File excerpt", text: "" },
     { sectionTitle: "File comment", text: expect.stringMatching(/… truncated …$/) },
   ]);
-  expect(records[0]!.sectionId).toBe(fileTarget.sectionId.slice(0, 255));
+  expect(records[0]!.sectionId).toBe(fileTarget.sectionId);
   expect(records[0]!.filePath).toBe(filePath);
   expect(records[0]!.diff).toHaveLength(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS);
   expect(records[0]!.diff).toMatch(/^const first = 1;\nx+\n… truncated …$/);
