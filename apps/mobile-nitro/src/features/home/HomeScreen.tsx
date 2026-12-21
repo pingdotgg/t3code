@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -10,6 +11,7 @@ import {
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -105,7 +107,13 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -123,12 +131,7 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import {
-  launchingChatsAtom,
-  type PendingTask,
-  pendingTasksAtom,
-  withLaunchingThreads,
-} from "../../state/threadOutbox.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -190,6 +193,7 @@ import {
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
@@ -205,13 +209,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
-  group: {
-    readonly heading: ThreadListGroupHeading;
-    readonly sharedWakeLabelText: string | undefined;
-    readonly canEdit: boolean;
-    readonly sidebarPane: boolean;
-    readonly onToggle: () => void;
-  };
+  group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
@@ -387,6 +385,10 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
     left.data.canEdit === right.data.canEdit &&
+    left.data.canPin === right.data.canPin &&
+    left.data.canSettle === right.data.canSettle &&
+    left.data.canSnooze === right.data.canSnooze &&
+    left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -599,7 +601,7 @@ function ChatsContent() {
   const focused = useIsFocused();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "top", "bottom");
+  const horizontalInsets = useSafeArea("left", "right");
   const { height, width } = useScreenSize();
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
@@ -627,7 +629,12 @@ function ChatsContent() {
   );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, focused);
+  const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
+    inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
+      ? `${draft.environmentId}:${draft.threadId}`
+      : undefined,
+  );
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
@@ -856,8 +863,6 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
-            settlementEnvironmentIds,
-            snoozeEnvironmentIds,
           }),
         }),
       ]),
@@ -869,8 +874,6 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -927,8 +930,6 @@ function ChatsContent() {
         ...(searchEnvironmentLabelById === undefined
           ? {}
           : { environmentLabelById: searchEnvironmentLabelById }),
-        settlementEnvironmentIds,
-        snoozeEnvironmentIds,
         settledLimit: settledVisibleCount,
         now: layoutTime,
         workingShelfEnabled,
@@ -953,8 +954,6 @@ function ChatsContent() {
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
       selectedThreadKey,
-      settlementEnvironmentIds,
-      snoozeEnvironmentIds,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,
@@ -977,13 +976,13 @@ function ChatsContent() {
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = searchQuery.toLocaleLowerCase();
+    const foldedQuery = foldSearchText(searchQuery);
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
-        (foldedQuery === "" || task.title.toLocaleLowerCase().includes(foldedQuery)),
+        (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
     );
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
@@ -1326,16 +1325,20 @@ function ChatsContent() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const listBottomPadding = Math.max(
-    noticeClearance,
-    Platform.OS === "android" ? insets.bottom + 88 : 16,
-  );
-  const listHeight =
-    height - listBottomPadding - (Platform.OS === "ios" ? insets.top + insets.bottom : 0);
-  const [shelfGap, setShelfGap] = useState(0);
-  const canFit =
-    items.length * SHELF_MIN_HEIGHT < listHeight &&
+  // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
+  // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
+  const mightFitShelves =
+    items.length * SHELF_MIN_HEIGHT < height &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+  const topInset = useSafeArea(
+    ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
+  ).top;
+  const bottomInset = useBottomInset();
+  const listBottomPadding = useListBottomPadding(16, noticeClearance);
+  const listHeight =
+    height - listBottomPadding - (Platform.OS === "ios" ? topInset + bottomInset : 0);
+  const [shelfGap, setShelfGap] = useState(0);
+  const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
@@ -1351,15 +1354,15 @@ function ChatsContent() {
         renderers={renderers}
         estimatedItemSize={72}
         contentPadding={{
-          left: insets.left,
-          right: insets.right,
+          left: horizontalInsets.left,
+          right: horizontalInsets.right,
           top: 0,
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, renderers, insets.left, insets.right, listBottomPadding],
+    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
   const hasAnyThreads =
@@ -1415,8 +1418,16 @@ function ChatsContent() {
           data: {
             heading: entry.heading,
             sharedWakeLabelText: entry.sharedWakeLabelText,
-            canEdit: entry.heading.environmentIds.every(
-              (id) => operateScopes.get(id)?.canOperate === true,
+            ...threadGroupHeadingPermissions({
+              heading: entry.heading,
+              canOperate: (id) => operateScopes.get(id)?.canOperate === true,
+              canTriage: (id) => operateScopes.get(id)?.denied !== true,
+              pinningEnvironmentIds: listEnvironments.pinningEnvironmentIds,
+              settlementEnvironmentIds,
+              snoozeEnvironmentIds,
+            }),
+            snoozePresetSettings: listEnvironments.snoozePresetsByEnvironmentId.get(
+              entry.heading.environmentIds[0]!,
             ),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
@@ -1554,6 +1565,9 @@ function ChatsContent() {
     machineByEnvironmentId,
     projectIconFallbacksByKey,
     operateScopes,
+    listEnvironments,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
@@ -1773,6 +1787,7 @@ function ChatsContent() {
         >
           <ThreadSearchRecents
             searches={searchHistory}
+            sidebarPane={inSidebar}
             onSelect={searchField.setText}
             onClear={() => void savePreferences({ threadSearchHistory: [] })}
           />
