@@ -1,13 +1,13 @@
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
+  isSlashCommandMessage,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 
-import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";

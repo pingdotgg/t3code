@@ -4384,7 +4384,12 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
         coverage: "full",
         omittedItems: 0,
       },
-      delivery: { nativeThreadId: "native", status: "injected" as const, itemIds: [earlierItemId] },
+      delivery: {
+        nativeThreadId: "native",
+        status: "injected" as const,
+        runId: RunId.make("run:handoff-window"),
+        itemIds: [earlierItemId],
+      },
       createdByProviderInstanceId: providerInstanceId,
       createdAt: now,
       updatedAt: now,
@@ -4442,7 +4447,13 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
     );
     for (const row of windowHandoffs) {
       assert.isUndefined(row.history);
-      assert.deepEqual(row.delivery, { nativeThreadId: "native", status: "injected", itemIds: [] });
+      // Clients read the delivering run to tell a retry's delivery from the first attempt's.
+      assert.deepEqual(row.delivery, {
+        nativeThreadId: "native",
+        status: "injected",
+        runId: RunId.make("run:handoff-window"),
+        itemIds: [],
+      });
     }
     const full = yield* store.getThreadSnapshot(threadId);
     assert.deepEqual(full.projection.contextHandoffs, handoffs);

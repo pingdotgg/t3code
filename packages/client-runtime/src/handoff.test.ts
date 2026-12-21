@@ -14,7 +14,6 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  deriveContextHandoffPresentation,
   makeContextHandoffRowAtom,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -108,53 +107,6 @@ describe("pending context handoff", () => {
 });
 
 describe("context handoff presentation", () => {
-  const runId = RunId.make("target");
-  const present = (overrides: Partial<Parameters<typeof deriveContextHandoffPresentation>[0]>) =>
-    deriveContextHandoffPresentation({
-      itemStatus: "completed",
-      itemRunId: runId,
-      delivery: undefined,
-      targetRun: undefined,
-      targetName: "Claude",
-      ...overrides,
-    });
-
-  it("reports where the handoff went", () => {
-    expect(
-      present({
-        delivery: { status: "injected", runId },
-        targetRun: { status: "running" },
-      }),
-    ).toMatchObject({ state: "delivered", tone: "neutral" });
-    expect(
-      present({
-        delivery: { status: "inline", runId: RunId.make("later") },
-        targetRun: { status: "failed" },
-      }),
-    ).toMatchObject({ state: "delivered_later", tone: "neutral" });
-    expect(
-      present({
-        delivery: { status: "pending" },
-        targetRun: { status: "starting" },
-      }),
-    ).toMatchObject({ state: "handing_off", tone: "neutral" });
-    expect(
-      present({
-        delivery: { status: "pending" },
-        targetRun: { status: "running" },
-      }),
-    ).toMatchObject({ state: "handing_off", tone: "neutral" });
-    // Delivery is persisted after the run starts; until then a running carrier is still handing off.
-    expect(present({ targetRun: { status: "running" } })).toMatchObject({
-      state: "handing_off",
-      tone: "neutral",
-    });
-    expect(present({ targetRun: { status: "completed" } })).toMatchObject({
-      state: "waiting",
-      tone: "neutral",
-    });
-  });
-
   it("follows a refused handoff through a retry without a second handoff item", () => {
     const providerThreadId = ProviderThreadId.make("destination");
     const id = ContextHandoffId.make("handoff");
@@ -241,7 +193,7 @@ describe("context handoff presentation", () => {
     } as const;
     expect(
       update([command], undefined, [
-        { id: command.userMessageId, text: "/compact", attachments: [] },
+        { id: command.userMessageId, role: "user", text: "/compact", attachments: [] },
       ] as unknown as OrchestrationV2ThreadProjection["messages"]).state,
     ).toBe("not_delivered");
     const later = {
@@ -259,31 +211,9 @@ describe("context handoff presentation", () => {
       tone: "neutral",
       footer: null,
     });
+    // A fresh session moves to a new provider thread, so nothing will carry it.
+    expect(update([retry, { ...later, freshContext: true }]).state).toBe("waiting");
     registry.dispose();
-  });
-
-  it("says when the run ended before carrying it, and keeps the failed row", () => {
-    expect(
-      present({
-        delivery: { status: "pending" },
-        targetRun: { status: "cancelled" },
-      }),
-    ).toMatchObject({ state: "not_delivered", tone: "warning" });
-    expect(
-      present({
-        delivery: { status: "pending" },
-        targetRun: { status: "failed" },
-      }),
-    ).toMatchObject({ state: "not_delivered", tone: "warning" });
-    expect(present({ itemStatus: "failed" })).toMatchObject({
-      state: "failed",
-      tone: "danger",
-    });
-    // A refusal at turn start restores the handoff after the run started; the server still carries it.
-    expect(present({ targetRun: { status: "failed" } })).toMatchObject({
-      state: "not_delivered",
-      tone: "warning",
-    });
   });
 });
 

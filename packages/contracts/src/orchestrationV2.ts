@@ -748,6 +748,17 @@ interface CompactionMessageFields {
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
 }
 
+// A first word with a second slash is a path, not a command.
+const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
+
+/** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
+export function isSlashCommandMessage(message: {
+  readonly role: string;
+  readonly text: string;
+}): boolean {
+  return message.role === "user" && SLASH_COMMAND.test(message.text);
+}
+
 /** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
 export function isCompactionCommandMessage(message: CompactionMessageFields): boolean {
   return (

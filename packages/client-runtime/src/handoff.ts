@@ -1,20 +1,20 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
+import {
+  isSlashCommandMessage,
+  type ModelSelection,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ModelSwitch,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { Atom } from "effect/reactivity";
 import { msg, type Msg } from "gt-i18n";
 
@@ -148,19 +148,31 @@ function resolveHandoffRun(
   if (handoff?.delivery && handoff.delivery.status !== "pending") return undefined;
   const runId = handoff?.delivery?.runId ?? item.runId ?? handoff?.targetRunId;
   const target = runs.find((run) => run.id === runId);
-  if (!target || handoff?.status !== "ready" || !runEndedUnsuccessfully(target.status)) {
+  if (
+    !target ||
+    handoff?.status !== "ready" ||
+    !(
+      runEndedUnsuccessfully(target.status) ||
+      (target.status === "completed" &&
+        handoff.delivery === undefined &&
+        isSlashCommandRun(target, messages))
+    )
+  ) {
     return target;
   }
-  // ProviderTurnStartService carries refused handoffs on the same provider thread. A slash
+  // ProviderTurnStartService carries undelivered handoffs on the same provider thread. A slash
   // command turn defers them, so it does not carry one; delivery.runId moves only once one does.
   let latest = target;
   for (const run of runs) {
+    if (run.ordinal <= target.ordinal || run.status === "queued" || run.status === "rolled_back") {
+      continue;
+    }
+    // A fresh session moves the thread to a new provider thread, so nothing carries it any more.
+    if (run.freshContext && !isScheduledRun(run, messages)) return null;
     if (
       run.ordinal > latest.ordinal &&
       run.providerThreadId === handoff.toProviderThreadId &&
       !run.freshContext &&
-      run.status !== "queued" &&
-      run.status !== "rolled_back" &&
       !isSlashCommandRun(run, messages)
     ) {
       latest = run;
@@ -169,12 +181,25 @@ function resolveHandoffRun(
   return latest;
 }
 
+const runMessage = (
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+) => messages.find((candidate) => candidate.id === run.userMessageId);
+
 function isSlashCommandRun(
   run: OrchestrationV2Run,
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
 ) {
-  const message = messages.find((candidate) => candidate.id === run.userMessageId);
-  return message !== undefined && isSlashCommand(message);
+  const message = runMessage(run, messages);
+  return message !== undefined && isSlashCommandMessage(message);
+}
+
+// A schedule's fresh run is a side conversation; the thread's own session continues past it.
+function isScheduledRun(
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+) {
+  return runMessage(run, messages)?.scheduledTaskId !== undefined;
 }
 
 export function makeContextHandoffRowAtom(input: {
@@ -192,18 +217,22 @@ export function makeContextHandoffRowAtom(input: {
       (entry) => entry.instanceId === endpoints.to.instanceId,
     );
     const handoff = projection?.contextHandoffs.find((entry) => entry.id === item.contextHandoffId);
+    const targetRun = resolveHandoffRun(
+      projection?.runs ?? [],
+      projection?.messages ?? [],
+      item,
+      handoff,
+    );
     return {
       endpoints,
       ...deriveContextHandoffPresentation({
         itemStatus: item.status,
         itemRunId: item.runId,
         delivery: handoff?.delivery,
-        targetRun: resolveHandoffRun(
-          projection?.runs ?? [],
-          projection?.messages ?? [],
-          item,
-          handoff,
-        ),
+        targetRun,
+        deferred:
+          targetRun?.status === "completed" &&
+          isSlashCommandRun(targetRun, projection?.messages ?? []),
         targetName: provider
           ? resolveProviderInstanceDisplayName(provider)
           : (endpoints.to.model ?? endpoints.to.instanceId),
@@ -216,12 +245,14 @@ export function makeContextHandoffRowAtom(input: {
  * What a handoff divider reports. Until delivery is recorded, the target run's status says whether
  * the handoff is under way or waiting for the next message.
  */
-export function deriveContextHandoffPresentation(input: {
+function deriveContextHandoffPresentation(input: {
   readonly itemStatus: OrchestrationV2TurnItem["status"];
   readonly itemRunId: OrchestrationV2TurnItem["runId"];
   readonly delivery: Pick<ContextHandoffDelivery, "status" | "runId"> | null | undefined;
   /** The run carrying the handoff: its own, or the later one a refusal moved it to. */
   readonly targetRun: { readonly status: OrchestrationV2Run["status"] } | null | undefined;
+  /** The target run was a slash command, which leaves the handoff for the next turn. */
+  readonly deferred?: boolean;
   /** The target endpoint's name, so a deferred handoff promises the provider that will carry it. */
   readonly targetName: string;
 }): ContextHandoffPresentation {
@@ -249,7 +280,7 @@ export function deriveContextHandoffPresentation(input: {
   // The server carries an undelivered handoff onward once its run settles without delivering it,
   // however far that run got.
   return runEndedUnsuccessfully(status) ||
-    (status === "completed" && delivery?.status === "pending")
+    (status === "completed" && (delivery?.status === "pending" || input.deferred === true))
     ? {
         state: "not_delivered",
         tone: "warning",
