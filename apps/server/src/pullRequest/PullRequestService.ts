@@ -688,6 +688,9 @@ function withRateLimitBackoff(
       : {
           listChangeRequestsAcross: wrap("listChangeRequestsAcross", api.listChangeRequestsAcross),
         }),
+    ...(api.forgetListedChangeRequests === undefined
+      ? {}
+      : { forgetListedChangeRequests: api.forgetListedChangeRequests }),
     ...(api.listChangeRequestStats === undefined
       ? {}
       : {
@@ -4719,6 +4722,11 @@ const make = Effect.gen(function* () {
       );
       return;
     }
+    yield* Effect.forEach(
+      registry.loaded(),
+      (provider) => provider.forgetListedChangeRequests ?? Effect.void,
+      { discard: true },
+    );
     yield* forgetProviderReads();
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;

@@ -2187,9 +2187,9 @@
   "db330a304b3c7a17": "Sin conexión",
   "f642a2c310cf519a": "Borrada.",
   "cb3de01825167957": "No se pudo borrar la caché.",
-  "bb9c3e90a29d5145": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos y la configuración del servidor en ",
+  "9e2624f11f648c4c": "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en el directorio de caché de la app para que los hilos se muestren antes de cargarse. Al borrarla se mantienen tus entornos, sesiones y ajustes; la caché se volverá a llenar mientras usas la app. Android también puede borrarla cuando quede poco almacenamiento.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda en caché la lista de hilos de cada entorno, los hilos abiertos, sus imágenes y la configuración del servidor en ",
     ["path"],
     " para que los hilos se muestren antes de cargarse. Borrarla conserva tus entornos, inicios de sesión y ajustes; la caché se vuelve a llenar mientras usas la app. iOS también puede borrarla cuando queda poco almacenamiento."
   ],
@@ -11562,6 +11562,7 @@
   "4d8592f80d61f581": "No se encontraron archivos",
   "a8241e5e113bd569": "Seleccionar línea",
   "3febc68d653d9a80": "Seleccionar rango de líneas",
+  "9e0d01a5e08c6f0a": "Esta línea es demasiado larga para los lectores de pantalla. Desactiva el ajuste de línea para leerla.",
   "bbb646ab4aec078f": "Seleccionar texto",
   "0894d32c42fe7e31": "Texto sin formato",
   "f6709876b351298a": "Cerrar búsqueda de archivos",
