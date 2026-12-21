@@ -35,6 +35,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ServerConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,7 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { queuedEditDraftKey, readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -393,6 +394,20 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
+}
+
+/** A deleted thread's draft attachments go with it, its queued edits' too, releasing their uploads. */
+export function clearThreadDraftAttachments(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): void {
+  const threadKey = `${environmentId}:${threadId}`;
+  const queuedEditPrefix = queuedEditDraftKey(threadKey, "");
+  for (const key of Object.keys(appAtomRegistry.get(draftsAtom))) {
+    if (key === threadKey || key.startsWith(queuedEditPrefix)) {
+      clearDraftAttachments(key, environmentId);
+    }
+  }
 }
 
 // A removed environment's draft attachments and their files go with it.

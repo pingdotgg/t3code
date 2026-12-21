@@ -30,6 +30,7 @@ import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import {
   clearComposerDraft,
+  clearThreadComposerDrafts,
   composerDraftsAtom,
   findNewTaskDraftKeys,
   waitForComposerDraftsLoaded,
@@ -302,6 +303,14 @@ function ProjectOverviewContent(props: {
                   },
                 )) {
                   clearComposerDraft(draftKey);
+                }
+                for (const thread of plan.projectThreads) {
+                  if (
+                    thread.environmentId === member.environmentId &&
+                    thread.projectId === member.id
+                  ) {
+                    clearThreadComposerDrafts(thread.environmentId, thread.id);
+                  }
                 }
               })
               .catch((error) => {

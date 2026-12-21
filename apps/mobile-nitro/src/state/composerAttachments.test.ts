@@ -19,6 +19,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   addPastedTextAttachment,
   clearDraftAttachments,
+  clearThreadDraftAttachments,
   draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -27,6 +28,7 @@ import {
 } from "./composerAttachments.ts";
 import {
   composerDraftContext,
+  queuedEditDraftKey,
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
@@ -184,6 +186,24 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);
+});
+
+it("clears a deleted thread's own and queued-edit draft attachments, not a sibling's", async () => {
+  const { environmentId } = environment("thread-delete", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const threadKey = `${environmentId}:thread-1`;
+  const keys = [
+    threadKey,
+    queuedEditDraftKey(threadKey, "run-1"),
+    `${environmentId}:thread-1-child`,
+    queuedEditDraftKey(`${environmentId}:thread-1-child`, "run-1"),
+  ];
+  for (const key of keys) await addPastedTextAttachment({ key, environmentId, text: key });
+
+  clearThreadDraftAttachments(environmentId, ThreadId.make("thread-1"));
+
+  expect(keys.map((key) => readDraftAttachments(key).length)).toEqual([0, 0, 1, 1]);
 });
 
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {

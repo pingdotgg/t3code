@@ -3,11 +3,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import {
   type DraftId,
-  questionAttachmentDraftEnvironmentPrefix,
   queuedRunEditDraftId,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { questionAttachmentDraftPrefix } from "../questionAttachments";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
 function releaseKeys(keys: Set<string>): void {
@@ -23,8 +23,9 @@ function releaseKeys(keys: Set<string>): void {
 function addThreadKeys(keys: Set<string>, draftKeys: string[], ref: ScopedThreadRef): void {
   keys.add(scopedThreadKey(ref));
   const edit = queuedRunEditDraftId(ref, "");
-  const question = `${questionAttachmentDraftEnvironmentPrefix(ref.environmentId)}${encodeURIComponent(JSON.stringify(ref.threadId))}-`;
+  const question = questionAttachmentDraftPrefix(ref.environmentId, ref.threadId);
   for (const key of draftKeys) {
+    // Run ids are URI-encoded, so a further ":" means a thread whose id extends this one's.
     if ((key.startsWith(edit) && !key.includes(":", edit.length)) || key.startsWith(question)) {
       keys.add(key);
     }

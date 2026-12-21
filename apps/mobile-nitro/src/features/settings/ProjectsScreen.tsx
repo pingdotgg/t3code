@@ -24,6 +24,7 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
+import { clearThreadDraftAttachments } from "../../state/composerAttachments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -192,12 +193,20 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       onArm: () => armedRemovals.current.set(key, removal),
       onConfirm: () => {
         const armed = armedRemovals.current.get(key) ?? removal;
-        void runAll(targets, (member) =>
-          runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+        void runAll(targets, async (member) => {
+          const result = await runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
             environmentId: member.environmentId,
             input: { projectId: member.id, force: true, ...armed.confirmedThreads(member) },
-          }),
-        ).then((removed) => {
+          });
+          if (result._tag === "Success") {
+            for (const thread of armed.projectThreads) {
+              if (thread.environmentId === member.environmentId && thread.projectId === member.id) {
+                clearThreadDraftAttachments(thread.environmentId, thread.id);
+              }
+            }
+          }
+          return result;
+        }).then((removed) => {
           if (removed && targets.length === members.length) navigation.goBack();
         });
       },

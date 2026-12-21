@@ -179,6 +179,8 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { questionAttachmentDraftKey } from "./question-attachments";
+import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
@@ -191,6 +193,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  clearThreadComposerDrafts,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -1200,6 +1203,31 @@ describe("mobile composer drafts", () => {
       expect(persisted.cloudDrafts.accountId).toBe("account-a");
     },
   );
+
+  it("clears a deleted thread's own, queued-edit and question drafts, not a sibling's", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const sibling = ThreadId.make("thread-1-child");
+    const draft = { text: "kept", attachments: [] };
+    const owned = [
+      "environment-1:thread-1",
+      queuedEditDraftKey("environment-1:thread-1", "run-1"),
+      questionAttachmentDraftKey(environmentId, threadId, "request-1", "question-1"),
+    ];
+    const others = [
+      "environment-1:thread-1-child",
+      queuedEditDraftKey("environment-1:thread-1-child", "run-1"),
+      questionAttachmentDraftKey(environmentId, sibling, "request-1", "question-1"),
+    ];
+    appAtomRegistry.set(
+      composerDraftsAtom,
+      Object.fromEntries([...owned, ...others].map((key) => [key, draft])),
+    );
+
+    clearThreadComposerDrafts(environmentId, threadId);
+
+    expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(others);
+  });
 
   it("removes an unreferenced local file and its pending upload", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);

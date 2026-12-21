@@ -19,6 +19,7 @@ import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
 import { readPreferences } from "../../state/preferences.ts";
+import { clearThreadDraftAttachments } from "../../state/composerAttachments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -188,6 +189,7 @@ async function executeAction(
     if (action === "archive" || action === "delete") {
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
+    if (action === "delete") clearThreadDraftAttachments(thread.environmentId, thread.id);
     return true;
   })();
   if (pendingActions.get(key) === action) pendingActions.delete(key);
@@ -1609,6 +1611,7 @@ export async function confirmDeleteThreads(
           return;
         }
         for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        clearThreadDraftAttachments(thread.environmentId, thread.id);
         deletedKeys.add(key);
       }),
     );

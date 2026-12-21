@@ -32,6 +32,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { clearThreadDraftAttachments } from "../../state/composerAttachments.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
@@ -159,6 +160,7 @@ async function runThreadAction(
     input: { threadId: thread.id },
   });
   if (result._tag === "Success") {
+    if (action === "delete") clearThreadDraftAttachments(thread.environmentId, thread.id);
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
     return true;
   }

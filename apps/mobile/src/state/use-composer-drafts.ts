@@ -38,7 +38,9 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
-import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
+import { scopedThreadKey } from "../lib/scopedEntities";
+import { questionAttachmentDraftPrefix } from "./question-attachments";
+import { isQueuedEditDraftKey, queuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -2138,6 +2140,17 @@ export function clearComposerDraft(
   });
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
+  }
+}
+
+/** A deleted thread's drafts go with it: its own, its queued edits' and its open questions'. */
+export function clearThreadComposerDrafts(environmentId: EnvironmentId, threadId: ThreadId): void {
+  const threadKey = scopedThreadKey(environmentId, threadId);
+  const queuedEditPrefix = queuedEditDraftKey(threadKey, "");
+  const questionPrefix = questionAttachmentDraftPrefix(environmentId, threadId);
+  clearComposerDraft(threadKey);
+  for (const key of Object.keys(appAtomRegistry.get(composerDraftsAtom))) {
+    if (key.startsWith(queuedEditPrefix) || key.startsWith(questionPrefix)) clearComposerDraft(key);
   }
 }
 
