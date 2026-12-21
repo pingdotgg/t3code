@@ -765,6 +765,55 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("waits past the direct listing timeout for a cold-waking SSH-bridged link", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const descriptorBody = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
+        Effect.flatMap((response) => response.text),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      const requested = yield* Queue.unbounded<void>();
+      let wake = yield* Deferred.make<void>();
+      const relayOrigin = yield* serveRaw(() =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requested, undefined);
+          yield* Deferred.await(wake);
+          return HttpServerResponse.text(descriptorBody, {
+            contentType: "application/json",
+          });
+        }),
+      );
+      yield* Effect.addFinalizer(() => Deferred.succeed(wake, undefined));
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      const bridgeUrl = `${relayOrigin}/api/ssh-bridge/bridge_1234`;
+      yield* a.sql`
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([bridgeUrl])}
+        WHERE environment_id = ${box.environmentId}
+      `;
+
+      // Cold SSH wakeup finishes after 8s (> 5s direct listing timeout, < 20s bridged timeout).
+      const listing = yield* a.links.list.pipe(Effect.forkScoped);
+      yield* Queue.take(requested);
+      yield* TestClock.adjust(Duration.seconds(8));
+      yield* Deferred.succeed(wake, undefined);
+      expect((yield* Fiber.join(listing)).map((link) => link.status)).toEqual(["reachable"]);
+
+      // A bridged target that stays silent past the 20s bridged budget still settles as unreachable.
+      wake = yield* Deferred.make<void>();
+      const timedOutListing = yield* a.links.list.pipe(Effect.forkScoped);
+      yield* Queue.take(requested);
+      yield* TestClock.adjust(Duration.seconds(20));
+      expect((yield* Fiber.join(timedOutListing)).map((link) => link.status)).toEqual([
+        "unreachable",
+      ]);
+      yield* Deferred.succeed(wake, undefined);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
 

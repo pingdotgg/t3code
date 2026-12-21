@@ -655,7 +655,10 @@ const make = Effect.gen(function* () {
             UPDATE ssh_environments SET host_session_secret_name = ${secretName} WHERE id = ${row.id}
           `.pipe(Effect.catch(failStorage));
         }
-        return exchanged.access_token;
+        return {
+          token: exchanged.access_token,
+          scopes: new Set(exchanged.scope.split(/\s+/u).filter(Boolean)),
+        };
       },
     );
 
@@ -663,35 +666,65 @@ const make = Effect.gen(function* () {
       row.host_session_secret_name === null
         ? Option.none()
         : yield* readSecretString(row.host_session_secret_name);
-    let hostToken =
+    const initialSession =
       Option.isSome(existingToken) && existingToken.value.length > 0
-        ? existingToken.value
+        ? { token: existingToken.value, scopes: null as ReadonlySet<string> | null }
         : yield* bootstrapHostSession();
 
-    const invoke = (bearer: string, httpBaseUrl: string) =>
-      remoteApiClient(httpBaseUrl).pipe(
-        Effect.flatMap((apiClient) =>
-          apiClient.auth
-            .pairingCredential({
-              headers: { authorization: `Bearer ${bearer}` },
-              payload:
-                "purpose" in payload
-                  ? { label: payload.label, access: payload.access, purpose: "peer-link" }
-                  : { label: payload.label, scopes: payload.scopes },
-            })
-            .pipe(Effect.timeout(Duration.seconds(10))),
+    // Shared helper inside `callRemotePairingEndpoint`; its span already covers both attempts.
+    const narrowClientScopes = Effect.fnUntraced(function* (
+      hostScopes: ReadonlySet<string> | null,
+    ) {
+      if ("purpose" in payload || hostScopes === null) return payload;
+      const narrowed = payload.scopes.filter((scope) => hostScopes.has(scope));
+      if (narrowed.length === 0) {
+        return yield* new SshEnvironmentError({
+          reason: "pairing_failed",
+          message: "Remote SSH host session holds none of the requested client scopes.",
+        });
+      }
+      return { label: payload.label, scopes: narrowed };
+    });
+
+    const invoke = (bearer: string, httpBaseUrl: string, hostScopes: ReadonlySet<string> | null) =>
+      narrowClientScopes(hostScopes).pipe(
+        Effect.flatMap((effectivePayload) =>
+          remoteApiClient(httpBaseUrl).pipe(
+            Effect.flatMap((apiClient) =>
+              apiClient.auth
+                .pairingCredential({
+                  headers: { authorization: `Bearer ${bearer}` },
+                  payload:
+                    "purpose" in effectivePayload
+                      ? {
+                          label: effectivePayload.label,
+                          access: effectivePayload.access,
+                          purpose: "peer-link",
+                        }
+                      : { label: effectivePayload.label, scopes: effectivePayload.scopes },
+                })
+                .pipe(Effect.timeout(Duration.seconds(10))),
+            ),
+          ),
         ),
       );
 
-    const issued = yield* invoke(hostToken, currentHttpBaseUrl).pipe(
+    const issued = yield* invoke(
+      initialSession.token,
+      currentHttpBaseUrl,
+      initialSession.scopes,
+    ).pipe(
       Effect.catch((firstError) =>
         Effect.gen(function* () {
-          // If B revoked or expired A's cached host session, re-bootstrap once over SSH.
+          if (isSshEnvironmentError(firstError)) return yield* firstError;
+          // If B revoked, expired, or lacks newly added scopes on A's cached host session,
+          // re-bootstrap once over SSH.
           const isAuthRejection =
             (firstError !== null &&
               typeof firstError === "object" &&
               "_tag" in firstError &&
-              firstError._tag === "EnvironmentAuthInvalidError") ||
+              (firstError._tag === "EnvironmentAuthInvalidError" ||
+                firstError._tag === "EnvironmentScopeRequiredError")) ||
             (HttpClientError.isHttpClientError(firstError) &&
               firstError.reason._tag === "StatusCodeError" &&
               firstError.reason.response.status === 401);
@@ -702,15 +735,16 @@ const make = Effect.gen(function* () {
               cause: firstError,
             });
           }
-          hostToken = yield* bootstrapHostSession();
-          return yield* invoke(hostToken, currentHttpBaseUrl).pipe(
-            Effect.mapError(
-              (cause) =>
-                new SshEnvironmentError({
-                  reason: "pairing_failed",
-                  message: "Remote SSH server refused to issue a pairing credential.",
-                  cause,
-                }),
+          const refreshed = yield* bootstrapHostSession();
+          return yield* invoke(refreshed.token, currentHttpBaseUrl, refreshed.scopes).pipe(
+            Effect.mapError((cause) =>
+              isSshEnvironmentError(cause)
+                ? cause
+                : new SshEnvironmentError({
+                    reason: "pairing_failed",
+                    message: "Remote SSH server refused to issue a pairing credential.",
+                    cause,
+                  }),
             ),
           );
         }),
