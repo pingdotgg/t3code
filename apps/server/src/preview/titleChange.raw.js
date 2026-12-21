@@ -20,6 +20,7 @@ void new Promise((resolve) => {
   const changed = () => truncate(document.title) !== __reported__;
   if (changed()) return resolve();
   let head;
+  let body;
   let root;
   let title;
   const observer = new MutationObserver(() => {
@@ -28,6 +29,7 @@ void new Promise((resolve) => {
       resolve();
     } else if (
       head !== document.head ||
+      body !== document.body ||
       root !== document.documentElement ||
       title !== findTitle()
     ) {
@@ -39,6 +41,7 @@ void new Promise((resolve) => {
     observer.observe(document, { childList: true });
     root = document.documentElement;
     head = document.head;
+    body = document.body;
     title = findTitle();
     if (root) observer.observe(root, { childList: true });
     if (head) observer.observe(head, { subtree: true, childList: true, characterData: true });
@@ -47,6 +50,9 @@ void new Promise((resolve) => {
       for (let ancestor = title.parentElement; ancestor; ancestor = ancestor.parentElement) {
         observer.observe(ancestor, { childList: true });
       }
+    } else if (!title && body) {
+      // A title the page appends to <body> later still becomes the document title.
+      observer.observe(body, { childList: true });
     }
   };
   observe();
