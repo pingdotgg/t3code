@@ -1,10 +1,9 @@
-import type { ComponentType, KeyboardEvent, RefObject } from "react";
+import type { ComponentType, KeyboardEvent, ReactNode, RefObject } from "react";
 import type { SettingsPath } from "./settingsSearch";
 import type { SettingsSearchItem } from "./settingsSearch";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
-  ArrowLeftIcon,
   CircleAlertIcon,
   ArchiveIcon,
   ClipboardListIcon,
@@ -41,8 +40,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
-import { isElectron } from "../../env";
-import { useMacosWindowControlsVisible } from "../../lib/windowControlsOverlay";
 import { BOT_ICON_COMPONENTS } from "../bot/BotPetIcon";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
@@ -140,17 +137,18 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
 
 export function SettingsSidebarNav({
   pathname,
-  onBack,
   mobileOpen,
+  mobileHeaderAction,
   onMobileSectionSelect,
   escapeClearRef,
 }: {
   pathname: string;
-  onBack?: () => void;
   /** Two-level mobile mode: when defined, mobile switches between full-width menu and detail view. */
   mobileOpen?: boolean;
+  /** Action rendered on the trailing edge of the mobile-only two-level menu header (e.g. modal close). */
+  mobileHeaderAction?: ReactNode;
   onMobileSectionSelect?: () => void;
-  /** Registers a handler that clears active search on Escape before the route closes. */
+  /** Registers a handler that clears active search on Escape before the modal closes. */
   escapeClearRef?: RefObject<(() => boolean) | null>;
 }) {
   const gt = useGT();
@@ -169,7 +167,6 @@ export function SettingsSidebarNav({
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const isTwoLevelMobile = mobileOpen !== undefined;
   const isNarrow = useMediaQuery("(width < 48rem)");
-  const reserveMacosWindowControls = useMacosWindowControlsVisible();
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
@@ -395,7 +392,7 @@ export function SettingsSidebarNav({
         }
       }}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar surface-grain pt-safe text-sidebar-foreground",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar surface-grain text-sidebar-foreground",
         isTwoLevelMobile
           ? mobileOpen
             ? "max-md:w-full max-md:border-e-0"
@@ -407,25 +404,18 @@ export function SettingsSidebarNav({
             ),
       )}
     >
-      {onBack ? (
-        <div
-          className={cn(
-            "flex h-(--workspace-topbar-height) shrink-0 items-center border-b border-sidebar-border/70 pr-3",
-            reserveMacosWindowControls ? "pl-(--desktop-window-controls-inset)" : "pl-3",
-            isElectron && "drag-region max-md:wco:pr-(--workspace-native-controls-inset)",
-          )}
-        >
-          <Button type="button" variant="ghost" size="sm" onClick={onBack}>
-            <ArrowLeftIcon aria-hidden className="size-4" />
-            <span>{t("Back")}</span>
-          </Button>
+      {isTwoLevelMobile && mobileOpen && isNarrow ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sidebar-border/70 py-1.5 ps-5 pe-2 md:hidden">
+          <span className="flex min-h-9 items-center text-sm font-semibold text-sidebar-foreground">
+            {t("Settings")}
+          </span>
+          {mobileHeaderAction ? (
+            <div className="flex min-h-9 shrink-0 items-center">{mobileHeaderAction}</div>
+          ) : null}
         </div>
       ) : null}
       {/* Native scroll avoids the multi-layer mask-image blank-repaint flash during section switches. */}
-      <div
-        ref={scrollContainerRef}
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 py-2"
-      >
+      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <SidebarGroup>
           <div className="flex flex-col gap-2">
             <div

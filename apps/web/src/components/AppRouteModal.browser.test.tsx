@@ -56,4 +56,61 @@ describe("AppRouteModal", () => {
     await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
+
+  it("renders as a centered fixed-max-width modal on wide viewports and closes on backdrop click", async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await page.viewport(1600, 1000);
+
+    await using screen = await render(
+      <AppRouteModal label="Settings">
+        <div>Settings body</div>
+      </AppRouteModal>,
+      { router: "/settings/general" },
+    );
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(dialog).toBeVisible();
+    const rect = dialog.element().getBoundingClientRect();
+    expect(Math.round(rect.width)).toBe(1280);
+    expect(rect.left).toBeGreaterThan(0);
+    expect(Math.round(rect.left)).toBe(Math.round(window.innerWidth - rect.right));
+
+    // Clicking the backdrop outside the centered modal dismisses it.
+    const modalViewport = dialog.element().parentElement as HTMLElement;
+    modalViewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    modalViewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    modalViewport.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(screen.router?.state.location.pathname).toBe("/");
+  });
+
+  it("lets onEscapeKey consume Escape before dismissing the modal", async () => {
+    let shouldConsume = true;
+    await using _screen = await render(
+      <AppRouteModal
+        label="Settings"
+        onEscapeKey={() => {
+          if (!shouldConsume) return false;
+          shouldConsume = false;
+          return true;
+        }}
+      >
+        <div>Settings body</div>
+      </AppRouteModal>,
+      { router: "/settings/general" },
+    );
+
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await expect.element(dialog).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
 });

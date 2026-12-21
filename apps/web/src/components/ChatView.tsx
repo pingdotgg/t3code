@@ -429,6 +429,7 @@ import {
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
   shouldShowComposerContextStrip,
+  shouldShowComposerContextTrailing,
   shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
 import {
@@ -2626,7 +2627,7 @@ export default function ChatView(props: ChatViewProps) {
     (!showComposerEnvironmentIndicator || threadDetailsVisibility.environment);
   const isReadOnlySideChat =
     activeThread?.lineage.sideChat === true || activeThread?.lineage.readOnlyWorkspace === true;
-  const showComposerContextLeading =
+  const showComposerContextStrip =
     !embedded &&
     !botPage &&
     shouldShowComposerContextStrip({
@@ -2637,9 +2638,11 @@ export default function ChatView(props: ChatViewProps) {
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
       inlineDetailsPanelCoversControls: detailsPanelCoversControls,
     });
-  const showComposerContextTrailing =
-    !embedded && !botPage && activeProject !== null && composerMounted && !isReadOnlySideChat;
-  const showComposerContextStrip = showComposerContextLeading || showComposerContextTrailing;
+  const showComposerContextTrailing = shouldShowComposerContextTrailing({
+    showContextStrip: showComposerContextStrip,
+    composerMounted,
+    isReadOnlySideChat,
+  });
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
     (activeThreadShell ?? activeThread)?.pullRequests ?? [],
@@ -5133,8 +5136,7 @@ export default function ChatView(props: ChatViewProps) {
                                   forceNewWorktree={
                                     multipleModelSelections !== null || isAdhocGroupDraft
                                   }
-                                  {...(showComposerContextLeading ? { ref: branchToolbarRef } : {})}
-                                  showLeadingControls={showComposerContextLeading}
+                                  ref={branchToolbarRef}
                                   environmentId={activeThread.environmentId}
                                   threadId={activeThread.id}
                                   projectId={activeThread.projectId}
@@ -5296,9 +5298,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : (
                   <ThreadDetailsPanel
-                    {...(!showComposerContextLeading && threadPanelOpen
-                      ? { branchToolbarRef }
-                      : {})}
+                    {...(!showComposerContextStrip && threadPanelOpen ? { branchToolbarRef } : {})}
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
                     forceNewWorktree={multipleModelSelections !== null || isAdhocGroupDraft}
