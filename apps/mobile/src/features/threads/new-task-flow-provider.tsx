@@ -1,5 +1,6 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { isMainOrMasterBranch } from "@t3tools/shared/git";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages, mSource } from "gt-react-native";
@@ -182,6 +183,7 @@ type NewTaskFlowContextValue = {
   readonly pullRequestReference: string | undefined;
   readonly draftKey: string | null;
   readonly prompt: string;
+  readonly hasSecuredKeys: boolean;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly submitting: boolean;
   readonly branchesLoading: boolean;
@@ -406,6 +408,7 @@ export function NewTaskFlowProvider(
   const activeNewTask = props.active === false ? null : { pendingKey: activePendingKey };
   const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
   const prompt = selectedProjectDraft.text;
+  const hasSecuredKeys = pastedSecretReferenceFiles(prompt).length > 0;
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
     props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
@@ -637,6 +640,18 @@ export function NewTaskFlowProvider(
     replaceComposerDraftAttachments(selectedProjectDraftKey, []);
   };
 
+  const draftHasSecuredKeys = (draftKey: string | null) =>
+    draftKey !== null &&
+    pastedSecretReferenceFiles(getComposerDraftSnapshot(draftKey).text).length > 0;
+
+  const isCrossEnvironmentSecuredDraft = (targetEnvironmentId: EnvironmentId) => {
+    const currentDraftKey = readFlow().draftKey;
+    if (currentDraftKey === null || !draftHasSecuredKeys(currentDraftKey)) return false;
+    const currentEnvironmentId =
+      getComposerDraftSnapshot(currentDraftKey).project?.environmentId ?? selectedEnvironmentId;
+    return currentEnvironmentId !== null && targetEnvironmentId !== currentEnvironmentId;
+  };
+
   const carryDraftContentTo = (
     project: EnvironmentProject,
     options?: Parameters<typeof retargetNewTaskDraft>[2],
@@ -651,6 +666,14 @@ export function NewTaskFlowProvider(
   };
 
   const setProject = (project: EnvironmentProject) => {
+    const currentDraftKey = readFlow().draftKey;
+    if (
+      currentDraftKey !== null &&
+      isNewTaskDraftKey(currentDraftKey) &&
+      isCrossEnvironmentSecuredDraft(project.environmentId)
+    ) {
+      return;
+    }
     updateFlow({
       draftKey: carryDraftContentTo(project),
       environmentId: project.environmentId,
@@ -659,6 +682,9 @@ export function NewTaskFlowProvider(
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
+    if (isCrossEnvironmentSecuredDraft(environmentId)) {
+      return;
+    }
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
       selectedProject,
@@ -713,6 +739,11 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
+    if (isCrossEnvironmentSecuredDraft(environmentId)) {
+      latestSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      return false;
+    }
     if (!isScratchDraft) {
       selectEnvironment(environmentId);
       return true;
@@ -734,6 +765,7 @@ export function NewTaskFlowProvider(
     setSwitchingToEnvironmentId(null);
     // A project picked while this waited stands.
     if (readFlow().projectKey !== projectKey) return false;
+    if (isCrossEnvironmentSecuredDraft(environmentId)) return false;
     if (result._tag === "Success") {
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
@@ -1065,6 +1097,7 @@ export function NewTaskFlowProvider(
     draftKey: selectedProjectDraftKey,
     pullRequestReference: selectedProjectDraft.workspaceSelection?.pullRequestReference,
     prompt,
+    hasSecuredKeys,
     attachments,
     submitting,
     branchesLoading,

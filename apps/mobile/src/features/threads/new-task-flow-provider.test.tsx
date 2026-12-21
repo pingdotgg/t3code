@@ -17,6 +17,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
@@ -533,5 +534,45 @@ it("saves the effort chosen in the picker over the previously remembered effort"
   expect(screen.snapshot(screen.current.draftKey).modelSelection).toEqual({
     ...selection,
     options,
+  });
+});
+
+it("blocks cross-environment moves when the draft has saved secret references", async () => {
+  using screen = setup();
+  const sameEnvA = screen.projects[0]!;
+  const sameEnvB = screen.projects[1]!;
+  const otherEnvB = screen.projects[2]!;
+  const secretPrompt = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
+  const draftId = mocks.createDraft({
+    environmentId: sameEnvA.environmentId,
+    projectId: sameEnvA.id,
+  });
+  mocks.writeText(draftId, secretPrompt);
+
+  await screen.render(true, undefined, draftId);
+  expect(screen.current.hasSecuredKeys).toBe(true);
+
+  act(() => screen.current.setProject(otherEnvB));
+  expect(screen.current.selectedProject).toEqual(sameEnvA);
+  expect(screen.snapshot(draftId).project).toEqual({
+    environmentId: sameEnvA.environmentId,
+    projectId: sameEnvA.id,
+  });
+
+  act(() => screen.current.selectEnvironment(otherEnvB.environmentId));
+  expect(screen.current.selectedProject).toEqual(sameEnvA);
+
+  let switched = true;
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(otherEnvB.environmentId);
+  });
+  expect(switched).toBe(false);
+  expect(screen.current.selectedProject).toEqual(sameEnvA);
+
+  act(() => screen.current.setProject(sameEnvB));
+  expect(screen.current.selectedProject).toEqual(sameEnvB);
+  expect(screen.snapshot(draftId).project).toEqual({
+    environmentId: sameEnvB.environmentId,
+    projectId: sameEnvB.id,
   });
 });

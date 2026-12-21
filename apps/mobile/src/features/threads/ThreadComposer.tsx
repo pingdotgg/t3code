@@ -533,18 +533,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canFill: props.canOperateThread,
   });
   const [addingSecret, setAddingSecret] = useState<{
+    readonly draftKey: string;
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
   } | null>(null);
+  // The sheet belongs to the draft it opened for; switching threads closes it.
+  if (addingSecret !== null && addingSecret.draftKey !== composerDraftKey) {
+    setAddingSecret(null);
+  }
   // A caret, never a selection: edits made while the sheet is open must not be replaced.
   const openAddSecret = (target: ComposerDraftInsertion) =>
     setAddingSecret({
+      draftKey: composerDraftKey,
       target: { ...target, end: target.start },
       takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
     });
   const insertSecretReference = (reference: string) => {
-    const target = addingSecret?.target;
-    if (!target) return;
+    if (addingSecret?.draftKey !== composerDraftKey) return;
+    const target = addingSecret.target;
     const before = target.text[target.start - 1];
     const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
     insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
@@ -1086,13 +1092,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   : {})}
               />
-              {addingSecret ? (
+              {addingSecret && addingSecret.draftKey === composerDraftKey ? (
                 <ComposerAddSecretSheet
+                  key={addingSecret.draftKey}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
                   takenNames={addingSecret.takenNames}
                   onAdded={insertSecretReference}
-                  onClose={() => setAddingSecret(null)}
+                  onClose={() =>
+                    setAddingSecret((current) =>
+                      current?.draftKey === addingSecret.draftKey ? null : current,
+                    )
+                  }
                 />
               ) : null}
               <Animated.View

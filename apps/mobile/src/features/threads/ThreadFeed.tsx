@@ -3283,7 +3283,7 @@ function UserMessageContent(props: UserMessageContentProps) {
       return;
     }
     const reference = parseComposerContextHref(href);
-    if (!reference) return props.linkHandlers.onLinkPress?.(href);
+    if (!reference) return props.linkHandlers.onLinkPress?.(href, props.reply);
     if (reference.kind === "secret") {
       const secret = secrets[Number(reference.contextId)];
       if (secret)
@@ -3294,7 +3294,7 @@ function UserMessageContent(props: UserMessageContentProps) {
       (record) => record.contextId === reference.contextId,
     );
     if (record?.kind === "mention" && "path" in record) {
-      props.linkHandlers.onLinkPress?.(record.path);
+      props.linkHandlers.onLinkPress?.(record.path, props.reply);
       return;
     }
     if (record?.kind === "thread" && "threadId" in record) {

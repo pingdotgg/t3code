@@ -412,13 +412,15 @@ export function NewTaskDraftScreen(props: {
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
+  const isEnvironmentLocked = isComposerInteractionLocked || flow.hasSecuredKeys;
   const cycleEnvironment = () => {
-    if (isComposerInteractionLocked) return true;
+    if (isEnvironmentLocked) return true;
     const next = nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
     if (next !== null) void switchEnvironment(next);
     return true;
   };
-  const cycleEnvironmentCommands = environments.length > 1 ? (["cycleHost"] as const) : [];
+  const cycleEnvironmentCommands =
+    environments.length > 1 && !flow.hasSecuredKeys ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
@@ -786,7 +788,10 @@ export function NewTaskDraftScreen(props: {
   const openContextPicker = (
     routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
   ) => {
-    if (isComposerInteractionLocked) {
+    if (
+      isComposerInteractionLocked ||
+      (routeName === "NewTaskEnvironment" && flow.hasSecuredKeys)
+    ) {
       return;
     }
     promptInputRef.current?.blur();
@@ -799,10 +804,15 @@ export function NewTaskDraftScreen(props: {
       connectionState={connectionState}
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-      disabled={isComposerInteractionLocked}
+      disabled={isEnvironmentLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
+  const environmentLockedNotice = flow.hasSecuredKeys ? (
+    <Text textRole="footnote" className="text-center text-foreground-muted">
+      {gt`Machine is locked while this draft contains saved secrets.`}
+    </Text>
+  ) : null;
   const shareUnavailableNotice = isIncomingShareUnavailable ? (
     <Text textRole="footnote" className="text-center text-foreground-muted">
       {t("The shared content is no longer in the inbox. You can continue editing this task draft.")}
@@ -833,6 +843,7 @@ export function NewTaskDraftScreen(props: {
         />
         {environmentControl}
       </View>
+      {environmentLockedNotice}
       {shareUnavailableNotice}
     </View>
   ) : (
@@ -875,6 +886,7 @@ export function NewTaskDraftScreen(props: {
       </View>
 
       {environmentControl}
+      {environmentLockedNotice}
       {shareUnavailableNotice}
     </View>
   );
@@ -940,7 +952,7 @@ export function NewTaskDraftScreen(props: {
               : gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
           }
           chevronDirection="right"
-          disabled={isComposerInteractionLocked}
+          disabled={isEnvironmentLocked}
           renderIcon={(size) => (
             <EnvironmentMachineSymbol
               kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
@@ -1108,7 +1120,16 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? (
+        <>
+          {contextControls}
+          {flow.hasSecuredKeys ? (
+            <Text textRole="footnote" className="px-3 pt-1 text-foreground-muted">
+              {gt`Machine is locked while this draft contains saved secrets.`}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
       {flow.canChooseWorkspace ? (
         workspaceControls
       ) : draftBotSupervisionControl !== null ? (
@@ -1125,6 +1146,7 @@ export function NewTaskDraftScreen(props: {
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
             {environmentControl}
+            {environmentLockedNotice}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (
                 <T>
