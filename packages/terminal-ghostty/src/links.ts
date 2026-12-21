@@ -118,8 +118,8 @@ const RUSTC_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+$`,
   "u",
 );
-// Crystal names each stack frame's source relative to the working folder, after `from` and before the
-// method, e.g. `  from my dir/r.cr:2:3 in 'f'`. The path runs to the line and column, spaces included.
+// Crystal names each stack frame's source after `from` and before the method, e.g.
+// `  from my dir/r.cr:2:3 in 'f'`. The path runs to the line and column, spaces included.
 const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
