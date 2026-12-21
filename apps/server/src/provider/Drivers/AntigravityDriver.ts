@@ -71,6 +71,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityUsageEnvironment,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   makeAntigravityLoginOutputParser,
@@ -79,6 +80,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityPlanChoice,
 } from "../antigravityAuthSupport.ts";
+import { seedAntigravityLoginHome, storeAntigravityLoginToken } from "../antigravityLoginHome.ts";
 import {
   antigravityUsesUnifiedLogin,
   type AntigravityAcpRuntimeInput,
@@ -894,8 +896,23 @@ export const AntigravityDriver: ProviderDriver<
       const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
+      const unified = antigravityUsesUnifiedLogin(executable.version);
+      const loginHome = unified ? path.join(cwd, "home") : undefined;
+      if (loginHome) {
+        yield* seedAntigravityLoginHome({ loginHome, profileDirectory }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError((cause) => failed("Could not prepare Antigravity sign-in.", cause)),
+        );
+      }
       // Without a display it prints the link only, instead of opening a browser on this machine.
-      const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+      const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...spawnEnv } = spawn.env ?? {};
+      const env = loginHome
+        ? {
+            ...antigravityUsageEnvironment(hostPlatform, spawnEnv, loginHome, undefined),
+            GEMINI_HOME: spawnEnv.GEMINI_HOME,
+          }
+        : spawnEnv;
       const runCli = (args: ReadonlyArray<string>) =>
         resolveSpawnCommand(spawn.command, args, { env }).pipe(
           Effect.provideService(HostProcess.Platform, hostPlatform),
@@ -911,7 +928,6 @@ export const AntigravityDriver: ProviderDriver<
           ),
           Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)),
         );
-      const unified = antigravityUsesUnifiedLogin(executable.version);
       if (unified) {
         // A new sign-in replaces the profile's account and plan, and `agy login` only asks for a
         // plan on a fresh sign-in, so the old sign-in goes first.
@@ -974,6 +990,14 @@ export const AntigravityDriver: ProviderDriver<
               noPlan
                 ? "Google found no Antigravity plan for this account. Sign in with an account that has Gemini Enterprise or a Google AI plan."
                 : "Antigravity could not finish Google sign-in. Start sign-in again.",
+            );
+          }
+          if (loginHome) {
+            // Runtimes that honor GEMINI_HOME leave nothing here; the ACP start that follows checks.
+            yield* storeAntigravityLoginToken({ loginHome, profileDirectory }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.mapError((cause) => failed("Could not save the Antigravity sign-in.", cause)),
             );
           }
         }),
