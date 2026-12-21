@@ -59,7 +59,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
-import { m4aRecordingName, voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
@@ -967,14 +967,10 @@ export const Composer = memo(function Composer(props: {
               key: composerDraftKey(props.threadRef),
               environmentId,
               path,
-              m4aName: m4aRecordingName(
-                path,
-                audioModel?.driver,
-                durationMillis,
-                Date.now(),
-                picks.config?.environment.capabilities,
-                picks.options,
-              ),
+              driver: audioModel?.driver,
+              durationMillis,
+              capabilities: picks.config?.environment.capabilities,
+              selectableModels: picks.options,
               decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,

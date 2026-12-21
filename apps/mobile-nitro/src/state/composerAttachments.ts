@@ -18,7 +18,12 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  encodeSpeechWav,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
+} from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -565,7 +570,10 @@ export async function addVoiceRecording(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly path: string;
-  readonly m4aName: string | null;
+  readonly driver: string | undefined;
+  readonly durationMillis: number | undefined;
+  readonly capabilities: object | undefined;
+  readonly selectableModels: readonly SelectableAudioModel[];
   readonly decode: () => Promise<ArrayBuffer>;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
@@ -573,8 +581,16 @@ export async function addVoiceRecording(input: {
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
-  const attachment = input.m4aName
-    ? await copyM4aRecording(input.path, input.m4aName, limit)
+  const name = m4aRecordingName(
+    input.path,
+    input.driver,
+    input.durationMillis,
+    Date.now(),
+    input.capabilities,
+    input.selectableModels,
+  );
+  const attachment = name
+    ? await copyM4aRecording(input.path, name, limit)
     : await saveWavRecording(await input.decode(), limit);
   const existing = readDraftAttachments(input.key);
   if (
