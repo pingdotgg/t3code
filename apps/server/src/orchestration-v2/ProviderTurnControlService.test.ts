@@ -154,6 +154,7 @@ function layerProjectionStore(
       findWelcomeThreadId: () => Effect.die("unused findWelcomeThreadId"),
       getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
       getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
+      getRestoreIsolationThreads: () => Effect.die("unused getRestoreIsolationThreads"),
       getThread: () => Effect.die("unused getThread"),
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
