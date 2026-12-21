@@ -4661,6 +4661,7 @@ it.live("a select answer applies the option that was offered, wherever the page 
         `<select style="position: absolute; left: 40px; top: 20px; width: 200px; height: 30px">
           <option hidden>Pick</option><option>One</option><option selected>Two</option>
           <option style="display: none">Gone</option><optgroup hidden><option>Ghost</option></optgroup>
+          <div hidden><option>Wrapped</option></div>
           <option>Three</option>
         </select>`,
       );
