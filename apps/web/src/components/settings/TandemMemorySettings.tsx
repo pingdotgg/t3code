@@ -23,6 +23,22 @@ export function TandemMemorySettings() {
     <>
       <SettingsRow
         serverScoped
+        {...searchableSetting("tandem-answer-on-screen")}
+        settingKeys={["tandemAnswerOnScreen"]}
+        description={gt`When you ask the pill about something on your screen, the answer is also drawn beside it in large outlined text, with an arrow to what it's about. Short answers to general questions stay under the pill.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["tandemAnswerOnScreen"]}
+            checked={settings.tandemAnswerOnScreen}
+            onCheckedChange={(checked) =>
+              updateSettings({ tandemAnswerOnScreen: Boolean(checked) })
+            }
+            aria-label={gt`Answers on screen`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
         {...searchableSetting("tandem-memory")}
         settingKeys={["tandemMemoryEnabled"]}
         description={gt`Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut.`}

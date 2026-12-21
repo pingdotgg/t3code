@@ -83,10 +83,12 @@ private func dynamicTextStyle(_ name: String?) -> NSFont.TextStyle? {
 }
 
 private func buildRichAttributedString(
-  _ text: String, font: NSFont, foreground: NSColor, shadow: NSShadow?
+  _ text: String, font: NSFont, foreground: NSColor, shadow: NSShadow?, outline: NSColor? = nil
 ) -> NSAttributedString {
   var baseAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
   if let shadow { baseAttrs[.shadow] = shadow }
+  // A negative width fills and strokes, so the words keep their colour inside the outline.
+  if let outline { baseAttrs[.strokeColor] = outline; baseAttrs[.strokeWidth] = -4.0 }
 
   guard text.contains("[[sf:") else {
     return NSAttributedString(string: text, attributes: baseAttrs)
@@ -149,6 +151,7 @@ struct Mark {
   let textStyle: String?
   let font: String?
   let bold: Bool
+  let outline: Bool
   let wrap: Double?
   let corner: Double?
   let born: CFTimeInterval
@@ -173,6 +176,7 @@ struct Mark {
     textStyle = step["textStyle"] as? String
     font = step["font"] as? String
     bold = step["bold"] as? Bool ?? false
+    outline = step["outline"] as? Bool ?? false
     wrap = step["wrap"] as? Double
     corner = step["corner"] as? Double
     born = CACurrentMediaTime()
@@ -234,7 +238,8 @@ struct Mark {
     let optional: [String: Any?] = [
       "text": text, "color": color, "fill": fill, "background": background, "name": name,
       "start": start, "end": end, "stroke": stroke, "size": fontSize, "textStyle": textStyle,
-      "font": font, "bold": bold ? true : nil, "wrap": wrap, "corner": corner,
+      "font": font, "bold": bold ? true : nil, "outline": outline ? true : nil, "wrap": wrap,
+      "corner": corner,
     ]
     for (key, value) in optional { if let value { out[key] = value } }
     return out
@@ -1015,7 +1020,9 @@ final class LocalAnnotationBoard {
       } else {
         wordsColor = resolveColor(mark.color) ?? (boxColor.map(contrasting) ?? .labelColor)
       }
-      let effectiveBox = mark.shape == "text" && mark.color == nil && mark.background == nil ? inkColor : boxColor
+      let effectiveBox =
+        mark.shape == "text" && mark.color == nil && mark.background == nil && !mark.outline
+        ? inkColor : boxColor
 
       var font: NSFont
       if let ts = dynamicTextStyle(mark.textStyle) {
@@ -1036,15 +1043,18 @@ final class LocalAnnotationBoard {
       }
 
       var shadow: NSShadow?
+      let outlined = mark.outline && effectiveBox == nil
       if effectiveBox == nil {
         let s = NSShadow()
-        s.shadowColor = contrasting(wordsColor).withAlphaComponent(0.7)
-        s.shadowBlurRadius = 3
+        s.shadowColor = contrasting(wordsColor).withAlphaComponent(outlined ? 0.95 : 0.7)
+        s.shadowBlurRadius = outlined ? 6 : 3
         s.shadowOffset = .zero
         shadow = s
       }
 
-      let attributed = buildRichAttributedString(text, font: font, foreground: wordsColor, shadow: shadow)
+      let attributed = buildRichAttributedString(
+        text, font: font, foreground: wordsColor, shadow: shadow,
+        outline: outlined ? contrasting(wordsColor) : nil)
       let wrapLimit = mark.wrap.map { CGFloat($0) } ?? 10_000
       let measured = attributed.boundingRect(
         with: NSSize(width: wrapLimit, height: 10_000),

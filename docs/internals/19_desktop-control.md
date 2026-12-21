@@ -56,6 +56,14 @@ later keeps its notice in the file that holds it.
   the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
+## Answers on screen
+
+With `tandemAnswerOnScreen` on, the pill's prompt asks the agent to draw answers about something on
+screen beside it as well as replying under the pill. Readability decides the shape: a `label` with
+`outline` (a thick contrasting stroke and strong shadow, no box) in empty space, never over text,
+with an arrow. Unboxed words with only the default soft shadow blended into text behind them, and
+platters blurred them; a box (`on COLOUR`) is the fallback when there is no clear space.
+
 ## Memory
 
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which

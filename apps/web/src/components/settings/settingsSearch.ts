@@ -737,6 +737,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "tandem-answer-on-screen",
+    title: msg("Answers on screen"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
+  },
+  {
     id: "tandem-memory",
     title: msg("Tandem memory"),
     to: "/settings/labs",

@@ -77,6 +77,7 @@ const HelperMark = Schema.Struct({
   textStyle: Schema.optional(Schema.String),
   font: Schema.optional(Schema.String),
   bold: Schema.optional(Schema.Boolean),
+  outline: Schema.optional(Schema.Boolean),
   wrap: Schema.optional(Schema.Number),
   corner: Schema.optional(Schema.Number),
 });
@@ -192,6 +193,7 @@ export type HelperStep =
       readonly textStyle?: string;
       readonly font?: string;
       readonly bold?: boolean;
+      readonly outline?: boolean;
       readonly wrap?: number;
       readonly corner?: number;
     };
@@ -270,8 +272,12 @@ export class Turns extends Context.Service<
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
 // The agent sees only the text, so it says where the request came from and what to reach for.
-const fromPill = (text: string) =>
-  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
+const fromPill = (text: string, answerOnScreen: boolean) =>
+  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.${answerOnScreen ? ON_SCREEN : ""}]\n\n${text}`;
+
+// Readability comes first: unboxed outlined words in empty space, never over text.
+const ON_SCREEN =
+  ' When I ask about something specific on screen, also draw the answer beside it so I can read it at a glance: find empty space next to that element, never over existing text, and draw a few short lines with `label X Y "words" style title2 bold outline wrap W id answer`, then an `arrow` to the line or element it is about. Draw a box behind the words (`on COLOUR`) only when there is no clear space. Clear your previous answer first with `clear answer`. A short reply to a general question stays under the pill only.';
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -312,6 +318,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
       const id = yield* random.uuidV4();
       yield* threads
         .sendToThread({
@@ -319,7 +326,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-          text: fromPill(text),
+          text: fromPill(text, current?.tandemAnswerOnScreen === true),
           attachments: [],
           mode: "auto",
           createdBy: "user",
@@ -364,7 +371,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-            text: fromPill(text),
+            text: fromPill(text, current?.tandemAnswerOnScreen === true),
             attachments: [],
           },
           createdBy: "user",
@@ -707,6 +714,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.textStyle === undefined ? {} : { textStyle: mark.textStyle }),
           ...(mark.font === undefined ? {} : { font: mark.font }),
           ...(mark.bold === undefined ? {} : { bold: mark.bold }),
+          ...(mark.outline === undefined ? {} : { outline: mark.outline }),
           ...Object.fromEntries(
             (["stroke", "size", "wrap", "corner"] as const).flatMap((key) =>
               mark[key] === undefined ? [] : [[key, Math.round(mark[key] * scale)]],
@@ -917,6 +925,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           textStyle: ink.textStyle,
           font: ink.font,
           bold: ink.bold,
+          outline: ink.outline,
           stroke: sized(ink.stroke),
           size: sized(ink.size),
           wrap: sized(ink.wrap),

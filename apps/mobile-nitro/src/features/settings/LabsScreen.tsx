@@ -42,6 +42,7 @@ type MachineBetaSetting =
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
   | "tandemMemoryEnabled"
+  | "tandemAnswerOnScreen"
   | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -246,6 +247,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="enableDesktopControl"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="tandem-answer-on-screen"
+          title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
+          footer={m(
+            msg(
+              "When you ask the pill about something on your screen, the answer is also drawn beside it in large outlined text, with an arrow to what it's about. Short answers to general questions stay under the pill.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="tandemAnswerOnScreen"
             />
           ))}
         </GroupedSection>

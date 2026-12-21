@@ -114,6 +114,8 @@ export interface InkStyle extends InkColours {
   readonly size?: number | undefined;
   readonly font?: string | undefined;
   readonly bold?: boolean | undefined;
+  /** Text and labels without a box: a thick contrasting outline, readable over anything. */
+  readonly outline?: boolean | undefined;
   readonly wrap?: number | undefined;
   /** Platters: corner radius. */
   readonly corner?: number | undefined;
@@ -320,6 +322,8 @@ function style(
       i++;
     } else if ((word === "bold" || word === "emphasized") && allowed.type) {
       out.bold = true;
+    } else if (word === "outline" && allowed.on) {
+      out.outline = true;
     } else {
       if (color !== undefined) return `${verb} takes one colour; "${token}" is extra.`;
       color = colour(token);
