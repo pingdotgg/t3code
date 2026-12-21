@@ -1,5 +1,7 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueDetail,
+  IssueListResult,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -7,11 +9,9 @@ import {
   type IssueComment,
   type IssueCommentAudience,
   type IssueCommentsPage,
-  type IssueDetail,
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
-  type IssueListResult,
   type IssueRef,
   type IssueSummary,
   type IssueCandidatesInput,
@@ -33,6 +33,7 @@ import {
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -51,6 +52,35 @@ class IssueSummaryRequest extends Request.Class<
   | Effect.Error<RpcSession["initialConfig"]>
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
+
+const savedList = persistQuery(IssueListResult);
+const savedDetail = persistQuery(IssueDetail);
+
+/** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
+export const issueListPersistence: QueryPersistence<IssueListResult> = {
+  load: savedList.load,
+  save: (environmentId, key, value) =>
+    savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
+};
+
+/**
+ * State, text, labels and people are written whole, so a write that starts from a saved copy undoes
+ * newer changes. A comment only adds, and a tracker takes the same reaction twice, so both stay.
+ */
+export const issueDetailPersistence: QueryPersistence<IssueDetail> = {
+  load: savedDetail.load,
+  save: (environmentId, key, value) =>
+    savedDetail.save(environmentId, key, {
+      ...value,
+      viewerPermissions: {
+        ...value.viewerPermissions,
+        setState: false,
+        edit: false,
+        labels: false,
+        assignees: false,
+      },
+    }),
+};
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -357,6 +387,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
+    persistence: issueDetailPersistence,
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
         if (target.input.tracker !== "gitlab") return;
@@ -413,6 +444,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
+    persistence: issueListPersistence,
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,

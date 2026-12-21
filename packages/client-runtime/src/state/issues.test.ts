@@ -4,17 +4,23 @@ import {
   ProjectId,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
   createMergedIssueListAtoms,
+  issueDetailPersistence,
+  issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -162,5 +168,73 @@ describe("createMergedIssueListAtoms", () => {
     } finally {
       registry.dispose();
     }
+  });
+});
+
+describe("saved issues", () => {
+  it.effect("cannot be continued or edited, because the tracker may have newer ones", () => {
+    const records = new Map<string, string>();
+    const environmentId = EnvironmentId.make("one");
+    const list: IssueListResult = {
+      viewers: {},
+      trackers: [],
+      entries: [entry({ key: "1" })],
+      errors: [{ projectId: ProjectId.make("p"), projectTitle: "App", message: "Rate limited" }],
+      nextCursors: { "github.com acme/app": "cursor" },
+    };
+    const issue: IssueDetail = {
+      ...entry({ key: "1" }),
+      writable: true,
+      capabilities: {
+        create: true,
+        edit: true,
+        comment: true,
+        labels: true,
+        assignees: true,
+        reactions: true,
+        templates: true,
+        linkedPullRequests: true,
+        events: true,
+        search: true,
+      },
+      viewerPermissions: {
+        setState: true,
+        comment: true,
+        edit: true,
+        labels: true,
+        assignees: true,
+      },
+      states: [],
+      viewer: null,
+      body: "Body",
+      comments: [],
+      commentsCursor: null,
+      events: [],
+      linkedPullRequests: [],
+    };
+    return Effect.gen(function* () {
+      yield* issueListPersistence.save(environmentId, "list", list);
+      yield* issueDetailPersistence.save(environmentId, "issue", issue);
+      expect(yield* issueListPersistence.load(environmentId, "list")).toEqual(
+        Option.some({ ...list, errors: [], nextCursors: {} }),
+      );
+      expect(yield* issueDetailPersistence.load(environmentId, "issue")).toEqual(
+        Option.some({
+          ...issue,
+          viewerPermissions: {
+            setState: false,
+            comment: true,
+            edit: false,
+            labels: false,
+            assignees: false,
+          },
+        }),
+      );
+    }).pipe(
+      Effect.provideService(EnvironmentQueryStore, {
+        load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
+        save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
+      }),
+    );
   });
 });

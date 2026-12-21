@@ -274,6 +274,7 @@ const paths = {
 const sharedQueryStore = createEnvironmentQueryStore({
   readFile: (path) => t3Platform().readCacheFile(path),
   writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
+  removeFile: (path) => t3Platform().removeCacheFiles(path),
   waitUntilIdle: waitUntilScrollIdle,
 });
 

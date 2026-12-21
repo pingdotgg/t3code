@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
 
@@ -9,7 +10,7 @@ describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
 
-  it.effect("serves memory hits immediately and survives cold reloads from disk", () =>
+  it.effect("serves memory hits immediately and survives cold reloads from disk for 30 days", () =>
     Effect.gen(function* () {
       const files = new Map<string, string>();
       let reads = 0;
@@ -20,6 +21,9 @@ describe("createEnvironmentQueryStore", () => {
         },
         writeFile: async (path: string, contents: string) => {
           files.set(path, contents);
+        },
+        removeFile: async (path: string) => {
+          files.delete(path);
         },
       };
 
@@ -34,6 +38,13 @@ describe("createEnvironmentQueryStore", () => {
       const diskHit = yield* reopened.store.load(envA, '["pull-requests","list"]');
       expect(diskHit).toEqual(Option.some('{"entries":[1]}'));
       expect(reads).toBe(1);
+
+      yield* TestClock.adjust("31 days");
+      const muchLater = createEnvironmentQueryStore(backend);
+      expect(yield* muchLater.store.load(envA, '["pull-requests","list"]')).toEqual(Option.none());
+      expect(files.size).toBe(0);
+      // An app that stayed open still has it in memory.
+      expect(yield* reopened.store.load(envA, '["pull-requests","list"]')).toEqual(Option.none());
     }),
   );
 
@@ -44,6 +55,9 @@ describe("createEnvironmentQueryStore", () => {
         readFile: async (path) => files.get(path),
         writeFile: async (path, contents) => {
           files.set(path, contents);
+        },
+        removeFile: async (path) => {
+          files.delete(path);
         },
       });
 
@@ -64,7 +78,7 @@ describe("createEnvironmentQueryStore", () => {
       // Mismatched envelope key returns None safely (protects against hash collisions).
       files.set(
         `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
+        JSON.stringify({ key: "different-key", payload: "wrong", savedAt: 0 }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
