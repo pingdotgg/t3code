@@ -293,7 +293,7 @@ const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 const fromPill = (text: string, patient: boolean) =>
   `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
     patient
-      ? ` What I say can reach you in pieces while I'm still talking. Start on your best guess at what I mean right away and keep going; more of what I said may arrive as your next message while you work, and then adjust or drop what you started. Don't ask me to go on. If you can't make a reasonable guess yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest.`
+      ? ` When I speak, this is live speech-to-text from my microphone: words can be misheard (names especially), so read for what I most likely meant; fillers like "um" are left in; and one request can reach you as several messages while I'm still talking, each continuing the ones before. Start on your best guess at what I mean right away and keep going; when more arrives, adjust or drop what you started. Don't ask me to go on. If you can't make a reasonable guess yet, don't act: reply with only "${WAITING_REPLY}" and wait for the rest.`
       : ""
   } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
 
