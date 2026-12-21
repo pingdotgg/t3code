@@ -8,6 +8,7 @@ import {
   type PreviewStreamPointer,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
 
@@ -529,7 +530,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    if (shortcut && resolveEventKeys(event).has("v")) return;
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut

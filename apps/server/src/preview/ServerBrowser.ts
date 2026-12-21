@@ -55,6 +55,7 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
@@ -576,24 +577,31 @@ const modifiersOf = (message: Record<string, unknown>) => {
 };
 
 // Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
-const editingCommand = (key: string, modifiers: number) => {
+const editingCommand = (key: string, code: string, modifiers: number) => {
   const modifier = modifiers & 0b0111;
   if (modifier !== 2 && modifier !== 4) return null;
+  const keys = resolveEventKeys({
+    key,
+    code,
+    ctrlKey: modifier === 2,
+    metaKey: modifier === 4,
+    shiftKey: (modifiers & 8) !== 0,
+    altKey: false,
+  });
   const lower = key.toLowerCase();
-  const command =
-    lower === "c"
-      ? "copy"
-      : lower === "x"
-        ? "cut"
-        : modifier !== 4
-          ? null
-          : lower === "a"
-            ? "selectAll"
-            : lower === "z"
-              ? modifiers & 8
-                ? "redo"
-                : "undo"
-              : null;
+  const command = keys.has("c")
+    ? "copy"
+    : keys.has("x")
+      ? "cut"
+      : modifier !== 4
+        ? null
+        : lower === "a"
+          ? "selectAll"
+          : lower === "z"
+            ? modifiers & 8
+              ? "redo"
+              : "undo"
+            : null;
   return command ? { commands: [command] } : null;
 };
 
@@ -3501,7 +3509,7 @@ const make = Effect.gen(function* () {
           viewer.pressedKeys.delete(code || key);
           return;
         }
-        const command = editingCommand(key, modifiers);
+        const command = editingCommand(key, code, modifiers);
         const copying =
           !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
 

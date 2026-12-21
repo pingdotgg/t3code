@@ -3,11 +3,20 @@
   // One entry per copy or cut key, oldest first, so a later key cannot overwrite an unread copy.
   const copies = [];
   // The same Ctrl or Cmd + C or X that editingCommand sends as copy or cut.
+  const shortcutKey = (event) => {
+    const key = event.key.toLowerCase();
+    if (/^[a-z]$/.test(key)) return key;
+    const latinLetterSymbols = { KeyQ: "'", KeyW: ",", KeyE: ".", KeyZ: ";", KeyM: "," };
+    const typesCharacter =
+      (event.key.length === 1 && latinLetterSymbols[event.code] !== key) || event.key === "Dead";
+    if (!typesCharacter || !/^Key[A-Z]$/.test(event.code)) return key;
+    return event.code.slice(3).toLowerCase();
+  };
   addEventListener(
     "keydown",
     (event) => {
       if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
-      const key = event.key.toLowerCase();
+      const key = shortcutKey(event);
       if (key !== "c" && key !== "x") return;
       keying = true;
       copies.push({ at: Date.now(), text: "" });

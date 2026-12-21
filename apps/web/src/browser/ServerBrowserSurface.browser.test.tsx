@@ -120,6 +120,84 @@ describe("ServerBrowserSurface clipboard commands", () => {
       ]);
     }
   });
+
+  it("matches paste, copy and cut by physical key on non-Latin layouts", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    input.focus();
+    const dispatchKey = (
+      type: "keydown" | "keyup",
+      key: string,
+      code: string,
+      keyCode: number,
+      modifiers: KeyboardEventInit = {},
+    ) => {
+      const event = new KeyboardEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        key,
+        code,
+        ctrlKey: true,
+        ...modifiers,
+      });
+      Object.defineProperty(event, "keyCode", { value: keyCode });
+      return input.dispatchEvent(event);
+    };
+
+    // Russian Ctrl+V: leave the key to the browser's paste event, then forward its text once.
+    expect(dispatchKey("keydown", "м", "KeyV", 86)).toBe(true);
+    dispatchKey("keyup", "м", "KeyV", 86);
+    expect(keys()).toEqual([]);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "pasted");
+    const paste = new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData,
+    });
+    expect(input.dispatchEvent(paste)).toBe(false);
+    expect(mocks.sent).toEqual([{ type: "text", text: "pasted" }]);
+
+    // Russian Ctrl+C and Ctrl+X: suppress the local copy/cut and send one server key.
+    for (const [key, code, keyCode] of [
+      ["с", "KeyC", 67],
+      ["ч", "KeyX", 88],
+    ] as const) {
+      mocks.sent.length = 0;
+      expect(dispatchKey("keydown", key, code, keyCode), key).toBe(false);
+      expect(keys(), key).toEqual([
+        { type: "key", action: "down", key, code, keyCode, modifiers: 2 },
+      ]);
+      dispatchKey("keyup", key, code, keyCode);
+      expect(keys(), key).toEqual([
+        { type: "key", action: "down", key, code, keyCode, modifiers: 2 },
+        { type: "key", action: "up", key, code, keyCode, modifiers: 2 },
+      ]);
+    }
+
+    // AltGr text on those physical keys stays text: no paste shortcut, no local copy/cut suppression.
+    mocks.sent.length = 0;
+    expect(dispatchKey("keydown", "„", "KeyV", 86, { altKey: true, modifierAltGraph: true })).toBe(
+      true,
+    );
+    expect(dispatchKey("keydown", "¢", "KeyC", 67, { altKey: true, modifierAltGraph: true })).toBe(
+      true,
+    );
+    expect(keys().map(({ action, key, code }) => ({ action, key, code }))).toEqual([
+      { action: "down", key: "„", code: "KeyV" },
+      { action: "down", key: "¢", code: "KeyC" },
+    ]);
+
+    // Dvorak types j on the physical C key and k on the physical V key; neither is a shortcut.
+    mocks.sent.length = 0;
+    expect(dispatchKey("keydown", "j", "KeyC", 74)).toBe(true);
+    expect(dispatchKey("keydown", "k", "KeyV", 75)).toBe(true);
+    expect(keys().map(({ action, key, code }) => ({ action, key, code }))).toEqual([
+      { action: "down", key: "j", code: "KeyC" },
+      { action: "down", key: "k", code: "KeyV" },
+    ]);
+  });
 });
 
 describe("ServerBrowserSurface page copies without the async clipboard", () => {

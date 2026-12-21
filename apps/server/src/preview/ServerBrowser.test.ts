@@ -2863,6 +2863,53 @@ it.effect("only the controlling viewer's copy and cut keys reach its clipboard",
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("recognizes copy and cut from non-Latin layouts by physical key", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const clipboard = (queue: typeof viewer.output) =>
+        Queue.clear(queue).pipe(
+          Effect.map((items) => items.filter((item) => item._tag === "clipboard")),
+        );
+      const cdp = contexts[0]!.sessions.at(-1)!;
+
+      // Dvorak types "j" on the physical C key, so it must not be treated as Copy.
+      pageCopy = "dvorak";
+      yield* viewer.input({ type: "key", action: "down", key: "j", code: "KeyC", modifiers: 2 });
+      expect(yield* clipboard(viewer.output)).toEqual([]);
+
+      keyCopy = "скопировано";
+      yield* viewer.input({ type: "key", action: "down", key: "с", code: "KeyC", modifiers: 2 });
+      expect(cdp.send).toHaveBeenCalledWith(
+        "Input.dispatchKeyEvent",
+        expect.objectContaining({ key: "с", code: "KeyC", commands: ["copy"] }),
+      );
+      expect(yield* clipboard(viewer.output)).toEqual([{ _tag: "clipboard", text: "скопировано" }]);
+
+      keyCopy = "вырезано";
+      yield* viewer.input({ type: "key", action: "down", key: "ч", code: "KeyX", modifiers: 2 });
+      expect(cdp.send).toHaveBeenCalledWith(
+        "Input.dispatchKeyEvent",
+        expect.objectContaining({ key: "ч", code: "KeyX", commands: ["cut"] }),
+      );
+      expect(yield* clipboard(viewer.output)).toEqual([{ _tag: "clipboard", text: "вырезано" }]);
+
+      // Copy/cut fallback stays scoped: Dvorak semicolon on KeyZ is not Undo, and Cmd+A/Z keep logical keys.
+      cdp.send.mockClear();
+      yield* viewer.input({ type: "key", action: "down", key: ";", code: "KeyZ", modifiers: 4 });
+      yield* viewer.input({ type: "key", action: "down", key: "ф", code: "KeyA", modifiers: 4 });
+      yield* viewer.input({ type: "key", action: "down", key: "я", code: "KeyZ", modifiers: 4 });
+      const commands = cdp.send.mock.calls
+        .filter(([method]) => method === "Input.dispatchKeyEvent")
+        .map(([, input]) => (input as { commands?: Array<string> }).commands)
+        .filter((value) => value !== undefined);
+      expect(commands).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a page download is saved, offered to the controller, and listed for the agent", () =>
   Effect.scoped(
     Effect.gen(function* () {

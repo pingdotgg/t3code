@@ -20,6 +20,7 @@ import type {
   PreviewStreamHostSetup,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import {
   type ClipboardEvent,
   type FormEvent,
@@ -894,7 +895,16 @@ export function ServerBrowserSurface(props: {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    const altGraphText =
+      event.nativeEvent.getModifierState?.("AltGraph") === true && !/^[a-z0-9]$/i.test(event.key);
+    const shortcutKeys = shortcut ? resolveEventKeys(event) : null;
+    if (
+      shortcutKeys?.has("v") &&
+      !altGraphText &&
+      (!event.altKey || event.key.toLowerCase() === "v")
+    ) {
+      return;
+    }
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
@@ -935,7 +945,8 @@ export function ServerBrowserSurface(props: {
       event.ctrlKey !== event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      ["c", "x"].includes(event.key.toLowerCase())
+      !altGraphText &&
+      (shortcutKeys?.has("c") || shortcutKeys?.has("x"))
     ) {
       event.preventDefault();
     }
