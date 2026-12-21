@@ -723,13 +723,14 @@ describe("DocumentText", () => {
           { "application/json": "IDS" },
         ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
         // Integers above 2^53 cannot pass through JSON.stringify, so they go in as source text.
+        // The repeated key is replaced by its later value, as in every other display.
         const ids =
           '{"ids":[9007199254740992,9007199254740993,-1000000000000000000001],"ratio":1.5}';
         NodeFS.writeFileSync(
           path,
           JSON.stringify({
             cells: [{ cell_type: "code", source: "display(results)", outputs }],
-          }).replace('"IDS"', ids),
+          }).replace('"IDS"', ids.replace("{", '{"ids":[9007199254740995],')),
         );
         NodeFS.writeFileSync(path + "-v10.txt", plain);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));

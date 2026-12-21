@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
@@ -3112,38 +3113,53 @@ function notebookJsonDisplayOffsets(source: string) {
 
 const JSON_SCALAR = /[^\s,\]}]+/y;
 
-// Compact text of the JSON value at `start`, as JSON.stringify would print it, except that
-// integers a double cannot hold keep their source digits. Undefined when there is none in the
-// part of the value that can reach the output.
-function exactJsonDisplay(source: string, start: number) {
-  let text = "";
+// JSON.stringify of the JSON value at `start`, except that integers a double cannot hold keep
+// their source digits. They go through the parser as tagged strings, so repeated keys and key
+// order resolve as they do for every other display. Undefined when the value has none;
+// otherwise `release` runs first, so the rounded copy is not held next to the exact one.
+function exactJsonDisplay(source: string, start: number, release: () => void) {
+  const tag = NodeCrypto.randomBytes(8).toString("hex");
+  const open = `"${tag}`;
+  let tagged = "";
+  let parts: string[] = [];
   let depth = 0;
-  let exact = false;
   let index = start;
+  let copied = start;
+  let started = false;
   do {
     const char = source[index]!;
-    if (char === '"') {
-      const end = jsonStringEnd(source, index);
-      text += JSON.stringify(JSON.parse(source.slice(index, end)));
-      index = end;
-    } else if (/\s/u.test(char)) index++;
+    if (/\s/u.test(char)) {
+      index++;
+      continue;
+    }
+    started = true;
+    if (char === '"') index = jsonStringEnd(source, index);
     else if ("{}[],:".includes(char)) {
       if (char === "{" || char === "[") depth++;
       else if (char === "}" || char === "]") depth--;
-      text += char;
       index++;
     } else {
       JSON_SCALAR.lastIndex = index;
       const token = JSON_SCALAR.exec(source)![0];
+      if (/^-?\d+$/u.test(token) && !Number.isSafeInteger(Number(token))) {
+        parts.push(source.slice(copied, index), open, token, '"');
+        copied = index + token.length;
+        // Joining in batches keeps the pieces of a display full of such integers collectable.
+        if (parts.length >= 4096) {
+          tagged += parts.join("");
+          parts = [];
+        }
+      }
       index += token.length;
-      const value = Number(token);
-      if (/^-?\d+$/u.test(token) && !Number.isSafeInteger(value)) {
-        exact = true;
-        text += token;
-      } else text += Number.isNaN(value) ? token : JSON.stringify(value);
     }
-  } while ((depth > 0 || !text) && text.length <= MAX_OUTPUT);
-  return exact ? text : undefined;
+  } while (depth > 0 || !started);
+  if (copied === start) return undefined;
+  release();
+  const value: unknown = JSON.parse(tagged + parts.join("") + source.slice(copied, index));
+  // A tagged integer is at most twice its digits, so this prefix outlasts the output budget.
+  return JSON.stringify(value)
+    .slice(0, 3 * MAX_OUTPUT)
+    .replaceAll(new RegExp(`"${tag}(-?\\d+)"`, "gu"), "$1");
 }
 
 function* notebook(source: string): Generator<TextPart, void> {
@@ -3238,10 +3254,14 @@ function* notebook(source: string): Generator<TextPart, void> {
           (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
           try {
+            const data: { "application/json": unknown } = output.data;
             const offset = jsonDisplayOffset(output);
             text =
-              (offset === undefined ? undefined : exactJsonDisplay(source, offset)) ??
-              JSON.stringify(output.data["application/json"]);
+              (offset === undefined
+                ? undefined
+                : exactJsonDisplay(source, offset, () => {
+                    data["application/json"] = undefined;
+                  })) ?? JSON.stringify(data["application/json"]);
           } catch {
             // Extremely nested display data need not hide the rest of the notebook.
           }
