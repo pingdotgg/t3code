@@ -4,6 +4,7 @@ import {
   GestureRecognizerState,
   LongPressGestureRecognizer,
   TapGestureRecognizer,
+  Text,
   View,
   type ViewProps,
 } from "nitro-ui-renderer";
@@ -11,6 +12,7 @@ import {
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
 const PRESS_START_SECONDS = 0.05;
 const LONG_PRESS_SECONDS = 0.5;
+const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 /**
  * Calls `onPress` on tap. `onPressStart` fires once a finger rests 50 ms and lifting presses; only
@@ -32,10 +34,21 @@ export function Pressable(
     readonly onPressCancel?: () => void;
     readonly onLongPress?: () => void;
     readonly disabled?: boolean;
+    /** The name a screen reader gives a button that shows only an icon. */
+    readonly accessibilityLabel?: string;
     readonly children?: ReactNode;
   },
 ) {
-  const { onPress, onPressStart, onPressCancel, onLongPress, disabled, ...viewProps } = props;
+  const {
+    onPress,
+    onPressStart,
+    onPressCancel,
+    onLongPress,
+    disabled,
+    accessibilityLabel,
+    children,
+    ...viewProps
+  } = props;
   const enabled = disabled !== true;
   const handlers = useRef<PressHandlers>({
     onPress,
@@ -89,5 +102,15 @@ export function Pressable(
     };
     return [tap, hold];
   }, [observesStart, observesLongPress, recognizersEnabled]);
-  return <View {...viewProps} gestureRecognizers={gestureRecognizers} />;
+  return (
+    <View {...viewProps} gestureRecognizers={gestureRecognizers}>
+      {children}
+      {/* Nitro UI has no label prop. Screen readers name a button by the text in it. */}
+      {accessibilityLabel === undefined ? null : (
+        <Text color="#00000000" numberOfLines={1} layout={FILL}>
+          {accessibilityLabel}
+        </Text>
+      )}
+    </View>
+  );
 }

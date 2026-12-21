@@ -7,6 +7,7 @@ import {
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
+  requestResponseStatus,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -22,10 +23,11 @@ import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
-  respondingRequestsAtom,
+  requestResponsesAtom,
   respondToApproval,
   selectUserInputOption,
   setUserInputCustomAnswer,
@@ -171,6 +173,45 @@ export function RequestField(props: {
   );
 }
 
+function useConnected(threadRef: ScopedThreadRef) {
+  return (
+    useAtomValue(environmentPresentations.connectionPhaseAtom(threadRef.environmentId)) ===
+    "connected"
+  );
+}
+
+/** apps/mobile's RequestStatusLine: why the buttons are off, or why the last answer failed. */
+function RequestStatusLine(props: {
+  readonly connected: boolean;
+  readonly canOperate: boolean;
+  readonly response: "sending" | { readonly failure: string } | undefined;
+  readonly deniedText: string;
+}) {
+  const theme = useTheme();
+  const { response } = props;
+  const status = requestResponseStatus(
+    {
+      connected: props.connected,
+      canOperate: props.canOperate,
+      responding: response === "sending",
+      failure: typeof response === "object" ? response.failure : null,
+      deniedText: props.deniedText,
+    },
+    useMessages(),
+  );
+  if (status === null) return null;
+  return (
+    <Text
+      fontSize={status.failed ? 14 : 12}
+      lineHeight={status.failed ? 20 : 18}
+      color={status.failed ? theme.danger : theme.muted}
+      numberOfLines={0}
+    >
+      {status.text}
+    </Text>
+  );
+}
+
 /** apps/mobile's PendingApprovalCard: what the agent asks to do and the provider's choices. */
 export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
@@ -185,7 +226,8 @@ export function PendingApprovalCard(props: {
     props.threadRef.environmentId,
     AuthSettingsWriteScope,
   );
-  const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
+  const response = useAtomValue(requestResponsesAtom)[approval.requestId];
+  const connected = useConnected(props.threadRef);
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
@@ -276,7 +318,7 @@ export function PendingApprovalCard(props: {
                     ? "danger"
                     : "secondary"
               }
-              disabled={!canRespond || responding || !props.canOperate}
+              disabled={!canRespond || !connected || response === "sending" || !props.canOperate}
               onPress={() =>
                 void respondToApproval(props.threadRef, approval.requestId, option.decision)
               }
@@ -284,11 +326,12 @@ export function PendingApprovalCard(props: {
             />
           ))}
       </View>
-      {props.canOperate ? null : (
-        <Text fontSize={12} color={theme.muted}>
-          {m(msg("This connection cannot respond to approvals."))}
-        </Text>
-      )}
+      <RequestStatusLine
+        connected={connected}
+        canOperate={props.canOperate}
+        response={response}
+        deniedText={m(msg("This connection cannot respond to approvals."))}
+      />
     </Card>
   );
 }
@@ -338,7 +381,9 @@ export function PendingUserInputCard(props: {
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
-  const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
+  const response = useAtomValue(requestResponsesAtom)[request.requestId];
+  const responding = response === "sending";
+  const connected = useConnected(props.threadRef);
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
@@ -544,7 +589,7 @@ export function PendingUserInputCard(props: {
             label={m(msg("Submit answers"))}
             fullWidth
             tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
+            disabled={!connected || !props.canOperate || disabled || answers === null}
             onPress={() => void submitUserInput(props.threadRef, request)}
           />
         </View>
@@ -555,15 +600,16 @@ export function PendingUserInputCard(props: {
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={responding}
+          disabled={!connected || responding}
           onPress={() => void dismissUserInput(props.threadRef, request)}
         />
       ) : null}
-      {props.canOperate ? null : (
-        <Text fontSize={12} color={theme.tertiary}>
-          {m(msg("This connection cannot submit answers."))}
-        </Text>
-      )}
+      <RequestStatusLine
+        connected={connected}
+        canOperate={props.canOperate}
+        response={response}
+        deniedText={m(msg("This connection cannot submit answers."))}
+      />
     </ScreenBoundCard>
   );
 }

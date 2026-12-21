@@ -24,6 +24,7 @@ import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
 import android.util.TypedValue
 import android.view.ActionMode
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -31,11 +32,13 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import com.margelo.nitro.renderer.AndroidHost
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -68,6 +71,7 @@ internal class TextSegment(
   @Volatile private var cachedTextSizePx = -1f
   @Volatile private var cachedColor = 0
   @Volatile private var cachedLinkColor = 0
+  @Volatile private var cachedTypeface: Typeface? = null
   @Volatile private var cachedMeasuredWidth = 0
 
   fun layoutFor(
@@ -75,6 +79,7 @@ internal class TextSegment(
     textSizePx: Float,
     color: Int,
     linkColor: Int,
+    typeface: Typeface,
     density: Float,
     exact: Boolean,
   ): StaticLayout {
@@ -85,7 +90,8 @@ internal class TextSegment(
       cachedWidthPx == keyWidth &&
       cachedTextSizePx == textSizePx &&
       cachedColor == color &&
-      cachedLinkColor == linkColor
+      cachedLinkColor == linkColor &&
+      cachedTypeface === typeface
     ) {
       return existing
     }
@@ -96,7 +102,8 @@ internal class TextSegment(
         cachedWidthPx == keyWidth &&
         cachedTextSizePx == textSizePx &&
         cachedColor == color &&
-        cachedLinkColor == linkColor
+        cachedLinkColor == linkColor &&
+        cachedTypeface === typeface
       ) {
         return recheck
       }
@@ -105,6 +112,7 @@ internal class TextSegment(
       }
       val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
       paint.density = density
+      paint.typeface = typeface
       paint.textSize = textSizePx
       paint.color = color
       paint.linkColor = linkColor
@@ -136,6 +144,7 @@ internal class TextSegment(
       cachedTextSizePx = textSizePx
       cachedColor = color
       cachedLinkColor = linkColor
+      cachedTypeface = typeface
       cachedLayout = built
       return built
     }
@@ -158,10 +167,11 @@ internal class CodeSegment(
   override val quoteDepth: Int,
   private val fontSizePx: Float,
   private val color: Int,
+  private val typeface: Typeface,
 ) : MarkdownSegment() {
   val layout: StaticLayout by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    paint.typeface = Typeface.MONOSPACE
+    paint.typeface = typeface
     paint.textSize = fontSizePx
     paint.color = color
     val width = ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
@@ -184,12 +194,40 @@ internal class TableGrid(
   val cells: Array<Array<StaticLayout?>>,
   val border: Int,
   val padH: Int,
-  val padV: Int,
+  private val padV: Int,
+  private val baseline: Int,
 ) {
   val width = columnWidths.sum() + border
   val height = rowHeights.sum() + border
 
+  /** Where a cell's text starts below the top of its row. Smaller code sits on the row's baseline. */
+  fun textTop(layout: StaticLayout) = padV + baselineShift(layout, baseline)
+
   class Row(val label: String, val bounds: Rect)
+
+  /** A cell with text, and where that text is drawn in the grid. */
+  class Cell(val row: Int, val column: Int, val layout: StaticLayout, val left: Int, val top: Int)
+
+  fun cellAt(x: Float, y: Float): Cell? {
+    var top = 0
+    for (row in rowHeights.indices) {
+      val bottom = top + rowHeights[row]
+      if (y < bottom) {
+        var left = 0
+        for (column in columnWidths.indices) {
+          val right = left + columnWidths[column]
+          if (x < right) {
+            val layout = cells[row][column] ?: return null
+            return Cell(row, column, layout, left + border / 2 + padH, top + border / 2 + textTop(layout))
+          }
+          left = right
+        }
+        return null
+      }
+      top = bottom
+    }
+    return null
+  }
 
   // Pair body cells with their column header so blank cells do not shift column meaning.
   val accessibleRows by lazy {
@@ -207,6 +245,8 @@ internal class TableGrid(
     }
   }
 }
+
+private fun baselineShift(layout: StaticLayout, baseline: Int) = max(0, baseline - layout.getLineBaseline(0))
 
 internal class ListMarkerSpan
 
@@ -246,14 +286,38 @@ internal class TableSegment(
   private val tableStyle: MarkdownStyle,
   private val density: Float,
 ) : MarkdownSegment() {
-  fun citationText(): String = rows.asSequence()
-    .flatMap { it.asSequence().take(alignments.size) }
-    .mapNotNull { it.cellLabel(includeImageAlt = false) }
-    .joinToString("\n")
+  private val citedCells by lazy {
+    rows.flatMapIndexed { row, cells ->
+      cells.take(alignments.size).mapIndexedNotNull { column, cell ->
+        cell.cellLabel(includeImageAlt = false)?.let { Triple(row, column, it) }
+      }
+    }
+  }
+
+  fun citationText(): String = citedCells.joinToString("\n") { it.third }
+
+  /** The range of [citationText] that `selection` covers of the cell it was laid over, if any. */
+  fun citedRange(cell: TableGrid.Cell, selection: TextView): IntRange? {
+    var start = 0
+    for ((row, column, label) in citedCells) {
+      if (row != cell.row || column != cell.column) {
+        start += label.length + 1
+        continue
+      }
+      val part = cell.layout.text.plainText(includeImageAlt = false, selection = selection)
+      val trimmed = part.length - part.trimStart().length
+      val from = (Selection.getSelectionStart(part).takeIf { it >= 0 } ?: selection.selectionStart) - trimmed
+      val to = (Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: selection.selectionEnd) - trimmed
+      val range = start + from.coerceIn(0, label.length) until start + to.coerceIn(0, label.length)
+      return range.takeUnless { it.isEmpty() }
+    }
+    return null
+  }
 
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-    paint.textSize = tableStyle.bodyFontSize * density
+    paint.typeface = tableStyle.fonts.text
+    paint.textSize = textPx(tableStyle.bodyFontSize)
     paint.color = tableStyle.bodyColor
     val padH = (tableStyle.tableCellPaddingH * density).roundToInt()
     val padV = (tableStyle.tableCellPaddingV * density).roundToInt()
@@ -287,13 +351,13 @@ internal class TableSegment(
           .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
           .build()
         layouts[column] = layout
-        tallest = max(tallest, layout.height)
+        tallest = max(tallest, layout.height + baselineShift(layout, -metrics.ascent))
       }
       heights[rowIndex] = tallest + padV * 2
       layouts
     }
     val border = max(1, (tableStyle.blockBorderWidth * density).roundToInt())
-    TableGrid(widths, heights, cells, border, padH, padV)
+    TableGrid(widths, heights, cells, border, padH, padV, -metrics.ascent)
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
@@ -322,6 +386,7 @@ internal class MarkdownCallbacks {
   var onImageClick: ((String) -> Unit)? = null
   var onTextLongClick: ((view: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) -> Unit)? =
     null
+  var onCellLongClick: ((table: TableView, cell: TableGrid.Cell, x: Float, y: Float) -> Unit)? = null
 
   /** The tapped checkbox's index among the document's task items. */
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
@@ -339,6 +404,10 @@ internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
   if (pill != null) return pill.url
   return spanned.getSpans(offset, offset, MarkdownLinkSpan::class.java).firstOrNull()?.url
 }
+
+/** A text size in pixels at the size the person set for the whole phone. */
+internal fun textPx(size: Float): Float =
+  TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, AndroidHost.context.resources.displayMetrics)
 
 private fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha shl 24)
 
@@ -377,6 +446,8 @@ private class CodeTextView(context: Context) : View(context) {
 
 /** The header's copy button: two sheets, or a checkmark for a moment after a copy. */
 private class CopyButtonView(context: Context) : View(context) {
+  override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+
   var copied = false
     set(value) {
       if (field == value) return
@@ -454,7 +525,6 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
     setWillNotDraw(false)
     fill.style = Paint.Style.FILL
     stroke.style = Paint.Style.STROKE
-    label.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     outlineProvider = RoundedOutline(radius)
     clipToOutline = true
     scrollView.addView(codeView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -467,7 +537,8 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
     if (segment === next && blockStyle === style) return
     if (blockStyle !== style) {
       blockStyle = style
-      val fontSize = style.codeBlockFontSize * density
+      val fontSize = textPx(style.codeBlockFontSize)
+      label.typeface = style.fonts.medium
       label.textSize = fontSize * HEADER_LABEL_SCALE
       label.color = withAlpha(style.codeBlockColor, 0x99)
       inset = ceil((style.codeBlockPadding + style.blockBorderWidth) * density).toInt()
@@ -577,8 +648,11 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
-/** Draws a table's shared grid and takes the taps on the links in its cells. */
-private class TableGridView(context: Context) : View(context) {
+/**
+ * Draws a table's shared grid and takes the touches on its cells: a tap on a link, or a long press
+ * that selects text. The selection is a child, so it scrolls sideways with the table.
+ */
+private class TableGridView(context: Context) : ViewGroup(context) {
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
@@ -595,6 +669,20 @@ private class TableGridView(context: Context) : View(context) {
   private var downX = 0f
   private var downY = 0f
   private var activeUrl: String? = null
+  private var pressedCell: TableGrid.Cell? = null
+  var onCellLongClick: ((cell: TableGrid.Cell, x: Float, y: Float) -> Unit)? = null
+
+  /** The cell a selection is laid over. The selection draws its text instead. */
+  private var selectedCell: TableGrid.Cell? = null
+  private var selection: TextView? = null
+
+  /** The selection a long press here started, until that touch ends. */
+  private var touchForward: View? = null
+  private val longPress = Runnable {
+    val cell = pressedCell ?: return@Runnable
+    pressedCell = null
+    onCellLongClick?.invoke(cell, downX, downY)
+  }
 
   // The table is drawn on one canvas. Expose one stop per nonempty row.
   private val rows = object : ExploreByTouchHelper(this) {
@@ -623,12 +711,43 @@ private class TableGridView(context: Context) : View(context) {
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     if (changed) rows.invalidateRoot()
+    val view = selection ?: return
+    val cell = selectedCell ?: return
+    view.layout(cell.left, cell.top, cell.left + view.measuredWidth, cell.top + view.measuredHeight)
+  }
+
+  fun showSelection(view: TextView, cell: TableGrid.Cell) {
+    selection = view
+    selectedCell = cell
+    addViewInLayout(view, -1, generateDefaultLayoutParams(), true)
+    view.measure(
+      MeasureSpec.makeMeasureSpec(cell.layout.width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+    )
+    view.layout(cell.left, cell.top, cell.left + view.measuredWidth, cell.top + view.measuredHeight)
+    invalidate()
+  }
+
+  /** Passes the rest of the touch that started a selection on to it. */
+  fun forwardTouch(view: View) {
+    touchForward = view
+    parent?.requestDisallowInterceptTouchEvent(true)
+  }
+
+  fun hideSelection() {
+    val view = selection ?: return
+    selection = null
+    selectedCell = null
+    touchForward = null
+    removeViewInLayout(view)
+    invalidate()
   }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     rows.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
   init {
+    setWillNotDraw(false)
     ViewCompat.setAccessibilityDelegate(this, rows)
     isFocusable = false
     fill.style = Paint.Style.FILL
@@ -654,9 +773,9 @@ private class TableGridView(context: Context) : View(context) {
       var x = 0
       for (column in shown.columnWidths.indices) {
         val cell = shown.cells[row][column]
-        if (cell != null) {
+        if (cell != null && cell !== selectedCell?.layout) {
           val dx = x + half + shown.padH
-          val dy = y + half + shown.padV
+          val dy = y + half + shown.textTop(cell)
           canvas.translate(dx, dy)
           cell.draw(canvas)
           canvas.translate(-dx, -dy)
@@ -682,48 +801,57 @@ private class TableGridView(context: Context) : View(context) {
   }
 
   private fun urlAt(x: Float, y: Float): String? {
-    val shown = grid ?: return null
-    var top = 0
-    for (row in shown.rowHeights.indices) {
-      val bottom = top + shown.rowHeights[row]
-      if (y < bottom) {
-        var left = 0
-        for (column in shown.columnWidths.indices) {
-          val right = left + shown.columnWidths[column]
-          if (x < right) {
-            val cell = shown.cells[row][column] ?: return null
-            return linkAt(cell, (x - left - shown.padH).toInt(), (y - top - shown.padV).toInt())
-          }
-          left = right
-        }
-        return null
-      }
-      top = bottom
-    }
-    return null
+    val cell = grid?.cellAt(x, y) ?: return null
+    return linkAt(cell.layout, x.toInt() - cell.left, y.toInt() - cell.top)
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
+    val forward = touchForward
+    if (forward != null && event.actionMasked != MotionEvent.ACTION_DOWN) {
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        touchForward = null
+      }
+      val moved = MotionEvent.obtain(event)
+      moved.offsetLocation(-forward.left.toFloat(), -forward.top.toFloat())
+      forward.dispatchTouchEvent(moved)
+      moved.recycle()
+      return true
+    }
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
         activeUrl = urlAt(event.x, event.y)
-        return activeUrl != null
+        removeCallbacks(longPress)
+        pressedCell = if (activeUrl == null && onCellLongClick != null) grid?.cellAt(event.x, event.y) else null
+        if (pressedCell != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+        return activeUrl != null || pressedCell != null
       }
       MotionEvent.ACTION_MOVE -> {
-        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) activeUrl = null
-        return activeUrl != null
+        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) clearPress()
+        return activeUrl != null || pressedCell != null
       }
       MotionEvent.ACTION_UP -> {
-        val url = activeUrl ?: return false
-        activeUrl = null
+        val url = activeUrl
+        clearPress()
+        if (url == null) return false
         callbacks?.onLinkClick?.invoke(url)
         return true
       }
-      MotionEvent.ACTION_CANCEL -> activeUrl = null
+      MotionEvent.ACTION_CANCEL -> clearPress()
     }
     return false
+  }
+
+  fun clearPress() {
+    removeCallbacks(longPress)
+    pressedCell = null
+    activeUrl = null
+  }
+
+  override fun onDetachedFromWindow() {
+    clearPress()
+    super.onDetachedFromWindow()
   }
 }
 
@@ -731,7 +859,10 @@ private class TableGridView(context: Context) : View(context) {
 internal class TableView(context: Context) : ViewGroup(context) {
   private val gridView = TableGridView(context)
   private val scrollView = BlockScrollView(context)
-  private var segment: TableSegment? = null
+  var segment: TableSegment? = null
+    private set
+  val style: MarkdownStyle?
+    get() = gridView.tableStyle
 
   init {
     scrollView.addView(gridView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -740,6 +871,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   fun bind(next: TableSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
     gridView.callbacks = callbacks
+    gridView.onCellLongClick = { cell, x, y -> callbacks.onCellLongClick?.invoke(this, cell, x, y) }
     if (segment === next && gridView.tableStyle === style) return
     segment = next
     gridView.tableStyle = style
@@ -752,9 +884,17 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   fun unbind() {
     segment = null
+    gridView.clearPress()
     gridView.grid = null
     gridView.callbacks = null
+    gridView.onCellLongClick = null
   }
+
+  fun showSelection(view: TextView, cell: TableGrid.Cell) = gridView.showSelection(view, cell)
+
+  fun forwardTouch(view: View) = gridView.forwardTouch(view)
+
+  fun hideSelection() = gridView.hideSelection()
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     val shown = segment?.grid
@@ -794,12 +934,20 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
 
   private var selectionView: TextView? = null
   private var selectionHost: MarkdownTextView? = null
+  private var selectionTable: TableView? = null
 
   init {
     callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
+    callbacks.onCellLongClick = { table, cell, x, y -> beginCellSelection(table, cell, x, y) }
   }
 
-  fun citationText(selected: View? = null, selection: TextView? = null, onRange: (Int, Int) -> Unit = { _, _ -> }): String = buildString {
+  /** The document as plain text. `onRange` hears what `selection`, laid over `selected`, covers of it. */
+  fun citationText(
+    selected: View? = null,
+    selection: TextView? = null,
+    cell: TableGrid.Cell? = null,
+    onRange: (Int, Int) -> Unit = { _, _ -> },
+  ): String = buildString {
     segments.forEachIndexed { index, segment ->
       val active = if (selected != null && getChildAt(index) === selected) selection else null
       val part = when (segment) {
@@ -809,7 +957,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       }
       if (part.isEmpty()) return@forEachIndexed
       if (isNotEmpty()) append('\n')
-      if (active != null) {
+      if (active != null && segment is TableSegment) {
+        cell?.let { segment.citedRange(it, active) }?.let { onRange(length + it.first, length + it.last + 1) }
+      } else if (active != null) {
         val start = Selection.getSelectionStart(part).takeIf { it >= 0 } ?: active.selectionStart
         val end = Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: active.selectionEnd
         onRange(length + start, length + end)
@@ -825,11 +975,48 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private fun beginSelection(host: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) {
     endSelection()
     if (host.parent !== this || host.width <= 0) return
+    val view = selectableText(segment.text, style) { view, onRange -> citationText(host, view, onRange = onRange) }
+    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
+    selectionView = view
+    selectionHost = host
+    addViewInLayout(view, -1, generateDefaultLayoutParams(), true)
+    view.measure(
+      MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+    )
+    view.layout(host.left, host.top, host.left + view.measuredWidth, host.top + view.measuredHeight)
+    host.covered = true
+    if (selectWordAt(view, x, y)) host.touchForward = view else endSelection()
+  }
+
+  /** The same for one cell of a table, so a long press picks out a value and not the whole table. */
+  private fun beginCellSelection(table: TableView, cell: TableGrid.Cell, x: Float, y: Float) {
+    endSelection()
+    val style = table.style
+    if (table.parent !== this || style == null) return
+    val view = selectableText(cell.layout.text, style) { view, onRange -> citationText(table, view, cell, onRange) }
+    view.setTextSize(TypedValue.COMPLEX_UNIT_PX, cell.layout.paint.textSize)
+    view.gravity = when (cell.layout.alignment) {
+      Layout.Alignment.ALIGN_CENTER -> Gravity.CENTER_HORIZONTAL
+      Layout.Alignment.ALIGN_OPPOSITE -> Gravity.END
+      else -> Gravity.START
+    }
+    selectionView = view
+    selectionTable = table
+    table.showSelection(view, cell)
+    if (selectWordAt(view, x - cell.left, y - cell.top)) table.forwardTouch(view) else endSelection()
+  }
+
+  private fun selectableText(
+    text: CharSequence,
+    style: MarkdownStyle,
+    cite: (view: TextView, onRange: (Int, Int) -> Unit) -> String,
+  ): TextView {
     val view = TextView(context)
     view.includeFontPadding = false
     view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
     view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
+    view.typeface = style.fonts.text
     view.setTextColor(style.bodyColor)
     view.setLinkTextColor(style.linkColor)
     view.highlightColor = withAlpha(style.linkColor, 0x55)
@@ -838,7 +1025,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       view.textSelectHandleLeft?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleLeft(it) }
       view.textSelectHandleRight?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleRight(it) }
     }
-    view.setText(segment.text, TextView.BufferType.SPANNABLE)
+    view.setText(text, TextView.BufferType.SPANNABLE)
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
       override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         if (callbacks.onCite != null) {
@@ -847,11 +1034,11 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
             if (view.hasSelection()) {
               var start = -1
               var end = -1
-              val text = citationText(host, view) { from, to ->
+              val cited = cite(view) { from, to ->
                 start = from
                 end = to
               }
-              if (start != end) callbacks.onCite?.invoke(text, start, end)
+              if (start != end) callbacks.onCite?.invoke(cited, start, end)
             }
             mode.finish()
             true
@@ -868,27 +1055,18 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         post { if (selectionView === view && !view.hasSelection()) endSelection() }
       }
     }
-    selectionView = view
-    selectionHost = host
-    addViewInLayout(view, -1, generateDefaultLayoutParams(), true)
-    view.measure(
-      MeasureSpec.makeMeasureSpec(host.width, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-    )
-    view.layout(host.left, host.top, host.left + view.measuredWidth, host.top + view.measuredHeight)
-    host.covered = true
-    // The text view selects the word under its last touch on a long press, and shows the handles
-    // and the toolbar when that touch lifts. The finger still belongs to the run below, which
-    // passes the rest of the touch on.
+    return view
+  }
+
+  // The text view selects the word under its last touch on a long press, and shows the handles
+  // and the toolbar when that touch lifts. The finger still belongs to the drawn text below, which
+  // passes the rest of the touch on.
+  private fun selectWordAt(view: TextView, x: Float, y: Float): Boolean {
     val now = SystemClock.uptimeMillis()
     val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
     view.dispatchTouchEvent(down)
     down.recycle()
-    if (!view.performLongClick() || !view.hasSelection()) {
-      endSelection()
-      return
-    }
-    host.touchForward = view
+    return view.performLongClick() && view.hasSelection()
   }
 
   private fun endSelection() {
@@ -899,7 +1077,9 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       it.touchForward = null
     }
     selectionHost = null
-    removeViewInLayout(view)
+    val table = selectionTable
+    selectionTable = null
+    if (table != null) table.hideSelection() else removeViewInLayout(view)
     invalidate()
   }
 

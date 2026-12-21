@@ -22,13 +22,16 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
+import { RequestStatusLine } from "./RequestStatusLine";
 
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
+  readonly failure: string | null;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -50,7 +53,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
-  const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const connected = useEnvironmentConnection(props.environmentId).connection?.phase === "connected";
+  const responding = props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
@@ -144,17 +148,19 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                     ? "danger"
                     : "secondary"
               }
-              disabled={disabled || !props.canOperateThread}
+              disabled={!canRespond || !connected || responding || !props.canOperateThread}
               onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
               fullWidth
             />
           ))}
       </View>
-      {!props.canOperateThread ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          <T>This connection cannot respond to approvals.</T>
-        </Text>
-      ) : null}
+      <RequestStatusLine
+        connected={connected}
+        canOperate={props.canOperateThread}
+        responding={responding}
+        failure={props.failure}
+        deniedText={gt`This connection cannot respond to approvals.`}
+      />
     </View>
   );
 }

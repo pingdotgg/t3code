@@ -263,10 +263,11 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
+// Quieter than the statuses that wait on the user, so those stand out in a list of finished work.
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle.fill",
-  className: "text-adaptive-emerald-700-300",
+  className: "text-foreground-muted",
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
 

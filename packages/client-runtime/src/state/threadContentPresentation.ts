@@ -1,8 +1,7 @@
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
-import { type M, mSource, msg } from "gt-react-native";
+import { type M, mSource, msg } from "gt-i18n";
 
-import type { MessageResolver } from "../../i18n/messages";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import type { EnvironmentThreadStatus } from "./threadState.ts";
 
 export type ThreadContentPresentation =
   | { readonly kind: "ready" }
@@ -23,11 +22,9 @@ export function projectThreadContentPresentation(
     readonly detailError: string | null;
     readonly detailDeleted: boolean;
     readonly connectionState: EnvironmentConnectionPhase;
-    readonly resolve?: MessageResolver;
   },
-  m: M = mSource,
+  resolve: M = mSource,
 ): ThreadContentPresentation {
-  const resolve = input.resolve ?? m;
   if (input.hasDetail) {
     return THREAD_CONTENT_READY;
   }
@@ -63,7 +60,7 @@ export function threadSyncStatusLabel(
   status: EnvironmentThreadStatus,
   presentation: ThreadContentPresentation["kind"],
   hasError: boolean,
-  resolve: MessageResolver = mSource,
+  resolve: M = mSource,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
   if (presentation === "ready") {

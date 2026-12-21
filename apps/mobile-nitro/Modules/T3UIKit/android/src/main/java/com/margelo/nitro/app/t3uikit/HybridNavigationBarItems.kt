@@ -321,7 +321,7 @@ private constructor(
       text = "Code"
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      typeface = AndroidNavigationChrome.typeface(context, medium = true)
       letterSpacing = -0.024f
       maxLines = 1
     }
@@ -336,7 +336,7 @@ private constructor(
       text = "BETA"
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      setTypeface(AndroidNavigationChrome.typeface(context, medium = true), Typeface.BOLD)
       letterSpacing = 0.1f
       maxLines = 1
       setPadding(dp(context, 5.25f), dp(context, 1.75f), dp(context, 5.25f), dp(context, 1.75f))
@@ -379,7 +379,7 @@ private constructor(
       this.text = label
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      setTypeface(AndroidNavigationChrome.typeface(context, medium = true), Typeface.BOLD)
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
@@ -419,7 +419,7 @@ private constructor(
       this.text = label
       setTextColor(palette.headerFg)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      setTypeface(AndroidNavigationChrome.typeface(context, medium = true), Typeface.BOLD)
       letterSpacing = -0.02f
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
@@ -427,7 +427,7 @@ private constructor(
     if (subtitle == null) {
       row.addView(text)
     } else {
-      text.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+      text.setTypeface(AndroidNavigationChrome.typeface(context), Typeface.NORMAL)
       text.letterSpacing = 0f
       val titles = if (subtitle.isEmpty()) text else LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -435,6 +435,7 @@ private constructor(
         addView(
           TextView(context).apply {
             this.text = subtitle
+            typeface = AndroidNavigationChrome.typeface(context)
             setTextColor(palette.headerMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 1
@@ -476,11 +477,11 @@ private constructor(
       if (child is TextView && child.tag != CUSTOM_TITLE_TAG) {
         if (!toolbar.subtitle.isNullOrEmpty() && child.text == toolbar.subtitle) {
           child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+          child.typeface = AndroidNavigationChrome.typeface(child.context)
           child.setTextColor(palette.headerMuted)
         } else if (child.text == toolbar.title) {
           child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+          child.typeface = AndroidNavigationChrome.typeface(child.context)
           child.setTextColor(palette.headerFg)
         }
       }

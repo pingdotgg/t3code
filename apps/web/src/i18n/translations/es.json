@@ -1,4 +1,11 @@
 {
+  "26e3b5867302b070": "Mensajes no guardados en caché",
+  "31a015355ca74dc7": "Hilo no disponible",
+  "31bba4f1e8eedc76": "Sincronizando mensajes…",
+  "9ec134e05179b9f0": "No se pudo cargar la conversación",
+  "bb2de4c542ba09b3": "Este hilo se eliminó o ya no está disponible.",
+  "c090d9a671e29ce6": "Vuelve a conectar este entorno para cargar la conversación.",
+  "df4264a13829e7f0": "Cargando mensajes…",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",
@@ -3690,6 +3697,7 @@
       }
     ]
   ],
+  "b4a5221ab6712e45": "La conexión se cortó durante el envío. Si esto sigue abierto cuando vuelvas a conectarte, envíalo de nuevo.",
   "a413c99814db28ad": "Aprobación de hooks de push",
   "c28f422543af48ca": "Permitir siempre en este proyecto",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
@@ -9589,7 +9597,6 @@
   "95021203628e2378": "Revertir también los archivos",
   "c1c9ebabaa960f8c": "Revertir y conservar los cambios",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
-  "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
   "3c3c80c2618f768d": [
     "Se necesita la aprobación de ",
     {
@@ -11176,6 +11183,7 @@
   "ed41217140d59b44": "Posponer hasta que se restablezca",
   "114274f13a0c0d40": "Este contexto ya no está disponible.",
   "d709f5b9ca38b7d9": "Enviando…",
+  "9fbfd08266c021d7": "Esperando la conexión…",
   "2209c5cc5fccb393": ["Vídeo adjunto, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Archivo adjunto, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Elemento del navegador, ", ["label"]],
@@ -11663,8 +11671,6 @@
   "9dfc8e8321893f3b": "Vuelve al borrador original y envía o borra su prompt actual antes de restaurar.",
   "5fe5dba1cc9d4f85": "La respuesta cambió mientras se preparaban los adjuntos. Revísala y vuelve a enviarla.",
   "04cc8c241c47c990": "Espera a que terminen de subirse los adjuntos o quita las subidas fallidas.",
-  "cf08e690c050c0af": "No se pudo enviar la respuesta del usuario.",
-  "23461ee9ffbb6b52": "No se pudo descartar la pregunta.",
   "d048d81935bf7670": "Se apartó el texto que escribiste",
   "ef734a83cd2b189e": "Volverá al cuadro de mensaje cuando se responda a la pregunta.",
   "8b16abf8ce40a955": "Clonando el repositorio",

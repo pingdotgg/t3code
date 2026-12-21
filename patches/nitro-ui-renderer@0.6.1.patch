@@ -1956,10 +1956,19 @@ index 0000000000000000000000000000000000000000..feda0db43d6aa673364ade7ca9604b04
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3aef27042f 100644
+index b730f04ff673166ad9ac45ff5ffb85522b23788b..36ead1d15daa79ae48b6104a2d795bc9017b032c 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-@@ -38,6 +38,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -2,6 +2,8 @@ package com.margelo.nitro.renderer
+ 
+ import android.view.MotionEvent
+ import android.view.View
++import android.view.accessibility.AccessibilityNodeInfo
++import android.widget.Button
+ import com.margelo.nitro.core.Callback
+ import com.margelo.nitro.core.ErrorSource
+ import com.margelo.nitro.core.GlobalErrorHandler
+@@ -38,6 +40,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
        require(recognizer is AndroidGesture) { "Unsupported Android gesture recognizer." }
        recognizer
      }
@@ -1967,33 +1976,32 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
  
    init {
      if (view is GestureHost) view.observeTouch = { event -> onTouch(view, event) }
-@@ -48,6 +49,17 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -48,6 +51,9 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
            it is HybridLongPressGestureRecognizer && it.minimumPressDuration == 0.0
        }
      if (clickable) view.setOnClickListener { for (handler in handlers) handler.onClick(host.owner) }
 +    // A disabled recognizer still takes the touch, but shows no press.
-+    ripple =
-+      if (clickable) {
-+        PressRipple(host) {
-+          handlers.any {
-+            it is HybridTapGestureRecognizer && it.isEnabled || it is HybridLongPressGestureRecognizer && it.isEnabled
-+          }
-+        }
-+      } else {
-+        null
-+      }
++    ripple = if (clickable) PressRipple(host, ::canPress) else null
++    if (clickable) view.accessibilityDelegate = ButtonRole(::canPress)
      val longClickable = handlers.any { it is HybridLongPressGestureRecognizer }
      if (longClickable)
        view.setOnLongClickListener {
-@@ -60,6 +72,7 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -58,8 +64,14 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+     view.addOnAttachStateChangeListener(this)
+   }
  
++  private fun canPress(): Boolean =
++    handlers.any {
++      it is HybridTapGestureRecognizer && it.isEnabled || it is HybridLongPressGestureRecognizer && it.isEnabled
++    }
++
    override fun onTouch(v: View, event: MotionEvent): Boolean {
      if (!v.isEnabled) return false
 +    ripple?.onTouch(event)
      for (handler in handlers) handler.onTouch(host, event)
      return true
    }
-@@ -67,10 +80,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -67,16 +79,35 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
    override fun onViewAttachedToWindow(v: View) {}
  
    override fun onViewDetachedFromWindow(v: View) {
@@ -2006,6 +2014,29 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..40d2d46eab3fa27721c8c7bc1fb98e3a
      for (handler in handlers) handler.cancel(host.owner)
      if (view is GestureHost) view.observeTouch = null else view.setOnTouchListener(null)
      view.setOnClickListener(null)
+     view.setOnLongClickListener(null)
+     view.isClickable = false
+     view.isLongClickable = false
++    view.accessibilityDelegate = null
+     view.removeOnAttachStateChangeListener(this)
+   }
+ }
++
++/** Screen readers take a view's role from its class, and a plain group with a tap has none. */
++private class ButtonRole(private val canPress: () -> Boolean) : View.AccessibilityDelegate() {
++  override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
++    super.onInitializeAccessibilityNodeInfo(host, info)
++    // Turned off by `isUserInteractionEnabled`, it is a label for now, not a disabled button.
++    if (!host.isEnabled) {
++      info.isEnabled = true
++      info.isClickable = false
++      info.isLongClickable = false
++      return
++    }
++    info.className = Button::class.java.name
++    if (canPress() == false) info.isEnabled = false
++  }
++}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -2509,7 +2540,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabdc09cea04 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..379fe340164f01ba7a32f6b05f34256376d1342f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2824,13 +2855,17 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -337,22 +525,53 @@ class HybridListView private constructor(
+@@ -337,22 +525,57 @@ class HybridListView private constructor(
        appliedCrossAxisSize = crossAxisSize
        val snapshot = pendingSnapshot
        pendingSnapshot = null
 -      if (snapshot != null) applySnapshotUpdate(snapshot)
 +      if (snapshot != null) {
++        val startsAtFirstRow = restsAtStart()
 +        applySnapshotUpdate(snapshot)
++        if (startsAtFirstRow && anchorPosition == RecyclerView.NO_POSITION) {
++          layoutManager.scrollToPositionWithOffset(0, 0)
++        }
 +        needsContentLayout = true
 +        adapterChanged = true
 +      }
@@ -2886,7 +2921,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +579,7 @@ class HybridListView private constructor(
+@@ -360,6 +583,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -2894,15 +2929,28 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        }
      } finally {
        isApplying = false
-@@ -369,6 +589,7 @@ class HybridListView private constructor(
+@@ -367,8 +591,20 @@ class HybridListView private constructor(
+     }
+   }
  
++  /**
++   * RecyclerView holds the first visible row in place, so rows added above a list at rest at its
++   * start would land out of sight. Such a list follows its first row, like UICollectionView.
++   */
++  private fun restsAtStart(): Boolean {
++    if (_anchorsToEnd || recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) return false
++    if (horizontal == false) return !recyclerView.canScrollVertically(-1)
++    val back = if (recyclerView.layoutDirection == View.LAYOUT_DIRECTION_RTL) 1 else -1
++    return !recyclerView.canScrollHorizontally(back)
++  }
++
    private fun clearNativeDataSource() {
      needsClearDataSource = false
 +    ListScrollActivity.setScrolling(recyclerView, false)
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -387,7 +608,11 @@ class HybridListView private constructor(
+@@ -387,7 +623,11 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2915,7 +2963,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -430,7 +655,10 @@ class HybridListView private constructor(
+@@ -430,7 +670,10 @@ class HybridListView private constructor(
      onScroll = null
      trackedFirst.holder = null
      trackedLast.holder = null
@@ -2926,7 +2974,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -543,9 +771,12 @@ class HybridListView private constructor(
+@@ -543,9 +786,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2940,7 +2988,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..bbe392425582d68fc22b76098fe7dabd
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,8 +785,16 @@ class HybridListView private constructor(
+@@ -554,8 +800,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {

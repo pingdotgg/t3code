@@ -1,7 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -57,7 +57,7 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
@@ -127,7 +127,9 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
-  if (props.hasThreadCwd) {
+  // Three buttons cut an Android phone's title short, so Files joins the menu beside them.
+  const filesInMenu = Platform.OS === "android" && !layout.usesSplitView && props.hasThreadCwd;
+  if (props.hasThreadCwd && !filesInMenu) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
       icon: "folder",
@@ -157,10 +159,25 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
+  const threadMenuItems: AppBarMenuItem[] = [
+    ...(filesInMenu
+      ? [
+          {
+            id: "files",
+            title: gt`Files`,
+            icon: "folder",
+            disabled: !props.gitControls.canOpenFiles,
+            onPress: props.onOpenFilesInspector,
+          },
+        ]
+      : []),
+    ...(props.activityMenu?.items ?? []),
+    ...(gitMenu?.items ?? []),
+  ];
+  const threadMenuButton = filesInMenu
+    ? { title: gt`More actions`, icon: "ellipsis" as const }
+    : (gitMenu ?? props.activityMenu);
+  const threadMenu = threadMenuButton && { ...threadMenuButton, items: threadMenuItems };
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
   const bar = (

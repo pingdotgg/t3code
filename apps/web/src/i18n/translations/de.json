@@ -1,4 +1,11 @@
 {
+  "26e3b5867302b070": "Nachrichten nicht zwischengespeichert",
+  "31a015355ca74dc7": "Thread nicht verfügbar",
+  "31bba4f1e8eedc76": "Nachrichten werden synchronisiert…",
+  "9ec134e05179b9f0": "Unterhaltung konnte nicht geladen werden",
+  "bb2de4c542ba09b3": "Dieser Thread wurde gelöscht oder ist nicht mehr verfügbar.",
+  "c090d9a671e29ce6": "Verbinde diese Umgebung erneut, um die Unterhaltung zu laden.",
+  "df4264a13829e7f0": "Nachrichten werden geladen…",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
@@ -3731,6 +3738,7 @@
       }
     ]
   ],
+  "b4a5221ab6712e45": "Die Verbindung ist beim Senden abgebrochen. Falls dies nach dem erneuten Verbinden noch offen ist, sende es noch einmal.",
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
   "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
@@ -9683,7 +9691,6 @@
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
-  "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
   "3c3c80c2618f768d": [
     "Genehmigung nötig für ",
     {
@@ -11315,6 +11322,7 @@
   "ed41217140d59b44": "Bis zur Zurücksetzung zurückstellen",
   "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
   "d709f5b9ca38b7d9": "Wird gesendet…",
+  "9fbfd08266c021d7": "Warte auf Verbindung…",
   "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Browser-Element, ", ["label"]],
@@ -11804,8 +11812,6 @@
   "9dfc8e8321893f3b": "Kehre zum ursprünglichen Entwurf zurück und sende oder leere seinen aktuellen Prompt, bevor du wiederherstellst.",
   "5fe5dba1cc9d4f85": "Die Antwort hat sich während der Vorbereitung der Anhänge geändert. Prüfe sie und sende erneut.",
   "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads.",
-  "cf08e690c050c0af": "Benutzereingabe konnte nicht übermittelt werden.",
-  "23461ee9ffbb6b52": "Die Frage konnte nicht geschlossen werden.",
   "d048d81935bf7670": "Dein eingegebener Text wurde zur Seite gelegt",
   "ef734a83cd2b189e": "Er kehrt ins Eingabefeld zurück, sobald die Frage beantwortet ist.",
   "8b16abf8ce40a955": "Repository wird geklont",

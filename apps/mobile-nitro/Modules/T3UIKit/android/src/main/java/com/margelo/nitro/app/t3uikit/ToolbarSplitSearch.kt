@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.animation.PathInterpolator
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -88,7 +89,9 @@ internal class SplitButtonGroup(context: Context, private val palette: AndroidNa
   }
 
   private fun addSegment(label: String, onClick: (View) -> Unit, content: (FrameLayout) -> Unit): View {
-    val segment = FrameLayout(context).apply {
+    val segment = object : FrameLayout(context) {
+      override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+    }.apply {
       contentDescription = label
       isClickable = true
       isFocusable = true

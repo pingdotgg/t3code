@@ -1319,7 +1319,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
               </Animated.View>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
-                <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
+                <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1 android:h-[48px]">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (
                     <ComposerAttachmentThumbnail
                       environmentId={props.environmentId}

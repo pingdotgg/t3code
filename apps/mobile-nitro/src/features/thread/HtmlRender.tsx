@@ -198,6 +198,7 @@ export function TimelineHtmlRender(props: {
       >
         {showing ? (
           <Pressable
+            accessibilityLabel={m(msg("Expand"))}
             onPress={() =>
               navigation.navigate("HtmlRender", {
                 environmentId: props.environmentId,

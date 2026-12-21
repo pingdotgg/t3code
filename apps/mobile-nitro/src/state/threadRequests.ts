@@ -4,7 +4,7 @@ import {
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
@@ -12,6 +12,7 @@ import {
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
+  requestResponseFailure,
   sendApprovalFeedback,
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
@@ -29,6 +30,7 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
+import { m as mNow } from "../i18n/messages.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
@@ -45,10 +47,10 @@ export const userInputDraftsAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive);
 
-/** The request a response is in flight for, so its buttons disable until the server answers. */
-export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
-  Atom.keepAlive,
-);
+/** Each request's last response: in flight, or why it failed. A response that went through leaves. */
+export const requestResponsesAtom = Atom.make<
+  Readonly<Record<string, "sending" | { readonly failure: string }>>
+>({}).pipe(Atom.keepAlive);
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
 // Stop or expiry sent nothing, so typed answers move to the thread's composer first.
@@ -128,16 +130,21 @@ export function setUserInputCustomAnswer(
   );
 }
 
-async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {
-  const current = appAtomRegistry.get(respondingRequestsAtom);
-  if (current[requestId]) return undefined;
-  appAtomRegistry.set(respondingRequestsAtom, { ...current, [requestId]: true });
-  try {
-    return await run();
-  } finally {
-    const { [requestId]: _done, ...rest } = appAtomRegistry.get(respondingRequestsAtom);
-    appAtomRegistry.set(respondingRequestsAtom, rest);
-  }
+async function whileResponding<A, E>(
+  requestId: RuntimeRequestId,
+  run: () => Promise<AtomCommandResult<A, E>>,
+) {
+  const current = appAtomRegistry.get(requestResponsesAtom);
+  if (current[requestId] === "sending") return undefined;
+  appAtomRegistry.set(requestResponsesAtom, { ...current, [requestId]: "sending" });
+  const result = await run();
+  const failure = requestResponseFailure(result, mNow);
+  const { [requestId]: _done, ...rest } = appAtomRegistry.get(requestResponsesAtom);
+  appAtomRegistry.set(
+    requestResponsesAtom,
+    failure === null ? rest : { ...rest, [requestId]: { failure } },
+  );
+  return result;
 }
 
 export function respondToApproval(

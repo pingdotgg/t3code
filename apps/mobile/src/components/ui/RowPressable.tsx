@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
+import { useResolveClassNames } from "uniwind";
 
 import { cn } from "../../lib/cn";
 import { useHoverGesture } from "../../lib/useHoverGesture";
@@ -8,6 +9,8 @@ import { useHoverGesture } from "../../lib/useHoverGesture";
 // iPhones do not emit pointer hover events; skipping Gesture.Hover() avoids mounting a native
 // gesture recognizer and overlay View on every touch list row.
 const SUPPORTS_POINTER_HOVER = Platform.OS !== "ios" || Platform.isPad;
+// Long enough that a fling never flashes the rows it starts on.
+const ANDROID_PRESS_DELAY_MS = 50;
 
 function HoverableRowPressable({
   children,
@@ -21,9 +24,15 @@ function HoverableRowPressable({
   readonly interactionOpacity?: number;
 }) {
   const { hovered, hoverGesture } = useHoverGesture(props.disabled ?? false);
+  const { backgroundColor: rippleColor } = useResolveClassNames("bg-foreground/[0.12]");
   return (
     <GestureDetector gesture={hoverGesture}>
-      <Pressable {...props} className={cn("relative overflow-hidden", className)}>
+      <Pressable
+        android_ripple={{ color: rippleColor }}
+        unstable_pressDelay={Platform.OS === "android" ? ANDROID_PRESS_DELAY_MS : undefined}
+        {...props}
+        className={cn("relative overflow-hidden", className)}
+      >
         {() => (
           <>
             <View

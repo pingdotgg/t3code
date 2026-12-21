@@ -254,13 +254,11 @@ function OptionMenu(props: {
           !props.isLast && "border-b border-border-subtle",
         )}
       >
-        <Text className="shrink text-base text-foreground" numberOfLines={1}>
-          {props.label}
-        </Text>
-        <View className="grow" />
-        <Text className="shrink text-[15px] text-foreground-muted" numberOfLines={1}>
-          {props.value}
-        </Text>
+        {/* The value moves below its label when large text leaves no room beside it. */}
+        <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2">
+          <Text className="text-base text-foreground">{props.label}</Text>
+          <Text className="text-[15px] text-foreground-muted">{props.value}</Text>
+        </View>
         <SymbolView
           name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
           size={12}
@@ -279,9 +277,7 @@ function SwitchRow(props: {
 }) {
   return (
     <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
-      <Text className="shrink text-base text-foreground" numberOfLines={1}>
-        {props.label}
-      </Text>
+      <Text className="shrink text-base text-foreground">{props.label}</Text>
       <ThemedSwitch
         accessibilityLabel={props.label}
         onValueChange={props.onValueChange}

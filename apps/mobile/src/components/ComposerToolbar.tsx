@@ -66,7 +66,7 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle android:h-[48px]"
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -297,13 +297,12 @@ export function ComposerActionButton(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
-  const fadeIcon = props.disabled === true && props.variant !== "danger";
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-[44px] shrink-0 items-center justify-center active:opacity-70 android:size-[48px]"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -321,26 +320,21 @@ export function ComposerActionButton(props: {
               : "bg-primary",
         )}
       >
-        {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
-            copies it onto every path), stacks where the SVG strokes overlap. */}
-        <View
-          className={fadeIcon ? "opacity-38" : undefined}
-          needsOffscreenAlphaCompositing={fadeIcon}
-        >
-          <SymbolView
-            name={props.icon}
-            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
-            weight="semibold"
-            tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
-            }
-            type="monochrome"
-          />
-        </View>
+        {/* Opaque, since a translucent tint stacks where a Tabler icon's strokes overlap, and
+            fading the icon as one layer keeps an offscreen buffer under an empty composer. */}
+        <SymbolView
+          name={props.icon}
+          size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
+          weight="semibold"
+          tintColorClassName={
+            props.variant === "danger"
+              ? "accent-danger-foreground"
+              : props.disabled
+                ? "accent-foreground-muted"
+                : "accent-primary-foreground"
+          }
+          type="monochrome"
+        />
       </View>
     </Pressable>
   );

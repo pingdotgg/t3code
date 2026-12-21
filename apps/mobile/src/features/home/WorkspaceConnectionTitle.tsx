@@ -16,7 +16,7 @@ import {
   type WorkspaceConnectionStatusPresentation,
 } from "./workspace-connection-status";
 
-const STATUS_SHOW_DELAY_MS = 800;
+const STATUS_SHOW_DELAY_MS = 3_000;
 const FADE_IN_MS = 250;
 
 type ConnectionStatus = WorkspaceConnectionStatusPresentation & {

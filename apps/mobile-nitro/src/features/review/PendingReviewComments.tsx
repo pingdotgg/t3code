@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { msg } from "gt-i18n";
+import { useMessages } from "../../i18n/messages.ts";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { Platform } from "nitro-ui-core";
@@ -15,6 +17,7 @@ export function PendingReviewComments(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenReview: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
   if (comments.length === 0) return null;
@@ -48,6 +51,7 @@ export function PendingReviewComments(props: {
           </Pressable>
           <Pressable
             onPress={() => removeReviewComment(props.threadRef, record.contextId)}
+            accessibilityLabel={m(msg("Remove"))}
             layout={{ width: 32, height: 36, alignItems: "center", justifyContent: "center" }}
           >
             <Icon name="xmark" size={10} color={theme.secondary} />

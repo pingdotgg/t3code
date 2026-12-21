@@ -22,7 +22,8 @@ import {
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
-import type { AtomCommandResult } from "./runtime.ts";
+import { type AtomCommandResult, atomCommandFailureMessage } from "./runtime.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -32,6 +33,42 @@ export type ApprovalResponder = (
   decision: ProviderApprovalDecision,
   feedback?: string,
 ) => Promise<AtomCommandResult<unknown, unknown> | undefined>;
+
+/**
+ * Why an answer to a request did not go through, or null when it did. A connection that closes
+ * mid-send interrupts the command, so an interrupt is a failure here and never a cancellation.
+ */
+export function requestResponseFailure(
+  result: AtomCommandResult<unknown, unknown>,
+  resolve: M = mSource,
+): string | null {
+  if (result._tag !== "Failure") return null;
+  return isLostTransportCause(result.cause)
+    ? resolve(
+        msg(
+          "The connection dropped while sending. If this is still open once you reconnect, send it again.",
+        ),
+      )
+    : atomCommandFailureMessage(result, resolve);
+}
+
+/** The line under a request's buttons: why they are off, or why the last answer failed. */
+export function requestResponseStatus(
+  input: {
+    readonly connected: boolean;
+    readonly canOperate: boolean;
+    readonly responding: boolean;
+    readonly failure: string | null;
+    readonly deniedText: string;
+  },
+  resolve: M = mSource,
+): { readonly text: string; readonly failed: boolean } | null {
+  if (input.responding) return { text: resolve(msg("Sending…")), failed: false };
+  // Permissions come from the session, so they are unknown until it is back.
+  if (!input.connected) return { text: resolve(msg("Waiting for connection…")), failed: false };
+  if (!input.canOperate) return { text: input.deniedText, failed: false };
+  return input.failure === null ? null : { text: input.failure, failed: true };
+}
 
 /** Feedback belongs to the displayed request, which may be a native child's tool call. */
 export async function sendApprovalFeedback(

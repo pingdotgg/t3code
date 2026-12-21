@@ -200,6 +200,7 @@ export function CommentComposer(props: {
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
@@ -291,6 +292,7 @@ export function CommentComposer(props: {
         />
         <Pressable
           onPress={send}
+          accessibilityLabel={m(msg({ context: "verb, sends the message" })`Send`)}
           layout={{
             width: SEND_SIZE,
             height: SEND_SIZE,

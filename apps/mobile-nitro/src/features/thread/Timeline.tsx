@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Platform } from "nitro-ui-core";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -277,15 +278,17 @@ function summarySymbol(kind: ToolGroupSummaryKind): string {
 
 const COPY_FEEDBACK_MS = 1200;
 
+// Android's 48 dp touch targets. The rows that hold them give the extra height back in margins.
+const LARGE_TARGETS = Platform.OS === "android";
 const COPY_LAYOUT_28 = {
-  width: 28,
-  height: 28,
+  width: LARGE_TARGETS ? 40 : 28,
+  height: LARGE_TARGETS ? 48 : 28,
   alignItems: "center",
   justifyContent: "center",
 } as const;
 const COPY_LAYOUT_30 = {
-  width: 30,
-  height: 30,
+  width: LARGE_TARGETS ? 48 : 30,
+  height: LARGE_TARGETS ? 48 : 30,
   alignItems: "center",
   justifyContent: "center",
 } as const;
@@ -342,13 +345,24 @@ const AUTOMATION_LINK_LAYOUT = {
   minHeight: 28,
   justifyContent: "center",
 } as const;
-const USER_META_LAYOUT = {
-  flexDirection: "row",
-  alignItems: "center",
-  gap: 4,
-  marginRight: 2,
-} as const;
-const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const USER_META_LAYOUT = LARGE_TARGETS
+  ? ({
+      flexDirection: "row",
+      alignItems: "center",
+      marginRight: -4,
+      marginTop: -10,
+      marginBottom: -10,
+    } as const)
+  : ({ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 2 } as const);
+const ASSISTANT_META_LAYOUT = LARGE_TARGETS
+  ? ({
+      flexDirection: "row",
+      alignItems: "center",
+      marginLeft: -9,
+      marginTop: -8,
+      marginBottom: -9,
+    } as const)
+  : ({ flexDirection: "row", alignItems: "center", gap: 4 } as const);
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -435,6 +449,7 @@ export const CopyButton = memo(function CopyButton(props: {
   readonly text: string;
   readonly size?: number;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const copied = copiedText === props.text && props.text.length > 0;
@@ -463,6 +478,7 @@ export const CopyButton = memo(function CopyButton(props: {
         );
       }}
       layout={layout}
+      accessibilityLabel={copied ? m(msg("Copied")) : m(msg("Copy message"))}
     >
       <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
     </Pressable>
@@ -897,6 +913,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const { message } = props.entry;
@@ -952,6 +969,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           <CopyButton text={text} size={30} />
           {canQuote && hasText ? (
             <Pressable
+              accessibilityLabel={m(msg({ context: "verb, quote selected text" })`Cite`)}
               onPress={() =>
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,
@@ -1504,11 +1522,13 @@ function useOpenAgentThread() {
 /** apps/mobile's ThreadReadWorkLogLink: the arrow on a thread-read row that opens the thread read. */
 function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   const theme = useTheme();
+  const m = useMessages();
   const { threadRef } = useActions();
   const openLink = useThreadLinkPress(threadRef);
   return (
     <Pressable
       onPress={() => openLink(hostedThreadLink(props.target))}
+      accessibilityLabel={m(msg("Open thread"))}
       layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
     >
       <Icon name="arrow.up.right" size={12} color={theme.iconSubtle} />
@@ -1785,6 +1805,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           <CopyButton text={contents} size={30} />
           {canQuote ? (
             <Pressable
+              accessibilityLabel={m(msg({ context: "verb, quote selected text" })`Cite`)}
               onPress={() =>
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,
@@ -2056,6 +2077,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 }
 
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
+  const m = useMessages();
   const theme = useTheme();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
@@ -2073,6 +2095,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
           <CopyButton text={props.text} size={30} />
           {canQuote ? (
             <Pressable
+              accessibilityLabel={m(msg({ context: "verb, quote selected text" })`Cite`)}
               onPress={() =>
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,

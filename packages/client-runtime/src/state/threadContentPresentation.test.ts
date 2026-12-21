@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { projectThreadContentPresentation } from "./threadContentPresentation";
+import { projectThreadContentPresentation } from "./threadContentPresentation.ts";
 
 describe("thread content presentation", () => {
   it("renders cached detail while its environment reconnects", () => {

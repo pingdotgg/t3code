@@ -205,7 +205,7 @@ import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
-const BUTTON = 44;
+const BUTTON = Platform.OS === "android" ? 48 : 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
 // apps/mobile's body role; the inset centres one line on the 44 pt buttons.
@@ -240,6 +240,7 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
 
 function RoundButton(props: {
   readonly icon: string;
+  readonly label: string;
   readonly onPress: () => void;
   readonly filled: boolean;
   readonly large?: boolean;
@@ -259,9 +260,9 @@ function RoundButton(props: {
   const iconSize = props.large ? 20 : 18;
   return (
     <Pressable
-      onPress={() => {
-        if (enabled) props.onPress();
-      }}
+      accessibilityLabel={props.label}
+      disabled={!enabled}
+      onPress={props.onPress}
       layout={{
         width: props.filled && props.large ? 52 : BUTTON,
         height: BUTTON,
@@ -327,6 +328,7 @@ function SendButton(props: {
   return (
     <RoundButton
       icon={presentation.icon}
+      label={presentation.label}
       onPress={() => props.onSend()}
       filled
       large={props.large}
@@ -452,6 +454,7 @@ function ComposerNotice(props: {
   readonly tone?: "danger";
   readonly onDismiss?: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const color = props.tone === "danger" ? theme.danger : theme.muted;
   return (
@@ -478,6 +481,7 @@ function ComposerNotice(props: {
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
+          accessibilityLabel={m(msg("Dismiss"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />
@@ -489,10 +493,18 @@ function ComposerNotice(props: {
 
 /** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+  const m = useMessages();
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
   return (
     <Pressable
+      accessibilityLabel={[
+        m(msg("Model and reasoning settings")),
+        summary.label,
+        summary.effortLabel,
+      ]
+        .filter(Boolean)
+        .join(", ")}
       onPress={() => openModelPicker(props.threadRef)}
       layout={{
         flexDirection: "row",
@@ -1714,6 +1726,7 @@ export const Composer = memo(function Composer(props: {
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
+          label={phase === "recording" ? m(msg("Stop voice input")) : m(msg("Start dictation"))}
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
@@ -1732,6 +1745,7 @@ export const Composer = memo(function Composer(props: {
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
+          label={m(msg("Stop agent"))}
           onPress={onStop}
           enabled={canOperate}
           filled
@@ -1742,6 +1756,7 @@ export const Composer = memo(function Composer(props: {
       ) : showResume ? (
         <RoundButton
           icon="play"
+          label={m(msg("Resume thread"))}
           onPress={() => void resume()}
           filled
           large={usesLargeControls}

@@ -34,6 +34,10 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  projectThreadContentPresentation,
+  type ThreadContentPresentation,
+} from "@t3tools/client-runtime/state/thread-content-presentation";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
@@ -84,6 +88,7 @@ import {
   type SplitInspectorConfig,
   useCanUseInspectorSheet,
   useCanUseSplitInspector,
+  useIsSplitExpanded,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -405,12 +410,41 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
+/** Tells a thread that is still loading, or cannot load, from one with no messages. */
+function useThreadContentPresentation(threadRef: ScopedThreadRef, hasContent: boolean) {
+  const { environmentId, threadId } = threadRef;
+  const m = useMessages();
+  const stateAtom = threadStateAtom(environmentId, threadId);
+  const error = useAtomValue(stateAtom, (result) =>
+    Option.getOrNull(AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE).error),
+  );
+  const deleted = useAtomValue(
+    stateAtom,
+    (result) =>
+      AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE).status === "deleted",
+  );
+  const connectionState =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) ?? "connecting";
+  return projectThreadContentPresentation(
+    {
+      hasDetail: hasContent,
+      detailError: error === null ? null : threadErrorText(error, m),
+      detailDeleted: deleted,
+      connectionState,
+    },
+    m,
+  );
+}
+
 /**
- * apps/mobile's thread sync status: cached messages are checking in while the environment is
- * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
- * still be behind while its socket has not answered since the app came back.
+ * apps/mobile's thread sync status: messages are loading, or cached ones are checking in while the
+ * environment is connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads
+ * live can still be behind while its socket has not answered since the app came back.
  */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
+function useThreadSyncStatus(
+  threadRef: ScopedThreadRef,
+  presentation: ThreadContentPresentation["kind"],
+) {
   const { environmentId, threadId } = threadRef;
   // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
   const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
@@ -421,17 +455,22 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
   const checkingIn =
-    hasDetail &&
     connected &&
     (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
+  const pending =
+    presentation === "loading"
+      ? "loading"
+      : presentation === "ready" && checkingIn
+        ? "syncing"
+        : null;
+  const [shown, setShown] = useState<typeof pending>(null);
+  if (shown !== null && shown !== pending) setShown(null);
   useEffect(() => {
-    if (!checkingIn) return;
-    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
+    if (pending === null) return;
+    const timer = setTimeout(() => setShown(pending), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return checkingIn && shown;
+  }, [pending]);
+  return shown === pending ? shown : null;
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -447,6 +486,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
   const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
   const split = useOptionalSplitView();
+  const isSplitExpanded = useIsSplitExpanded();
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
   const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(null);
@@ -458,7 +498,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  // A chat this device just started shows its own message before the host has the thread.
+  const startedHere = useAtomValue(
+    threadPendingMessageAtom(scopedThreadKey(threadRef)),
+    (message) => message !== null,
+  );
+  const contentPresentation = useThreadContentPresentation(
+    threadRef,
+    thread !== null || startedHere,
+  );
+  const syncStatus = useThreadSyncStatus(threadRef, contentPresentation.kind);
+  const syncingMessages = syncStatus === "syncing";
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1066,6 +1116,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ],
       };
 
+  // Four buttons leave an Android phone's title about ten letters. Its menu already opens git.
+  const filesInMenu =
+    Platform.OS === "android" && !isSplitExpanded && inspectorPreview === undefined && cwd !== null;
+  const openFiles = () => {
+    if (canUseInspector) toggleInspectorMode("files");
+    else navigation.push("ThreadFiles", { environmentId, threadId });
+  };
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
     ...(inspectorPreview?.onBackToAgents === undefined
@@ -1120,14 +1177,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ...(cwd === null || inspectorPreview !== undefined
       ? []
       : [
-          { id: "files", title: m(msg("Files")), systemImage: "folder" },
+          ...(filesInMenu ? [] : [{ id: "files", title: m(msg("Files")), systemImage: "folder" }]),
           ...(Platform.OS === "android"
             ? [
-                {
-                  id: "git",
-                  title: m(msg({ context: "screen title" })`Git`),
-                  systemImage: "arrow.triangle.branch",
-                },
+                ...(filesInMenu
+                  ? []
+                  : [
+                      {
+                        id: "git",
+                        title: m(msg({ context: "screen title" })`Git`),
+                        systemImage: "arrow.triangle.branch",
+                      },
+                    ]),
                 {
                   id: "terminal",
                   title: m(msg({ context: "screen title" })`Terminal`),
@@ -1179,8 +1240,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
+    (syncStatus !== null
+      ? m(syncStatus === "loading" ? msg("Loading messages…") : msg("Syncing messages…"))
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
@@ -1323,9 +1384,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 menus: [
                   {
                     id: "git",
-                    title: gitMenu.title,
+                    title: filesInMenu ? m(msg("More actions")) : gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
+                    items: [
+                      ...(filesInMenu
+                        ? [
+                            {
+                              id: "files",
+                              title: m(msg("Files")),
+                              icon: "folder",
+                              onPress: openFiles,
+                            },
+                          ]
+                        : []),
+                      ...gitMenu.items,
+                      ...threadMenuItems,
+                    ],
                   },
                   ...(terminalMenuItems.length === 0
                     ? []
@@ -1364,8 +1438,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     } else if (id === "inspector") {
                       toggleInspectorMode(activeInspectorMode);
                     } else if (id === "files") {
-                      if (canUseInspector) toggleInspectorMode("files");
-                      else navigation.push("ThreadFiles", { environmentId, threadId });
+                      openFiles();
                     }
                   },
                 },
@@ -1377,6 +1450,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
+          contentPresentation={contentPresentation}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
@@ -1473,6 +1547,7 @@ interface ThreadTimelinePaneProps {
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
+  readonly contentPresentation: ThreadContentPresentation;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
@@ -1498,6 +1573,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
+    contentPresentation,
     syncingMessages,
     latestRun,
     runlessWorkStartedAt,
@@ -2046,15 +2122,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+      {showEmptyPlaceholder && contentPresentation.kind !== "loading" ? (
+        <ThreadPlaceholder
+          presentation={contentPresentation}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
       ) : null}
     </TimelineContext.Provider>
   );
 });
 
-/** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
-function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
+/** Mounted only without messages, so reading top safe area never runs during timeline scroll. */
+function ThreadPlaceholder(props: {
+  readonly presentation: Exclude<ThreadContentPresentation, { readonly kind: "loading" }>;
+  readonly left: number;
+  readonly right: number;
+}) {
+  const { presentation } = props;
   const theme = useTheme();
   const m = useMessages();
   const vertical = useSafeArea("top");
@@ -2079,7 +2164,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         textAlign="center"
         numberOfLines={0}
       >
-        {m(msg("No conversation yet"))}
+        {presentation.kind === "unavailable" ? presentation.title : m(msg("No conversation yet"))}
       </Text>
       <Text
         fontSize={14}
@@ -2088,7 +2173,13 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         numberOfLines={0}
         layout={{ maxWidth: 320 }}
       >
-        {m(msg("Ask the agent to inspect the repo, run a command, or continue the active thread."))}
+        {presentation.kind === "unavailable"
+          ? presentation.detail
+          : m(
+              msg(
+                "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+              ),
+            )}
       </Text>
     </View>
   );

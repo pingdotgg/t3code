@@ -3504,6 +3504,14 @@ export function buildThreadFeed(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
+    // The card by the composer asks an open question. Its row appears here once it is answered.
+    if (
+      item.type === "user_input_request" &&
+      item.status === "waiting" &&
+      item.questionAnswer === undefined &&
+      row.visibility === "local"
+    )
+      continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

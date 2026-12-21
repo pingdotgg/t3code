@@ -546,7 +546,7 @@ function HiddenInboxThreads(props: { readonly searching: boolean }) {
   return null;
 }
 
-const STATUS_SHOW_DELAY_MS = 800;
+const STATUS_SHOW_DELAY_MS = 3_000;
 
 /**
  * apps/mobile's WorkspaceConnectionStatusProvider: the connection status, once it has lasted

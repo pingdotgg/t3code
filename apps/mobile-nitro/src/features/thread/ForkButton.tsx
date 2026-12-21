@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Platform } from "nitro-ui-core";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -12,7 +13,7 @@ import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
-import { m as mNow } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -47,8 +48,8 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
 }
 
 const FORK_BUTTON_LAYOUT = {
-  width: 30,
-  height: 30,
+  width: Platform.OS === "android" ? 48 : 30,
+  height: Platform.OS === "android" ? 48 : 30,
   alignItems: "center",
   justifyContent: "center",
 } as const;
@@ -98,6 +99,7 @@ function ForkButtonAction(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const { projectedItem } = props;
   const { fork, busy } = useForkFromRun(props.threadRef);
@@ -110,6 +112,7 @@ function ForkButtonAction(props: {
         void fork({ sourceThreadId: projectedItem.sourceThreadId, runId });
       }}
       disabled={busy}
+      accessibilityLabel={m(msg("Fork from this response"))}
       layout={FORK_BUTTON_LAYOUT}
     >
       {busy ? (

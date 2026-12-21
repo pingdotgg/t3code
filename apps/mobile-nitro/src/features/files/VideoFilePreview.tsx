@@ -242,6 +242,7 @@ function VideoActionBar(props: {
       {canSaveToLibrary ? (
         <Pressable
           onPress={handleShare}
+          accessibilityLabel={m(msg("Share"))}
           layout={{
             width: 44,
             height: 44,

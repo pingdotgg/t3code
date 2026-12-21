@@ -1,14 +1,12 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.content.Context
+import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Shader
-import android.database.ContentObserver
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -18,6 +16,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import kotlin.math.roundToInt
 
 class HybridShimmerView
 private constructor(
@@ -43,14 +42,18 @@ private constructor(
 }
 
 /**
- * Draws its last child only inside a 72 dp gradient band that steps across the view like
+ * Shows its last child only inside a 72 dp soft-edged band that steps across the view like
  * apps/mobile's work shimmer: 12 steps per sweep, then a pause, posted on the main looper rather
- * than animated per frame. The band sits offscreen while stopped.
+ * than animated per frame. The band is slices of one bitmap of that child, since masking it in an
+ * offscreen layer costs a render target per step and crashes the Android emulator.
  */
 private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
   private val bandWidth = 72f * resources.displayMetrics.density
   private val handler = Handler(Looper.getMainLooper())
-  private val maskPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+  private val slicePaint = Paint()
+  private val sliceBounds = Rect()
+  private var highlight: Bitmap? = null
+  private var highlightStale = true
   private var step = 0
   private var running = false
   // isAttachedToWindow is still true inside onDetachedFromWindow, so track it ourselves.
@@ -74,18 +77,6 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   init {
     clipChildren = true
-    maskPaint.shader =
-      LinearGradient(
-        0f,
-        0f,
-        bandWidth,
-        0f,
-        floatArrayOf(0f, 0.12f, 0.55f, 1f, 0.55f, 0.12f, 0f)
-          .map { Color.argb((it * 255).toInt(), 255, 255, 255) }
-          .toIntArray(),
-        floatArrayOf(0f, 0.15f, 0.35f, 0.5f, 0.65f, 0.85f, 1f),
-        Shader.TileMode.CLAMP,
-      )
   }
 
   private val animatorScaleObserver =
@@ -138,26 +129,61 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
     running = next
     handler.removeCallbacks(advance)
     step = 0
+    if (!next) highlight = null
     invalidate()
     if (next) handler.postDelayed(advance, STEP_MS)
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    if (child === getChildAt(childCount - 1)) highlightStale = true
+  }
+
+  /** The highlight copy, drawn once and reused until its text or size changes. */
+  private fun highlightBitmap(child: View): Bitmap {
+    val current = highlight?.takeIf { it.width == width && it.height == height }
+    if (current != null && !highlightStale) return current
+    val bitmap = current ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.TRANSPARENT)
+    val canvas = Canvas(bitmap)
+    canvas.translate(child.left.toFloat(), child.top.toFloat())
+    child.draw(canvas)
+    highlight = bitmap
+    highlightStale = false
+    return bitmap
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     if (child !== getChildAt(childCount - 1)) return super.drawChild(canvas, child, drawingTime)
     // Step 0 and the last step both sit just off the content, as in apps/mobile.
     val x = -bandWidth + step.toFloat() / STEPS * (width + bandWidth)
-    if (step == 0 || x >= width) return false
-    val layer = canvas.saveLayer(x, 0f, x + bandWidth, height.toFloat(), null)
-    val drew = super.drawChild(canvas, child, drawingTime)
-    canvas.translate(x, 0f)
-    canvas.drawRect(0f, 0f, bandWidth, height.toFloat(), maskPaint)
-    canvas.restoreToCount(layer)
-    return drew
+    if (step == 0 || x >= width || width <= 0 || height <= 0) return false
+    val bitmap = highlightBitmap(child)
+    for (slice in 0 until SLICES) {
+      val left = (x + slice * bandWidth / SLICES).roundToInt().coerceIn(0, width)
+      val right = (x + (slice + 1) * bandWidth / SLICES).roundToInt().coerceIn(0, width)
+      if (left == right) continue
+      sliceBounds.set(left, 0, right, height)
+      slicePaint.alpha = (255 * bandOpacity((slice + 0.5f) / SLICES)).roundToInt()
+      canvas.drawBitmap(bitmap, sliceBounds, sliceBounds, slicePaint)
+    }
+    return false
+  }
+
+  /** apps/mobile's gradient stops across the band, from clear at its edges to solid in the middle. */
+  private fun bandOpacity(position: Float): Float {
+    val index = (1..BAND_STOPS.lastIndex).first { position <= BAND_STOPS[it] }
+    val progress =
+      (position - BAND_STOPS[index - 1]) / (BAND_STOPS[index] - BAND_STOPS[index - 1])
+    return BAND_OPACITIES[index - 1] + progress * (BAND_OPACITIES[index] - BAND_OPACITIES[index - 1])
   }
 
   private companion object {
     const val STEPS = 12
     const val STEP_MS = 1350L / STEPS
     const val PAUSE_MS = 1450L
+    const val SLICES = 18
+    val BAND_STOPS = floatArrayOf(0f, 0.15f, 0.35f, 0.5f, 0.65f, 0.85f, 1f)
+    val BAND_OPACITIES = floatArrayOf(0f, 0.12f, 0.55f, 1f, 0.55f, 0.12f, 0f)
   }
 }

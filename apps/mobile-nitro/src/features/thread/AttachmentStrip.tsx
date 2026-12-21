@@ -108,9 +108,11 @@ function localImageLoader(path: string): ImageLoader {
 }
 
 function RemoveButton(props: { readonly onPress: () => void }) {
+  const m = useMessages();
   return (
     <Pressable
       onPress={props.onPress}
+      accessibilityLabel={m(msg("Remove"))}
       layout={{
         position: "absolute",
         top: 0,
@@ -379,12 +381,14 @@ function CompactUploadBadge(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: DraftAttachment;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
   if (status?.status !== "failed") return null;
   return (
     <Pressable
       onPress={() => retryAttachmentUpload(props.environmentId, props.attachment.id)}
+      accessibilityLabel={m(msg("Retry"))}
       layout={{
         position: "absolute",
         top: 0,
@@ -413,6 +417,7 @@ export function CompactAttachments(props: {
   readonly limit: number;
   readonly onPreview: (id: string) => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const rest = props.attachments.length - props.limit;
   return (
@@ -426,6 +431,7 @@ export function CompactAttachments(props: {
           <View key={attachment.id} layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}>
             <Pressable
               onPress={() => props.onPreview(attachment.id)}
+              accessibilityLabel={attachment.name}
               layout={{
                 width: COMPACT_TILE,
                 height: COMPACT_TILE,
@@ -449,6 +455,7 @@ export function CompactAttachments(props: {
             {props.onRemove === undefined ? null : (
               <Pressable
                 onPress={() => props.onRemove?.(attachment.id)}
+                accessibilityLabel={m(msg("Remove"))}
                 layout={{
                   position: "absolute",
                   top: -7,

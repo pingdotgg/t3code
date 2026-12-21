@@ -37,7 +37,9 @@ import {
 } from "../files/filePath";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
+import { useEnvironmentConnection } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { RequestStatusLine } from "./RequestStatusLine";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
@@ -61,6 +63,7 @@ export interface PendingUserInputCardProps {
   readonly drafts: Record<string, PendingUserInputDraftAnswer>;
   readonly answers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
+  readonly failure: string | null;
   readonly onSelectOption: (
     requestId: RuntimeRequestId,
     question: ThreadUserInputQuestion,
@@ -138,6 +141,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
+  const connected = useEnvironmentConnection(props.environmentId).connection?.phase === "connected";
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -385,7 +389,10 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             label={gt`Submit answers`}
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+            loading={isResponding}
+            disabled={
+              !connected || !props.canOperateThread || !canRespond || props.answers === null
+            }
             onPress={() => void props.onSubmit()}
           />
         </View>
@@ -395,15 +402,17 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         <Button
           label={gt`Dismiss without answering`}
           tone="text"
-          disabled={isResponding}
+          disabled={!connected || isResponding}
           onPress={() => void props.onDismiss()}
         />
       ) : null}
-      {!props.canOperateThread ? (
-        <Text className="font-sans text-xs text-foreground-tertiary">
-          <T>This connection cannot submit answers.</T>
-        </Text>
-      ) : null}
+      <RequestStatusLine
+        connected={connected}
+        canOperate={props.canOperateThread}
+        responding={isResponding}
+        failure={props.failure}
+        deniedText={gt`This connection cannot submit answers.`}
+      />
     </Animated.View>
   );
   return (

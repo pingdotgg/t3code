@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.widget.Button
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -69,7 +70,9 @@ private constructor(
 
   companion object : HybridMenuButtonSpec.Companion {
     override fun constructor(): HybridMenuButton {
-      val view = NitroViewGroup(AndroidHost.context)
+      val view = object : NitroViewGroup(AndroidHost.context) {
+        override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+      }
       return HybridMenuButton(ViewState(view))
     }
   }

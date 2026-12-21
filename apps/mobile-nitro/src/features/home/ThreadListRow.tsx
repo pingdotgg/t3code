@@ -530,6 +530,7 @@ const GOAL_STATUS: StatusEntry = {
   icon: "circle.dashed",
   color: (theme) => theme.working,
 };
+// Its label is quieter than the statuses that wait on the user, so those stand out in finished work.
 const DONE_STATUS: StatusEntry = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle.fill",
@@ -840,6 +841,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const statusTextColor =
+    card.entry === DONE_STATUS && !card.showsWoke ? (tone.status ?? tone.time) : statusColor;
   return (
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
@@ -900,7 +903,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             <Text
               fontSize={13}
               fontWeight="bold"
-              color={statusColor}
+              color={statusTextColor}
               layout={MARGIN_LEFT_4_LAYOUT}
               style={fadeStyle}
             >
@@ -971,6 +974,8 @@ function renderStatusControl(input: {
   const hasStatus = card.showsWoke || card.entry !== undefined;
   const color =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const textColor =
+    card.entry === DONE_STATUS && !card.showsWoke ? (tone.status ?? tone.time) : color;
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -990,7 +995,7 @@ function renderStatusControl(input: {
       <Text
         fontSize={13}
         fontWeight={hasStatus ? "bold" : "regular"}
-        color={color}
+        color={textColor}
         layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
         style={fadeStyle}
       >

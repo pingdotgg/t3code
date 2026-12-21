@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { DEFAULT_BASE_FONT_SIZE, resolveMarkdownFontSizes } from "../../state/preferences.logic.ts";
@@ -297,6 +298,10 @@ function buildStyleJson(
     highlight: { Color: bodyColor, BackgroundColor: "#fef08a" },
   };
   const flat: Record<string, unknown> = {
+    // Android has no font registry to look a family up in, so it loads the files by asset name.
+    ...(Platform.OS === "android" && typography !== undefined
+      ? { androidFonts: { ...typography.uiFonts, mono: typography.monoFont } }
+      : {}),
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
     inlineCodeLinkPattern: inlineCodeFileLinkRegexFor(windowsDrivePaths).source,

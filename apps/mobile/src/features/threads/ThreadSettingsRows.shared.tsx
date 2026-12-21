@@ -84,7 +84,7 @@ export function ModelRowContent(
           </View>
         ) : null}
         <View className="min-w-0 flex-1 py-1.5">
-          <View className="flex-row items-center gap-[8px]">
+          <View className="flex-row flex-wrap items-center gap-x-[8px]">
             <Text
               className={cn(
                 "min-w-0 shrink text-base text-foreground",

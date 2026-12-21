@@ -1,4 +1,11 @@
 {
+  "26e3b5867302b070": "Messages non mis en cache",
+  "31a015355ca74dc7": "Fil indisponible",
+  "31bba4f1e8eedc76": "Synchronisation des messages…",
+  "9ec134e05179b9f0": "Impossible de charger la conversation",
+  "bb2de4c542ba09b3": "Ce fil a été supprimé ou n’est plus disponible.",
+  "c090d9a671e29ce6": "Reconnectez cet environnement pour charger la conversation.",
+  "df4264a13829e7f0": "Chargement des messages…",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
   "fb3692e31c480e22": "Enregistrer un son",
@@ -3719,6 +3726,7 @@
       }
     ]
   ],
+  "b4a5221ab6712e45": "La connexion a été interrompue pendant l’envoi. Si cette demande est toujours ouverte après la reconnexion, renvoyez votre réponse.",
   "a413c99814db28ad": "Approbation des hooks de push",
   "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
@@ -9651,7 +9659,6 @@
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
-  "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "3c3c80c2618f768d": [
     "Approbation requise par ",
     {
@@ -11253,6 +11260,7 @@
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
   "d709f5b9ca38b7d9": "Envoi…",
+  "9fbfd08266c021d7": "En attente de connexion…",
   "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Élément du navigateur, ", ["label"]],
@@ -11743,8 +11751,6 @@
   "9dfc8e8321893f3b": "Revenez au brouillon d’origine et envoyez ou effacez son prompt actuel avant de restaurer.",
   "5fe5dba1cc9d4f85": "La réponse a changé pendant la préparation des pièces jointes. Relisez-la et renvoyez-la.",
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec.",
-  "cf08e690c050c0af": "Échec de l’envoi de la réponse.",
-  "23461ee9ffbb6b52": "Échec de l’abandon de la question.",
   "d048d81935bf7670": "Votre texte saisi a été mis de côté",
   "ef734a83cd2b189e": "Il reviendra dans la zone de saisie une fois la question répondue.",
   "8b16abf8ce40a955": "Clonage du dépôt",

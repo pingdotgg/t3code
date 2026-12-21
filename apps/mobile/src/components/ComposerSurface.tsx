@@ -42,8 +42,10 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
+// The height of the composer's buttons, which Android's touch targets make taller.
+const TOOLBAR_ROW_HEIGHT = Platform.OS === "android" ? 48 : 44;
 // Room under the expanded editor for the toolbar row.
-const EXPANDED_EDITOR_BOTTOM = 52;
+const EXPANDED_EDITOR_BOTTOM = TOOLBAR_ROW_HEIGHT + 8;
 
 /** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
@@ -70,7 +72,7 @@ export function useCompactComposerEditor(
     hasContent &&
     (contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
-  const compactRowHeight = Math.max(44, minimum);
+  const compactRowHeight = Math.max(TOOLBAR_ROW_HEIGHT, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
   const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;

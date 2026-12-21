@@ -821,15 +821,16 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d112698b02fd35
+index 0000000000000000000000000000000000000000..31df894bcbd5d7cc5250ba4f599b8f082542d9d4
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,402 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
 +import android.content.res.Configuration
 +import android.graphics.Color
++import android.graphics.Typeface
 +import android.os.Handler
 +import android.os.Looper
 +import android.view.View
@@ -900,6 +901,8 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +    private set
 +
 +  private var explicitPalette: Palette? = null
++  private var uiFont = ""
++  private var uiFontMedium = ""
 +
 +  internal data class SplitMetrics(
 +    val view: java.lang.ref.WeakReference<android.view.View>,
@@ -1003,6 +1006,14 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +    val explicit = explicitPalette
 +    if (explicit != null) return explicit
 +    return defaultPalette(systemDark)
++  }
++
++  /** The face native headers draw text in: the app's font, or the system's when it has none. */
++  fun typeface(context: Context, medium: Boolean = false): Typeface {
++    val name = if (medium) uiFontMedium else uiFont
++    val id = if (name.isEmpty()) 0 else context.resources.getIdentifier(name, "font", context.packageName)
++    val face = if (id == 0) null else runCatching { context.resources.getFont(id) }.getOrNull()
++    return face ?: Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
 +  }
 +
 +  fun addListener(listener: () -> Unit) {
@@ -1169,6 +1180,8 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +        actionFg = parseColorOr(json.optString("actionFg"), fallback.actionFg),
 +      )
 +      explicitPalette = nextPalette
++      uiFont = json.optString("uiFont")
++      uiFontMedium = json.optString("uiFontMedium")
 +      if (json.has("hasConnections")) {
 +        hasConnections = json.optBoolean("hasConnections", true)
 +      }
@@ -1216,10 +1229,10 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..7eb6e7ae25a4be5f79b4c3bf49944afea0dd2ccd
+index 0000000000000000000000000000000000000000..86d2922a4f139cdbd8b77688e80087db3a02c53e
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
-@@ -0,0 +1,626 @@
+@@ -0,0 +1,625 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.ValueAnimator
@@ -1229,7 +1242,6 @@ index 0000000000000000000000000000000000000000..7eb6e7ae25a4be5f79b4c3bf49944afe
 +import android.graphics.Path
 +import android.graphics.Region
 +import android.graphics.RectF
-+import android.graphics.Typeface
 +import android.graphics.drawable.Drawable
 +import android.graphics.drawable.GradientDrawable
 +import android.os.Build
@@ -1352,7 +1364,7 @@ index 0000000000000000000000000000000000000000..7eb6e7ae25a4be5f79b4c3bf49944afe
 +        }
 +        val badge = TextView(context).apply {
 +          setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-+          typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++          typeface = AndroidNavigationChrome.typeface(context, medium = true)
 +          setTextColor(0xFFFFFFFF.toInt())
 +          gravity = Gravity.CENTER
 +          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -1752,7 +1764,7 @@ index 0000000000000000000000000000000000000000..7eb6e7ae25a4be5f79b4c3bf49944afe
 +    removeCallbacks(hideTooltipRunnable)
 +    val view = tooltip ?: TextView(context).apply {
 +      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-+      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++      typeface = AndroidNavigationChrome.typeface(context, medium = true)
 +      setSingleLine()
 +      val h = dp(14f).roundToInt()
 +      val v = dp(8f).roundToInt()
@@ -3015,10 +3027,10 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2d41f3aaf 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..547db90ed5364556651c4144a3d44ecdb6a762b4 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-@@ -1,27 +1,60 @@
+@@ -1,27 +1,61 @@
  package com.margelo.nitro.navigation
  
 +import android.animation.ValueAnimator
@@ -3041,6 +3053,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
 +import android.view.ViewOutlineProvider
 +import android.graphics.Rect
 +import android.view.animation.DecelerateInterpolator
++import android.widget.Button
 +import android.widget.FrameLayout
 +import android.widget.ImageView
  import android.widget.LinearLayout
@@ -3084,7 +3097,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,10 +64,34 @@ private constructor(
+@@ -31,10 +65,34 @@ private constructor(
    private val screens = mutableListOf<HybridNavigationScreen>()
    private val listeners = mutableSetOf<Callback<(Double) -> Unit>>()
    private var selected = 0
@@ -3122,7 +3135,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    }
  
    override var selectedIndex: Double
-@@ -45,35 +102,195 @@ private constructor(
+@@ -45,35 +103,195 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3329,7 +3342,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,17 +310,15 @@ private constructor(
+@@ -93,17 +311,15 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3350,7 +3363,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +396,226 @@ private constructor(
+@@ -181,29 +397,226 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3595,7 +3608,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
    }
  
    private fun updateScreens() {
-@@ -216,6 +628,12 @@ private constructor(
+@@ -216,6 +629,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3608,7 +3621,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +649,352 @@ private constructor(
+@@ -231,45 +650,354 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
@@ -3968,7 +3981,9 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
 +        scaleType = ImageView.ScaleType.FIT_CENTER
 +      }
 +      val iconPx = (24 * context.resources.displayMetrics.density).roundToInt()
-+      val composeFab = FrameLayout(context).apply {
++      val composeFab = object : FrameLayout(context) {
++        override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
++      }.apply {
 +        visibility = View.GONE
 +        addView(composeFabIcon, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
 +      }
@@ -4067,15 +4082,14 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..6d238b6bb709ecebf3bf1b477985bf90
      back.isEnabled = screen.onAndroidBackPress != null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0bc11a0b7c 100644
+index effd689d515c635b6acb4899d56199d7b12f768f..f640f620da3e60556206a6b529d8f8b1659e640e 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-@@ -1,39 +1,159 @@
+@@ -1,39 +1,160 @@
  package com.margelo.nitro.navigation
  
  import android.content.Context
 +import android.graphics.Outline
-+import android.graphics.Typeface
  import android.text.SpannableString
  import android.text.Spanned
  import android.text.style.ForegroundColorSpan
@@ -4166,7 +4180,9 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +    toolbar.contentInsetStartWithNavigation = 0
 +    toolbar.titleMarginStart = 0
 +    toolbar.setContentInsetsRelative(dp(16), dp(4))
-+    val toolbarLp = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)).apply {
++    // Large text can need more than the standard height for a title with a second line.
++    toolbar.minimumHeight = dp(56)
++    val toolbarLp = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
 +      bottomMargin = dp(7)
 +    }
 +    addView(toolbar, toolbarLp)
@@ -4236,7 +4252,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    }
  
    fun updateHeader(
-@@ -43,29 +163,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -43,29 +164,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
      canGoBack: Boolean,
      onBack: View.OnClickListener?,
    ): Boolean {
@@ -4373,11 +4389,11 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +      if (child is TextView && child.tag != "t3_custom_title") {
 +        if (hasSubtitle && child.text == currentSubtitle) {
 +          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-+          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
++          child.typeface = AndroidNavigationChrome.typeface(context)
 +          child.setTextColor(muted)
 +        } else if (child.text == currentTitle) {
 +          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (hasSubtitle) 18f else 20f)
-+          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
++          child.typeface = AndroidNavigationChrome.typeface(context)
 +          child.setTextColor(fg)
 +        }
 +      }
@@ -4426,7 +4442,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    private fun headerTitle(title: String, tint: Int?): CharSequence {
      if (tint == null) return title
      val styled = SpannableString(title)
-@@ -74,8 +343,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -74,8 +344,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
    }
  
    private fun updatePadding() {

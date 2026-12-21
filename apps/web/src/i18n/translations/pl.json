@@ -1,4 +1,11 @@
 {
+  "26e3b5867302b070": "Wiadomości nie są zapisane w pamięci podręcznej",
+  "31a015355ca74dc7": "Wątek niedostępny",
+  "31bba4f1e8eedc76": "Synchronizowanie wiadomości…",
+  "9ec134e05179b9f0": "Nie udało się załadować rozmowy",
+  "bb2de4c542ba09b3": "Ten wątek został usunięty lub nie jest już dostępny.",
+  "c090d9a671e29ce6": "Połącz to środowisko ponownie, aby załadować rozmowę.",
+  "df4264a13829e7f0": "Ładowanie wiadomości…",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
   "fb3692e31c480e22": "Nagraj dźwięk",
@@ -4374,6 +4381,7 @@
       }
     ]
   ],
+  "b4a5221ab6712e45": "Połączenie zostało przerwane podczas wysyłania. Jeśli po ponownym połączeniu prośba nadal jest otwarta, wyślij ponownie.",
   "a413c99814db28ad": "Zatwierdzanie hooków push",
   "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
@@ -10573,7 +10581,6 @@
   "95021203628e2378": "Przywróć też pliki",
   "c1c9ebabaa960f8c": "Przywróć i zachowaj zmiany",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
-  "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
   "3c3c80c2618f768d": [
     "Wymagane zatwierdzenie od ",
     {
@@ -12202,6 +12209,7 @@
   "ed41217140d59b44": "Uśpij do resetu",
   "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
   "d709f5b9ca38b7d9": "Wysyłanie…",
+  "9fbfd08266c021d7": "Oczekiwanie na połączenie…",
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Element przeglądarki, ", ["label"]],
@@ -12747,8 +12755,6 @@
   "9dfc8e8321893f3b": "Wróć do oryginalnej wersji roboczej i wyślij albo wyczyść jej bieżący prompt przed przywróceniem.",
   "5fe5dba1cc9d4f85": "Odpowiedź zmieniła się podczas przygotowywania załączników. Przejrzyj ją i wyślij ponownie.",
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
-  "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
-  "23461ee9ffbb6b52": "Nie udało się zamknąć pytania.",
   "d048d81935bf7670": "Twój wpisany tekst został odstawiony na bok",
   "ef734a83cd2b189e": "Wróci do kompozytora po udzieleniu odpowiedzi na pytanie.",
   "8b16abf8ce40a955": "Klonowanie repozytorium",

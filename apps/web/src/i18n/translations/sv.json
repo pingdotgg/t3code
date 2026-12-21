@@ -1,4 +1,11 @@
 {
+  "26e3b5867302b070": "Meddelandena är inte cachade",
+  "31a015355ca74dc7": "Tråden är inte tillgänglig",
+  "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
+  "9ec134e05179b9f0": "Kunde inte läsa in konversationen",
+  "bb2de4c542ba09b3": "Tråden har tagits bort eller är inte längre tillgänglig.",
+  "c090d9a671e29ce6": "Återanslut miljön för att läsa in konversationen.",
+  "df4264a13829e7f0": "Läser in meddelanden…",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
@@ -3665,6 +3672,7 @@
       }
     ]
   ],
+  "b4a5221ab6712e45": "Anslutningen bröts under sändningen. Om detta fortfarande är öppet när du har återanslutit skickar du det igen.",
   "a413c99814db28ad": "Godkännande av push-hooks",
   "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
@@ -9545,7 +9553,6 @@
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
-  "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
   "3c3c80c2618f768d": [
     "Godkännande behövs från ",
     {
@@ -11141,6 +11148,7 @@
   "ed41217140d59b44": "Snooza till återställning",
   "114274f13a0c0d40": "Kontexten är inte längre tillgänglig.",
   "d709f5b9ca38b7d9": "Skickar…",
+  "9fbfd08266c021d7": "Väntar på anslutning…",
   "2209c5cc5fccb393": ["Videobilaga, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Filbilaga, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Webbläsarelement, ", ["label"]],
@@ -11627,8 +11635,6 @@
   "9dfc8e8321893f3b": "Gå tillbaka till det ursprungliga utkastet och skicka eller rensa dess aktuella prompt innan du återställer.",
   "5fe5dba1cc9d4f85": "Svaret ändrades medan bilagorna förbereddes. Granska det och skicka igen.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
-  "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
-  "23461ee9ffbb6b52": "Det gick inte att stänga frågan.",
   "d048d81935bf7670": "Din inskrivna text lades åt sidan",
   "ef734a83cd2b189e": "Den kommer tillbaka i inmatningsfältet när frågan har besvarats.",
   "8b16abf8ce40a955": "Klonar repo",
