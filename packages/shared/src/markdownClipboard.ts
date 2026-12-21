@@ -992,6 +992,8 @@ function preformattedCellText(text: string): string {
 }
 
 const imageLabelEnds = new WeakMap<string[], number>();
+// The number each ordered list item shows, set when its list is reached.
+const listItemNumbers = new WeakMap<Element, number>();
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
 function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
@@ -1055,6 +1057,20 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     if (element.tagName === "CODE") {
       // Inline code is verbatim too: repeated spaces can be the value being copied.
       collectHtmlCellText(element, parts, true);
+      continue;
+    }
+    // Lettered, reversed and nested lists (lower-alpha in chat) do not show these numbers.
+    const plainNumbers = !["type", "reversed"].some((name) => element.hasAttribute(name));
+    if (element.tagName === "OL" && plainNumbers && !element.parentElement?.closest("ol")) {
+      for (const { item, number } of numberedListItems(element)) listItemNumbers.set(item, number);
+    }
+    const number = listItemNumbers.get(element);
+    if (number !== undefined) {
+      // As in the Markdown copy, an item keeps its number, before any paragraph it starts with.
+      const item: string[] = [];
+      collectHtmlCellText(element, item, preformatted);
+      const text = item.join("").replace(/^[\u0001 \t\n\r\f]+/, "");
+      parts.push(CELL_BLOCK_EDGE, `${number}. ${text}`, CELL_BLOCK_EDGE);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.
