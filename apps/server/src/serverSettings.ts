@@ -9,6 +9,7 @@ import {
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
+  ProviderInstanceConfigMap,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
@@ -92,7 +93,8 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
+const encodeServerSettingsUnknown = Schema.encodeUnknownEffect(ServerSettings);
+const encodeSettingsFileJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -533,21 +535,21 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
-/** Why the server rejects the settings file on disk and runs on defaults, if it does. */
-export const readServerSettingsFileFailure = Effect.gen(function* () {
+/**
+ * What the server cannot read in the settings file on disk: why it rejects the whole file and
+ * runs on defaults, or else which provider instances it skips.
+ */
+export const readServerSettingsFileProblems = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  if (Option.isNone(raw)) return Option.none<{ settingsPath: string; reason: string }>();
-  const { failure } = decodeSettingsFile(raw.value, managed);
-  if (failure === undefined) return Option.none();
-  const squashed = Cause.squash(failure);
-  return Option.some({
-    settingsPath,
-    reason: squashed instanceof Error ? squashed.message : String(squashed),
-  });
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
+  if (Option.isNone(raw)) return { settingsPath, skippedProviderInstances: [] };
+  const { failure, skippedProviderInstances } = decodeSettingsFile(raw.value, managed);
+  return failure === undefined
+    ? { settingsPath, skippedProviderInstances }
+    : { settingsPath, failureReason: causeMessage(failure), skippedProviderInstances: [] };
+}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileProblems"));
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -650,6 +652,39 @@ function readInstanceBinaryPaths(file: unknown): unknown {
   return { ...file, providerInstances };
 }
 
+const decodeProviderInstanceConfigMapExit = Schema.decodeUnknownExit(ProviderInstanceConfigMap);
+
+/**
+ * Splits off provider instances the server cannot read, such as a hand-written id over the
+ * length limit, so each skips only itself rather than the whole file.
+ */
+function splitUnreadableProviderInstances(file: unknown) {
+  if (!Predicate.isObject(file)) return { file, unreadable: [] };
+  const instances = file.providerInstances;
+  if (!Predicate.isObject(instances) || Array.isArray(instances)) {
+    return { file, unreadable: [] };
+  }
+  const readable: Array<[string, unknown]> = [];
+  const unreadable: Array<{ id: string; entry: unknown; cause: Cause.Cause<unknown> }> = [];
+  for (const [id, entry] of Object.entries(instances)) {
+    const decoded = decodeProviderInstanceConfigMapExit(Object.fromEntries([[id, entry]]));
+    if (Exit.isSuccess(decoded)) readable.push([id, entry]);
+    else unreadable.push({ id, entry, cause: decoded.cause });
+  }
+  return { file: { ...file, providerInstances: Object.fromEntries(readable) }, unreadable };
+}
+
+// Split first, so a skipped instance is kept on save exactly as the user wrote it.
+const readSettingsFileShape = (file: unknown) => {
+  const split = splitUnreadableProviderInstances(file);
+  return { ...split, file: readInstanceBinaryPaths(readMcpServerSnippets(split.file)) };
+};
+
+const causeMessage = (cause: Cause.Cause<unknown>) => {
+  const squashed = Cause.squash(cause);
+  return squashed instanceof Error ? squashed.message : String(squashed);
+};
+
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
@@ -659,11 +694,10 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
+  const shape = Exit.isSuccess(parsed) ? readSettingsFileShape(parsed.value) : undefined;
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
-      );
+    : decodePersistedServerSettingsExit(managed.withDefaults(shape?.file));
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -686,7 +720,15 @@ function decodeSettingsFile(
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    failure,
+    skippedProviderInstances: (shape?.unreadable ?? []).map(({ id, cause }) => ({
+      id,
+      reason: causeMessage(cause),
+    })),
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1018,7 +1060,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The file before this write, parsed; only read when policy defaults need it.
+  // The file before this write, parsed.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
     const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
@@ -1028,12 +1070,24 @@ const make = Effect.gen(function* () {
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
+      const stored = yield* readStoredSettings;
+      const encoded = yield* encodeServerSettingsUnknown(
         managed.keepStored === undefined
           ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
-              ATOMIC_SETTINGS_KEYS.has(key),
-            ),
+          : managed.keepStored(stripped, settings, stored, (key) => ATOMIC_SETTINGS_KEYS.has(key)),
+      );
+      // Entries the server skipped on read stay in the file for the user to fix.
+      const { unreadable } = readSettingsFileShape(stored);
+      const sparseSettingsJson = yield* encodeSettingsFileJson(
+        unreadable.length === 0 || !Predicate.isObject(encoded)
+          ? encoded
+          : {
+              ...encoded,
+              providerInstances: {
+                ...Object.fromEntries(unreadable.map(({ id, entry }) => [id, entry])),
+                ...(Predicate.isObject(encoded.providerInstances) && encoded.providerInstances),
+              },
+            },
       );
 
       return yield* writeFileStringAtomically({
@@ -1120,6 +1174,11 @@ const make = Effect.gen(function* () {
           path: settingsPath,
           issues: Cause.pretty(file.failure),
           cause: file.failure,
+        });
+      } else if (file.skippedProviderInstances.length > 0) {
+        yield* Effect.logWarning("skipped unreadable provider instances in settings.json", {
+          path: settingsPath,
+          providerInstances: file.skippedProviderInstances,
         });
       }
     }

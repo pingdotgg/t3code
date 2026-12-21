@@ -563,6 +563,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("saving settings keeps a provider instance it could not read in the file", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const tooLongId = "claude_exadev_previous_45791_9344bace_e469_46fe_83aa_c88ed88d4a8d";
+      const unreadable = { driver: "claudeAgent", displayName: "Old", config: {} };
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({ providerInstances: { [tooLongId]: unreadable } }),
+      );
+
+      yield* serverSettings.updateSettings({ addProjectBaseDirectory: "~/Development" });
+
+      const written = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.equal(written.addProjectBaseDirectory, "~/Development");
+      assert.deepEqual(written.providerInstances[tooLongId], unreadable);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("reads settings secrets once per settings change", () => {
     let reads = 0;
     const layerSecret = Layer.effect(

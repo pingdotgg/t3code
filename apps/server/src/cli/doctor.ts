@@ -12,7 +12,7 @@ import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { readServerSettingsFileFailure } from "../serverSettings.ts";
+import { readServerSettingsFileProblems } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
@@ -58,11 +58,17 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
 
 // The server only logs this and runs on defaults, which hides every custom provider.
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
-  const failure = yield* readServerSettingsFileFailure;
-  if (Option.isNone(failure)) return;
-  yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
-  );
+  const problems = yield* readServerSettingsFileProblems;
+  if (problems.failureReason !== undefined) {
+    yield* Console.log(
+      `Settings file rejected: ${problems.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${problems.failureReason.replaceAll("\n", "\n  ")}`,
+    );
+  }
+  for (const { id, reason } of problems.skippedProviderInstances) {
+    yield* Console.log(
+      `Provider instance skipped in ${problems.settingsPath}: ${id}\n  T3 Code cannot read it and leaves it in the file to fix:\n  ${reason.replaceAll("\n", "\n  ")}`,
+    );
+  }
 });
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
