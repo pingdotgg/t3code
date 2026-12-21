@@ -1,8 +1,9 @@
 import type { EditorId } from "@t3tools/contracts";
-import { FolderClosedIcon, Hammer, Smartphone } from "lucide-react";
+import { FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
+  AndroidStudioIcon,
   AntigravityIcon,
   CursorIcon,
   DevinIcon,
@@ -14,6 +15,7 @@ import {
   VisualStudioCode,
   VisualStudioCodeInsiders,
   VSCodium,
+  XcodeIcon,
   Zed,
 } from "./Icons";
 import {
@@ -86,14 +88,14 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       kind: "brand",
     },
     {
-      Icon: Smartphone,
+      Icon: AndroidStudioIcon,
       value: "android-studio",
-      kind: "generic",
+      kind: "brand",
     },
     {
-      Icon: Hammer,
+      Icon: XcodeIcon,
       value: "xcode",
-      kind: "generic",
+      kind: "brand",
     },
     {
       Icon: IntelliJIdeaIcon,
