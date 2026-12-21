@@ -1496,7 +1496,12 @@ export const ThreadNow = Html.component({
         goal === null
           ? null
           : (() => {
-              const presentation = presentProviderGoal(goal, h.props.working, m);
+              const presentation = presentProviderGoal(
+                goal,
+                h.props.working,
+                m,
+                h.reads.i18n.locale,
+              );
               const controls = providerGoalControls({
                 goal,
                 driver: h.props.driver,

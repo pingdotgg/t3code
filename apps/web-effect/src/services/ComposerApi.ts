@@ -1435,13 +1435,7 @@ const make = Effect.gen(function* () {
     // apps/web's sendTurn: a reply lost with the socket is resent twice on the new one, or on each
     // new one until answered; the server replays an accepted command id from its receipt.
     const send = (command: Parameters<typeof Operations.dispatchMessage>[0]) =>
-      rpc.run(
-        Operations.dispatchMessage(
-          command,
-          true,
-          options?.resendUntilAnswered === true ? Infinity : undefined,
-        ),
-      );
+      rpc.run(Operations.dispatchMessage(command, options?.resendUntilAnswered !== true));
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
     yield* persistNextTurn(input.threadId, input.nextTurn).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
