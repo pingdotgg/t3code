@@ -182,6 +182,21 @@ export const gitConfigEnv = (
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => gitConfigEntriesEnv(env, [[key, value]], platform);
 
+// Git expands insteadOf once. A fresh alias fixes the endpoint without putting credentials
+// in argv. Git 2.46+ can clear all inherited URLs and keep the named remote's other settings.
+export const pinnedRemoteEnv = Effect.fnUntraced(function* (
+  url: string,
+  alias: string,
+  remote?: { readonly name: string; readonly key: "url" | "pushurl" },
+) {
+  const entries: Array<readonly [string, string]> = [[`url.${url}.insteadOf`, alias]];
+  if (remote) {
+    const key = `remote.${remote.name}.${remote.key}`;
+    entries.push([key, ""], [key, alias]);
+  }
+  return gitConfigEntriesEnv(yield* HostProcess.Environment, entries, yield* HostProcess.Platform);
+});
+
 /**
  * A project can contain a fake bare repository whose config runs commands such as `core.fsmonitor`.
  * Require `--git-dir` or `GIT_DIR` to open bare repositories; Git before 2.38 ignores this setting.

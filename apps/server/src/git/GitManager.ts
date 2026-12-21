@@ -61,6 +61,7 @@ import {
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
@@ -103,6 +104,7 @@ import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/c
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import { pinnedRemoteEnv } from "../vcs/VcsProcess.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -935,19 +937,23 @@ export const make = Effect.gen(function* () {
       : provider;
   });
   let emptyRemoteUrlResets: boolean | undefined;
-  const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
+  const supportsRemoteUrlReset = Effect.fn("GitManager.supportsRemoteUrlReset")(function* (
     cwd: string,
-    urls: readonly string[],
   ) {
-    if (!urls.includes("")) return configuredFetchUrl(urls, false);
     if (emptyRemoteUrlResets === undefined) {
       const version = yield* gitCore
         .execute({ operation: "GitManager.gitVersion", cwd, args: ["version"] })
         .pipe(Effect.option);
-      if (Option.isNone(version)) return configuredFetchUrl(urls, false);
+      if (Option.isNone(version)) return false;
       emptyRemoteUrlResets = gitResetsRemoteUrls(version.value.stdout);
     }
-    return configuredFetchUrl(urls, emptyRemoteUrlResets);
+    return emptyRemoteUrlResets;
+  });
+  const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
+    cwd: string,
+    urls: readonly string[],
+  ) {
+    return configuredFetchUrl(urls, urls.includes("") && (yield* supportsRemoteUrlReset(cwd)));
   });
   const readRemoteUrl = (cwd: string, remoteName: string) =>
     gitCore
@@ -3124,10 +3130,38 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const requireSelectedRemote = Effect.fn("GitManager.requireSelectedRemote")(function* (
+    cwd: string,
+    target: RepositoryIdentityLocator,
+  ) {
+    // The project identity uses the configured URL. Git's transport applies insteadOf.
+    const expanded = yield* gitCore.execute({
+      operation: "GitManager.requireSelectedRemote",
+      cwd,
+      args: ["remote", "get-url", "--", target.remoteName],
+    });
+    const url = expanded.stdout.replace(/\n$/, "");
+    if (
+      expanded.stdoutTruncated ||
+      !url ||
+      url.includes("\n") ||
+      withoutRemoteUrlCredentials(url) !== target.remoteUrl
+    ) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        reason: "worktree-stale",
+        detail: "Git's effective remote URL does not match the selected repository.",
+      });
+    }
+    return url;
+  });
+
   const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
     cwd: string,
     branch: string | null,
     target: { readonly remoteName: string; readonly branchName: string } | null,
+    selected?: RepositoryIdentityLocator,
   ) {
     if (target) {
       const remoteRef = `refs/heads/${target.branchName}`;
@@ -3135,10 +3169,20 @@ export const make = Effect.gen(function* () {
         branch === null
           ? null
           : (yield* gitCore.resolveCommit({ cwd, revision: `refs/heads/${branch}` })).commitSha;
+      let remote = target.remoteName;
+      let env: NodeJS.ProcessEnv | undefined;
+      if (selected) {
+        const url = yield* requireSelectedRemote(cwd, selected);
+        const alias = `t3-verify-${yield* random.uuidV4()}`;
+        const named = yield* supportsRemoteUrlReset(cwd);
+        env = yield* pinnedRemoteEnv(url, alias, named ? { name: remote, key: "url" } : undefined);
+        if (!named) remote = alias;
+      }
       const result = yield* gitCore.execute({
         operation: "GitManager.verifyPublishedPrHead",
         cwd,
-        args: ["ls-remote", "--refs", "--exit-code", "--", target.remoteName, remoteRef],
+        ...(env ? { env } : {}),
+        args: ["ls-remote", "--refs", "--exit-code", "--", remote, remoteRef],
         allowNonZeroExit: true,
         timeoutMs: 20_000,
       });
@@ -3621,10 +3665,15 @@ export const make = Effect.gen(function* () {
       const opened = Effect.gen(function* () {
         const headRef =
           input.targetRemote && input.headBranch
-            ? yield* verifyPublishedPrHead(input.cwd, input.headBranch, {
-                remoteName: input.targetRemote.remoteName,
-                branchName: input.headBranch,
-              })
+            ? yield* verifyPublishedPrHead(
+                input.cwd,
+                input.headBranch,
+                {
+                  remoteName: input.targetRemote.remoteName,
+                  branchName: input.headBranch,
+                },
+                input.targetRemote,
+              )
             : push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
               ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
               : undefined;
@@ -3726,6 +3775,7 @@ export const make = Effect.gen(function* () {
     const input = { ...request, cwd };
     const opening = Effect.gen(function* () {
       if (input.targetRemote) {
+        if (!unchecked) yield* requireSelectedRemote(cwd, input.targetRemote);
         const { remoteName, remoteUrl } = input.targetRemote;
         const remote = yield* resolveRemoteRepositoryContext(cwd, remoteName);
         const { context, provider } = yield* sourceControlProviders.resolveHandle({ cwd });
@@ -3752,28 +3802,28 @@ export const make = Effect.gen(function* () {
           : pushAndOpenPullRequest(input);
       }
       const { branch, local } = unchecked;
+      const problem = local
+        ? `${branch} is not checked out in any worktree of this repository.`
+        : `This repository has no local branch ${branch}.`;
       const unavailable = new GitManagerError({
         operation: "createPullRequest",
         cwd,
         reason: local ? "branch-not-checked-out" : "branch-missing",
-        detail: local
-          ? `${branch} is not checked out in any worktree of this repository. Check it out before trying again.`
-          : `This repository has no local branch ${branch}. No verified remote head is available. Nothing was pushed.`,
+        detail:
+          !input.private && !input.targetRemote
+            ? `${problem} For a published head, pass projectId or repository. Nothing was pushed.`
+            : `${problem} Check out the branch and retry. Nothing was pushed.`,
       });
-      if (input.private) return yield* unavailable;
-      const remotes = input.targetRemote
-        ? [input.targetRemote.remoteName]
-        : yield* readLookupRemotes(cwd, "GitManager.createPullRequest.remotes");
-      const remoteName = remotes.includes("origin")
-        ? "origin"
-        : remotes.length === 1
-          ? remotes[0]
-          : undefined;
-      if (!remoteName) return yield* unavailable;
-      const published = yield* verifyPublishedPrHead(cwd, local ? branch : null, {
-        remoteName,
-        branchName: branch,
-      }).pipe(
+      if (input.private || !input.targetRemote) return yield* unavailable;
+      const published = yield* verifyPublishedPrHead(
+        cwd,
+        local ? branch : null,
+        {
+          remoteName: input.targetRemote.remoteName,
+          branchName: branch,
+        },
+        input.targetRemote,
+      ).pipe(
         Effect.catchTags({
           GitManagerError: (error) =>
             Effect.fail(error.reason === "not-pushed" ? unavailable : error),

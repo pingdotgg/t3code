@@ -3804,10 +3804,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           { manager }: { readonly manager: GitManager.GitManager["Service"] },
           headBranch: string,
           cwd = repoDir,
+          explicit = false,
         ) =>
           manager.createPullRequest({
             cwd,
             headBranch,
+            targetRemote: explicit
+              ? { source: "git-remote", remoteName: "origin", remoteUrl: remoteDir }
+              : undefined,
             projectId: ProjectId.make("project-1"),
             title: "Feature",
             body: "Body",
@@ -3838,16 +3842,26 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/release", "feature/idle"]);
         yield* runGit(repoDir, ["branch", "origin/release", "main"]);
         const published = yield* makeManager();
-        yield* open(published, "feature/idle");
+        yield* open(published, "feature/idle", repoDir, true);
         expect(created(published.providerCalls)).toEqual([
           { headSelector: "feature/idle", baseRefName: "release" },
         ]);
         yield* runGit(repoDir, ["branch", "-f", "feature/idle", "main"]);
-        expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
-          "different commit",
-        );
+        expect(
+          (yield* open(refused, "feature/idle", repoDir, true).pipe(Effect.flip)).message,
+        ).toContain("different commit");
         yield* runGit(repoDir, ["branch", "-D", "feature/idle"]);
-        yield* open(published, "feature/idle");
+        yield* open(published, "feature/idle", repoDir, true);
+        expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
+          "no local branch feature/idle",
+        );
+        const other = yield* createBareRemote();
+        yield* runGit(repoDir, ["push", other, "main:feature/idle"]);
+        yield* runGit(repoDir, ["config", `url.${other}.insteadOf`, remoteDir]);
+        expect(
+          (yield* open(refused, "feature/idle", repoDir, true).pipe(Effect.flip)).message,
+        ).toContain("selected repository");
+        yield* runGit(repoDir, ["config", "--unset", `url.${other}.insteadOf`]);
         expect(created(published.providerCalls).map((call) => call.headSelector)).toEqual([
           "feature/idle",
           "feature/idle",
@@ -4405,6 +4419,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* commit("topic.txt");
       yield* runGit(repoDir, ["push", "-u", "origin", "topic"]);
       yield* commit("late.txt");
+      yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
+      const viaFork = yield* makeManager();
+      const explicit = viaFork.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        headBranch: "topic",
+        targetRemote: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: originDir,
+        },
+      });
+      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
+      yield* runGit(repoDir, ["config", "--unset", "remote.pushDefault"]);
+      yield* runGit(repoDir, ["config", "remote.origin.pushurl", forkDir]);
+      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
+      expect((yield* runGit(repoDir, ["ls-remote", "fork", "refs/heads/topic"])).stdout).toBe("");
+      expect(created(viaFork.providerCalls)).toEqual([]);
+      yield* runGit(repoDir, ["config", "--unset", "remote.origin.pushurl"]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",
@@ -4417,27 +4452,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "git@github.com:octocat/codething-mvp.git",
         forkDir,
       );
-      yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
-      const viaFork = yield* makeManager();
-      const explicit = viaFork.manager.createPullRequest({
-        cwd: repoDir,
-        projectId: ProjectId.make("project-1"),
-        title: "Feature",
-        body: "Body",
-        headBranch: "topic",
-        targetRemote: {
-          source: "git-remote",
-          remoteName: "origin",
-          remoteUrl: "git@github.com:pingdotgg/codething-mvp.git",
-        },
-      });
-      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
-      yield* runGit(repoDir, ["config", "--unset", "remote.pushDefault"]);
-      yield* runGit(repoDir, ["config", "remote.origin.pushurl", forkDir]);
-      expect((yield* Effect.flip(explicit)).message).toContain("configured push destination");
-      expect((yield* runGit(repoDir, ["ls-remote", "fork", "refs/heads/topic"])).stdout).toBe("");
-      expect(created(viaFork.providerCalls)).toEqual([]);
-      yield* runGit(repoDir, ["config", "--unset", "remote.origin.pushurl"]);
       yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
       const result = yield* createPr(viaFork.manager);
       expect(result.status).toBe("created");

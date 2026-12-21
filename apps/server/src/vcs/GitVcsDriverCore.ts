@@ -68,6 +68,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  pinnedRemoteEnv,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -6467,14 +6468,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
     const configuredUrl = expected
-      ? yield* readConfigValue(cwd, `remote.${expected.remoteName}.url`)
+      ? (yield* runGitStdout("GitVcsDriver.pushCurrentBranch.remoteUrl", cwd, [
+          "remote",
+          "get-url",
+          "--",
+          expected.remoteName,
+        ])).replace(/\n$/, "")
       : null;
     if (
       expected &&
       (requestedRemoteName ||
         destination?.remoteName !== expected.remoteName ||
-        destination.branchName !== options.expectedBranch ||
+        destination.branchName !== details.branch ||
         !configuredUrl ||
+        configuredUrl.includes("\n") ||
         withoutRemoteUrlCredentials(configuredUrl) !== expected.remoteUrl ||
         !(yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)))
     ) {
@@ -6567,18 +6574,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    // Pin the verified destination without putting credentials on T3's command line.
-    // An explicit pushurl prevents Git applying pushInsteadOf to the temporary remote.
-    let pushTarget: string | undefined;
     let pushEnv: NodeJS.ProcessEnv | undefined;
-    if (configuredUrl) {
-      pushTarget = `t3-push-${yield* random.uuidV4()}`;
-      pushEnv = gitConfigEnv(
-        yield* HostProcess.Environment,
-        `remote.${pushTarget}.pushurl`,
-        configuredUrl,
-        hostPlatform,
-      );
+    if (configuredUrl && expected) {
+      if (!(yield* gitAtLeast(cwd, 46))) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pushCurrentBranch",
+            cwd,
+            args: ["push"],
+          }),
+          detail:
+            "Pinning the selected push destination requires Git 2.46 or newer. Push the branch first, then retry.",
+        });
+      }
+      pushEnv = yield* pinnedRemoteEnv(configuredUrl, `t3-push-${yield* random.uuidV4()}`, {
+        name: expected.remoteName,
+        key: "pushurl",
+      });
     }
     if (destination?.publishes) {
       const { remoteName, branchName: publishBranch, upstream } = destination;
@@ -6605,7 +6617,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? "GitVcsDriver.pushCurrentBranch.pushOwnBranch"
           : "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
         cwd,
-        ["push", "--", pushTarget ?? remoteName, `${source}:refs/heads/${publishBranch}`],
+        ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
         { timeoutMs: null, pushes: true, env: pushEnv },
       );
       return {
@@ -6620,12 +6632,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
-        [
-          "push",
-          "--",
-          pushTarget ?? destination.remoteName,
-          `${source}:refs/heads/${destination.branchName}`,
-        ],
+        ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
         { timeoutMs: null, pushes: true, env: pushEnv },
       );
       return {
