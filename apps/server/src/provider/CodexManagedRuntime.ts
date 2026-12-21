@@ -83,17 +83,16 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         "providers",
         "codex",
         options.instanceId,
-        `model-catalog-${profileKey}.json`,
+        `model-catalog-${profileKey}-${clientVersion.replace(/[^\w.-]/g, "_")}.json`,
       );
       const writtenAt = yield* fs.stat(catalogPath).pipe(
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
       // Every session open resolves the runtime; a recent catalog spares it the request.
-      if (
-        writtenAt !== undefined &&
-        (yield* Clock.currentTimeMillis) - writtenAt < MODEL_CATALOG_MAX_AGE_MS
-      ) {
+      const age =
+        writtenAt === undefined ? undefined : (yield* Clock.currentTimeMillis) - writtenAt;
+      if (age !== undefined && age >= 0 && age < MODEL_CATALOG_MAX_AGE_MS) {
         return catalogPath;
       }
       // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
