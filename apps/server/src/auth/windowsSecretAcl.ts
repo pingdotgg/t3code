@@ -268,8 +268,10 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
     }
   };
 
+  // The server's own grants come first, so a denial carried over from the directory cannot
+  // lock the server out of a file it has to sweep.
   const handOffDacl = (directory: string) =>
-    `D:${readOnlyFileEntries(readDacl(directory))}(A;;FA;;;${currentUserSid()})(A;;FA;;;SY)`;
+    `D:(A;;FA;;;${currentUserSid()})(A;;FA;;;SY)${readOnlyFileEntries(readDacl(directory))}`;
 
   // An entry's own grants and a blocked inheritance both outlive a change to the parent, so each
   // one is reset to an empty list that inherits. A delivery keeps its hand-off instead, or the
