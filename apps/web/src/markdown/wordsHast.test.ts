@@ -124,6 +124,22 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
+    expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
+      '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
+    );
+    expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
+      '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
+    );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
+  });
+
   it.each([
     [
       "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
@@ -541,6 +557,22 @@ describe("wordsHast", () => {
     expect(dir("> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$")).toBe("ltr");
     expect(dir("$x$")).toBe("ltr");
     expect(dir("١٠ - $x$ = ٧؟")).toBe("ltr");
+  });
+
+  it.each([
+    ["> مرحبا بالعالم\n>\n> $$\\sqrt{x+1} + \\frac{a}{b}$$", "rtl"],
+    ["$$\n\\text{שלום} + x\n$$", "ltr"],
+  ])("isolates display math left to right in %j", (source, blockDir) => {
+    const hast = wordsHast(source, { ...ASSISTANT, math: true });
+    const block = hast.children.find((node): node is Element => node.type === "element")!;
+    expect(block.properties.dir).toBe(blockDir);
+    const mathDirs: Array<unknown> = [];
+    const visit = (node: Element) => {
+      if (node.properties.dataMarkdownMath === "display") mathDirs.push(node.properties.dir);
+      for (const child of node.children) if (child.type === "element") visit(child);
+    };
+    visit(block);
+    expect(mathDirs).toEqual(["ltr"]);
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {

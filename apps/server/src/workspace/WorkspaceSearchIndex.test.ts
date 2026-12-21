@@ -22,17 +22,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.live("keeps leading file filters in case-insensitive regex searches", () =>
+it.live("keeps file filters and whitespace in regex searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-filters-" });
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.makeDirectory(path.join(cwd, "other"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "  HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), " HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/crlf.txt"), "tail;\r\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string) =>
@@ -48,12 +49,30 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
         Effect.map((result) => result.matches.map((match) => match.path).toSorted()),
       );
 
+    expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
+    expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    const caseSensitive = yield* searchIndex.searchContents({
+      query: "^  HELLO",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: false,
+      useRegex: true,
+    });
+    expect(caseSensitive.matches.map((match) => match.path)).toEqual(["src/app.ts"]);
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
+    expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("other/ tail;$")).toEqual(["other/crlf.txt"]);
+    expect(yield* paths("tail;.$")).toEqual([]);
+    const invalid = yield* search("a.b(");
+    expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(?R");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
@@ -227,6 +246,10 @@ it.live("answers content searches with git grep while a slow content index build
       (yield* search({ query: "\\r", useRegex: true })).matches.map((match) => match.matchRanges),
     ).toEqual([[]]);
     expect(
+      (yield* search({ query: "1;$", useRegex: true })).matches.map((match) => match.matchRanges),
+    ).toEqual([[{ start: 15, end: 17 }]]);
+    expect((yield* search({ query: "1;.$", useRegex: true })).matches).toEqual([]);
+    expect(
       (yield* search({ query: "[a-z]e", useRegex: true })).matches.map(
         (match) => match.matchRanges,
       ),
@@ -245,6 +268,7 @@ it.live("answers content searches with git grep while a slow content index build
     const invalid = yield* search({ query: "a.b(", useRegex: true });
     expect(invalid.matches).toEqual([]);
     expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(*ANYCRLF)");
     expect(yield* search({ limit: 1 })).toMatchObject({ truncated: true });
     expect(grep).not.toHaveBeenCalled();
 
