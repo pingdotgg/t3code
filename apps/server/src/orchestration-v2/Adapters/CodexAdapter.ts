@@ -1912,7 +1912,7 @@ function codexThreadRuntimeParams(input: {
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
-  const { mcpSession } = input;
+  const { mcpSession, threadId } = input;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1928,7 +1928,7 @@ function codexThreadRuntimeParams(input: {
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, input.threadId),
+          ...codexUserMcpServers(tools.servers, threadId),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
@@ -1959,10 +1959,10 @@ function codexThreadRuntimeParams(input: {
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
-      ...(input.threadId === null
+      ...(threadId === null
         ? {}
         : {
-            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
+            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: threadId,
             // The workspace's own variables, such as the GitHub login for its repository. Protocol
             // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
             ...Object.fromEntries(
@@ -1979,9 +1979,9 @@ function codexThreadRuntimeParams(input: {
                   input.mcpServerNames?.browsers?.has(name)
                     ? [
                         `mcp_servers.${name}.startup_timeout_sec`,
-                        ownStartLimit(input.threadId!, input.mcpServerNames.browsers.get(name)),
+                        ownStartLimit(threadId, input.mcpServerNames.browsers.get(name)),
                       ]
-                    : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                    : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, threadId],
                   // Codex gives each one a process group of its own; this tells its ports apart.
                   [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
