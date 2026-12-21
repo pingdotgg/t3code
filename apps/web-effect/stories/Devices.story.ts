@@ -15,13 +15,15 @@ import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 const THREAD = ThreadId.make("thread-1");
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 
-const devicesApp = (onboardingCompleted: boolean) =>
+const devicesApp = (onboardingCompleted: boolean, floating = false) =>
   Layer.mergeAll(
     makePlayApp({
       url: "/local/thread-1",
-      // An agent's device opens as a panel tab, not floating over the chat.
+      // Unless floating, an agent's device opens as a panel tab rather than over the chat.
       storage: {
-        local: { "t3code:client-settings:v1": `{"browserAutoShowFloatingPreview":false}` },
+        local: {
+          "t3code:client-settings:v1": `{"browserAutoShowFloatingPreview":${floating}}`,
+        },
       },
       primary: {
         shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Try Effect UI" })] },
@@ -98,4 +100,28 @@ it.effect("a device the agent opens comes up in front in its thread's panel", ()
       .expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" }))
       .toHaveAttribute("aria-selected", "true");
   }).pipe(Effect.provide(devicesApp(true))),
+);
+
+it.effect(
+  "a device the agent opens floats over its thread's chat until moved into the panel or its session ends, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      const floating = HtmlLocator.role("region", { name: "Floating device preview" });
+      const tab = HtmlLocator.role("tab", { name: "iPhone 17 Pro" });
+      yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
+      server.devices.agentOpens(THREAD, "ios-17-pro");
+      yield* play.expect(floating).toExist();
+      yield* play.expect(tab).toBeAbsent();
+      // A float whose session ends closes.
+      server.devices.agentCloses(THREAD, "ios-17-pro");
+      yield* play.expect(floating).toBeAbsent();
+
+      server.devices.agentOpens(THREAD, "ios-17-pro");
+      yield* play.expect(floating).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open preview in right panel" }));
+      yield* play.expect(floating).toBeAbsent();
+      yield* play.expect(tab).toExist();
+    }).pipe(Effect.provide(devicesApp(true, true))),
 );

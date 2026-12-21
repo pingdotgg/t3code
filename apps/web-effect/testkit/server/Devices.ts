@@ -111,17 +111,24 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
     ({ threadId, hostId, deviceId, platform }) =>
       open({ threadId, hostId: hostId ?? LOCAL_DEVICE_HOST_ID, deviceId, platform }),
   );
-  answer(ctx.host, WS_METHODS.deviceClose, ({ threadId, hostId, deviceId, shutdown }) => {
+  const close = (
+    threadId: DeviceSession["threadId"],
+    hostId: string | undefined,
+    deviceId: string | undefined,
+  ) => {
     sessions = sessions.filter(
       (session) =>
         !(
           session.threadId === threadId &&
-          session.hostId === hostId &&
-          session.deviceId === deviceId
+          session.hostId === (hostId ?? LOCAL_DEVICE_HOST_ID) &&
+          (deviceId === undefined || session.deviceId === deviceId)
         ),
     );
-    if (shutdown === true && deviceId !== undefined) boot(deviceId, false);
     change();
+  };
+  answer(ctx.host, WS_METHODS.deviceClose, ({ threadId, hostId, deviceId, shutdown }) => {
+    if (shutdown === true && deviceId !== undefined) boot(deviceId, false);
+    close(threadId, hostId, deviceId);
   });
   answer(ctx.host, WS_METHODS.deviceDetail, ({ hostId, deviceId }) => ({
     hostId: hostId ?? LOCAL_DEVICE_HOST_ID,
@@ -174,6 +181,9 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
         platform: device.platform,
       });
     },
+    /** The agent's session on `deviceId` ends. */
+    agentCloses: (threadId: DeviceSession["threadId"], deviceId: string) =>
+      close(threadId, undefined, deviceId),
   };
 };
 
