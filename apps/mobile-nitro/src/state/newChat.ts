@@ -332,7 +332,10 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
-}): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
+}): Promise<
+  | { readonly failure: string; readonly discardDraft?: boolean }
+  | { readonly failure: null; readonly queued: boolean }
+> {
   const { draft, text } = input;
   if (draft.environmentId === null || draft.projectId === null) {
     return { failure: mNow(msg("Choose a project first.")) };
@@ -365,7 +368,12 @@ export async function startNewChat(input: {
     input.isGitRepo !== false &&
     (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
   // Context chips added to the draft, such as the pull request it starts from.
-  const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
+  const chips = takeReviewComments(
+    { environmentId, threadId: draft.threadId },
+    text,
+    undefined,
+    input.mentions?.records.length,
+  );
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
   const title = newChatTitle(text, input.attachments);
   const outcome = await enqueueNewChat({
@@ -393,10 +401,17 @@ export async function startNewChat(input: {
       ? { repositories: draft.repositories }
       : {}),
     createdAt: new Date().toISOString(),
-  });
-  if (outcome === null) {
+  }).catch((error: unknown) => {
     chips.restore();
-    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
+    throw error;
+  });
+  if (outcome === null) chips.restore();
+  else chips.commit();
+  if (outcome === null || outcome === "removed") {
+    return {
+      failure: mNow(msg("The task could not be saved to the outbox.")),
+      discardDraft: outcome === "removed",
+    };
   }
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({

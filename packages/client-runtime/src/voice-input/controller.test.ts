@@ -119,6 +119,33 @@ describe("environment voice input", () => {
     });
   });
 
+  it("commits raw audio in the background while the microphone is still releasing", async () => {
+    const releasing = deferred<void>();
+    const committed = deferred<void>();
+    const releaseRecording = vi.fn(() => releasing.promise);
+    const { controller, deleted } = createHarness({
+      releaseRecording,
+      getRecordingHandler: () => async () => undefined,
+      onDraftCommitted: () => committed.resolve(),
+    });
+    await controller.start();
+    const stopped = controller.stop();
+    controller.appMovedToBackground();
+    await committed.promise;
+    expect(releaseRecording).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState.phase).toBe("idle");
+    const next = createHarness();
+    const restarting = next.controller.start();
+    expect(next.controller.currentState.phase).toBe("preparing");
+    releasing.resolve();
+    await stopped;
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    await restarting;
+    expect(next.controller.currentState.phase).toBe("recording");
+    await next.controller.stop();
+  });
+
   it("retries failed batch audio without recording again, then deletes it", async () => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
@@ -307,6 +334,15 @@ describe("resolveTranscriptCommit", () => {
       text: expected,
       selection: { start: 0, end: 0 },
     });
+  });
+
+  it("keeps the draft when its whole text was selected as dictation started", () => {
+    const text = "first dictation. second dictation.";
+    const captured = draft({ text, selection: { start: 0, end: text.length } });
+    const result = resolveTranscriptCommit(captured, captured, "third dictation", "en-US");
+    expect(result).toMatchObject({ kind: "commit" });
+    expect(result.kind === "commit" && result.text).toContain(text);
+    expect(result.kind === "commit" && result.text).toContain("third dictation");
   });
 });
 
