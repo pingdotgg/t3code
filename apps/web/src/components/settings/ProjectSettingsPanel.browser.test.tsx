@@ -533,6 +533,15 @@ describe("project settings permissions", () => {
       expect(state.update).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("does not claim a missing permission while a member's session is loading", async () => {
+    setup();
+    await grant(remoteId, AsyncResult.initial());
+    await using screen = await mountPanel();
+    expect(screen.container.textContent).not.toContain(
+      "Shared settings require permission to change every checkout in this group.",
+    );
+  });
 });
 
 describe("project settings scope", () => {
