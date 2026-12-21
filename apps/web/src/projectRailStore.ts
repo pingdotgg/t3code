@@ -4,21 +4,60 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "./lib/storage";
 
-type MachineVisibility = {
+export type MachineRailPreferences = {
   readonly initialized: boolean;
   readonly visibility: Readonly<Record<string, boolean>>;
+  readonly collapsed?: boolean;
+  readonly order?: readonly string[];
 };
-type RailVisibility = Readonly<Record<string, MachineVisibility>>;
+type RailPreferences = Readonly<Record<string, MachineRailPreferences>>;
 type VisibilityGroup = {
   readonly environmentId: EnvironmentId;
   readonly memberProjectRefs: readonly ScopedProjectRef[];
 };
 
+function sanitizeProjectOrder(order: readonly string[]): readonly string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const key of order) {
+    if (key.length === 0 || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(key);
+  }
+  return unique;
+}
+
+function sameStringOrder(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  const left = a ?? [];
+  if (left.length !== b.length) return false;
+  return left.every((value, index) => value === b[index]);
+}
+
+function buildMachinePreferences(input: {
+  readonly initialized: boolean;
+  readonly visibility: Readonly<Record<string, boolean>>;
+  readonly collapsed?: boolean | undefined;
+  readonly order?: readonly string[] | undefined;
+}): MachineRailPreferences {
+  const next: {
+    initialized: boolean;
+    visibility: Readonly<Record<string, boolean>>;
+    collapsed?: boolean;
+    order?: readonly string[];
+  } = {
+    initialized: input.initialized,
+    visibility: input.visibility,
+  };
+  if (input.collapsed === true) next.collapsed = true;
+  if (input.order && input.order.length > 0) next.order = input.order;
+  return next;
+}
+
 export function reconcileProjectRailVisibility(
-  current: RailVisibility,
+  current: RailPreferences,
   groups: readonly VisibilityGroup[],
   snapshotEnvironmentIds: readonly EnvironmentId[] = groups.map((group) => group.environmentId),
-): RailVisibility {
+): RailPreferences {
   const groupsByEnvironment = new Map<string, VisibilityGroup[]>(
     snapshotEnvironmentIds.map((id) => [id, []]),
   );
@@ -28,7 +67,7 @@ export function reconcileProjectRailVisibility(
     groupsByEnvironment.set(group.environmentId, entries);
   }
   const ready = new Set<string>(snapshotEnvironmentIds);
-  let next: Record<string, MachineVisibility> | undefined;
+  let next: Record<string, MachineRailPreferences> | undefined;
   for (const [environmentId, entries] of groupsByEnvironment) {
     const previous = current[environmentId];
     if (!previous?.initialized && !ready.has(environmentId)) continue;
@@ -46,21 +85,29 @@ export function reconcileProjectRailVisibility(
       }
     }
     next ??= { ...current };
-    next[environmentId] = { initialized: true, visibility };
+    next[environmentId] = buildMachinePreferences({
+      initialized: true,
+      visibility,
+      collapsed: previous?.collapsed,
+      order: previous?.order,
+    });
   }
   return next ?? current;
 }
 
 interface ProjectRailState {
-  readonly byEnvironment: RailVisibility;
+  readonly byEnvironment: RailPreferences;
   readonly reconcile: (
     groups: readonly VisibilityGroup[],
     snapshotEnvironmentIds?: readonly EnvironmentId[],
   ) => void;
   readonly setVisible: (projects: readonly ScopedProjectRef[], visible: boolean) => void;
+  readonly setCollapsed: (environmentId: EnvironmentId, collapsed: boolean) => void;
+  readonly toggleCollapsed: (environmentId: EnvironmentId) => void;
+  readonly setOrder: (environmentId: EnvironmentId, order: readonly string[]) => void;
 }
 
-function restoreVisibility(value: unknown): RailVisibility {
+function restorePreferences(value: unknown): RailPreferences {
   if (!value || typeof value !== "object" || !("byEnvironment" in value)) return {};
   const byEnvironment = value.byEnvironment;
   if (!byEnvironment || typeof byEnvironment !== "object") return {};
@@ -74,17 +121,26 @@ function restoreVisibility(value: unknown): RailVisibility {
         typeof machine.visibility !== "object"
       )
         return [];
+      const collapsed = "collapsed" in machine && machine.collapsed === true ? true : undefined;
+      const order =
+        "order" in machine && Array.isArray(machine.order)
+          ? sanitizeProjectOrder(
+              machine.order.filter((entry: unknown): entry is string => typeof entry === "string"),
+            )
+          : undefined;
       return [
         [
           id,
-          {
+          buildMachinePreferences({
             initialized: machine.initialized,
             visibility: Object.fromEntries(
               Object.entries(machine.visibility).filter(
                 (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
               ),
             ),
-          },
+            collapsed,
+            order,
+          }),
         ],
       ];
     }),
@@ -116,12 +172,53 @@ export const useProjectRailStore = create<ProjectRailState>()(
         if (updates.size === 0) return;
         const next = { ...state.byEnvironment };
         for (const [environmentId, visibility] of updates) {
-          next[environmentId] = {
-            initialized: state.byEnvironment[environmentId]?.initialized ?? false,
+          const previous = state.byEnvironment[environmentId];
+          const hasVisibleProject = Object.values(visibility).some(Boolean);
+          next[environmentId] = buildMachinePreferences({
+            initialized: previous?.initialized ?? false,
             visibility,
-          };
+            collapsed: hasVisibleProject ? previous?.collapsed : undefined,
+            order: previous?.order,
+          });
         }
         set({ byEnvironment: next });
+      },
+      setCollapsed: (environmentId, collapsed) => {
+        const state = get();
+        const previous = state.byEnvironment[environmentId];
+        if ((previous?.collapsed ?? false) === collapsed) return;
+        set({
+          byEnvironment: {
+            ...state.byEnvironment,
+            [environmentId]: buildMachinePreferences({
+              initialized: previous?.initialized ?? false,
+              visibility: previous?.visibility ?? {},
+              collapsed,
+              order: previous?.order,
+            }),
+          },
+        });
+      },
+      toggleCollapsed: (environmentId) => {
+        const collapsed = get().byEnvironment[environmentId]?.collapsed ?? false;
+        get().setCollapsed(environmentId, !collapsed);
+      },
+      setOrder: (environmentId, order) => {
+        const sanitized = sanitizeProjectOrder(order);
+        const state = get();
+        const previous = state.byEnvironment[environmentId];
+        if (sameStringOrder(previous?.order, sanitized)) return;
+        set({
+          byEnvironment: {
+            ...state.byEnvironment,
+            [environmentId]: buildMachinePreferences({
+              initialized: previous?.initialized ?? false,
+              visibility: previous?.visibility ?? {},
+              collapsed: previous?.collapsed,
+              order: sanitized,
+            }),
+          },
+        });
       },
     }),
     {
@@ -130,7 +227,7 @@ export const useProjectRailStore = create<ProjectRailState>()(
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
       partialize: (state) => ({ byEnvironment: state.byEnvironment }),
-      merge: (persisted, state) => ({ ...state, byEnvironment: restoreVisibility(persisted) }),
+      merge: (persisted, state) => ({ ...state, byEnvironment: restorePreferences(persisted) }),
     },
   ),
 );

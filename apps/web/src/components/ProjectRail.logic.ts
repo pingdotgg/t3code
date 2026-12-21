@@ -4,12 +4,14 @@ import type {
   ScopedProjectRef,
   SidebarThreadSortOrder,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { machineScopedProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { sortThreads, type ThreadSortInput } from "@t3tools/client-runtime/state/thread-sort";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   activeMachineProject,
   type SidebarProjectSnapshot,
@@ -45,6 +47,7 @@ export function buildProjectRailEntries(input: {
   readonly onlineEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
   readonly sessionProjectRefs: readonly ScopedProjectRef[];
+  readonly projectOrderByEnvironment?: ReadonlyMap<EnvironmentId, readonly string[]>;
 }): ProjectRailEntry<SidebarProjectSnapshot>[] {
   const sessionProjectKeys = new Set(
     input.sessionProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
@@ -97,13 +100,31 @@ export function buildProjectRailEntries(input: {
   });
   clusterKeys.forEach((environmentId, index) => clusterOrder.set(environmentId, index));
 
+  const rankByEnvironment = new Map<EnvironmentId, ReadonlyMap<string, number>>();
+  if (input.projectOrderByEnvironment) {
+    for (const [environmentId, keys] of input.projectOrderByEnvironment) {
+      rankByEnvironment.set(
+        environmentId,
+        new Map(keys.map((projectKey, index) => [projectKey, index] as const)),
+      );
+    }
+  }
+
   const ordered = groups
     .map((group, index) => ({ group, index }))
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const clusterDiff =
         (clusterOrder.get(a.group.environmentId) ?? 0) -
-          (clusterOrder.get(b.group.environmentId) ?? 0) || a.index - b.index,
-    );
+        (clusterOrder.get(b.group.environmentId) ?? 0);
+      if (clusterDiff !== 0) return clusterDiff;
+      const ranks = rankByEnvironment.get(a.group.environmentId);
+      if (ranks) {
+        const rankA = ranks.get(a.group.projectKey) ?? Number.POSITIVE_INFINITY;
+        const rankB = ranks.get(b.group.projectKey) ?? Number.POSITIVE_INFINITY;
+        if (rankA !== rankB) return rankA - rankB;
+      }
+      return a.index - b.index;
+    });
 
   return ordered.map(({ group }, orderedIndex) => ({
     group,
@@ -116,34 +137,67 @@ export function buildProjectRailEntries(input: {
   }));
 }
 
+export function reorderProjectRailKeys(
+  orderedKeys: readonly string[],
+  sourceKey: string,
+  targetKey: string,
+  edge: "before" | "after" = "before",
+): string[] | null {
+  if (sourceKey === targetKey) return null;
+  const sourceIndex = orderedKeys.indexOf(sourceKey);
+  const targetIndex = orderedKeys.indexOf(targetKey);
+  if (sourceIndex === -1 || targetIndex === -1) return null;
+  const next = orderedKeys.filter((key) => key !== sourceKey);
+  const adjustedTarget = next.indexOf(targetKey);
+  if (adjustedTarget === -1) return null;
+  const insertAt = edge === "after" ? adjustedTarget + 1 : adjustedTarget;
+  next.splice(insertAt, 0, sourceKey);
+  return next.every((key, index) => key === orderedKeys[index]) ? null : next;
+}
+
+export function moveProjectRailKeyToTop(
+  orderedKeys: readonly string[],
+  projectKey: string,
+): string[] | null {
+  const index = orderedKeys.indexOf(projectKey);
+  if (index <= 0) return null;
+  return [projectKey, ...orderedKeys.slice(0, index), ...orderedKeys.slice(index + 1)];
+}
+
 export type ProjectRailActivity = "attention" | "working" | "done" | null;
 
-export interface ProjectRailThreadInput {
+export interface ProjectRailActivityCounts {
+  readonly attention: number;
+  readonly working: number;
+  readonly done: number;
+}
+
+export interface ProjectRailActivitySummary {
+  readonly level: Exclude<ProjectRailActivity, null>;
+  readonly counts: ProjectRailActivityCounts;
+}
+
+export interface ProjectRailThreadInput extends ThreadSnoozeShell {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly archivedAt: string | null;
   readonly deletedAt: string | null;
-  readonly hasPendingApprovals: boolean;
-  readonly hasPendingUserInput: boolean;
-  readonly pendingSubagentRequest?: string | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
   readonly runtime: { readonly status: string } | null;
   readonly blockedOnThreadWait?: boolean | undefined;
-  readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly latestRun: {
+    readonly completedAt: string | null;
+    readonly status?: EnvironmentThreadShell["latestRun"] extends infer T
+      ? T extends { readonly status: infer S }
+        ? S
+        : never
+      : never;
+  } | null;
   readonly lastVisitedAt?: string | null | undefined;
-}
-
-// Mirrors hasUnseenCompletion in Sidebar.logic.ts: completions only count once
-// the thread was visited at least once.
-function hasUnseenCompletion(
-  thread: Pick<ProjectRailThreadInput, "latestRun" | "lastVisitedAt">,
-): boolean {
-  if (!thread.latestRun?.completedAt) return false;
-  const completedAt = Date.parse(thread.latestRun.completedAt);
-  if (Number.isNaN(completedAt)) return false;
-  if (!thread.lastVisitedAt) return false;
-  const lastVisitedAt = Date.parse(thread.lastVisitedAt);
-  if (Number.isNaN(lastVisitedAt)) return true;
-  return completedAt > lastVisitedAt;
+  readonly source?: Pick<
+    EnvironmentThreadShell["source"],
+    "latestRunQuiet" | "pendingRuntimeRequest"
+  >;
 }
 
 function classifyRailThread(
@@ -156,6 +210,7 @@ function classifyRailThread(
     | "blockedOnThreadWait"
     | "latestRun"
     | "lastVisitedAt"
+    | "source"
   >,
 ): Exclude<ProjectRailActivity, null> | null {
   if (
@@ -176,8 +231,101 @@ function classifyRailThread(
   ) {
     return "working";
   }
-  if (hasUnseenCompletion(thread)) return "done";
+  if (
+    hasUnseenCompletion({
+      latestRun: thread.latestRun as EnvironmentThreadShell["latestRun"],
+      lastVisitedAt: thread.lastVisitedAt,
+      source: thread.source,
+    })
+  ) {
+    return "done";
+  }
   return null;
+}
+
+function activityLevelFromCounts(
+  counts: ProjectRailActivityCounts,
+): Exclude<ProjectRailActivity, null> | null {
+  if (counts.attention > 0) return "attention";
+  if (counts.working > 0) return "working";
+  if (counts.done > 0) return "done";
+  return null;
+}
+
+/**
+ * Counts active attention, working, and unseen-completion threads per rail
+ * entry alongside the highest-priority level (attention > working > done).
+ * Skips archived, deleted, settled, and still-snoozed threads so rail dots
+ * always correspond to visible active rows in the sidebar.
+ */
+export function buildProjectRailActivitySummary(input: {
+  readonly groups: readonly ProjectRailGroupShape[];
+  readonly threads: ReadonlyArray<ProjectRailThreadInput>;
+  readonly now?: string;
+}): ReadonlyMap<string, ProjectRailActivitySummary> {
+  const projectKeyByPhysicalKey = new Map<string, string>();
+  for (const group of input.groups) {
+    for (const projectRef of group.memberProjectRefs) {
+      projectKeyByPhysicalKey.set(
+        `${projectRef.environmentId}:${projectRef.projectId}`,
+        group.projectKey,
+      );
+    }
+  }
+
+  const now = input.now ?? new Date().toISOString();
+  const countsByProjectKey = new Map<
+    string,
+    { attention: number; working: number; done: number }
+  >();
+  for (const thread of input.threads) {
+    if (
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      thread.settledOverride === "settled" ||
+      effectiveSnoozed(thread, { now })
+    ) {
+      continue;
+    }
+    const projectKey = projectKeyByPhysicalKey.get(`${thread.environmentId}:${thread.projectId}`);
+    if (projectKey === undefined) continue;
+    const activity = classifyRailThread(thread);
+    if (activity === null) continue;
+    let counts = countsByProjectKey.get(projectKey);
+    if (!counts) {
+      counts = { attention: 0, working: 0, done: 0 };
+      countsByProjectKey.set(projectKey, counts);
+    }
+    counts[activity] += 1;
+  }
+
+  const summaryByProjectKey = new Map<string, ProjectRailActivitySummary>();
+  for (const [projectKey, counts] of countsByProjectKey) {
+    const level = activityLevelFromCounts(counts);
+    if (level !== null) summaryByProjectKey.set(projectKey, { level, counts });
+  }
+  return summaryByProjectKey;
+}
+
+/**
+ * Rolls up activity across hidden or collapsed projects on one machine using
+ * the full three-level priority (attention > working > done).
+ */
+export function rollupProjectRailActivity(
+  summaries: Iterable<ProjectRailActivitySummary | undefined>,
+): ProjectRailActivitySummary | null {
+  let attention = 0;
+  let working = 0;
+  let done = 0;
+  for (const summary of summaries) {
+    if (!summary) continue;
+    attention += summary.counts.attention;
+    working += summary.counts.working;
+    done += summary.counts.done;
+  }
+  const counts = { attention, working, done };
+  const level = activityLevelFromCounts(counts);
+  return level === null ? null : { level, counts };
 }
 
 /**
@@ -189,28 +337,10 @@ export function buildProjectRailActivity(input: {
   readonly groups: readonly ProjectRailGroupShape[];
   readonly threads: ReadonlyArray<ProjectRailThreadInput>;
 }): ReadonlyMap<string, ProjectRailActivity> {
-  const projectKeyByPhysicalKey = new Map<string, string>();
-  for (const group of input.groups) {
-    for (const projectRef of group.memberProjectRefs) {
-      projectKeyByPhysicalKey.set(
-        `${projectRef.environmentId}:${projectRef.projectId}`,
-        group.projectKey,
-      );
-    }
-  }
-
+  const summaries = buildProjectRailActivitySummary(input);
   const activityByProjectKey = new Map<string, ProjectRailActivity>();
-  for (const thread of input.threads) {
-    if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
-    const projectKey = projectKeyByPhysicalKey.get(`${thread.environmentId}:${thread.projectId}`);
-    if (projectKey === undefined) continue;
-    const activity = classifyRailThread(thread);
-    if (activity === null) continue;
-    const current = activityByProjectKey.get(projectKey);
-    if (current === "attention" || (current === "working" && activity !== "attention")) {
-      continue;
-    }
-    activityByProjectKey.set(projectKey, activity);
+  for (const [projectKey, summary] of summaries) {
+    activityByProjectKey.set(projectKey, summary.level);
   }
   return activityByProjectKey;
 }

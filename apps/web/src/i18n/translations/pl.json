@@ -8238,12 +8238,15 @@
   "26ea1bc60a71e117": "Oczekuje na Ciebie",
   "483f763125f24ff0": "Ukończono, jeszcze nie wyświetlono",
   "f1a98f131e72cfba": "offline",
+  "b0b471faff2d2e75": [["count"], " zwiniętych"],
+  "e8f157086d2c344c": [["count"], " ukrytych"],
+  "3d4100a88648be13": [["count"], " zaznaczonych"],
   "4a60f0faf05b4ef1": "Maszyna",
   "92c16fbda686a1e5": ["Wszystkie projekty na ", ["environmentLabel"]],
   "8111e209ff46e89f": "Pokaż/ukryj projekty",
+  "be34ada4b6f15612": "Kliknij, aby rozwinąć · Prawy przycisk, aby zarządzać",
+  "f87a3e1fd307960e": "Kliknij, aby zwinąć · Prawy przycisk, aby zarządzać",
   "0595222d969fa6bd": " · offline",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " ukrytych"],
-  "4564fdfcad70f673": [" · ", ["count"], " wybranych"],
   "4f14f6525cdc204e": " · offline",
   "6f890b15bb1f237e": "Zamknij listę projektów",
   "50479f5bee2bba0b": ["Szukaj projektów na ", ["environmentLabel"]],
@@ -8684,11 +8687,44 @@
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekuje"],
+        "other": [["count"], " oczekujących"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " w trakcie"],
+        "other": [["count"], " w trakcie"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gotowy"],
+        "other": [["count"], " gotowych"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "Pokaż na pasku projektów",
   "9eda62107551fc6d": "Wszystkie projekty",
   "7299e21472c048ce": "Brak pasujących projektów",
+  "3520be1ff7744b58": "Rozwiń na pasku",
+  "efe87d4d9c4200bd": "Zwiń na pasku",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
+  "c91ec63c9409a518": "Przenieś na górę",
   "0b03ee083595b30a": "Ukryj na pasku projektów",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
@@ -23109,6 +23145,8 @@
   "a294d1740aa48375": "Naciśnij skrót…",
   "9648647691fbd9e4": "Zmień skrót",
   "5d79960ab601b701": "Wybierz skrót",
+  "95f34ae1d16cef5e": "Wyczyść filtr projektów",
+  "c3f232dde5df8094": "Pokaż wszystkie projekty",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
   "18600b36873c0a35": "Strona główna T3 Code",

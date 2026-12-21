@@ -7343,12 +7343,15 @@
   "26ea1bc60a71e117": "Waiting on you",
   "483f763125f24ff0": "Finished, not yet viewed",
   "f1a98f131e72cfba": "offline",
+  "b0b471faff2d2e75": [["count"], " collapsed"],
+  "e8f157086d2c344c": [["count"], " hidden"],
+  "3d4100a88648be13": [["count"], " selected"],
   "4a60f0faf05b4ef1": "Machine",
   "92c16fbda686a1e5": ["All projects on ", ["environmentLabel"]],
   "8111e209ff46e89f": "Show/hide projects",
+  "be34ada4b6f15612": "Click to expand · Right-click to manage",
+  "f87a3e1fd307960e": "Click to collapse · Right-click to manage",
   "0595222d969fa6bd": " · offline",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " hidden"],
-  "4564fdfcad70f673": [" · ", ["count"], " selected"],
   "4f14f6525cdc204e": " · Offline",
   "6f890b15bb1f237e": "Close project list",
   "50479f5bee2bba0b": ["Search projects on ", ["environmentLabel"]],
@@ -7775,11 +7778,44 @@
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "b80b9f86f2172c46": "All projects",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " waiting"],
+        "other": [["count"], " waiting"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " working"],
+        "other": [["count"], " working"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " done"],
+        "other": [["count"], " done"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "Show in project rail",
   "9eda62107551fc6d": "All projects",
   "7299e21472c048ce": "No matching projects",
+  "3520be1ff7744b58": "Expand in rail",
+  "efe87d4d9c4200bd": "Collapse in rail",
   "7f1ecb85ce32596b": "Failed to copy branch",
   "373e4ba119612e4e": "Failed to copy thread ID",
+  "c91ec63c9409a518": "Move to top",
   "0b03ee083595b30a": "Hide from project rail",
   "98fc8937fe327596": "Thread title cannot be empty",
   "44d341907571bd4f": "Failed to rename thread",
@@ -21283,6 +21319,8 @@
   "a294d1740aa48375": "Press shortcut…",
   "9648647691fbd9e4": "Change shortcut",
   "5d79960ab601b701": "Choose shortcut",
+  "95f34ae1d16cef5e": "Clear project filter",
+  "c3f232dde5df8094": "Show all projects",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "18600b36873c0a35": "T3 Code home",

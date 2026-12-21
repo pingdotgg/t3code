@@ -7477,12 +7477,15 @@
   "26ea1bc60a71e117": "Esperando tu respuesta",
   "483f763125f24ff0": "Finalizado, aún sin ver",
   "f1a98f131e72cfba": "sin conexión",
+  "b0b471faff2d2e75": [["count"], " contraídos"],
+  "e8f157086d2c344c": [["count"], " ocultos"],
+  "3d4100a88648be13": [["count"], " seleccionados"],
   "4a60f0faf05b4ef1": "Máquina",
   "92c16fbda686a1e5": ["Todos los proyectos en ", ["environmentLabel"]],
   "8111e209ff46e89f": "Mostrar/ocultar proyectos",
+  "be34ada4b6f15612": "Clic para expandir · Clic derecho para gestionar",
+  "f87a3e1fd307960e": "Clic para contraer · Clic derecho para gestionar",
   "0595222d969fa6bd": " · sin conexión",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " ocultos"],
-  "4564fdfcad70f673": [" · ", ["count"], " seleccionados"],
   "4f14f6525cdc204e": " · sin conexión",
   "6f890b15bb1f237e": "Cerrar lista de proyectos",
   "50479f5bee2bba0b": ["Buscar proyectos en ", ["environmentLabel"]],
@@ -7914,11 +7917,44 @@
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "c09ae2eda0c0bdb5": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
   "b80b9f86f2172c46": "Todos los proyectos",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " esperando"],
+        "other": [["count"], " esperando"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " trabajando"],
+        "other": [["count"], " trabajando"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " listo"],
+        "other": [["count"], " listos"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "Mostrar en la barra de proyectos",
   "9eda62107551fc6d": "Todos los proyectos",
   "7299e21472c048ce": "No hay proyectos coincidentes",
+  "3520be1ff7744b58": "Expandir en la barra",
+  "efe87d4d9c4200bd": "Contraer en la barra",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
+  "c91ec63c9409a518": "Mover al principio",
   "0b03ee083595b30a": "Ocultar de la barra de proyectos",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
@@ -21546,6 +21582,8 @@
   "a294d1740aa48375": "Pulsa el atajo…",
   "9648647691fbd9e4": "Cambiar atajo",
   "5d79960ab601b701": "Elegir atajo",
+  "95f34ae1d16cef5e": "Borrar filtro de proyectos",
+  "c3f232dde5df8094": "Mostrar todos los proyectos",
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "18600b36873c0a35": "Inicio de T3 Code",

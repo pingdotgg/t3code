@@ -7544,12 +7544,15 @@
   "26ea1bc60a71e117": "Wartet auf dich",
   "483f763125f24ff0": "Fertig, noch nicht angesehen",
   "f1a98f131e72cfba": "offline",
+  "b0b471faff2d2e75": [["count"], " eingeklappt"],
+  "e8f157086d2c344c": [["count"], " ausgeblendet"],
+  "3d4100a88648be13": [["count"], " ausgewählt"],
   "4a60f0faf05b4ef1": "Rechner",
   "92c16fbda686a1e5": ["Alle Projekte auf ", ["environmentLabel"]],
   "8111e209ff46e89f": "Projekte ein-/ausblenden",
+  "be34ada4b6f15612": "Klicken zum Ausklappen · Rechtsklick zum Verwalten",
+  "f87a3e1fd307960e": "Klicken zum Einklappen · Rechtsklick zum Verwalten",
   "0595222d969fa6bd": " · offline",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " ausgeblendet"],
-  "4564fdfcad70f673": [" · ", ["count"], " ausgewählt"],
   "4f14f6525cdc204e": " · offline",
   "6f890b15bb1f237e": "Projektliste schließen",
   "50479f5bee2bba0b": ["Projekte suchen auf ", ["environmentLabel"]],
@@ -7976,11 +7979,44 @@
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
   "b80b9f86f2172c46": "Alle Projekte",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wartend"],
+        "other": [["count"], " wartend"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiv"],
+        "other": [["count"], " aktiv"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fertig"],
+        "other": [["count"], " fertig"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "In der Projektleiste anzeigen",
   "9eda62107551fc6d": "Alle Projekte",
   "7299e21472c048ce": "Keine passenden Projekte",
+  "3520be1ff7744b58": "In der Leiste ausklappen",
+  "efe87d4d9c4200bd": "In der Leiste einklappen",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
+  "c91ec63c9409a518": "Nach oben verschieben",
   "0b03ee083595b30a": "Aus der Projektleiste ausblenden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
@@ -21631,6 +21667,8 @@
   "a294d1740aa48375": "Tastenkürzel drücken…",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "95f34ae1d16cef5e": "Projektfilter löschen",
+  "c3f232dde5df8094": "Alle Projekte anzeigen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",

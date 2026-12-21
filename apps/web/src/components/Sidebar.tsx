@@ -114,6 +114,7 @@ import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { SidebarActiveScopeBar } from "./sidebar/SidebarActiveScopeBar";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   isSubfolderOfRepositoryGroup,
@@ -132,7 +133,6 @@ import {
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
-import { useProjectRailStore } from "../projectRailStore";
 import { navigateAdjacentRailProject, SidebarProjectRail } from "./SidebarProjectRail";
 import {
   getThreadKeysToDeselectAfterDelete,
@@ -1430,7 +1430,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       group: SidebarProjectSnapshot,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      fromRail = false,
+      extraActions?: readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly icon?: string;
+        readonly onSelect: () => void;
+      }[],
     ) => {
       const logicalKey = logicalSidebarProjectKey(group.projectKey);
       const pinGroup =
@@ -1457,9 +1462,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
-              ...(fromRail
-                ? [{ id: "hide-from-rail", label: gt`Hide from project rail`, icon: "eye-off" }]
-                : []),
+              ...(extraActions?.map(({ id, label, icon }) => ({
+                id,
+                label,
+                ...(icon ? { icon } : {}),
+              })) ?? []),
             ],
             position,
             source,
@@ -1480,16 +1487,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "project-settings":
             openProjectSettings(group);
             return;
-          case "hide-from-rail":
-            useProjectRailStore.getState().setVisible(group.memberProjectRefs, false);
+          default:
+            extraActions?.find((action) => action.id === clicked.value)?.onSelect();
             return;
         }
       })();
     },
   );
   const handleRailGroupContextMenu = useStableCallback(
-    (entry: { readonly group: SidebarProjectSnapshot }, position: { x: number; y: number }) =>
-      handleProjectFolderContextMenu(entry.group, position, "mouse", true),
+    (
+      entry: { readonly group: SidebarProjectSnapshot },
+      position: { x: number; y: number },
+      extraActions?: readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly icon?: string;
+        readonly onSelect: () => void;
+      }[],
+    ) => handleProjectFolderContextMenu(entry.group, position, "mouse", extraActions),
   );
   const navigateAdjacentProject = useStableCallback((direction: "previous" | "next") =>
     navigateAdjacentRailProject({
@@ -3900,6 +3915,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={searchResultKeys.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
+            />
+            <SidebarActiveScopeBar
+              scopedProjectGroups={scopedProjectGroups}
+              showProjectEnvironments={showProjectEnvironments}
+              onClear={() => setProjectScopeKeys([])}
             />
           </SidebarGroup>
         }

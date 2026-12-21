@@ -92,13 +92,18 @@ describe("project rail visibility", () => {
     }
   });
 
-  it("restores visibility safely from client storage without overwriting actions", () => {
+  it("restores visibility, collapse state, and custom order safely from client storage", () => {
     const merge = useProjectRailStore.persist.getOptions().merge!;
     const state = useProjectRailStore.getState();
     const restored = merge(
       {
         byEnvironment: {
-          [local]: { initialized: true, visibility: { a: false, b: true, corrupt: "yes" } },
+          [local]: {
+            initialized: true,
+            visibility: { a: false, b: true, corrupt: "yes" },
+            collapsed: true,
+            order: ["proj-b", "", "proj-a", "proj-b", 42],
+          },
           [remote]: null,
         },
         setVisible: null,
@@ -106,11 +111,69 @@ describe("project rail visibility", () => {
       state,
     );
     expect(restored.byEnvironment).toEqual({
-      [local]: { initialized: true, visibility: { a: false, b: true } },
+      [local]: {
+        initialized: true,
+        visibility: { a: false, b: true },
+        collapsed: true,
+        order: ["proj-b", "proj-a"],
+      },
     });
     expect(restored.setVisible).toBe(state.setVisible);
-    expect(
-      reconcileProjectRailVisibility(restored.byEnvironment, groups(projects))[local]?.visibility,
-    ).toEqual({ a: false, b: true, c: false, d: false });
+    const reconciled = reconcileProjectRailVisibility(restored.byEnvironment, groups(projects));
+    expect(reconciled[local]).toEqual({
+      initialized: true,
+      visibility: { a: false, b: true, c: false, d: false },
+      collapsed: true,
+      order: ["proj-b", "proj-a"],
+    });
+  });
+
+  it("persists machine collapse and custom order without redundant writes", () => {
+    const previous = useProjectRailStore.getState();
+    using writes = vi.spyOn(useProjectRailStore.persist.getOptions().storage!, "setItem");
+    try {
+      useProjectRailStore.setState({ byEnvironment: {} });
+      useProjectRailStore.getState().reconcile(groups(projects));
+      writes.mockClear();
+
+      useProjectRailStore.getState().toggleCollapsed(local);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.collapsed).toBe(true);
+      expect(writes).toHaveBeenCalledTimes(1);
+
+      writes.mockClear();
+      useProjectRailStore.getState().setCollapsed(local, true);
+      expect(writes).not.toHaveBeenCalled();
+
+      useProjectRailStore.getState().setOrder(local, ["c", "a", "b", "c"]);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.order).toEqual(["c", "a", "b"]);
+      expect(writes).toHaveBeenCalledTimes(1);
+
+      writes.mockClear();
+      useProjectRailStore.getState().setOrder(local, ["c", "a", "b"]);
+      expect(writes).not.toHaveBeenCalled();
+
+      // Updating visibility preserves collapsed and custom order while visible projects remain.
+      useProjectRailStore.getState().setVisible([ref(local, "d")], true);
+      expect(useProjectRailStore.getState().byEnvironment[local]).toMatchObject({
+        collapsed: true,
+        order: ["c", "a", "b"],
+      });
+
+      // Hiding every project clears stale collapsed state so later additions appear immediately.
+      useProjectRailStore.getState().setVisible(projects, false);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.collapsed).toBeUndefined();
+      expect(useProjectRailStore.getState().byEnvironment[local]?.order).toEqual(["c", "a", "b"]);
+
+      // Clearing order removes the stored array.
+      useProjectRailStore.getState().setOrder(local, []);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.order).toBeUndefined();
+
+      useProjectRailStore.getState().toggleCollapsed(local);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.collapsed).toBe(true);
+      useProjectRailStore.getState().toggleCollapsed(local);
+      expect(useProjectRailStore.getState().byEnvironment[local]?.collapsed).toBeUndefined();
+    } finally {
+      useProjectRailStore.setState(previous);
+    }
   });
 });

@@ -7477,12 +7477,15 @@
   "26ea1bc60a71e117": "Aguardando você",
   "483f763125f24ff0": "Concluído, ainda não visualizado",
   "f1a98f131e72cfba": "offline",
+  "b0b471faff2d2e75": [["count"], " recolhidos"],
+  "e8f157086d2c344c": [["count"], " ocultos"],
+  "3d4100a88648be13": [["count"], " selecionados"],
   "4a60f0faf05b4ef1": "Máquina",
   "92c16fbda686a1e5": ["Todos os projetos em ", ["environmentLabel"]],
   "8111e209ff46e89f": "Mostrar/ocultar projetos",
+  "be34ada4b6f15612": "Clique para expandir · Botão direito para gerenciar",
+  "f87a3e1fd307960e": "Clique para recolher · Botão direito para gerenciar",
   "0595222d969fa6bd": " · offline",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " ocultos"],
-  "4564fdfcad70f673": [" · ", ["count"], " selecionados"],
   "4f14f6525cdc204e": " · offline",
   "6f890b15bb1f237e": "Fechar lista de projetos",
   "50479f5bee2bba0b": ["Buscar projetos em ", ["environmentLabel"]],
@@ -7914,11 +7917,44 @@
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
   "b80b9f86f2172c46": "Todos os projetos",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aguardando"],
+        "other": [["count"], " aguardando"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " trabalhando"],
+        "other": [["count"], " trabalhando"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " concluído"],
+        "other": [["count"], " concluídos"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "Mostrar na barra de projetos",
   "9eda62107551fc6d": "Todos os projetos",
   "7299e21472c048ce": "Nenhum projeto correspondente",
+  "3520be1ff7744b58": "Expandir na barra",
+  "efe87d4d9c4200bd": "Recolher na barra",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
+  "c91ec63c9409a518": "Mover para o topo",
   "0b03ee083595b30a": "Ocultar da barra de projetos",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
   "44d341907571bd4f": "Falha ao renomear a thread",
@@ -21575,6 +21611,8 @@
   "a294d1740aa48375": "Pressione o atalho…",
   "9648647691fbd9e4": "Alterar atalho",
   "5d79960ab601b701": "Escolher atalho",
+  "95f34ae1d16cef5e": "Limpar filtro de projetos",
+  "c3f232dde5df8094": "Mostrar todos os projetos",
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "18600b36873c0a35": "Início do T3 Code",

@@ -7524,12 +7524,15 @@
   "26ea1bc60a71e117": "En attente de votre réponse",
   "483f763125f24ff0": "Terminé, pas encore consulté",
   "f1a98f131e72cfba": "hors ligne",
+  "b0b471faff2d2e75": [["count"], " réduits"],
+  "e8f157086d2c344c": [["count"], " masqués"],
+  "3d4100a88648be13": [["count"], " sélectionnés"],
   "4a60f0faf05b4ef1": "Machine",
   "92c16fbda686a1e5": ["Tous les projets sur ", ["environmentLabel"]],
   "8111e209ff46e89f": "Afficher/masquer les projets",
+  "be34ada4b6f15612": "Cliquer pour développer · Clic droit pour gérer",
+  "f87a3e1fd307960e": "Cliquer pour réduire · Clic droit pour gérer",
   "0595222d969fa6bd": " · hors ligne",
-  "f5399b1bb2ce88d7": [" · ", ["count"], " masqués"],
-  "4564fdfcad70f673": [" · ", ["count"], " sélectionnés"],
   "4f14f6525cdc204e": " · hors ligne",
   "6f890b15bb1f237e": "Fermer la liste des projets",
   "50479f5bee2bba0b": ["Rechercher des projets sur ", ["environmentLabel"]],
@@ -7961,11 +7964,44 @@
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
   "b80b9f86f2172c46": "Tous les projets",
+  "4154797b1c849db2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en attente"],
+        "other": [["count"], " en attente"]
+      }
+    ]
+  ],
+  "981cb47b93cc6bda": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "ecd4742fd5bd945b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminé"],
+        "other": [["count"], " terminés"]
+      }
+    ]
+  ],
   "63f6527c50e454d5": "Afficher dans la barre de projets",
   "9eda62107551fc6d": "Tous les projets",
   "7299e21472c048ce": "Aucun projet correspondant",
+  "3520be1ff7744b58": "Développer dans la barre",
+  "efe87d4d9c4200bd": "Réduire dans la barre",
   "7f1ecb85ce32596b": "Échec de la copie de la branche",
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
+  "c91ec63c9409a518": "Déplacer en haut",
   "0b03ee083595b30a": "Masquer de la barre de projets",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
@@ -21667,6 +21703,8 @@
   "a294d1740aa48375": "Appuyez sur le raccourci…",
   "9648647691fbd9e4": "Changer le raccourci",
   "5d79960ab601b701": "Choisir un raccourci",
+  "95f34ae1d16cef5e": "Effacer le filtre de projets",
+  "c3f232dde5df8094": "Afficher tous les projets",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
   "18600b36873c0a35": "Accueil T3 Code",

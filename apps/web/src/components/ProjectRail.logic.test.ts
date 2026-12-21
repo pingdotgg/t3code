@@ -11,9 +11,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProjectRailActivity,
+  buildProjectRailActivitySummary,
   buildProjectRailEntries,
   buildProjectRailSelection,
+  moveProjectRailKeyToTop,
+  reorderProjectRailKeys,
   resolveAdjacentProjectKey,
+  rollupProjectRailActivity,
   selectRailTargetThread,
   type ProjectRailThreadInput,
 } from "./ProjectRail.logic";
@@ -286,6 +290,44 @@ describe("buildProjectRailEntries", () => {
       "mixed-2",
     );
   });
+
+  it("applies per-machine custom project order while preserving sidebar order for new projects", () => {
+    const groups = [
+      makeGroup("local-1", localEnvironmentId),
+      makeGroup("local-2", localEnvironmentId),
+      makeGroup("local-3", localEnvironmentId),
+      makeGroup("remote-1", remoteAEnvironmentId),
+      makeGroup("remote-2", remoteAEnvironmentId),
+    ];
+    const entries = buildProjectRailEntries({
+      groups,
+      primaryEnvironmentId: localEnvironmentId,
+      onlineEnvironmentIds: new Set([localEnvironmentId, remoteAEnvironmentId]),
+      environmentLabelById,
+      sessionProjectRefs: [],
+      projectOrderByEnvironment: new Map([
+        [localEnvironmentId, ["deleted-proj", "local-3", "local-1"]],
+      ]),
+    });
+    expect(entries.map((entry) => entry.group.projectKey)).toEqual([
+      "local-3",
+      "local-1",
+      "local-2",
+      "remote-1",
+      "remote-2",
+    ]);
+  });
+});
+
+describe("project rail reorder helpers", () => {
+  it("reorders before/after a target and returns null for no-op drops", () => {
+    expect(reorderProjectRailKeys(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
+    expect(reorderProjectRailKeys(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
+    expect(reorderProjectRailKeys(["a", "b", "c"], "a", "b", "before")).toBeNull();
+    expect(reorderProjectRailKeys(["a", "b", "c"], "a", "a", "before")).toBeNull();
+    expect(moveProjectRailKeyToTop(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(moveProjectRailKeyToTop(["a", "b", "c"], "a")).toBeNull();
+  });
 });
 
 describe("buildProjectRailActivity", () => {
@@ -363,11 +405,35 @@ describe("buildProjectRailActivity", () => {
     expect(activity.get("alpha")).toBe("working");
   });
 
-  it("ignores archived threads and threads outside the rail's projects", () => {
-    const activity = buildProjectRailActivity({
+  it("ignores archived, settled, snoozed, interrupted, cancelled, quiet, and outside threads", () => {
+    const activity = buildProjectRailActivitySummary({
       groups,
+      now: "2026-01-02T12:00:00Z",
       threads: [
         makeThread({ runtime: { status: "running" }, archivedAt: "2026-01-01T00:00:00Z" }),
+        makeThread({
+          settledOverride: "settled",
+          latestRun: { completedAt: "2026-01-02T00:00:00Z", status: "completed" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeThread({
+          snoozedUntil: "2026-01-03T00:00:00Z",
+          latestRun: { completedAt: "2026-01-02T00:00:00Z", status: "completed" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeThread({
+          latestRun: { completedAt: "2026-01-02T00:00:00Z", status: "interrupted" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeThread({
+          latestRun: { completedAt: "2026-01-02T00:00:00Z", status: "cancelled" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeThread({
+          latestRun: { completedAt: "2026-01-02T00:00:00Z", status: "completed" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+          source: { latestRunQuiet: true, pendingRuntimeRequest: null },
+        }),
         makeThread({
           projectId: ProjectId.make("elsewhere"),
           hasPendingApprovals: true,
@@ -375,6 +441,43 @@ describe("buildProjectRailActivity", () => {
       ],
     });
     expect(activity.size).toBe(0);
+  });
+
+  it("summarizes exact counts and rolls up full three-level priority across projects", () => {
+    const twoGroups = [
+      makeGroup("alpha", localEnvironmentId),
+      makeGroup("beta", localEnvironmentId),
+    ];
+    const summaries = buildProjectRailActivitySummary({
+      groups: twoGroups,
+      threads: [
+        makeThread({ projectId: ProjectId.make("alpha-0"), runtime: { status: "running" } }),
+        makeThread({ projectId: ProjectId.make("alpha-0"), runtime: { status: "waiting" } }),
+        makeThread({
+          projectId: ProjectId.make("alpha-0"),
+          latestRun: { completedAt: "2026-01-02T00:00:00Z" },
+          lastVisitedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeThread({ projectId: ProjectId.make("beta-0"), hasPendingApprovals: true }),
+      ],
+    });
+    expect(summaries.get("alpha")).toEqual({
+      level: "working",
+      counts: { attention: 0, working: 2, done: 1 },
+    });
+    expect(summaries.get("beta")).toEqual({
+      level: "attention",
+      counts: { attention: 1, working: 0, done: 0 },
+    });
+    expect(rollupProjectRailActivity([summaries.get("alpha")])).toEqual({
+      level: "working",
+      counts: { attention: 0, working: 2, done: 1 },
+    });
+    expect(rollupProjectRailActivity([summaries.get("alpha"), summaries.get("beta")])).toEqual({
+      level: "attention",
+      counts: { attention: 1, working: 2, done: 1 },
+    });
+    expect(rollupProjectRailActivity([undefined])).toBeNull();
   });
 });
 

@@ -41,7 +41,7 @@ import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
-  resolveInitialThreadSidebarWidth,
+  resolveThreadSidebarContentWidth,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "../threadSidebarWidth";
 import {
@@ -638,11 +638,11 @@ const PREVIEW_MIN_WIDTH = 13 * 16;
 
 function readSidebarWidth() {
   try {
-    return resolveInitialThreadSidebarWidth(
+    return resolveThreadSidebarContentWidth(
       getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
     );
   } catch {
-    return resolveInitialThreadSidebarWidth(null);
+    return resolveThreadSidebarContentWidth(null);
   }
 }
 
