@@ -1894,13 +1894,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("status detects a fork PR when its remote name starts with refs/remotes/", () =>
+  it.effect.each(["refs/remotes/team/fork", "refs"])("finds a fork PR for %s", (forkRemote) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
       const forkDir = yield* createBareRemote();
-      const forkRemote = "refs/remotes/team/fork";
       yield* runGit(repoDir, ["remote", "add", forkRemote, forkDir]);
+      const trackingPrefix =
+        forkRemote === "refs" ? "refs/remotes/refs/remotes/refs" : `refs/remotes/${forkRemote}`;
+      yield* runGit(repoDir, [
+        "config",
+        `remote.${forkRemote}.fetch`,
+        `+refs/heads/*:${trackingPrefix}/*`,
+      ]);
       // Origin is the base repository; a lone remote would be the base itself.
       yield* runGit(repoDir, [
         "remote",
@@ -1914,7 +1920,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["commit", "-m", "Fork PR branch"]);
       yield* runGit(repoDir, ["push", "-u", forkRemote, "statemachine"]);
       yield* runGit(repoDir, ["checkout", "-b", "t3code/pr-488/statemachine"]);
-      yield* runGit(repoDir, ["branch", "--set-upstream-to", `${forkRemote}/statemachine`]);
+      yield* runGit(repoDir, ["branch", "--set-upstream-to", `${trackingPrefix}/statemachine`]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         forkRemote,
@@ -1960,6 +1966,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "all",
         limit: 100,
       });
+      if (forkRemote === "refs") {
+        yield* runGit(repoDir, [
+          "config",
+          "remote.refs.fetch",
+          "+refs/heads/*:refs/remotes/refs/*",
+        ]);
+        yield* runGit(repoDir, [
+          "config",
+          "branch.t3code/pr-488/statemachine.merge",
+          "refs/heads/remotes/refs/statemachine",
+        ]);
+        const retargeted = yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "t3code/pr-488/statemachine" },
+          { freshGitState: true },
+        );
+        expect(retargeted).toBeNull();
+        expect(providerCalls).toContainEqual({
+          operation: "listChangeRequests",
+          headSelector: "remotes/refs/statemachine",
+          state: "all",
+          limit: 100,
+        });
+      }
     }),
   );
 

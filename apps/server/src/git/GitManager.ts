@@ -2272,16 +2272,19 @@ export const make = Effect.gen(function* () {
       details.remoteName ??
       (yield* readConfigValueNullable(cwd, `branch.${details.branch}.remote`));
     const remoteName = publishedRemoteName(branchRemote);
-    // The short tracking ref can start with "refs/remotes/" as part of the remote's name.
-    const shortUpstream =
-      details.upstreamRef && remoteName
-        ? parseRemoteRefWithRemoteNames(details.upstreamRef, [remoteName])
-        : null;
-    const headBranchFromUpstream =
-      details.upstreamRef && branchRemote !== "."
-        ? (shortUpstream?.branchName ??
-          extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName }))
+    const { upstreamRef } = details;
+    let headBranchFromUpstream =
+      upstreamRef && branchRemote !== "."
+        ? extractBranchNameFromRemoteRef(upstreamRef, { remoteName })
         : "";
+    // A shortened tracking ref can still start with "refs/remotes/" after a custom fetch mapping.
+    if (remoteName && upstreamRef?.startsWith("refs/remotes/")) {
+      const branchName =
+        details.remoteName === undefined
+          ? yield* readPrLookupTrackedBranch(cwd, details.branch, remoteName)
+          : parseRemoteRefWithRemoteNames(upstreamRef, [remoteName])?.branchName;
+      headBranchFromUpstream = branchName ?? headBranchFromUpstream;
+    }
     const headBranch = headBranchFromUpstream.length > 0 ? headBranchFromUpstream : details.branch;
     const shouldProbeLocalBranchSelector =
       headBranchFromUpstream.length === 0 || headBranch === details.branch;
@@ -3936,6 +3939,18 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.map((result) => result.stdout)),
     );
+  const readPrLookupTrackedBranch = (cwd: string, branch: string, remoteName: string) =>
+    readPrLookupBranchRef(cwd, branch, true).pipe(
+      Effect.map((stdout) => {
+        const [ref, , trackedRemote, remoteRef] = (stdout ?? "").split("\u0000", 4);
+        return ref === `refs/heads/${branch}` &&
+          trackedRemote === remoteName &&
+          remoteRef?.startsWith("refs/heads/")
+          ? remoteRef.slice("refs/heads/".length)
+          : undefined;
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
   const readSettledPrLookupFingerprint = (cacheCwd: string, branch: string) =>
     Effect.all(
       [
@@ -4054,7 +4069,8 @@ export const make = Effect.gen(function* () {
       upstreamRef,
       defaultBranch,
       localBranchExists,
-      ...(localBranchExists ? {} : { remoteName }),
+      // The known remote distinguishes a source ref from an identically spelled tracking ref.
+      ...(!localBranchExists || upstreamRef?.startsWith("refs/remotes/") ? { remoteName } : {}),
     });
     if (options.refresh) {
       const cached = yield* Effect.exit(Cache.getOption(prLookupCache, cacheKey));
