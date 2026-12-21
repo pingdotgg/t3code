@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -547,18 +547,6 @@ const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
-// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
-// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
-const cutText = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  let kept = "";
-  for (const { segment } of graphemeSegmenter().segment(text)) {
-    if (kept.length + segment.length > limit) break;
-    kept += segment;
-  }
-  return kept;
-};
-
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
 const pushBounded = <A>(
@@ -745,8 +733,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: cutText(tab.dialog.message, 4_000),
-          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
+          message: graphemePrefix(tab.dialog.message, 4_000),
+          defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -3595,7 +3583,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
+          await session.send("Input.insertText", { text: graphemePrefix(message.text, 10_000) });
         }
         return;
       case "resize": {
