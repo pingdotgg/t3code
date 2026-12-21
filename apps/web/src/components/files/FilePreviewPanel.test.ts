@@ -1240,6 +1240,43 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area in m² of side √(x+1)");
   });
 
+  it("keeps the index of MathML roots in EPUB chapter titles", async () => {
+    // Pandoc writes a $\sqrt[3]{125}$ heading into nav.xhtml and the chapter as <mroot>.
+    const math = (body: string) =>
+      `<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">tex</annotation></semantics></math>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Cube root ${math("<mroot><mn>125</mn><mn>3</mn></mroot>")}</a></li>
+          <li><a href="b.xhtml">Fourth root ${math("<mroot><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow><mn>4</mn></mroot>")}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>')
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Side ${math("<mroot><mn>125</mn><mn>3</mn></mroot>")}</h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Cube root ³√125" },
+      { index: 1, title: "Fourth root ⁴√(x+1)" },
+    ]);
+    expect((await book.page(1)).title).toBe("Side ³√125");
+  });
+
   it("leaves MathML annotations out of EPUB chapter titles", async () => {
     const math = (tex: string, body: string) =>
       `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`;
