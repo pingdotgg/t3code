@@ -1524,6 +1524,10 @@ function withCodexManagedFailure(
       };
 }
 
+function futureResetAt(resetAt: string | null | undefined, now: DateTime.Utc) {
+  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now) ? resetAt : null;
+}
+
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
   snapshot: CodexRateLimitSnapshot | undefined,
@@ -7816,13 +7820,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
         ) {
+          const now = yield* DateTime.now;
           let current = event;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
             // A stalled 429 alone is inconclusive. Use the latest allowance after the account read.
-            const limit = activeCodexUsageLimit(
-              yield* Ref.get(rateLimitSnapshot),
-              yield* DateTime.now,
-            );
+            const limit = activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), now);
             current = {
               ...event,
               failure: limit
@@ -7840,12 +7842,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               failure: {
                 ...event.failure,
                 resetAt:
-                  event.failure.resetAt ??
-                  failureResetAt(
-                    event.failure,
-                    yield* Ref.get(rateLimitSnapshot),
-                    yield* DateTime.now,
-                  ),
+                  futureResetAt(event.failure.resetAt, now) ??
+                  failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot), now),
               },
             };
           }
@@ -7861,7 +7859,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               providerTurnId: current.providerTurnId,
               itemOrdinal: current.failureItemOrdinal,
               failure: current.failure,
-              occurredAt: yield* DateTime.now,
+              occurredAt: now,
             });
             yield* Ref.update(limitedTurnItems, (items) =>
               new Map(items).set(context.providerThread.id, item),
@@ -7881,12 +7879,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             );
             awaitsReset = limit?.resetAt == null;
           } else if (event.status === "failed" && event.failure.class === "usage_limit") {
+            const now = yield* DateTime.now;
             // The account read only reports the ordinary allowance, never a sharing cap's reset.
             awaitsReset =
-              event.failure.resetAt == null &&
+              futureResetAt(event.failure.resetAt, now) === null &&
               !classifyCodexManagedError(event.failure.code)?.usageLimit &&
-              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) ===
-                null;
+              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), now) === null;
           }
           if (!awaitsReset) yield* publishRootTerminal(context, event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];

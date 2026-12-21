@@ -4531,6 +4531,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   const resetSnapshotModes = [
     "first-request-reset",
     "expired-reset",
+    "expires-before-publication",
     "expires-during-read",
     "newer-reset-during-read",
     "late-reset",
@@ -4540,7 +4541,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     (mode) =>
       Effect.gen(function* () {
         // Match the completion timestamp reported by CodexFakeClient.completeTurn.
-        yield* TestClock.setTime(1_782_622_442_000);
+        const completedAt = 1_782_622_442;
+        yield* TestClock.setTime(completedAt * 1000);
         const readStarted = yield* Deferred.make<void>();
         const releaseRead = yield* Deferred.make<void>();
         const expiring = mode === "expires-during-read" ? yield* expiringAllowanceRead : null;
@@ -4578,13 +4580,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             },
           },
         });
-        if (mode === "expired-reset" || mode === "late-reset") {
+        const delayed = mode === "expires-before-publication" || mode === "late-reset";
+        const refresh = mode === "expired-reset" || mode === "expires-before-publication";
+        if (refresh || mode === "late-reset") {
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: {
               ...exhaustedAllowance,
-              primary: { ...exhaustedAllowance.primary, resetsAt: 1_700_000_000 },
+              primary: {
+                ...exhaustedAllowance.primary,
+                resetsAt: delayed ? completedAt + 1 : completedAt - 1,
+              },
             },
           });
+          if (delayed) yield* TestClock.adjust("1 second");
         }
         const turn = yield* thread.startTurn("Continue.");
         if (expiring) yield* expiring.finishAfterReset;
@@ -4602,13 +4610,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        if (mode === "expired-reset") {
+        if (refresh) {
           assert.lengthOf(
             controller.requests().filter((request) => request.method === "account/rateLimits/read"),
             1,
           );
         }
-        if (mode === "first-request-reset" || mode === "expired-reset")
+        if (mode === "first-request-reset" || refresh)
           assert.equal(terminal.failure.resetAt, allowanceResetAt);
         if (mode === "newer-reset-during-read") {
           assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
