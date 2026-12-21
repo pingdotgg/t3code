@@ -1407,6 +1407,11 @@ describe("extractTerminalLinks", () => {
       "/tmp/my crate/src/main.rs:2:5",
       ["/tmp/my", "crate/src/main.rs:2:5"],
     ],
+    [
+      "thread 'main' panicked at 'boom', my dir/src/main.rs:12:5",
+      "my dir/src/main.rs:12:5",
+      ["dir/src/main.rs:12:5"],
+    ],
   ])(
     "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
     (line, text, inner) => {
@@ -2485,16 +2490,6 @@ describe("extractTerminalLinks", () => {
         "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
       )[0]?.inner,
     ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
-  });
-  it("links spaced legacy Rust panic source locations", () => {
-    expect(
-      extractTerminalLinks("thread 'main' panicked at 'boom', my dir/src/main.rs:12:5")[0],
-    ).toMatchObject({
-      kind: "path",
-      text: "my dir/src/main.rs:12:5",
-      start: 34,
-      end: 57,
-    });
   });
 });
 
