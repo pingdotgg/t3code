@@ -99,6 +99,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
+const MIGRATION_POLL_INTERVAL = "100 millis";
+const MIGRATION_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
@@ -452,8 +454,10 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ).pipe(Effect.map((found) => found.flat()));
     if (daemons.length === 0) return;
-    // A failed move leaves the daemons to the stop, as before.
-    yield* run(busctl, [
+    // StartTransientUnit only enqueues the scope start; the PIDs move when that job runs and can
+    // lag the reply, losing a race with stopping the original scope. A failed move leaves the
+    // daemons to the stop, as before.
+    const moved = yield* run(busctl, [
       "--user",
       "call",
       "org.freedesktop.systemd1",
@@ -473,6 +477,24 @@ export const make = Effect.gen(function* () {
       "inactive-or-failed",
       "0",
     ]);
+    if (moved._tag === "None" || moved.value.code !== 0) {
+      yield* Effect.logWarning("Could not move GnuPG daemons out of an agent scope", {
+        controlGroup,
+        exitCode: moved._tag === "Some" ? moved.value.code : undefined,
+      });
+      return;
+    }
+    for (let attempt = 0; attempt < MIGRATION_POLL_ATTEMPTS; attempt++) {
+      const remaining = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+        .split("\n")
+        .filter(Boolean);
+      if (daemons.every((pid) => !remaining.includes(pid))) return;
+      yield* Effect.sleep(MIGRATION_POLL_INTERVAL);
+    }
+    yield* Effect.logWarning("GnuPG daemons did not leave an agent scope before it stopped", {
+      controlGroup,
+      pids: daemons.join(","),
+    });
   });
 
   const stop = Effect.fn("AgentScope.stop")(function* (unit: string) {

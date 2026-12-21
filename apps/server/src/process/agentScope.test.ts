@@ -77,6 +77,20 @@ const withFakeSystemd = <A, E>(
           }
           const [, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
+          // Starting the daemon scope moves its PIDs out of every other cgroup.
+          if (args.includes("StartTransientUnit") && NodeFS.existsSync(cgroupRoot)) {
+            const pidsAt = args.indexOf("PIDs");
+            const moved = new Set(args.slice(pidsAt + 3, pidsAt + 3 + Number(args[pidsAt + 2])));
+            for (const entry of NodeFS.readdirSync(cgroupRoot, { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue;
+              const procs = NodePath.join(cgroupRoot, entry.name, "cgroup.procs");
+              if (!NodeFS.existsSync(procs)) continue;
+              const left = NodeFS.readFileSync(procs, "utf8")
+                .split("\n")
+                .filter((pid) => pid.length > 0 && !moved.has(pid));
+              NodeFS.writeFileSync(procs, left.length === 0 ? "" : `${left.join("\n")}\n`);
+            }
+          }
           if (verb === "reset-failed") units.delete(unit);
           if (verb !== "show") return output("");
           const state = units.get(unit);
@@ -384,6 +398,9 @@ describe("AgentScope service", () => {
         const pidsAt = calls[moveAt]!.indexOf("PIDs");
         expect(calls[moveAt]!.slice(pidsAt, pidsAt + 5)).toEqual(["PIDs", "au", "2", "10", "12"]);
         expect(calls.indexOf(stopsOf(calls)[0]!)).toBeGreaterThan(moveAt);
+        expect(NodeFS.readFileSync(NodePath.join(cgroupRoot, unit, "cgroup.procs"), "utf8")).toBe(
+          "11\n",
+        );
       }),
     ),
   );
