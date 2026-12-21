@@ -306,7 +306,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     fillSuggestionAction = null
     if (title.isEmpty()) return
     fillSuggestionAction = ViewCompat.addAccessibilityAction(editor, title) { _, _ ->
-      if (!editor.isEnabled || editor.readOnly || !editor.text.isNullOrEmpty() || editor.placeholderHint.isEmpty()) {
+      if (!editor.isEnabled || editor.readOnly) return@addAccessibilityAction false
+      if (!editor.text.isNullOrEmpty() || editor.placeholderHint.isEmpty()) {
         return@addAccessibilityAction false
       }
       onComposerFillSuggestion(mapOf("suggestion" to editor.placeholder))
