@@ -1,7 +1,7 @@
 export {
   VoiceInputController,
   resolveTranscriptCommit,
-  resolveTranscriptInsertionOffset,
+  resolveTranscriptRange,
   TRANSCRIPT_WORD_PATTERN,
   transcriptRanges,
   type TranscriptAnchor,

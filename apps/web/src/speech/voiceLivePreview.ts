@@ -33,6 +33,7 @@ type WordToken = {
 };
 
 type VoicePreviewBoundary = {
+  readonly separator?: string | undefined;
   readonly before: string;
   readonly after: string;
   readonly typedAfterPreview: boolean;
@@ -98,11 +99,12 @@ export function voicePreviewText(
 ) {
   const { trimmed, tokens } = tokenizeVoicePreview(preview);
   const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
-  let pos = leading.length;
+  const prefix = boundary.separator ?? leading;
+  let pos = prefix.length;
   const words = tokens.map(({ word, space, kind }, index) => {
     const from = pos;
     pos += word.length + space.length;
     return { from, to: pos, kind, animate: index >= retained };
   });
-  return { text: leading + trimmed + trailing, words };
+  return { text: prefix + trimmed + trailing, words };
 }

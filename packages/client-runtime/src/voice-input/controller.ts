@@ -106,7 +106,7 @@ export type TranscriptAnchor = VoiceDraftSnapshot & {
 export const TRANSCRIPT_WORD_PATTERN =
   /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
 
-/** Slice the same cumulative transcript for the live widgets and the final edit. */
+/** Slice the same cumulative transcript for the live text and the final edit. */
 export function transcriptRanges(text: string, anchors: readonly TranscriptAnchor[]) {
   const words = anchors.length > 1 ? Array.from(text.matchAll(TRANSCRIPT_WORD_PATTERN)) : [];
   const startOf = (index: number) => (index === 0 ? 0 : (words[index]?.index ?? text.length));
@@ -210,15 +210,21 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
-export function resolveTranscriptInsertionOffset(
+export function resolveTranscriptRange(
   captured: Pick<VoiceDraftSnapshot, "text" | "selection">,
   currentText: string,
-): number {
-  if (currentText === captured.text) return captured.selection.end;
-  return Math.max(
+): VoiceDraftSnapshot["selection"] {
+  if (currentText === captured.text) {
+    // A select-all is usually left over from copying the draft. Append in that case.
+    const { start, end } = captured.selection;
+    return start === 0 && end === currentText.length ? { start: end, end } : captured.selection;
+  }
+  // Preserve edits made while recording, even if repeated text makes the offset ambiguous.
+  const end = Math.max(
     mapPosition(captured.text, currentText, captured.selection.end, false),
     mapPosition(captured.text, currentText, captured.selection.end, true),
   );
+  return { start: end, end };
 }
 
 export function resolveTranscriptCommit(
@@ -250,8 +256,7 @@ export function resolveTranscriptCommit(
     keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
-  const end = resolveTranscriptInsertionOffset(captured, text);
-  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+  const { start, end } = resolveTranscriptRange(captured, text);
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
@@ -337,42 +342,34 @@ function commitTranscriptParts(
   if (anchors.length === 1)
     return resolveTranscriptCommit(anchors[0]!, current, transcript, locale, edit);
   // Insert right to left so earlier draft offsets still refer to the original text.
-  // At a shared position insert the most recent words first, preserving speech order.
   // The initial selection is the only range that can replace draft text.
   // A subsequent caret inside that selection belongs after the replacement.
   const first = anchors[0]!;
-  const replaced =
-    !first.edited &&
-    first.text === current.text &&
-    (first.selection.start > 0 || first.selection.end < current.text.length)
-      ? first.selection
-      : null;
-  const parts = transcriptRanges(transcript, anchors)
-    .filter(({ anchor }) => !anchor.edited)
-    .map(({ anchor, start, end }) => ({
-      anchor,
-      offset: resolveTranscriptInsertionOffset(anchor, current.text),
-      words: transcript.slice(start, end).trim(),
-    }))
-    .map((part) =>
-      replaced && part.offset >= replaced.start && part.offset < replaced.end
-        ? { ...part, offset: replaced.end }
-        : part,
-    )
-    .filter((part) => part.words)
-    .sort((a, b) => b.offset - a.offset || b.anchor.firstWord - a.anchor.firstWord);
+  const replaced = resolveTranscriptRange(first, current.text);
+  // Group before trimming so a shared caret keeps the recognizer's exact
+  // separator, including the absence of a space in unsegmented scripts.
+  const parts = new Map<number, { anchor: TranscriptAnchor; words: string }>();
+  for (const { anchor, start, end } of transcriptRanges(transcript, anchors)) {
+    if (anchor.edited || start === end) continue;
+    const pos = resolveTranscriptRange(anchor, current.text).end;
+    const offset =
+      !first.edited && pos >= replaced.start && pos < replaced.end ? replaced.end : pos;
+    const words = transcript.slice(start, end);
+    const existing = parts.get(offset);
+    if (existing) existing.words += words;
+    else parts.set(offset, { anchor, words });
+  }
   let draft = current;
-  if (!parts.length && anchors.some((anchor) => anchor.edited)) {
+  if (!parts.size && anchors.some((anchor) => anchor.edited)) {
     return { kind: "commit", text: current.text, selection: current.selection };
   }
   let result: TranscriptCommitResult = { kind: "empty" };
-  for (const { anchor, offset, words } of parts) {
-    const selected = anchor === first && replaced;
+  for (const [offset, { anchor, words }] of [...parts].sort(([a], [b]) => b - a)) {
     result = resolveTranscriptCommit(
       {
         ...anchor,
         text: draft.text,
-        selection: { start: selected ? anchor.selection.start : offset, end: offset },
+        selection: anchor === first ? replaced : { start: offset, end: offset },
       },
       draft,
       words,

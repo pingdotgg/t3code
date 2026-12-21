@@ -598,6 +598,28 @@ describe("VoiceInputController", () => {
     ]);
   });
 
+  it.each(["hello world", "hello  world", "你好"])(
+    "preserves the transcript separator at a shared caret for %s",
+    async (transcript) => {
+      const current = draft({ text: "ab", selection: { start: 1, end: 1 } });
+      const harness = createHarness(
+        {
+          getTranscriber: () => ({
+            prepare: async () => preparedStreamingTranscription(async () => transcript),
+          }),
+        },
+        current,
+      );
+      await harness.controller.start();
+      harness.controller.setTranscriptAnchors([
+        { ...current, firstWord: 0 },
+        { ...current, firstWord: 1 },
+      ]);
+      await harness.controller.stop();
+      expect(harness.commits[0]?.text).toBe(`a${transcript}b`);
+    },
+  );
+
   it("keeps a later insertion inside a replaced selection after its replacement", async () => {
     const harness = createHarness({
       getTranscriber: () => ({

@@ -97,7 +97,7 @@ import {
   selectionTouchesMentionBoundary,
 } from "@t3tools/client-runtime/composer-editor/mentions";
 import {
-  resolveTranscriptInsertionOffset,
+  resolveTranscriptRange,
   transcriptRanges,
   TRANSCRIPT_WORD_PATTERN,
 } from "@t3tools/client-runtime/voice-input";
@@ -1370,6 +1370,7 @@ function createComposerExtensions(richText: boolean) {
 type VoiceRange = {
   readonly from: number;
   readonly to: number;
+  readonly replaced: Slice;
   readonly typedAfterPreview: boolean;
   readonly edited: boolean;
   readonly words: ReturnType<typeof voicePreviewText>["words"];
@@ -1414,7 +1415,14 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                 to - from !== range.to - range.from ||
                 !tr.before.slice(range.from, range.to).eq(tr.doc.slice(from, to))
               ) {
-                return { ...range, from: right, to: right, edited: true, words: [] };
+                return {
+                  ...range,
+                  from: right,
+                  to: right,
+                  replaced: Slice.empty,
+                  edited: true,
+                  words: [],
+                };
               }
               return {
                 ...range,
@@ -1458,7 +1466,9 @@ function voiceDraft(state: EditorState) {
     .setMeta("addToHistory", false)
     .setMeta(SILENT_SELECTION_META, true);
   for (const range of ranges) {
-    if (range.from !== range.to) tr.delete(tr.mapping.map(range.from), tr.mapping.map(range.to));
+    if (range.from !== range.to || range.replaced.size) {
+      tr.replace(tr.mapping.map(range.from), tr.mapping.map(range.to), range.replaced);
+    }
   }
   return tr;
 }
@@ -1485,7 +1495,7 @@ function attachVoiceLivePreview(
   const sync = (animate: boolean) => {
     if (editor.isDestroyed || editor.view.composing) return;
     const { preview, locale, anchors } = readVoicePreview(ownerKey);
-    if (!preview || !anchors.length) {
+    if (!preview || !(preview.committed + preview.tentative).trim() || !anchors.length) {
       clear();
       return;
     }
@@ -1499,24 +1509,30 @@ function attachVoiceLivePreview(
     const before = editor.view.coordsAtPos(state.selection.head);
     const wasVisible = before.bottom > box.top && before.top < box.bottom;
     const tr = state.tr.setMeta("addToHistory", false).setMeta(SILENT_SELECTION_META, true);
+    const positions = draft?.mapping.invert();
+    const editorPos = (offset: number) => {
+      const pos = flatToPm(map, markdownToFlat(map, offset));
+      return clampInlinePos(state.doc, positions?.map(pos) ?? pos);
+    };
+    const occupied = new Set<number>();
     const ranges = transcriptRanges(text, anchors).map(({ anchor, start, end }, i) => {
       const old = previous?.[i];
-      const offset = resolveTranscriptInsertionOffset(anchor, map.value);
-      const pos = flatToPm(map, markdownToFlat(map, offset));
-      const original =
-        old && old.from !== old.to
-          ? old.from
-          : clampInlinePos(state.doc, draft?.mapping.invert().map(pos) ?? pos);
-      const from = tr.mapping.map(original);
-      const to = old && old.from !== old.to ? tr.mapping.map(old.to) : from;
+      const { start: left, end: offset } = resolveTranscriptRange(anchor, map.value);
+      const existing = old && (old.from !== old.to || old.replaced.size) ? old : null;
+      const from = tr.mapping.map(existing?.from ?? editorPos(left));
+      const to = tr.mapping.map(existing?.to ?? editorPos(offset));
+      const replaced = existing?.replaced ?? tr.doc.slice(from, to);
+      const shared = occupied.has(offset);
+      if (!anchor.edited && start !== end) occupied.add(offset);
       const split = Math.max(start, Math.min(end, preview.committed.length));
       const next = voicePreviewText(
         anchor.edited
           ? null
           : { committed: text.slice(start, split), tentative: text.slice(split, end) },
         {
-          before: map.value.slice(Math.max(0, offset - 16), offset),
-          after: map.value.slice(offset, offset + 16),
+          before: replaced.size || shared ? "" : map.value.slice(Math.max(0, offset - 16), offset),
+          after: replaced.size || shared ? "" : map.value.slice(offset, offset + 16),
+          separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
           typedAfterPreview: !!anchor.typedAfterPreview,
           locale,
         },
@@ -1525,7 +1541,10 @@ function attachVoiceLivePreview(
       // Keep the unmodified prefix in place. ProseMirror maps the real caret
       // and any selection through just the updated suffix.
       const current = tr.doc.textBetween(from, to);
-      if (current !== next.text) {
+      if (!existing && replaced.size) {
+        tr.insertText(next.text, from, to);
+        tr.setSelection(TextSelection.create(tr.doc, from + next.text.length));
+      } else if (current !== next.text) {
         let prefix = 0;
         while (prefix < current.length && current[prefix] === next.text[prefix]) prefix++;
         if (prefix > 0 && /[\uD800-\uDBFF]/u.test(current[prefix - 1]!)) prefix--;
@@ -1534,6 +1553,7 @@ function attachVoiceLivePreview(
       return {
         from,
         to: from + next.text.length,
+        replaced,
         words: next.words,
         typedAfterPreview: !!anchor.typedAfterPreview,
         edited: !!anchor.edited,
@@ -1601,7 +1621,7 @@ function attachVoiceLivePreview(
       return {
         ...anchor,
         text: map.value,
-        selection: { start: offset, end: offset },
+        selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
         typedAfterPreview: range.typedAfterPreview,
         edited: range.edited,
       };
@@ -2548,10 +2568,14 @@ function ComposerPromptEditorTiptapInner(
           source: serializeAssistantCitation(next),
         })
         .setMeta("addToHistory", false);
-      const nextState = applyMode === "state" ? current.state.apply(tr) : current.state;
       if (applyMode === "view") current.view.dispatch(tr);
-      onCitationDraftSave(replaced, serializeEditorDoc(tr.doc).value, key);
-      return applyMode === "view" ? current.state : nextState;
+      const saved = applyMode === "view" ? current.state : current.state.apply(tr);
+      onCitationDraftSave(
+        replaced,
+        serializeEditorDoc(voiceDraft(saved)?.doc ?? saved.doc).value,
+        key,
+      );
+      return applyMode === "none" ? current.state : saved;
     },
   );
 
