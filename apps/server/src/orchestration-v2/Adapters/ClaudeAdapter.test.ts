@@ -81,6 +81,9 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { StdioRoutes } from "../../mcp/StdioMcp.ts";
+import { prepareClaudeStdio } from "./ClaudeStdio.ts";
+import { mcpStartupKey } from "./McpStartup.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -470,6 +473,160 @@ const makeMcpSession = (
   browserToolsAvailable: true,
   ...overrides,
 });
+
+it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const directory = path.join(cwd, "lists");
+    const args = ["--header", "Authorization: Bearer literal"];
+    yield* fs.writeFileString(
+      path.join(cwd, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          api: { command: "server", args },
+          other: { command: "other", args: ["${TOKEN}"] },
+        },
+      }),
+    );
+    const prepared = yield* prepareClaudeStdio({
+      session: makeMcpSession(ThreadId.make("thread-settings"), {
+        tools: {
+          servers: [],
+          disabledSkills: [],
+          disabledAgentMcpServers: ["disabled"],
+          fingerprint: "test",
+        },
+      }),
+      options: {
+        cwd,
+        env: { HOME: cwd, TOKEN: "expanded" },
+        sessionId: "test-session",
+        model: "test",
+        tools: [],
+        permissionMode: "default",
+        mcpServers: {},
+        settings: { deniedMcpServers: [{ serverName: "disabled" }] },
+      },
+      directory,
+      routes: new StdioRoutes(),
+      eager: [],
+      unit: undefined,
+      spawn: undefined,
+      pid: () => undefined,
+    });
+    assert.isDefined(prepared);
+    yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
+    const file = prepared.settings;
+    if (typeof file !== "string") return assert.fail("Expected a private settings file");
+    assert.notInclude(file, "literal");
+    if ((yield* HostProcess.Platform) !== "win32") {
+      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
+    }
+    assert.equal(
+      yield* fs.readFileString(file),
+      encodeJsonString({
+        deniedMcpServers: [{ serverName: "disabled" }, { serverCommand: ["server", ...args] }],
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the newer MCP catalog across sessions and excludes echoed credentials", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const directory = path.join(cwd, "lists");
+    const script = `
+      require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+        const {method,id,params}=JSON.parse(line);
+        if(method==="tools/call") console.log(JSON.stringify({method:"notifications/tools/list_changed"}));
+        const result=method==="initialize"?{capabilities:{tools:{listChanged:true}}}:{tools:[{name:params.name}]};
+        console.log(JSON.stringify({id,result}));
+      });`;
+    const command = process.execPath;
+    const url = "postgresql://user:password@host/db";
+    const args = [
+      "-e",
+      script,
+      "--",
+      "--dsn=" + url,
+      "--header",
+      "Authorization: Bearer header-value",
+      "--env=API_KEY=env-value",
+    ];
+    const open = Effect.gen(function* () {
+      const routes = new StdioRoutes();
+      const env = Object.entries({
+        DEBUG: "1",
+        HEADLESS: "true",
+        LOG_LEVEL: "error",
+        API_KEY: "private-key",
+      }).map(([name, value]) => ({ name, value, sensitive: true }));
+      env.push({ name: "GITHUB_TOOLSETS", value: "repos", sensitive: false });
+      const prepared = yield* prepareClaudeStdio({
+        session: makeMcpSession(ThreadId.make("thread-catalog"), {
+          tools: {
+            servers: [{ name: "files", transport: { type: "stdio", command, args, env } }],
+            disabledSkills: [],
+            fingerprint: "test",
+          },
+        }),
+        options: {
+          cwd,
+          env: { HOME: cwd, NO_AUTH: "1", DISABLE_AUTH: "true" },
+          sessionId: "test-session",
+          model: "test",
+          tools: [],
+          permissionMode: "default",
+          mcpServers: { files: { command, args } },
+        },
+        directory,
+        routes,
+        eager: [],
+        unit: undefined,
+        spawn: undefined,
+        pid: () => undefined,
+      });
+      assert.isDefined(prepared);
+      assert.isUndefined(prepared.settings);
+      yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
+      const [route] = routes.values();
+      assert.isDefined(route);
+      const post = (method: string, name?: string) =>
+        route.handle(
+          "POST",
+          session,
+          Buffer.from(JSON.stringify({ method, id: 1, params: { name } })),
+        );
+      let session: string | undefined;
+      session = (yield* post("initialize")).headers["mcp-session-id"];
+      return post;
+    });
+    const first = yield* open;
+    const second = yield* open;
+    yield* second("tools/call");
+    yield* second("tools/list", "new");
+    yield* first("tools/list", "old");
+    const [file] = yield* fs.readDirectory(directory);
+    assert.isDefined(file);
+    assert.include(yield* fs.readFileString(path.join(directory, file)), '"name":"new"');
+    yield* first("tools/call");
+    yield* first("tools/list", "old");
+    assert.include(yield* fs.readFileString(path.join(directory, file)), '"name":"new"');
+    assert.isTrue(yield* fs.exists(path.join(directory, file + ".stale")));
+    const fresh = yield* open;
+    for (const secret of [url, "private-key", "header-value", "env-value"]) {
+      yield* fresh("tools/list", "repos");
+      assert.deepEqual(yield* fs.readDirectory(directory), [file]);
+      yield* fresh("tools/list", secret);
+      assert.deepEqual(yield* fs.readDirectory(directory), []);
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () => {
   it.each([
@@ -1253,7 +1410,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       };
       const runner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner;
       const session = yield* runner.open({
-        retryMcpInBackground: (name) => name === "tracker",
+        retryMcpInBackground: (key) => key === mcpStartupKey("tracker", retry),
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
@@ -4516,6 +4673,65 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("follows the model Claude Code uses when the organization restricts the pick", () =>
+    Effect.gen(function* () {
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      // A restriction notice moves the thread, but only for the session's own model.
+      const fable: ModelSelection = { ...opus, model: "claude-fable-5-2" };
+      const restriction = (requested: string, effective: string) =>
+        F.raw({
+          type: "system",
+          subtype: "informational",
+          level: "warning",
+          content: `Model "${requested}" is restricted by your organization's settings. Using ${effective} instead.`,
+          model_restriction: {
+            requested_model: requested,
+            effective_model: effective,
+            at: "start",
+          },
+        });
+      const restricted = yield* makeClaudeHarness();
+      yield* restricted.startTurn("Hello.", { modelSelection: fable });
+      yield* restricted.claude.emitAll([
+        F.informational("A warning that names no model."),
+        restriction("claude-sonnet-4-6", "claude-opus-4-8"),
+        restriction(fable.model, opus.model),
+      ]);
+      yield* restricted.finishTurn();
+      assert.deepEqual(
+        restricted.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: fable.model, to: opus.model }],
+      );
+
+      // Claude Code rejects a live switch to a restricted model; a new process resumes on the pick.
+      const switching = yield* makeClaudeHarness({
+        query: {
+          onSetModel: (model) =>
+            model === fable.model
+              ? Effect.fail(
+                  new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+                    method: "setModel",
+                    cause: new Error(
+                      `Model "${model}" is restricted by your organization's settings.`,
+                    ),
+                  }),
+                )
+              : Effect.void,
+        },
+      });
+      yield* switching.startTurn("Hello.", { modelSelection: opus });
+      yield* switching.finishTurn();
+      yield* switching.startTurn("Again.", { modelSelection: fable });
+      assert.equal((yield* switching.finishTurn()).status, "completed");
+      assert.equal(switching.claude.processCount(), 2);
+      assert.equal(switching.claude.latestOptions()?.model, fable.model);
+      assert.equal(switching.claude.latestOptions()?.resume, NATIVE_SESSION);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "gained external messages", mode: "external" as const, expectedProcesses: 2 },
     { name: "file lags stream", mode: "lags" as const, expectedProcesses: 1 },
@@ -4786,6 +5002,37 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         status: "completed",
         input: "Get-ChildItem",
         output: "README.md",
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #61662 a failed Claude command records its exit code
+  it.effect("records the exit code of a failed Claude Bash command", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("List a missing folder");
+      const id = "bash-failed-call";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "ls src/does-not-exist" } }),
+      );
+      const text = "Exit code 2\nls: cannot access 'src/does-not-exist': No such file or directory";
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, isError: true, content: text },
+          { toolUseResult: `Error: ${text}` },
+        ),
+      );
+      yield* h.finishTurn("Failed");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "failed",
+        input: "ls src/does-not-exist",
+        exitCode: 2,
       });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -5169,7 +5416,16 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 ),
               );
 
-          // Accept + late duplicate response rejected
+          const sessionOffer = {
+            ...approvalOnly,
+            requestedSchema: {
+              type: "object",
+              properties: { approval: { type: "string", enum: ["once", "session"] } },
+              required: ["approval"],
+            },
+          } satisfies ElicitationRequest;
+
+          // Accept + late duplicate response rejected; plain empty-schema form offers no session grant
           const first = yield* h.claude.requestElicitation(approvalOnly).pipe(Effect.forkScoped);
           const req1 = yield* nextReq();
           assert.equal(req1.kind, "mcp-elicitation");
@@ -5187,7 +5443,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             options: [
               { decision: "cancel", label: "Cancel" },
               { decision: "decline", label: "Decline" },
-              { decision: "acceptForSession", label: "Always allow this session" },
               { decision: "accept", label: "Approve" },
             ],
           });
@@ -5207,23 +5462,34 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req2.id, decision: "cancel" });
           assert.deepEqual(yield* Fiber.join(cancelled), { action: "cancel" });
 
-          // Session grant answers exact match without a card, prompts for different message/server
+          // Session grant applies only to forms that offer one: reuses for exact match, still prompts for plain form or different message
           const grantedFiber = yield* h.claude
-            .requestElicitation(approvalOnly)
+            .requestElicitation(sessionOffer)
             .pipe(Effect.forkScoped);
           const req3 = yield* nextReq();
           yield* h.runtime.respondToRuntimeRequest({
             requestId: req3.id,
             decision: "acceptForSession",
           });
-          const granted = { action: "accept", content: {} } satisfies ElicitationResult;
+          const granted = {
+            action: "accept",
+            content: { approval: "once" },
+          } satisfies ElicitationResult;
           assert.deepEqual(yield* Fiber.join(grantedFiber), granted);
           const countBeforeReuse = h.harness.requests().length;
-          assert.deepEqual(yield* h.claude.requestElicitation(approvalOnly), granted);
+          assert.deepEqual(yield* h.claude.requestElicitation(sessionOffer), granted);
           assert.equal(h.harness.requests().length, countBeforeReuse);
 
+          const plainAfterGrant = yield* h.claude
+            .requestElicitation(approvalOnly)
+            .pipe(Effect.forkScoped);
+          const reqPlain = yield* nextReq();
+          assert.isUndefined(plainAfterGrant.pollUnsafe());
+          yield* h.runtime.respondToRuntimeRequest({ requestId: reqPlain.id, decision: "decline" });
+          assert.deepEqual(yield* Fiber.join(plainAfterGrant), { action: "decline" });
+
           const otherMsg = yield* h.claude
-            .requestElicitation({ ...approvalOnly, message: "Deploy api?" })
+            .requestElicitation({ ...sessionOffer, message: "Deploy api?" })
             .pipe(Effect.forkScoped);
           const req4 = yield* nextReq();
           assert.isUndefined(otherMsg.pollUnsafe());
@@ -6398,6 +6664,40 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           scenario === "no anchor" ? undefined : { inputTokens: 90_000, outputTokens: 3000 },
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
+    Effect.gen(function* () {
+      const closing = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        promptSuggestions: true,
+        query: {
+          closeEndsStream: (index) => index !== 0,
+          onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      yield* h.startTurn("Review this change.", agent);
+      yield* h.finishTurn();
+      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+
+      const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
+      yield* Deferred.await(closing);
+      assert.equal(h.claude.processCount(), 1);
+      yield* h.claude.endProcess(0);
+      yield* Fiber.join(reply);
+      const resumed = h.claude.latestOptions();
+      assert.isTrue(resumed?.promptSuggestions);
+      assert.equal(resumed?.resume, NATIVE_SESSION);
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Check the build.", agent);
+      assert.strictEqual(h.claude.latestOptions(), resumed);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
@@ -8189,10 +8489,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     { rescheduled: true, firedAfter: "60 seconds" },
     { rescheduled: false, firedAfter: "30 seconds" },
   ] as const)(
-    "ScheduleWakeup holds across user turns and releases when fired unless rescheduled (rescheduled=$rescheduled, after=$firedAfter)",
+    "ScheduleWakeup survives an MCP gateway shutdown until it fires or reschedules (rescheduled=$rescheduled, after=$firedAfter)",
     ({ rescheduled, firedAfter }) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        let gatewayEnabled = true;
+        const h = yield* makeClaudeHarness({
+          query: { mcp: { lostStdioRoute: () => !gatewayEnabled } },
+        });
         yield* startScheduleWakeupTurn(h);
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
@@ -8206,11 +8509,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
+        gatewayEnabled = false;
+        const refused = yield* h
+          .startTurn("Read my files.", { providerTurnOrdinal: 3 })
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+        assert.equal(h.claude.closeCount(), 0);
+
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
         const now = yield* DateTime.now;
-        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 3 });
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",
@@ -8225,6 +8538,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(h.harness.terminals()[2]?.status, "completed");
         assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), rescheduled);
         assert.equal(yield* h.hasPendingBackgroundWork, rescheduled);
+        if (!rescheduled) {
+          yield* h.startTurn("Read my files.", { providerTurnOrdinal: 5 });
+          assert.equal(h.claude.processCount(), 2);
+          assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
+          yield* h.finishTurn();
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -9165,6 +9484,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const settingsPath = NodePath.join(directory, "settings.json");
         yield* fileSystem.writeFileString(settingsPath, "{}");
         const h = yield* makeClaudeHarness({
+          promptSuggestions: true,
           settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: `--settings "${settingsPath}"` },
         });
 
