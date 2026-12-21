@@ -383,7 +383,9 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
       if (url.length > 0) fetchUrls.set(section, url);
     }
   }
-  return fetchUrls.get("origin") ?? fetchUrls.values().next().value ?? null;
+  const url = fetchUrls.get("origin") ?? fetchUrls.values().next().value;
+  // Git keeps a whitespace-only URL, but it names no repository and would key unrelated projects alike.
+  return url === undefined || trimGitWhitespaceStart(url).length === 0 ? null : url;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.

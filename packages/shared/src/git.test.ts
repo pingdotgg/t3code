@@ -216,6 +216,13 @@ describe("parseOriginUrlFromGitConfig", () => {
     }
   });
 
+  it("reads no origin from a whitespace-only first URL", () => {
+    for (const value of ['" "', '"\\t"']) {
+      const config = `[remote "origin"]\n\turl = ${value}\n\turl = https://github.com/example/second.git`;
+      expect(parseOriginUrlFromGitConfig(config), value).toBeNull();
+    }
+  });
+
   it("reads a remote header that follows a UTF-8 BOM", () => {
     const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
     expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
