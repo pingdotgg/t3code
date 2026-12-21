@@ -383,6 +383,8 @@ export interface ChatComposerHandle {
   addDroppedFiles: (files: File[]) => void;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
+  /** The draft the composer shows: the thread's, a question's answer, or a queued message's edit. */
+  getAttachmentTargetKey: () => string;
   insertTextAtEnd: (
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
@@ -4051,6 +4053,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
+      getAttachmentTargetKey: () => attachmentTargetKeyRef.current,
       insertTextAtEnd: insertComposerTextAtEndStable,
       pasteTextAtEnd: (clipboardData, options) => {
         if (!canInsertComposerText) return false;
