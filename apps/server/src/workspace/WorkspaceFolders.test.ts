@@ -525,20 +525,44 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("skips Git probes under ignored packages", () =>
+  it.effect("skips ignored packages and reads each .gitmodules once per discovery", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* makeTempDir;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
+      const gitDir = path.join(tmp, "metadata");
       for (const folder of [
+        ".git",
         "apps/web/.git",
         "packages/big/.git",
         "packages/small/.git",
         "vendor/a/.git",
         "vendor/b",
+        "vendor/c",
       ]) {
         yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
       }
+      for (const entry of ["objects", "refs"]) {
+        yield* fs.makeDirectory(path.join(gitDir, entry), { recursive: true });
+      }
+      yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      const submodules = ["libs/one", "libs/two", "libs/three"];
+      for (const submodule of submodules) {
+        const checkout = path.join(root, submodule);
+        yield* fs.makeDirectory(checkout, { recursive: true });
+        yield* fs.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+      }
+      const gitmodules = path.join(root, ".gitmodules");
+      yield* fs.writeFileString(
+        gitmodules,
+        submodules
+          .map((submodule) => `[submodule "${submodule}"]\n\tpath = ${submodule}\n`)
+          .join(""),
+      );
+      // A link to a file, as agent repos keep for instructions, says nothing about ignored folders.
+      yield* fs.writeFileString(path.join(root, "AGENTS.md"), "");
+      yield* fs.symlink(path.join(root, "AGENTS.md"), path.join(root, "CLAUDE.md"));
       yield* fs.writeFileString(
         path.join(root, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["vendor", "packages/big"] }),
@@ -546,6 +570,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const vendor = path.join(root, "vendor");
       const big = path.join(root, "packages", "big");
       let ignoredProbes = 0;
+      let gitmodulesReads = 0;
       const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -558,13 +583,21 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             }
             return fs.stat(target);
           },
+          readFileString: (target, encoding) => {
+            if (target === gitmodules) gitmodulesReads += 1;
+            return fs.readFileString(target, encoding);
+          },
         }),
       );
       assert.deepEqual(
         found.map((folder) => folder.path),
         [path.join(root, "apps", "web"), path.join(root, "packages", "small")],
       );
-      assert.equal(ignoredProbes, 0, "discovery probed ignored packages");
+      assert.deepEqual(
+        { ignoredProbes, gitmodulesReads },
+        { ignoredProbes: 0, gitmodulesReads: 1 },
+        "discovery probed ignored packages or reread .gitmodules",
+      );
     }),
   );
 
