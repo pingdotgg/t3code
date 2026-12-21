@@ -2425,9 +2425,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     commitDraft: (text, selection) => {
       const snapshot = readComposerSnapshot();
+      // The persisted draft excludes provisional words. A select-all in the
+      // editor includes them and should still cover the final punctuation.
+      const selectedAll = composerEditorRef.current?.isLiveTranscriptSelected();
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
-        selectionAfterReplace: selection,
+        selectionAfterReplace: selectedAll ? { start: 0, end: text.length } : selection,
         focusEditorAfterReplace: false,
       });
     },

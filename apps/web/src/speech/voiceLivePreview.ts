@@ -3,7 +3,6 @@ import {
   TRANSCRIPT_WORD_PATTERN,
 } from "@t3tools/client-runtime/voice-input";
 import type { SpeechStreamText } from "@t3tools/contracts";
-import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -33,11 +32,10 @@ type WordToken = {
   readonly kind: "committed" | "tentative";
 };
 
-export type VoicePreviewBoundary = {
+type VoicePreviewBoundary = {
   readonly before: string;
   readonly after: string;
   readonly typedAfterPreview: boolean;
-  readonly usePreviewDirection: boolean;
   readonly locale?: string | undefined;
 };
 
@@ -93,102 +91,18 @@ function previewBoundarySpaces(
   };
 }
 
-interface RenderedWordNode {
-  word: string;
-  space: string;
-  kind: "committed" | "tentative";
-  el: HTMLSpanElement;
-}
-
-/**
- * Reconciles live streaming dictation words inside one persistent DOM node so each
- * streamed update only touches changed suffix spans with zero React re-renders.
- */
-export class VoicePreviewDomController {
-  readonly element: HTMLSpanElement;
-  private readonly leadingSpaceNode: Text;
-  readonly caretNode: HTMLSpanElement;
-  private readonly trailingSpaceNode: Text;
-  private rendered: RenderedWordNode[] = [];
-
-  constructor(ownerDocument: Document) {
-    this.element = ownerDocument.createElement("span");
-    this.element.className = "composer-voice-live-preview";
-    this.element.contentEditable = "false";
-    this.element.setAttribute("aria-hidden", "true");
-    this.element.setAttribute("data-composer-voice-live-preview", "");
-    this.leadingSpaceNode = ownerDocument.createTextNode("");
-    this.caretNode = ownerDocument.createElement("span");
-    this.caretNode.className = "composer-voice-live-caret";
-    this.trailingSpaceNode = ownerDocument.createTextNode("");
-    this.element.append(this.leadingSpaceNode, this.caretNode, this.trailingSpaceNode);
-  }
-
-  update(
-    preview: SpeechStreamText | null,
-    boundary: VoicePreviewBoundary,
-    animate: boolean,
-  ): boolean {
-    const { trimmed, tokens: nextTokens } = tokenizeVoicePreview(preview);
-    if (nextTokens.length === 0) {
-      this.clear();
-      return false;
-    }
-
-    const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
-    const direction = boundary.usePreviewDirection ? textDirection(trimmed) : undefined;
-    if (this.element.dataset.voiceDirection !== direction) {
-      if (direction) this.element.dataset.voiceDirection = direction;
-      else delete this.element.dataset.voiceDirection;
-    }
-    if (this.leadingSpaceNode.data !== leading) this.leadingSpaceNode.data = leading;
-    if (this.trailingSpaceNode.data !== trailing) this.trailingSpaceNode.data = trailing;
-
-    // Streaming corrections can rewrite an earlier word. Keep the visible slots in
-    // place so a correction or promotion doesn't replay the fade on the whole suffix.
-    const retained = Math.min(this.rendered.length, nextTokens.length);
-    for (let index = 0; index < retained; index++) {
-      const existing = this.rendered[index]!;
-      const next = nextTokens[index]!;
-      if (existing.word !== next.word || existing.space !== next.space) {
-        existing.word = next.word;
-        existing.space = next.space;
-        existing.el.textContent = next.word + next.space;
-      }
-      if (existing.kind !== next.kind) {
-        existing.kind = next.kind;
-        existing.el.dataset.voiceWord = next.kind;
-      }
-    }
-
-    while (this.rendered.length > retained) {
-      this.rendered.pop()!.el.remove();
-    }
-
-    if (nextTokens.length > retained) {
-      const ownerDocument = this.element.ownerDocument;
-      const fragment = ownerDocument.createDocumentFragment();
-      for (let index = retained; index < nextTokens.length; index++) {
-        const token = nextTokens[index]!;
-        const span = ownerDocument.createElement("span");
-        span.className = "composer-voice-live-word";
-        span.dataset.voiceWord = token.kind;
-        if (animate) span.dataset.voiceAnimate = "true";
-        span.textContent = token.word + token.space;
-        fragment.appendChild(span);
-        this.rendered.push({ ...token, el: span });
-      }
-      this.element.insertBefore(fragment, this.caretNode);
-    }
-
-    return true;
-  }
-
-  clear(): void {
-    if (this.leadingSpaceNode.data.length > 0) this.leadingSpaceNode.data = "";
-    if (this.trailingSpaceNode.data.length > 0) this.trailingSpaceNode.data = "";
-    while (this.rendered.length > 0) {
-      this.rendered.pop()!.el.remove();
-    }
-  }
+export function voicePreviewText(
+  preview: SpeechStreamText | null,
+  boundary: VoicePreviewBoundary,
+  retained: number,
+) {
+  const { trimmed, tokens } = tokenizeVoicePreview(preview);
+  const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
+  let pos = leading.length;
+  const words = tokens.map(({ word, space, kind }, index) => {
+    const from = pos;
+    pos += word.length + space.length;
+    return { from, to: pos, kind, animate: index >= retained };
+  });
+  return { text: leading + trimmed + trailing, words };
 }
