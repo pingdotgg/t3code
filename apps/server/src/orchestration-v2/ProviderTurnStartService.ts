@@ -3013,6 +3013,13 @@ export const layer: Layer.Layer<
           (attachment, index, all) =>
             all.findIndex((other) => other.id === attachment.id) === index,
         );
+      const sideChatParentThreadId =
+        activeSideChatHandoffs.length > 0 &&
+        run.freshContext !== true &&
+        contextBoundary === 0 &&
+        projection.thread.lineage.parentThreadId !== null
+          ? projection.thread.lineage.parentThreadId
+          : undefined;
       const sideChatCompactions =
         activeSideChatHandoffs.length > 0 &&
         sideChatHandoff === undefined &&
@@ -3023,18 +3030,40 @@ export const layer: Layer.Layer<
               turnItemStatuses: ["completed"],
             })).turnItems
           : [];
-      const compactionRunOrdinals =
-        sideChatCompactions.length === 0
-          ? undefined
-          : new Map(
-              (yield* fullTurnRecords).runs.flatMap((source) =>
-                source.status === "rolled_back" ||
-                source.freshContext === true ||
-                source.ordinal > run.ordinal
-                  ? []
-                  : [[source.id, source.ordinal] as const],
-              ),
-            );
+      let compactionRunOrdinals: ReadonlyMap<RunId, number> | undefined;
+      if (sideChatCompactions.length > 0) {
+        const projectedRuns = new Map(projection.runs.map((source) => [source.id, source]));
+        const missingRunIds = projection.omittedCompletedRuns
+          ? [
+              ...new Set([
+                ...sideChatCompactions.flatMap((item) =>
+                  item.runId !== null && !projectedRuns.has(item.runId) ? [item.runId] : [],
+                ),
+                ...activeSideChatHandoffs.flatMap((handoff) =>
+                  handoff.delivery?.runId !== undefined &&
+                  !projectedRuns.has(handoff.delivery.runId)
+                    ? [handoff.delivery.runId]
+                    : [],
+                ),
+              ]),
+            ]
+          : [];
+        const extraRuns =
+          missingRunIds.length === 0
+            ? []
+            : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                runIds: missingRunIds,
+              })).runs;
+        compactionRunOrdinals = new Map(
+          [...projection.runs, ...extraRuns].flatMap((source) =>
+            source.status === "rolled_back" ||
+            source.freshContext === true ||
+            source.ordinal > run.ordinal
+              ? []
+              : [[source.id, source.ordinal] as const],
+          ),
+        );
+      }
       // Native IDs are only unique within one provider thread.
       const sideChatDeliveredToTarget = (
         handoff: OrchestrationV2ContextHandoff,
@@ -3052,8 +3081,10 @@ export const layer: Layer.Layer<
           handoff.delivery.runId === undefined
             ? undefined
             : compactionRunOrdinals.get(handoff.delivery.runId);
+        const acknowledged = new Set(handoff.delivery.itemIds);
         return sideChatCompactions.some((item) => {
           if (item.providerThreadId !== targetThread.id || item.runId === null) return false;
+          if (acknowledged.has(item.id)) return false;
           const compacted = compactionRunOrdinals.get(item.runId);
           if (compacted === undefined) return false;
           if (delivered === undefined) return true;
@@ -3477,7 +3508,13 @@ export const layer: Layer.Layer<
                               nativeThreadId,
                               status: "inline" as const,
                               runId: run.id,
-                              itemIds: [],
+                              itemIds: sideChatCompactions
+                                .filter(
+                                  (item) =>
+                                    item.providerThreadId === targetThread.id &&
+                                    item.runId === run.id,
+                                )
+                                .map((item) => item.id),
                             },
                           }),
                         ]),
@@ -3627,6 +3664,7 @@ export const layer: Layer.Layer<
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
+        ...(sideChatParentThreadId === undefined ? {} : { sideChatParentThreadId }),
         providerSessionId,
         session: deliverySession,
         run: runningRun,

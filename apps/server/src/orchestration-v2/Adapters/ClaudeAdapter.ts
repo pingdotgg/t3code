@@ -4286,6 +4286,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly sdkSettings?: ClaudeSdkSettings;
     /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
     readonly environmentKey?: string;
+    readonly sideChatParentThreadId?: ThreadId;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
@@ -4302,6 +4303,9 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    ...(mcpOverrides.sideChatParentThreadId === undefined
+      ? {}
+      : { sideChatParentThreadId: mcpOverrides.sideChatParentThreadId }),
   });
 }
 
@@ -15478,14 +15482,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             turnInput.runtimePolicy,
           );
+          const sideChatParentThreadId = turnInput.sideChatParentThreadId;
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            { ...mcpOverrides, environmentKey },
+            {
+              ...mcpOverrides,
+              environmentKey,
+              ...(sideChatParentThreadId === undefined ? {} : { sideChatParentThreadId }),
+            },
             turnInput.runtimePolicy.workspace,
           );
           const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...mcpOverrides,
             environmentKey,
+            ...(sideChatParentThreadId === undefined ? {} : { sideChatParentThreadId }),
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -15790,10 +15800,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
-            ...(turnInput.appThread.lineage.sideChat === true &&
-            turnInput.appThread.lineage.parentThreadId !== null
-              ? { sideChatParentThreadId: turnInput.appThread.lineage.parentThreadId }
-              : {}),
+            ...(sideChatParentThreadId === undefined ? {} : { sideChatParentThreadId }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
