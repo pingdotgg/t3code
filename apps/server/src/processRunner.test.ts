@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
-import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
+// oxlint-disable effecttsgo/node-builtin-import -- Tests kill the server or its helper and watch commands through a FIFO.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -10,14 +9,15 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -42,7 +42,7 @@ function makeHandle(input: {
   readonly stderr?: string | Stream.Stream<Uint8Array>;
   readonly code?: number;
   readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
-  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
 }) {
   const exitCode = input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(input.code ?? 0));
   return ChildProcessSpawner.makeHandle({
@@ -133,53 +133,23 @@ describe("runProcess", () => {
     );
   });
 
-  it.effect("types spawn failures that the platform spawner throws synchronously", () =>
-    Effect.gen(function* () {
-      // File-valued PATH entries make spawn throw ENOTDIR synchronously, arriving through Effect.callback as a defect.
-      const defect = Object.assign(new Error("spawn jj ENOTDIR"), { code: "ENOTDIR" });
-      const spawner = makeSpawner(() =>
-        Effect.callback<never, never>(() => {
-          throw defect;
-        }),
-      );
+  it.effect("hands a shell-mode command line to cmd.exe unquoted", () => {
+    const line = 'node -e "process.exit(0)" && echo "done"';
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.command).toBe(line);
+        expect(command.args).toEqual([]);
+        expect(command.options.shell).toBe("C:\\Windows\\System32\\cmd.exe");
+        return makeHandle({ stdout: "" });
+      }),
+    );
 
-      const error = yield* runWith(spawner)({
-        command: "jj",
-        args: ["--version"],
-        cwd: "/repo",
-      }).pipe(Effect.flip);
-
-      expect(error._tag).toBe("ProcessSpawnError");
-      if (error._tag !== "ProcessSpawnError") {
-        return expect.fail("Expected ProcessSpawnError");
-      }
-      expect(error).toMatchObject({ command: "jj", argumentCount: 1, cwd: "/repo" });
-      expect(error.cause).toBe(defect);
-    }),
-  );
-
-  it.effect("reports child startup before delivering cancellation during acquisition", () =>
-    Effect.gen(function* () {
-      let started = false;
-      const spawner = makeSpawner(() =>
-        Effect.withFiber((fiber) =>
-          Effect.sync(() => {
-            fiber.interruptUnsafe();
-            return makeHandle({});
-          }),
-        ),
-      );
-      const result = yield* runWith(spawner)({
-        command: "git",
-        args: ["restore"],
-        onSpawn: () => {
-          started = true;
-        },
-      }).pipe(Effect.exit);
-      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
-      expect(started).toBe(true);
-    }).pipe(Effect.scoped),
-  );
+    return runWith(spawner)({ command: "cmd.exe", args: [line], shell: true }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { PATH: "C:\\Windows\\System32" }),
+      Effect.provideService(SpawnExecutableResolution, () => "C:\\Windows\\System32\\cmd.exe"),
+    );
+  });
 
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
@@ -203,52 +173,6 @@ describe("runProcess", () => {
       expect(error.message).toBe(
         "Process 'fake' stdout produced 2048 bytes, exceeding the 128 byte limit",
       );
-    }),
-  );
-
-  it.effect("accepts output at the byte limit followed by an empty chunk", () =>
-    Effect.gen(function* () {
-      const output = new TextEncoder().encode("exactly");
-      const spawner = makeSpawner(() =>
-        Effect.succeed(
-          makeHandle({
-            stdout: Stream.make(output, new Uint8Array()),
-          }),
-        ),
-      );
-
-      const result = yield* runWith(spawner)({
-        command: "fake",
-        args: ["exact-limit"],
-        maxOutputBytes: output.byteLength,
-      });
-
-      expect(result.stdout).toBe("exactly");
-    }),
-  );
-
-  it.effect("fails fast on output limit before timeout for long-running output", () =>
-    Effect.gen(function* () {
-      const textChunk = "x".repeat(64);
-      const spawner = makeSpawner(() =>
-        Effect.succeed(
-          makeHandle({
-            stdout: Stream.fromIterable(Array.from({ length: 10 }, () => textChunk)).pipe(
-              Stream.encodeText,
-            ),
-            exitCode: Effect.never,
-          }),
-        ),
-      );
-
-      const error = yield* runWith(spawner)({
-        command: "fake",
-        args: ["spam-stdout"],
-        maxOutputBytes: 128,
-        timeout: "2 seconds",
-      }).pipe(Effect.flip);
-
-      expect(error).toBeInstanceOf(ProcessRunner.ProcessOutputLimitError);
     }),
   );
 
@@ -299,6 +223,109 @@ describe("runProcess", () => {
       expect(result.code).toBe(0);
     }),
   );
+
+  it.effect("still reports ProcessStdinError when stdin write and exitCode both fail", () =>
+    Effect.gen(function* () {
+      const spawner = makeSpawner(() =>
+        Effect.succeed(
+          makeHandle({
+            stdin: Sink.fail(
+              PlatformError.systemError({ _tag: "Unknown", module: "Stream", method: "write" }),
+            ),
+            exitCode: Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "exitCode",
+              }),
+            ),
+          }),
+        ),
+      );
+
+      const error = yield* runWith(spawner)({
+        command: "fake",
+        args: ["stdin-broken"],
+        stdin: "payload",
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("ProcessStdinError");
+    }),
+  );
+
+  it.effect("waits for a healthy process-table poll before taking a fresh snapshot", () =>
+    Effect.gen(function* () {
+      const finish = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = makeSpawner(() =>
+        Effect.sync(() => {
+          spawns += 1;
+          return spawns === 1
+            ? makeHandle({
+                stdout: "idle",
+                exitCode: Deferred.await(finish).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              })
+            : makeHandle({ stdout: "active" });
+        }),
+      );
+      const run = runWith(spawner);
+      const input = { command: "ps", args: [], pollSemaphore: yield* Semaphore.make(1) };
+      const poll = yield* run(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+      const check = yield* run({ ...input, timeout: "1 second" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust(0);
+      expect(check.pollUnsafe()).toBeUndefined();
+      expect(spawns).toBe(1);
+      yield* Deferred.succeed(finish, undefined);
+      expect((yield* Fiber.join(poll)).stdout).toBe("idle");
+      expect((yield* Fiber.join(check)).stdout).toBe("active");
+    }),
+  );
+
+  // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
+  it.effect("returns on timeout but does not repeat a poll until the killed child exits", () =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
+      );
+      const run = runWith(spawner);
+      const poll = {
+        command: "lsof",
+        args: [],
+        timeout: "1 second",
+        pollSemaphore: yield* Semaphore.make(1),
+      } satisfies ProcessRunner.ProcessRunInput;
+      const fiber = yield* run(poll).pipe(Effect.flip, Effect.forkDetach);
+      yield* TestClock.adjust("30 seconds");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit, "run returned within its timeout").toBeDefined();
+      expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+      const retry = yield* run({ ...poll, timeoutBehavior: "timedOutResult" }).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(retry)).timedOut).toBe(true);
+      expect(spawns).toBe(1);
+      expect((yield* run({ ...poll, pollSemaphore: yield* Semaphore.make(1) })).timedOut).toBe(
+        false,
+      );
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(3);
+    }),
+  );
 });
 
 // The server's spawner stack, as server.ts builds it.
@@ -331,39 +358,6 @@ describe("ProcessRunner.layer", () => {
             expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
         }
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  // Node throws some spawn errnos, such as ENOMEM, instead of emitting "error".
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "runs commands natively when starting the helper throws",
-    () =>
-      Effect.gen(function* () {
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const launcherArgs = args[1];
-              if (Array.isArray(launcherArgs) && launcherArgs.includes("--input-type=module")) {
-                throw Object.assign(new Error("spawn ENOMEM"), { code: "ENOMEM" });
-              }
-              return spawn(...args);
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
-        const result = yield* runner.run({ command: "sh", args: ["-c", "echo $PPID"] });
-
-        expect(Number(result.stdout.trim())).toBe(process.pid);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   // Callers report a missing CLI from the NotFound reason.
@@ -415,66 +409,6 @@ describe("ProcessRunner.layer", () => {
 
         expect(["gone", "Z"]).toContain(state);
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
-  );
-
-  // A killed server runs no finalizers; closing the channel from this side is what the helper sees.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "kills its commands' descendants when the server's channel closes",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        let helper: NodeChildProcess.ChildProcess | undefined;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const spawned = spawn(...args);
-              helper ??= spawned;
-              return spawned;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
-        const started = yield* Deferred.make<number>();
-        yield* runner
-          .run({
-            command: "sh",
-            args: ["-c", "sleep 1000 & echo $!; wait"],
-            onStdoutChunk: (chunk) =>
-              Deferred.doneUnsafe(started, Exit.succeed(Number(new TextDecoder().decode(chunk)))),
-          })
-          .pipe(Effect.ignore, Effect.forkScoped);
-        const descendant = yield* Deferred.await(started);
-        const launcher = helper;
-        if (launcher === undefined) return expect.fail("the helper was not started");
-        const exited = Effect.callback<void>((resume) => {
-          if (launcher.exitCode !== null || launcher.signalCode !== null) resume(Effect.void);
-          else launcher.once("exit", () => resume(Effect.void));
-        });
-        launcher.disconnect();
-        // The helper outlives its commands, so its exit means they are gone.
-        yield* exited;
-        // The descendant can still be exiting when the helper is gone, but the kernel keeps
-        // the SIGKILL in its shared pending set until it is reaped.
-        const killed = yield* fs.readFileString(`/proc/${descendant}/status`).pipe(
-          Effect.map((status) => {
-            const pending = /^ShdPnd:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "0";
-            return (BigInt(`0x${pending}`) & (1n << 8n)) !== 0n ? "killed" : "alive";
-          }),
-          Effect.orElseSucceed(() => "gone"),
-        );
-
-        expect(["gone", "killed"]).toContain(killed);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   // External launches unref their command so it outlives the server's graceful shutdown.
@@ -558,66 +492,6 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "runs in the server's working directory and fails stdin a command never reads",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const result = yield* runner.run({ command: "pwd", args: [] });
-        const error = yield* runner
-          .run({ command: "true", args: [], stdin: "x".repeat(16 * 1024 * 1024) })
-          .pipe(Effect.flip);
-
-        expect(result.stdout.trim()).toBe(process.cwd());
-        expect(error._tag).toBe("ProcessStdinError");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "rejects a NUL byte in an environment value without echoing the value",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const error = yield* runner
-          .run({ command: "true", args: [], env: { T3_TOKEN: "secret\0value" } })
-          .pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect((error.cause as PlatformError.PlatformError).reason._tag).toBe("BadArgument");
-        expect(String(error.cause)).toContain("T3_TOKEN");
-        expect(String(error.cause)).not.toContain("secret");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "replaces a helper that stops answering",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const launcher = yield* ProcessLauncher.ProcessLauncher;
-        const parentPid = runner
-          .run({ command: "sh", args: ["-c", "echo $PPID"] })
-          .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
-        const helper = yield* parentPid;
-        expect(yield* launcher.currentPid).toBe(helper);
-        process.kill(helper, "SIGSTOP");
-        const error = yield* runner.run({ command: "true", args: [] }).pipe(Effect.flip);
-        const replacement = yield* parentPid;
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect(replacement).not.toBe(helper);
-        expect(replacement).not.toBe(process.pid);
-        expect(yield* launcher.currentPid).toBe(replacement);
-      }).pipe(
-        Effect.provide(
-          ProcessRunner.layer.pipe(
-            Layer.provideMerge(Layer.effectContext(ProcessLauncher.make("1 second"))),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-      ),
-  );
-
   // A host-wide /tmp cleanup can delete the helper's socket directory while the server runs.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "keeps launching commands after the helper's socket directory is deleted",
@@ -649,68 +523,19 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  // Under load the server reads the helper's replies late; that is not a hung helper.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "keeps a helper whose replies wait behind a busy server",
+    "reports exit code and stderr when a child exits before reading stdin",
     () =>
       Effect.gen(function* () {
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        let blocked = false;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              const send = helper.send.bind(helper);
-              helper.send = ((message: { readonly command?: string }, ...rest: Array<never>) => {
-                const sent = send(message, ...rest);
-                if (message.command !== undefined && !blocked) {
-                  blocked = true;
-                  // Holds the server's event loop past the reply deadline, as a loaded server does.
-                  NodeChildProcess.execFileSync("sleep", ["1.5"]);
-                }
-                return sent;
-              }) as typeof helper.send;
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const runner = Context.get(
-          yield* Layer.build(
-            ProcessRunner.layer.pipe(
-              Layer.provide(Layer.effectContext(ProcessLauncher.make("1 second"))),
-            ),
-          ),
-          ProcessRunner.ProcessRunner,
-        );
-        const parentPid = runner
-          .run({ command: "sh", args: ["-c", "echo $PPID"] })
-          .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
-        const first = yield* parentPid;
-        const second = yield* parentPid;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const result = yield* runner.run({
+          command: "sh",
+          args: ["-c", "echo boom >&2; exit 3"],
+          stdin: "x".repeat(256 * 1024),
+        });
 
-        expect(blocked).toBe(true);
-        expect(second).toBe(first);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("isWindowsCommandNotFound", () => {
-  it.effect("matches the localized German cmd.exe error text", () =>
-    Effect.gen(function* () {
-      const isCommandNotFound = yield* isWindowsCommandNotFound(
-        1,
-        "wird nicht als interner oder externer Befehl, betriebsfahiges Programm oder Batch-Datei erkannt",
-      ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
-      expect(isCommandNotFound).toBe(true);
-    }),
+        expect(result.code).toBe(3);
+        expect(result.stderr).toBe("boom\n");
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 });

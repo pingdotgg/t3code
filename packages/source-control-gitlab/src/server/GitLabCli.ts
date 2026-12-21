@@ -322,6 +322,8 @@ export class GitLabCli extends Context.Service<
       readonly source?: SourceControlProvider.SourceControlRefSelector;
       readonly state: "open" | "closed" | "merged" | "all";
       readonly limit?: number;
+      /** `group/project` to list from instead of the project glab resolves for the checkout. */
+      readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<GitLabMergeRequestSummary>, GitLabCliError>;
 
     readonly getMergeRequest: (input: {
@@ -338,6 +340,7 @@ export class GitLabCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createMergeRequest: (input: {
@@ -400,7 +403,7 @@ const decodeGitLabDefaultBranch = Schema.decodeEffect(
 const decodeGitLabNamespace = Schema.decodeEffect(Schema.fromJsonString(RawGitLabNamespaceSchema));
 
 function normalizeRepositoryCloneUrls(
-  raw: Schema.Schema.Type<typeof RawGitLabRepositoryCloneUrlsSchema>,
+  raw: typeof RawGitLabRepositoryCloneUrlsSchema.Type,
 ): GitLabRepositoryCloneUrls {
   return {
     nameWithOwner: raw.path_with_namespace,
@@ -480,15 +483,16 @@ function parseRepositoryLookup(repository: string): {
   }
 }
 
-// glab prints a missing project or merge request as a bare 404, and an expired
+// glab prints a missing project or merge request as `404 ... Not Found (HTTP 404)`, and an expired
 // OAuth login as an `invalid_grant` refresh failure without suggesting `glab auth login`.
+// A bare "404" is not enough: connection errors echo the request URL, which can contain those digits.
 const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null => {
   const normalized = stderr.toLowerCase();
   if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
     return "authentication";
   }
 
-  if (normalized.includes("not found") || normalized.includes("404")) {
+  if (normalized.includes("not found") || normalized.includes("(http 404)")) {
     return "not-found";
   }
 
@@ -644,20 +648,36 @@ export const make = Effect.gen(function* () {
       const items: GitLabMergeRequestSummary[] = [];
       const sourceProjectPaths = input.source?.owner ? new Map<number, string | null>() : null;
       while (items.length < limit) {
+        // `glab mr list --repo` resolves a bare path on glab's default host; `glab api` keeps
+        // the checkout's host, and lists the same JSON.
+        const args =
+          input.repository === undefined
+            ? [
+                "mr",
+                "list",
+                "--source-branch",
+                sourceRefName(input),
+                ...stateArgs(input.state),
+                "--per-page",
+                String(pageSize),
+                ...(page > 1 ? ["--page", String(page)] : []),
+                "--output",
+                "json",
+              ]
+            : [
+                "api",
+                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
+                  {
+                    source_branch: sourceRefName(input),
+                    state: input.state === "open" ? "opened" : input.state,
+                    per_page: String(pageSize),
+                    page: String(page),
+                  },
+                )}`,
+              ];
         const result = yield* execute({
           cwd: input.cwd,
-          args: [
-            "mr",
-            "list",
-            "--source-branch",
-            sourceRefName(input),
-            ...stateArgs(input.state),
-            "--per-page",
-            String(pageSize),
-            ...(page > 1 ? ["--page", String(page)] : []),
-            "--output",
-            "json",
-          ],
+          args,
           maxOutputBytes: MERGE_REQUEST_LIST_MAX_BYTES,
         });
         if (result.stdoutTruncated && pageSize > 1) {
@@ -768,10 +788,20 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
+      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
+      const useEnvironment = input.expectedHost?.includes(":");
+      const api =
+        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      // Pinning the default must not relax the checkout's environment-token precautions.
+      const target = {
+        cwd: input.cwd,
+        host: useEnvironment ? input.expectedHost : undefined,
+        callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
+      };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
         ? execute({
-            cwd: input.cwd,
-            args: ["api", `namespaces/${encodeURIComponent(namespacePath)}`],
+            ...target,
+            args: [...api, `namespaces/${encodeURIComponent(namespacePath)}`],
           }).pipe(
             Effect.map((result) => result.stdout.trim()),
             Effect.flatMap((raw) =>
@@ -795,9 +825,9 @@ export const make = Effect.gen(function* () {
       return namespaceId.pipe(
         Effect.flatMap((resolvedNamespaceId) =>
           execute({
-            cwd: input.cwd,
+            ...target,
             args: [
-              "api",
+              ...api,
               "--method",
               "POST",
               "projects",

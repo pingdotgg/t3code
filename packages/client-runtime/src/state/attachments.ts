@@ -1,4 +1,5 @@
 import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   WS_METHODS,
   type AttachmentCreateUploadUrlInput,
@@ -9,7 +10,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -206,19 +208,50 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-export function formatAttachmentSize(sizeBytes: number, resolve: M = mFallback): string {
+/**
+ * A server offers more than the usual cap to a client on a direct route. A client takes the
+ * offer only when it can stream the file and its own route is direct.
+ */
+export function directFileAttachmentUploadBytes(
+  advertisedMaxUploadBytes: number,
+  directRoute: boolean,
+): number {
+  return directRoute
+    ? Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES)
+    : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
+}
+
+const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
+export function formatAttachmentSize(
+  sizeBytes: number,
+  resolve: M = mSource,
+  locale: string | undefined,
+): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  return kilobytes >= 1024
-    ? resolve(msg`${{ size: (sizeBytes / (1024 * 1024)).toFixed(1) }} MB`)
-    : resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return resolve(msg`${{ size }} KB`);
+  }
+  let format = megabyteFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    megabyteFormats.set(locale, format);
+  }
+  return resolve(msg`${{ size: format.format(sizeBytes / (1024 * 1024)) }} MB`);
 }
 
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
@@ -235,4 +268,21 @@ export function fileAttachmentTooLargeMessage(
             )}`,
           );
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
+}
+
+/**
+ * The type a previewed file is added to a draft with: what its source reported, except that an
+ * image reported as nothing or as a generic type takes the type its first bytes show.
+ */
+export function previewFileMimeType(input: {
+  readonly kind: "image" | "video";
+  readonly reportedType: string;
+  readonly head: Uint8Array;
+}): string {
+  const reported = input.reportedType.split(";", 1)[0]?.trim() ?? "";
+  const sniffed =
+    input.kind === "image" && (reported === "" || GENERIC_MIME_TYPES.has(reported))
+      ? imageMimeTypeFromBytes(input.head)
+      : null;
+  return sniffed ?? reported;
 }
