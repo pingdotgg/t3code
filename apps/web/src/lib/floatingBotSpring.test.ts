@@ -5,13 +5,18 @@ import {
   buildFloatingBotGlassFrame,
   computeFloatingBotFeedFade,
   computeFloatingBotOpenVisuals,
+  FLOATING_BOT_FIT_GROW_INTERVAL_MS,
+  FLOATING_BOT_FIT_SETTLE_MS,
+  FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
+  FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH,
+  FLOATING_BOT_WIDE_CONTENT_WIDTH,
   floatingBotFeedMaskProperties,
   floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
-  FLOATING_BOT_FIT_GROW_INTERVAL_MS,
-  FLOATING_BOT_FIT_SETTLE_MS,
+  floatingBotTargetContentSize,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
+  resolveFloatingBotWorkLayout,
   stepSpring,
   type FloatingBotFit,
   type FloatingBotFitInput,
@@ -107,14 +112,16 @@ describe("floatingBotSpring", () => {
         { role: "bubble", x: 92, y: 180, width: 300, height: 40, cornerRadius: 16 },
         // The dock below the feed
         { role: "composer", x: 12, y: 288, width: 380, height: 48, cornerRadius: 20 },
+        // The right work sidebar panel stays fixed chrome outside the feed mask
+        { role: "panel", x: 402, y: 58, width: 320, height: 278, cornerRadius: 20 },
       ],
       feedClip: {
         top: 40,
         bottom: 280,
         fade: computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 0 }),
       },
-      box: { x: 12, y: 24, width: 380, height: 312 },
-      backdrop: { x: 6, y: 18, width: 392, height: 324, cornerRadius: 30 },
+      box: { x: 12, y: 24, width: 710, height: 312 },
+      backdrop: { x: 6, y: 18, width: 722, height: 324, cornerRadius: 30 },
       fitHeight: null,
       openOpacity: 1,
       isDark: true,
@@ -123,6 +130,7 @@ describe("floatingBotSpring", () => {
     expect(frame.isDark).toBe(true);
     expect(frame.rects).toEqual([
       { x: 12, y: 288, width: 380, height: 48, cornerRadius: 20, opacity: 1 },
+      { x: 402, y: 58, width: 320, height: 278, cornerRadius: 20, opacity: 1 },
     ]);
     // Bubbles ordered newest-to-oldest so dense threads keep the bottom bubbles' glass
     expect(frame.feedRects).toEqual([
@@ -139,9 +147,9 @@ describe("floatingBotSpring", () => {
       fadeOutEnd: 302,
     });
     // The air between and above the bubbles takes the mouse too, so a press there moves the panel
-    expect(frame.interactiveRect).toEqual({ x: 12, y: 24, width: 380, height: 312 });
+    expect(frame.interactiveRect).toEqual({ x: 12, y: 24, width: 710, height: 312 });
     // The pointer is in the box, so the fill behind the islands follows its outline
-    expect(frame.backdrop).toEqual({ x: 6, y: 18, width: 392, height: 324, cornerRadius: 30 });
+    expect(frame.backdrop).toEqual({ x: 6, y: 18, width: 722, height: 324, cornerRadius: 30 });
 
     // Dense stacks (>40 rects) always retain the pending card, the dock, and the newest bubbles
     const denseFrame = buildFloatingBotGlassFrame({
@@ -342,5 +350,61 @@ describe("floatingBotSpring", () => {
         },
       ]),
     ).toBeNull();
+  });
+
+  it("resolves side-by-side wide layout vs narrow toggled panel and target sizing for the work sidebar", () => {
+    expect(resolveFloatingBotWorkLayout(380, false)).toEqual({
+      mode: "narrow",
+      sidebarVisible: false,
+      narrowOverlay: false,
+      sidebarWidth: 380,
+    });
+    expect(resolveFloatingBotWorkLayout(380, true)).toEqual({
+      mode: "narrow",
+      sidebarVisible: true,
+      narrowOverlay: true,
+      sidebarWidth: 380,
+    });
+    expect(resolveFloatingBotWorkLayout(FLOATING_BOT_WIDE_CONTENT_WIDTH - 1, true).mode).toBe(
+      "narrow",
+    );
+    expect(resolveFloatingBotWorkLayout(FLOATING_BOT_WIDE_CONTENT_WIDTH, true)).toEqual({
+      mode: "wide",
+      sidebarVisible: true,
+      narrowOverlay: false,
+      sidebarWidth: 294,
+    });
+    expect(resolveFloatingBotWorkLayout(900, true).sidebarWidth).toBe(340);
+
+    // Opening the sidebar auto-widens and auto-heightens a compact default panel.
+    expect(
+      floatingBotTargetContentSize({ width: 380, height: 320 }, false, {
+        workAutoWidened: true,
+        workAutoHeightened: true,
+      }),
+    ).toEqual({
+      width: FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH,
+      height: FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
+    });
+    // Expanding while widened preserves the widened width and grows height to expanded preset.
+    expect(
+      floatingBotTargetContentSize({ width: 380, height: 320 }, true, {
+        workAutoWidened: true,
+        workAutoHeightened: false,
+      }),
+    ).toEqual({
+      width: FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH,
+      height: 572,
+    });
+    // Already-wide panels keep their user width.
+    expect(
+      floatingBotTargetContentSize({ width: 700, height: 520 }, false, {
+        workAutoWidened: true,
+        workAutoHeightened: true,
+      }),
+    ).toEqual({
+      width: 700,
+      height: 520,
+    });
   });
 });

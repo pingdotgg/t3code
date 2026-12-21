@@ -8,7 +8,11 @@ import {
 import { create } from "zustand";
 
 import { isElectron } from "./env";
-import { floatingBotTargetContentSize } from "./lib/floatingBotSpring";
+import {
+  FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
+  FLOATING_BOT_WIDE_CONTENT_WIDTH,
+  floatingBotTargetContentSize,
+} from "./lib/floatingBotSpring";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
@@ -35,6 +39,12 @@ interface FloatingBotState {
   readonly size: FloatingBotContentSize;
   /** Dragged down to minimum: hides the feed and fits the window to the composer alone. */
   readonly composerOnly: boolean;
+  /** Whether the right-hand work panel (agents, questions, to-dos, tokens) is open. */
+  readonly workOpen: boolean;
+  /** True when opening the work panel widened a narrow window so closing shrinks it back. */
+  readonly workAutoWidened: boolean;
+  /** True when opening the work panel heightened a compact window so closing restores height. */
+  readonly workAutoHeightened: boolean;
   readonly nativeGlassKind: FloatingBotNativeGlassKind;
   readonly surface: FloatingBotSurface | null;
   /** The screen edges a throw left the desktop panel against, showing as a button; null while whole. */
@@ -43,6 +53,22 @@ interface FloatingBotState {
 
 const SIZE_STORAGE_KEY = "t3code:floating-bot-size:v1";
 const COMPOSER_ONLY_STORAGE_KEY = "t3code:floating-bot-composer-only:v1";
+const WORK_OPEN_STORAGE_KEY = "t3code:floating-bot-work-open:v1";
+
+function readStoredWorkOpen(): boolean {
+  try {
+    return window.localStorage.getItem(WORK_OPEN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredWorkOpen(workOpen: boolean): void {
+  try {
+    if (workOpen) window.localStorage.setItem(WORK_OPEN_STORAGE_KEY, "1");
+    else window.localStorage.removeItem(WORK_OPEN_STORAGE_KEY);
+  } catch {}
+}
 
 function readStoredComposerOnly(): boolean {
   try {
@@ -81,12 +107,19 @@ function readStoredSize(): FloatingBotContentSize {
   return FLOATING_BOT_DEFAULT_CONTENT_SIZE;
 }
 
+const initialSize = readStoredSize();
+const initialComposerOnly = readStoredComposerOnly();
+const initialWorkOpen = !initialComposerOnly && readStoredWorkOpen();
+
 export const useFloatingBotStore = create<FloatingBotState>(() => ({
   open: false,
   mounted: false,
   expanded: false,
-  size: readStoredSize(),
-  composerOnly: readStoredComposerOnly(),
+  size: initialSize,
+  composerOnly: initialComposerOnly,
+  workOpen: initialWorkOpen,
+  workAutoWidened: initialWorkOpen && initialSize.width < FLOATING_BOT_WIDE_CONTENT_WIDTH,
+  workAutoHeightened: initialWorkOpen && initialSize.height < FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
   nativeGlassKind: "none",
   surface: null,
   stash: null,
@@ -300,8 +333,12 @@ export async function openFloatingBot(options?: { readonly expanded?: boolean })
       expanded: nextExpanded,
       stash: null,
     });
+    const current = useFloatingBotStore.getState();
     await window.desktopBridge.resizeFloatingBot?.(
-      floatingBotTargetContentSize(useFloatingBotStore.getState().size, nextExpanded),
+      floatingBotTargetContentSize(current.size, nextExpanded, {
+        workAutoWidened: current.workAutoWidened,
+        workAutoHeightened: current.workAutoHeightened,
+      }),
     );
     if (generation !== openGeneration || !useFloatingBotStore.getState().open) return false;
 
@@ -353,7 +390,14 @@ export async function toggleFloatingBot(): Promise<boolean> {
 }
 
 export function setFloatingBotExpanded(expanded: boolean): void {
-  const { expanded: prev, size, stash, composerOnly } = useFloatingBotStore.getState();
+  const {
+    expanded: prev,
+    size,
+    stash,
+    composerOnly,
+    workAutoWidened,
+    workAutoHeightened,
+  } = useFloatingBotStore.getState();
   // A stash button sits in the window's box at a screen edge; resizing the box would move it.
   if (stash !== null) return;
   if (composerOnly) {
@@ -362,8 +406,51 @@ export function setFloatingBotExpanded(expanded: boolean): void {
   }
   useFloatingBotStore.setState({ expanded });
   if (prev !== expanded && isElectron) {
-    void window.desktopBridge?.resizeFloatingBot?.(floatingBotTargetContentSize(size, expanded));
+    void window.desktopBridge?.resizeFloatingBot?.(
+      floatingBotTargetContentSize(size, expanded, { workAutoWidened, workAutoHeightened }),
+    );
   }
+}
+
+export function setFloatingBotWorkOpen(workOpen: boolean): void {
+  const state = useFloatingBotStore.getState();
+  if (state.stash !== null) return;
+  if (workOpen && state.composerOnly) {
+    setFloatingBotComposerOnly(false);
+  }
+  if (state.workOpen === workOpen && (!workOpen || !state.composerOnly)) return;
+
+  const nextAutoWidened = workOpen && state.size.width < FLOATING_BOT_WIDE_CONTENT_WIDTH;
+  const nextAutoHeightened =
+    workOpen && !state.expanded && state.size.height < FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT;
+
+  const prevTarget = floatingBotTargetContentSize(state.size, state.expanded, {
+    workAutoWidened: state.workAutoWidened,
+    workAutoHeightened: state.workAutoHeightened,
+  });
+  const nextTarget = floatingBotTargetContentSize(state.size, state.expanded, {
+    workAutoWidened: nextAutoWidened,
+    workAutoHeightened: nextAutoHeightened,
+  });
+
+  useFloatingBotStore.setState({
+    workOpen,
+    workAutoWidened: nextAutoWidened,
+    workAutoHeightened: nextAutoHeightened,
+  });
+  writeStoredWorkOpen(workOpen);
+
+  if (
+    isElectron &&
+    (prevTarget.width !== nextTarget.width || prevTarget.height !== nextTarget.height)
+  ) {
+    void window.desktopBridge?.resizeFloatingBot?.(nextTarget);
+  }
+}
+
+export function toggleFloatingBotWork(): void {
+  const state = useFloatingBotStore.getState();
+  setFloatingBotWorkOpen(state.composerOnly || !state.workOpen);
 }
 
 /** The desktop panel's current content size, read before an edge drag starts. */
@@ -385,16 +472,27 @@ export async function commitFloatingBotResize(
   if (state.composerOnly) {
     if (size.width === state.size.width) return;
     const nextSize = { width: size.width, height: state.size.height };
-    useFloatingBotStore.setState({ size: nextSize });
+    useFloatingBotStore.setState({ size: nextSize, workAutoWidened: false });
     try {
       window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(nextSize));
     } catch {}
     return;
   }
-  if (before !== null && before.width === size.width && before.height === size.height) return;
-  useFloatingBotStore.setState({ size, expanded: false });
+  const widthChanged = before === null || before.width !== size.width;
+  const heightChanged = before === null || before.height !== size.height;
+  if (!widthChanged && !heightChanged) return;
+  const nextSize: FloatingBotContentSize = {
+    width: widthChanged ? size.width : state.size.width,
+    height: heightChanged ? size.height : state.size.height,
+  };
+  useFloatingBotStore.setState({
+    size: nextSize,
+    expanded: heightChanged ? false : state.expanded,
+    workAutoWidened: widthChanged ? false : state.workAutoWidened,
+    workAutoHeightened: heightChanged ? false : state.workAutoHeightened,
+  });
   try {
-    window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(size));
+    window.localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify(nextSize));
   } catch {}
 }
 

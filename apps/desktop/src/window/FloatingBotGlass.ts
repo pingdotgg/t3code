@@ -444,40 +444,47 @@ export function floatingBotGestureStartBox(
 }
 
 /**
- * Resizes the panel for the height toggle. Growing extends upward from the composer when there is
- * room, downward when the panel sits near the menu bar, and otherwise takes the space the screen
- * has. Shrinking returns to `collapsedY`, the top the panel had before it grew, so an expansion
- * the screen squeezed does not leave the panel where the screen pushed it.
+ * Resizes the panel for height and sidebar toggles, extending up/right when room exists and
+ * clamping onto the display otherwise. Shrinking restores `collapsedX` / `collapsedY` so squeezed
+ * expansions never ratchet across toggles.
  */
 export function computeFloatingBotResizedBounds(
   currentBounds: FloatingBotRect,
   content: FloatingBotContentSize,
   area: FloatingBotRect,
   collapsedY: number | null = null,
+  collapsedX: number | null = null,
 ): FloatingBotRect {
   const { width, height } = floatingBotPanelSize(content, area);
-  const delta = height - currentBounds.height;
+  const deltaY = height - currentBounds.height;
   const areaBottom = area.y + area.height;
   const topGap = Math.max(0, currentBounds.y - area.y);
   const bottomGap = Math.max(0, areaBottom - (currentBounds.y + currentBounds.height));
   const nearerTop = topGap <= bottomGap;
 
   let desiredY = currentBounds.y;
-  if (delta > 0) {
-    if (currentBounds.y - delta >= area.y) {
-      desiredY = currentBounds.y - delta;
+  if (deltaY > 0) {
+    if (currentBounds.y - deltaY >= area.y) {
+      desiredY = currentBounds.y - deltaY;
     } else if (currentBounds.y + height > areaBottom) {
       desiredY = nearerTop ? area.y : areaBottom - height;
     }
-  } else if (delta < 0) {
-    desiredY = collapsedY ?? (nearerTop ? currentBounds.y : currentBounds.y - delta);
+  } else if (deltaY < 0) {
+    desiredY = collapsedY ?? (nearerTop ? currentBounds.y : currentBounds.y - deltaY);
   }
 
-  const clamped = clampFloatingBotPosition(
-    { x: currentBounds.x, y: desiredY },
-    { width, height },
-    area,
-  );
+  const deltaX = width - currentBounds.width;
+  const areaRight = area.x + area.width;
+  let desiredX = currentBounds.x;
+  if (deltaX > 0) {
+    if (currentBounds.x + width > areaRight) {
+      desiredX = Math.max(area.x, areaRight - width);
+    }
+  } else if (deltaX < 0) {
+    desiredX = collapsedX ?? currentBounds.x;
+  }
+
+  const clamped = clampFloatingBotPosition({ x: desiredX, y: desiredY }, { width, height }, area);
   return { x: clamped.x, y: clamped.y, width, height };
 }
 

@@ -500,6 +500,7 @@ export const make = Effect.gen(function* () {
   let floatingBotGlass: FloatingBotNativeGlass | null = null;
   let floatingBotGlassReady: Promise<FloatingBotNativeGlass> | null = null;
   const floatingBotOffsetByDisplay = new Map<number, FloatingBotPoint>();
+  const floatingBotCollapsedXByDisplay = new Map<number, number>();
   const floatingBotCollapsedYByDisplay = new Map<number, number>();
   let floatingBotTargetSize: FloatingBotContentSize = FLOATING_BOT_DEFAULT_CONTENT_SIZE;
   let floatingBotIgnoreMouse = false;
@@ -679,7 +680,8 @@ export const make = Effect.gen(function* () {
     ) {
       gesture.moved = true;
       gesture.last = next;
-      // The panel left the place it was expanded at, so there is no top to collapse back to.
+      // The panel left the place it was expanded at, so there is no origin to collapse back to.
+      floatingBotCollapsedXByDisplay.clear();
       floatingBotCollapsedYByDisplay.clear();
       landed = floatingBotPlacement.place(
         panel,
@@ -694,6 +696,7 @@ export const make = Effect.gen(function* () {
   };
   const startFloatingBotFlight = (flight: FloatingBotThrow) => {
     const generation = ++floatingBotFlightGeneration;
+    floatingBotCollapsedXByDisplay.clear();
     floatingBotCollapsedYByDisplay.clear();
     floatingBotPlacement.holdForThrow();
     const startedAt = performance.now();
@@ -835,6 +838,7 @@ export const make = Effect.gen(function* () {
           headroom: floatingBotPlacement.getHeadroom(),
         });
     if (recovered === null) return;
+    floatingBotCollapsedXByDisplay.clear();
     floatingBotCollapsedYByDisplay.clear();
     floatingBotPlacement.place(panel, recovered, floatingBotPlacement.fitHeadroomFor(recovered), {
       onLanded: (landed) => rememberFloatingBotOffset(nearest, landed),
@@ -1419,6 +1423,7 @@ export const make = Effect.gen(function* () {
         floatingBotPlacement.resetForNewWindow(popout.getBounds());
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
+        floatingBotCollapsedXByDisplay.clear();
         floatingBotCollapsedYByDisplay.clear();
         // Fixed HUD panel stays at 100% zoom so CSS geometry matches DIP native glass & hit-testing.
         popout.webContents.setZoomLevel(0);
@@ -1463,6 +1468,7 @@ export const make = Effect.gen(function* () {
             stopFloatingBotGesture();
             stopFloatingBotHoverWatch();
             floatingBotIgnoreMouse = false;
+            floatingBotCollapsedXByDisplay.clear();
             floatingBotCollapsedYByDisplay.clear();
             floatingBotWindow = null;
             floatingBotPanel = null;
@@ -2285,11 +2291,17 @@ export const make = Effect.gen(function* () {
           size,
           floatingBotPlacementArea(display.workArea),
           floatingBotCollapsedYByDisplay.get(display.id) ?? null,
+          floatingBotCollapsedXByDisplay.get(display.id) ?? null,
         );
         if (resized.height > box.height) {
           floatingBotCollapsedYByDisplay.set(display.id, box.y);
         } else if (resized.height < box.height) {
           floatingBotCollapsedYByDisplay.delete(display.id);
+        }
+        if (resized.width > box.width) {
+          floatingBotCollapsedXByDisplay.set(display.id, box.x);
+        } else if (resized.width < box.width) {
+          floatingBotCollapsedXByDisplay.delete(display.id);
         }
         if (
           box.x === resized.x &&

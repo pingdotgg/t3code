@@ -171,6 +171,7 @@ export function FloatingBotComposer({
   draggable,
   dragHandlers,
   menu,
+  workToggle,
   closeButton,
   onOptimisticMessage,
   onRemoveOptimisticMessage,
@@ -186,6 +187,7 @@ export function FloatingBotComposer({
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
   readonly menu: ReactNode;
+  readonly workToggle?: ReactNode;
   readonly closeButton: ReactNode;
   readonly onOptimisticMessage: (threadKey: string, message: FloatingBotOptimisticMessage) => void;
   readonly onRemoveOptimisticMessage: (threadKey: string, messageId: string) => void;
@@ -950,6 +952,7 @@ export function FloatingBotComposer({
             </Menu>
           ) : null}
           <div className="min-w-4 flex-1" aria-hidden />
+          {workToggle}
           {showStopButton ? (
             <button
               type="button"

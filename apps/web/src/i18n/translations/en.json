@@ -13623,6 +13623,81 @@
   "21143872c444ccc5": "Could not load artifacts",
   "8a1f9bbe21d7c3c8": "Previous",
   "5eb8c8980296dbfb": "Next",
+  "f8d9f7cd7fdae259": "Settled",
+  "4fdfde178cb118dd": "Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.",
+  "0c9bdd5306173034": "The bot has started no agents yet.",
+  "80c7d5ba3fa1bc47": "Opens this agent's thread",
+  "ae34c537dfc5679e": "Provider-managed agent",
+  "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
+  "65b1b0fe71ddecc8": "This machine is offline",
+  "b66b7f57300969f6": "Could not read the questions.",
+  "3e56a26d0d9459e4": "The question list has a format this version cannot read.",
+  "fe486a4dd9c80301": "The bot has no questions for you.",
+  "79b238660725c293": "Hide work panel",
+  "0a99446d8f00c253": "Show work panel",
+  "596e2c1bca774842": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " waiting on you"],
+        "other": [["label"], ", ", ["count"], " waiting on you"]
+      }
+    ]
+  ],
+  "99f2e82d703c209d": [["label"], ", working"],
+  "1c921624673c6e99": ["Coding · ", ["count"]],
+  "1834303e11bbbebd": ["Questions · ", ["count"]],
+  "4972c994dbd3eaec": ["To-dos · ", ["count"]],
+  "8989dd321826d18b": "Tokens",
+  "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+  "8edb8cf13dad54c5": "Close agents, questions, and to-dos",
+  "c19929cba539edc1": "Model & reasoning",
+  "490f48bca6eedfb9": "Bot options",
+  "5140d02126c7be94": ["Context window ", ["used"], " tokens used"],
+  "2d6b69433d8adfb7": ["Context window ", ["percentage"], " used"],
+  "a68d5d74846411f7": "Compact context",
+  "52dc93a40982a2a0": "Could not update thread",
+  "f65f3bee24798a3c": "Not responding to Stop",
+  "a796b45c2e893fdf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " queued"]
+      }
+    ]
+  ],
+  "21e816caa15266ba": "Snoozed",
+  "c92b6506debbe40f": ["Snoozed, ", ["time"], " left"],
+  "26eefc67379c4b39": "Settled",
+  "a3f19ba5f71bb931": "Un-settle",
+  "c10e3d1fe1c22b07": "Could not read the to-do list.",
+  "6cb81447c13cf3b0": "The bot folder has no to-do list.",
+  "ce2f21ed64fe7c82": "The to-do list has a format this version cannot read.",
+  "5fb8e97c912575f2": "The to-do list is empty.",
+  "b5d9ada59fb5a6a6": "24h",
+  "808c9b0a602e6e89": "Past 24 hours",
+  "38a1344129f36659": "7d",
+  "dffc5fdf9ef947ab": "Past 7 days",
+  "ae0871f26313fba4": "30d",
+  "64b1023f84cd0e93": "Past 30 days",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "9d3d5a48cc9cc65e": "All",
+  "1de8b4e6dfd6f1de": "Filter token usage by machine",
+  "b670613867803a6f": "Could not read token usage.",
+  "c854dec61eb51f0a": "No token usage in this window.",
+  "d924c7145f0ef1f5": "At API list prices. A subscription bill differs.",
+  "5b1bfab58992edac": "Usage over time",
   "c317fa79a76d4963": "Source",
   "552a619e54d5a384": "No artifacts for this revision",
   "92bb23bf0e906311": ["This branch is out-of-date with ", ["baseBranch"], "."],
@@ -22085,6 +22160,33 @@
   "30337227be32fc13": "Cached input",
   "75c9bfc379dc7215": "Uncached input",
   "4d2f2a8680252882": "Output",
+  "78026a1190107d3a": "By source",
+  "84f7d6459f5b2209": "By machine",
+  "afa080e52a3fa77e": "By item",
+  "ede4e6ca8e8a4810": [["tokens"], " context"],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn has no known price and is left out of the cost."],
+        "other": [["count"], " turns have no known price and are left out of the cost."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " delegated task ran on another machine, which keeps its usage."],
+        "other": [["count"], " delegated tasks ran on other machines, which keep their usage."]
+      }
+    ]
+  ],
+  "076a528d2c6605a5": "Main",
+  "e17537fab9705fe2": "Routines",
+  "093bd32b540051c5": "Delegations",
   "3871b65032981a52": "Cache savings",
   "d31a081b889a9bd7": "Usage breakdown",
   "867635f7b1a0258b": "Hour",

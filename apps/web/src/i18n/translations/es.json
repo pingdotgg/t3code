@@ -13827,6 +13827,82 @@
   "21143872c444ccc5": "No se pudieron cargar los artefactos",
   "8a1f9bbe21d7c3c8": "Anterior",
   "5eb8c8980296dbfb": "Siguiente",
+  "f8d9f7cd7fdae259": "Resueltos",
+  "4fdfde178cb118dd": "Los hilos que inicia el bot aparecen aquí cuando el bot tiene un grupo de hilos. Activa Grupos de hilos para que tenga uno.",
+  "0c9bdd5306173034": "El bot aún no ha iniciado ningún agente.",
+  "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
+  "ae34c537dfc5679e": "Agente gestionado por el proveedor",
+  "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
+  "65b1b0fe71ddecc8": "This machine is offline",
+  "b66b7f57300969f6": "No se pudieron leer las preguntas.",
+  "3e56a26d0d9459e4": "La lista de preguntas tiene un formato que esta versión no puede leer.",
+  "fe486a4dd9c80301": "El bot no tiene preguntas para ti.",
+  "79b238660725c293": "Ocultar panel de trabajo",
+  "0a99446d8f00c253": "Mostrar panel de trabajo",
+  "596e2c1bca774842": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " esperando tu respuesta"],
+        "other": [["label"], ", ", ["count"], " esperando tu respuesta"]
+      }
+    ]
+  ],
+  "99f2e82d703c209d": [["label"], ", trabajando"],
+  "1c921624673c6e99": ["Código · ", ["count"]],
+  "1834303e11bbbebd": ["Preguntas · ", ["count"]],
+  "4972c994dbd3eaec": ["Tareas · ", ["count"]],
+  "8989dd321826d18b": "Tokens",
+  "d8af9ef5b1e4d98d": "La compactación no está disponible en este momento",
+  "8edb8cf13dad54c5": "Cerrar agentes, preguntas y tareas",
+  "c19929cba539edc1": "Modelo y razonamiento",
+  "490f48bca6eedfb9": "Opciones del bot",
+  "5140d02126c7be94": ["Ventana de contexto: ", ["used"], " tokens usados"],
+  "2d6b69433d8adfb7": ["Ventana de contexto: ", ["percentage"], " usado"],
+  "a68d5d74846411f7": "Compactar contexto",
+  "52dc93a40982a2a0": "No se pudo actualizar el hilo",
+  "f65f3bee24798a3c": "No responde a Detener",
+  "a796b45c2e893fdf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cola"],
+        "other": [["count"], " en cola"]
+      }
+    ]
+  ],
+  "21e816caa15266ba": "Pospuesto",
+  "c92b6506debbe40f": ["Pospuesto, quedan ", ["time"]],
+  "26eefc67379c4b39": "Resuelto",
+  "a3f19ba5f71bb931": "Quitar de resueltos",
+  "c10e3d1fe1c22b07": "No se pudo leer la lista de tareas.",
+  "6cb81447c13cf3b0": "La carpeta del bot no tiene lista de tareas.",
+  "ce2f21ed64fe7c82": "La lista de tareas tiene un formato que esta versión no puede leer.",
+  "5fb8e97c912575f2": "La lista de tareas está vacía.",
+  "b5d9ada59fb5a6a6": "24 h",
+  "808c9b0a602e6e89": "Últimas 24 horas",
+  "38a1344129f36659": "7 d",
+  "dffc5fdf9ef947ab": "Últimos 7 días",
+  "ae0871f26313fba4": "30 d",
+  "64b1023f84cd0e93": "Últimos 30 días",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "9d3d5a48cc9cc65e": "All",
+  "1de8b4e6dfd6f1de": "Filter token usage by machine",
+  "b670613867803a6f": "No se pudo leer el uso de tokens.",
+  "c854dec61eb51f0a": "No hay uso de tokens en este periodo.",
+  "d924c7145f0ef1f5": "A precios de lista de la API. Una factura de suscripción es distinta.",
+  "5b1bfab58992edac": "Uso a lo largo del tiempo",
   "c317fa79a76d4963": "Código fuente",
   "552a619e54d5a384": "No hay artefactos para esta revisión",
   "92bb23bf0e906311": ["Esta rama está desactualizada respecto a ", ["baseBranch"], "."],
@@ -18452,8 +18528,8 @@
   "e466d65f3252de93": ["No se pudo actualizar ", ["provider"]],
   "f3d22b20bb1626fd": "No se pudo iniciar el comando de actualización del proveedor.",
   "bf8dc75bfb03ff52": "No se pudo actualizar la instancia del proveedor",
-  "16cd2351d95d9dbc": "Este ajuste ya no existe en la versión de T3 Code que ejecuta este entorno.",
   "1e152e52e1854268": "Este entorno no admite este ajuste. Actualiza T3 Code en él.",
+  "16cd2351d95d9dbc": "Este ajuste ya no existe en la versión de T3 Code que ejecuta este entorno.",
   "169deb753849aaea": ["¿Quitar la instancia del proveedor ", ["provider"], "?"],
   "c7cbf68c5346e288": "No se pudo eliminar la instancia del proveedor",
   "e2b388715f77b641": "Proveedor eliminado, pero quedan archivos gestionados",
@@ -22361,6 +22437,36 @@
   "30337227be32fc13": "Entrada en caché",
   "75c9bfc379dc7215": "Entrada sin caché",
   "4d2f2a8680252882": "Salida",
+  "78026a1190107d3a": "Por origen",
+  "84f7d6459f5b2209": "By machine",
+  "afa080e52a3fa77e": "Por elemento",
+  "ede4e6ca8e8a4810": [["tokens"], " de contexto"],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno no tiene precio conocido y queda fuera del coste."],
+        "other": [["count"], " turnos no tienen precio conocido y quedan fuera del coste."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarea delegada se ejecutó en otra máquina, que guarda su uso."],
+        "other": [
+          ["count"],
+          " tareas delegadas se ejecutaron en otras máquinas, que guardan su uso."
+        ]
+      }
+    ]
+  ],
+  "076a528d2c6605a5": "Principal",
+  "e17537fab9705fe2": "Rutinas",
+  "093bd32b540051c5": "Tareas delegadas",
   "3871b65032981a52": "Ahorro por caché",
   "d31a081b889a9bd7": "Desglose de uso",
   "867635f7b1a0258b": "Hora",
@@ -23827,11 +23933,11 @@
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
   "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
-  "1774ab1bf4f8947d": "Ancho de panel compartido",
-  "0a29678f5952bd2d": "derecho lateral panel diff cambios navegador redimensionar tamaño cada todos hilos",
   "b782e83d7a9d58a7": "Usa un mismo ancho para el panel derecho en todos los hilos. Si está desactivado, cada hilo conserva su propio ancho.",
   "73002d07c97d5cdf": "Restablecer el ancho de panel compartido al valor predeterminado",
   "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos",
+  "1774ab1bf4f8947d": "Ancho de panel compartido",
+  "0a29678f5952bd2d": "derecho lateral panel diff cambios navegador redimensionar tamaño cada todos hilos",
   "ecc1823f3b7b99dc": ["Cuenta de ", ["label"], " para ", ["owner"], " en ", ["host"]],
   "371d90deafc56de4": ["Cuenta de ", ["label"], " para ", ["repository"], " en ", ["host"]],
   "54603e12d94d2b7d": ["Cuenta de ", ["label"], " · ", ["environment"]],

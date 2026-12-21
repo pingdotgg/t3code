@@ -13767,6 +13767,73 @@
   "21143872c444ccc5": "Det gick inte att läsa in artefakterna",
   "8a1f9bbe21d7c3c8": "Föregående",
   "5eb8c8980296dbfb": "Nästa",
+  "f8d9f7cd7fdae259": "Klara",
+  "4fdfde178cb118dd": "Trådar som boten startar visas här när den har en trådgrupp. Slå på Trådgrupper så får den en.",
+  "0c9bdd5306173034": "Boten har inte startat några agenter ännu.",
+  "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
+  "ae34c537dfc5679e": "Leverantörshanterad agent",
+  "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
+  "65b1b0fe71ddecc8": "This machine is offline",
+  "b66b7f57300969f6": "Det gick inte att läsa frågorna.",
+  "3e56a26d0d9459e4": "Frågelistan har ett format som den här versionen inte kan läsa.",
+  "fe486a4dd9c80301": "Boten har inga frågor till dig.",
+  "79b238660725c293": "Dölj arbetspanel",
+  "0a99446d8f00c253": "Visa arbetspanel",
+  "596e2c1bca774842": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " väntar på dig"],
+        "other": [["label"], ", ", ["count"], " väntar på dig"]
+      }
+    ]
+  ],
+  "99f2e82d703c209d": [["label"], ", arbetar"],
+  "1c921624673c6e99": ["Kodning · ", ["count"]],
+  "1834303e11bbbebd": ["Frågor · ", ["count"]],
+  "4972c994dbd3eaec": ["Uppgifter · ", ["count"]],
+  "8989dd321826d18b": "Token",
+  "d8af9ef5b1e4d98d": "Komprimering är inte tillgänglig just nu",
+  "8edb8cf13dad54c5": "Stäng agenter, frågor och uppgifter",
+  "c19929cba539edc1": "Modell och resonemang",
+  "490f48bca6eedfb9": "Botalternativ",
+  "5140d02126c7be94": ["Kontextfönster: ", ["used"], " tokens använda"],
+  "2d6b69433d8adfb7": ["Kontextfönster: ", ["percentage"], " använt"],
+  "a68d5d74846411f7": "Komprimera kontext",
+  "52dc93a40982a2a0": "Kunde inte uppdatera tråden",
+  "f65f3bee24798a3c": "Svarar inte på Stoppa",
+  "a796b45c2e893fdf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " köad"],
+        "other": [["count"], " köade"]
+      }
+    ]
+  ],
+  "21e816caa15266ba": "Snoozad",
+  "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
+  "26eefc67379c4b39": "Klar",
+  "a3f19ba5f71bb931": "Markera som ej klar",
+  "c10e3d1fe1c22b07": "Det gick inte att läsa att göra-listan.",
+  "6cb81447c13cf3b0": "Botens mapp har ingen att göra-lista.",
+  "ce2f21ed64fe7c82": "Att göra-listan har ett format som den här versionen inte kan läsa.",
+  "5fb8e97c912575f2": "Att göra-listan är tom.",
+  "b5d9ada59fb5a6a6": "24 h",
+  "808c9b0a602e6e89": "Senaste 24 timmarna",
+  "38a1344129f36659": "7 d",
+  "dffc5fdf9ef947ab": "Senaste 7 dagarna",
+  "ae0871f26313fba4": "30 d",
+  "64b1023f84cd0e93": "Senaste 30 dagarna",
+  "caba8b8c1ca63a47": [["tokens"], " token"],
+  "9d3d5a48cc9cc65e": "All",
+  "1de8b4e6dfd6f1de": "Filter token usage by machine",
+  "b670613867803a6f": "Det gick inte att läsa tokenanvändningen.",
+  "c854dec61eb51f0a": "Ingen tokenanvändning under den här perioden.",
+  "d924c7145f0ef1f5": "Enligt API:ets listpriser. En prenumerationsfaktura ser annorlunda ut.",
+  "5b1bfab58992edac": "Användning över tid",
   "c317fa79a76d4963": "Källkod",
   "552a619e54d5a384": "Inga artefakter för den här versionen",
   "92bb23bf0e906311": ["Den här grenen är inaktuell jämfört med ", ["baseBranch"], "."],
@@ -18352,8 +18419,8 @@
   "e466d65f3252de93": ["Kunde inte uppdatera ", ["provider"]],
   "f3d22b20bb1626fd": "Leverantörens uppdateringskommando kunde inte startas.",
   "bf8dc75bfb03ff52": "Kunde inte uppdatera leverantörsinstansen",
-  "16cd2351d95d9dbc": "Den här inställningen finns inte längre i den T3 Code-version som den här miljön kör.",
   "1e152e52e1854268": "Miljön stöder inte den här inställningen. Uppdatera T3 Code där.",
+  "16cd2351d95d9dbc": "Den här inställningen finns inte längre i den T3 Code-version som den här miljön kör.",
   "169deb753849aaea": ["Ta bort leverantörsinstansen ", ["provider"], "?"],
   "c7cbf68c5346e288": "Kunde inte ta bort leverantörsinstansen",
   "e2b388715f77b641": "Leverantören togs bort, men hanterade filer finns kvar",
@@ -22220,6 +22287,39 @@
   "30337227be32fc13": "Cachad indata",
   "75c9bfc379dc7215": "Ej cachad indata",
   "4d2f2a8680252882": "Utdata",
+  "78026a1190107d3a": "Per källa",
+  "84f7d6459f5b2209": "By machine",
+  "afa080e52a3fa77e": "Per post",
+  "ede4e6ca8e8a4810": [["tokens"], " kontext"],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " omgång saknar känt pris och ingår inte i kostnaden."],
+        "other": [["count"], " omgångar saknar känt pris och ingår inte i kostnaden."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegerad uppgift kördes på en annan dator, som sparar dess användning."
+        ],
+        "other": [
+          ["count"],
+          " delegerade uppgifter kördes på andra datorer, som sparar deras användning."
+        ]
+      }
+    ]
+  ],
+  "076a528d2c6605a5": "Huvudchatt",
+  "e17537fab9705fe2": "Rutiner",
+  "093bd32b540051c5": "Delegerade uppgifter",
   "3871b65032981a52": "Cachebesparingar",
   "d31a081b889a9bd7": "Användningsfördelning",
   "867635f7b1a0258b": "Timme",
@@ -23660,11 +23760,11 @@
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
   "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
-  "1774ab1bf4f8947d": "Delad panelbredd",
-  "0a29678f5952bd2d": "höger sida panel diff ändringar webbläsare ändra storlek storlek varje alla trådar",
   "b782e83d7a9d58a7": "Använd samma bredd för högerpanelen i varje tråd. När avstängt behåller varje tråd sin egen bredd.",
   "73002d07c97d5cdf": "Återställ delad panelbredd till standard",
   "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
+  "1774ab1bf4f8947d": "Delad panelbredd",
+  "0a29678f5952bd2d": "höger sida panel diff ändringar webbläsare ändra storlek storlek varje alla trådar",
   "ecc1823f3b7b99dc": [["label"], "-konto för ", ["owner"], " på ", ["host"]],
   "371d90deafc56de4": [["label"], "-konto för ", ["repository"], " på ", ["host"]],
   "54603e12d94d2b7d": [["label"], "-konto · ", ["environment"]],

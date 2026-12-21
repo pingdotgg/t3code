@@ -3268,6 +3268,26 @@ html[data-floating-bot-window="true"] body {
   }
 }
 
+.floating-bot-work-scroll::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+.floating-bot-work-scroll:not(:hover)::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+@supports (-moz-appearance: none) {
+  .floating-bot-work-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .floating-bot-work-scroll:hover {
+    scrollbar-color: var(--app-scrollbar-thumb) transparent;
+  }
+}
+
 @layer components {
   /* Individual Air-Float Liquid Glass islands (bubbles, pending card, dock). */
   .floating-bot-glass-island {
@@ -3321,6 +3341,28 @@ html[data-floating-bot-window="true"] body {
       --floating-bot-island-border: color-mix(in srgb, var(--warning) 36%, transparent);
     }
 
+    &.floating-bot-work-panel {
+      --floating-bot-island-bg:
+        linear-gradient(
+          155deg,
+          var(--floating-bot-inner-glow) 0%,
+          transparent 44%,
+          rgb(255 255 255 / 5%) 100%
+        ),
+        color-mix(in srgb, var(--background) 82%, transparent);
+
+      @variant dark {
+        --floating-bot-island-bg:
+          linear-gradient(
+            155deg,
+            var(--floating-bot-inner-glow) 0%,
+            transparent 44%,
+            rgb(255 255 255 / 2%) 100%
+          ),
+          color-mix(in srgb, var(--card) 78%, transparent);
+      }
+    }
+
     /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim,
        behind every island but the drag bar, which has no glass view of its own. */
     [data-floating-bot-surface][data-native-glass="liquid"]
@@ -3361,6 +3403,28 @@ html[data-floating-bot-window="true"] body {
             rgb(255 255 255 / 2%) 100%
           ),
           color-mix(in srgb, var(--card) 24%, transparent);
+      }
+
+      &.floating-bot-work-panel {
+        --floating-bot-island-bg:
+          linear-gradient(
+            155deg,
+            var(--floating-bot-inner-glow) 0%,
+            transparent 46%,
+            rgb(255 255 255 / 4%) 100%
+          ),
+          color-mix(in srgb, var(--background) 42%, transparent);
+
+        @variant dark {
+          --floating-bot-island-bg:
+            linear-gradient(
+              155deg,
+              var(--floating-bot-inner-glow) 0%,
+              transparent 46%,
+              rgb(255 255 255 / 2%) 100%
+            ),
+            color-mix(in srgb, var(--card) 42%, transparent);
+        }
       }
 
       &.floating-bot-pending-card {

@@ -13,18 +13,69 @@ import { effectiveShortcutsForCommand } from "../keybindings";
 const FLOATING_BOT_EXPANDED_CONTENT_HEIGHT = 572;
 const FLOATING_BOT_EXPANDED_EXTRA_HEIGHT = 236;
 
-/** Expanding grows the size the user chose by a fixed step, up to at least the expanded preset. */
+/** Minimum content width at which chat and the work sidebar sit side by side. */
+export const FLOATING_BOT_WIDE_CONTENT_WIDTH = 640;
+const FLOATING_BOT_SIDEBAR_EXTRA_WIDTH = 340;
+export const FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH = 720;
+export const FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT = 480;
+const FLOATING_BOT_SIDEBAR_MIN_WIDTH = 280;
+const FLOATING_BOT_SIDEBAR_MAX_WIDTH = 340;
+const FLOATING_BOT_SIDEBAR_WIDTH_RATIO = 0.46;
+
+export interface FloatingBotWorkSizingOptions {
+  readonly workAutoWidened?: boolean;
+  readonly workAutoHeightened?: boolean;
+}
+
+/** Expanding grows the size the user chose by a fixed step, up to at least the preset size. */
 export function floatingBotTargetContentSize(
   size: FloatingBotContentSize,
   expanded: boolean,
+  options?: FloatingBotWorkSizingOptions,
 ): FloatingBotContentSize {
-  if (!expanded) return size;
+  const expandedHeight = expanded
+    ? Math.max(
+        FLOATING_BOT_EXPANDED_CONTENT_HEIGHT,
+        size.height + FLOATING_BOT_EXPANDED_EXTRA_HEIGHT,
+      )
+    : size.height;
+  const height = options?.workAutoHeightened
+    ? Math.max(expandedHeight, FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT)
+    : expandedHeight;
+  const width =
+    options?.workAutoWidened && size.width < FLOATING_BOT_WIDE_CONTENT_WIDTH
+      ? Math.max(FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH, size.width + FLOATING_BOT_SIDEBAR_EXTRA_WIDTH)
+      : size.width;
+  return { width, height };
+}
+
+export interface FloatingBotWorkLayout {
+  readonly mode: "wide" | "narrow";
+  readonly sidebarVisible: boolean;
+  readonly narrowOverlay: boolean;
+  readonly sidebarWidth: number;
+}
+
+/** Resolves whether the floating bot renders chat + work sidebar side by side or as a toggled panel. */
+export function resolveFloatingBotWorkLayout(
+  contentWidth: number,
+  workOpen: boolean,
+): FloatingBotWorkLayout {
+  const wide = contentWidth >= FLOATING_BOT_WIDE_CONTENT_WIDTH;
+  const sidebarWidth = wide
+    ? Math.min(
+        FLOATING_BOT_SIDEBAR_MAX_WIDTH,
+        Math.max(
+          FLOATING_BOT_SIDEBAR_MIN_WIDTH,
+          Math.round(contentWidth * FLOATING_BOT_SIDEBAR_WIDTH_RATIO),
+        ),
+      )
+    : Math.max(0, Math.round(contentWidth));
   return {
-    width: size.width,
-    height: Math.max(
-      FLOATING_BOT_EXPANDED_CONTENT_HEIGHT,
-      size.height + FLOATING_BOT_EXPANDED_EXTRA_HEIGHT,
-    ),
+    mode: wide ? "wide" : "narrow",
+    sidebarVisible: workOpen,
+    narrowOverlay: workOpen && !wide,
+    sidebarWidth,
   };
 }
 
@@ -223,7 +274,7 @@ export interface FloatingBotMeasuredElement {
   readonly height: number;
   readonly cornerRadius: number;
   readonly opacity?: number;
-  readonly role: "bubble" | "pending" | "composer";
+  readonly role: "bubble" | "pending" | "composer" | "panel";
 }
 
 export interface FloatingBotFeedClip {

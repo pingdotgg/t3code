@@ -13959,6 +13959,85 @@
   "21143872c444ccc5": "Artefakte konnten nicht geladen werden",
   "8a1f9bbe21d7c3c8": "Zurück",
   "5eb8c8980296dbfb": "Weiter",
+  "f8d9f7cd7fdae259": "Erledigt",
+  "4fdfde178cb118dd": "Threads, die der Bot startet, erscheinen hier, sobald er eine Thread-Gruppe hat. Schalte Thread-Gruppen ein, damit er eine bekommt.",
+  "0c9bdd5306173034": "Der Bot hat noch keine Agenten gestartet.",
+  "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
+  "ae34c537dfc5679e": "Vom Anbieter verwalteter Agent",
+  "1d6d80b2f96bbc4e": [
+    "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
+    ["label"]
+  ],
+  "65b1b0fe71ddecc8": "This machine is offline",
+  "b66b7f57300969f6": "Die Fragen konnten nicht gelesen werden.",
+  "3e56a26d0d9459e4": "Die Fragenliste hat ein Format, das diese Version nicht lesen kann.",
+  "fe486a4dd9c80301": "Der Bot hat keine Fragen an dich.",
+  "79b238660725c293": "Arbeitsbereich ausblenden",
+  "0a99446d8f00c253": "Arbeitsbereich anzeigen",
+  "596e2c1bca774842": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " wartet auf dich"],
+        "other": [["label"], ", ", ["count"], " warten auf dich"]
+      }
+    ]
+  ],
+  "99f2e82d703c209d": [["label"], ", arbeitet"],
+  "1c921624673c6e99": ["Coding · ", ["count"]],
+  "1834303e11bbbebd": ["Fragen · ", ["count"]],
+  "4972c994dbd3eaec": ["Aufgaben · ", ["count"]],
+  "8989dd321826d18b": "Tokens",
+  "d8af9ef5b1e4d98d": "Komprimieren ist gerade nicht verfügbar",
+  "8edb8cf13dad54c5": "Agenten, Fragen und To-dos schließen",
+  "c19929cba539edc1": "Modell und Denken",
+  "490f48bca6eedfb9": "Bot-Optionen",
+  "5140d02126c7be94": ["Kontextfenster: ", ["used"], " Tokens verwendet"],
+  "2d6b69433d8adfb7": ["Kontextfenster: ", ["percentage"], " verwendet"],
+  "a68d5d74846411f7": "Kontext komprimieren",
+  "52dc93a40982a2a0": "Thread konnte nicht aktualisiert werden",
+  "f65f3bee24798a3c": "Reagiert nicht auf Stopp",
+  "a796b45c2e893fdf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereiht"],
+        "other": [["count"], " eingereiht"]
+      }
+    ]
+  ],
+  "21e816caa15266ba": "Zurückgestellt",
+  "c92b6506debbe40f": ["Zurückgestellt, noch ", ["time"]],
+  "26eefc67379c4b39": "Erledigt",
+  "a3f19ba5f71bb931": "Erledigt aufheben",
+  "c10e3d1fe1c22b07": "Die To-do-Liste konnte nicht gelesen werden.",
+  "6cb81447c13cf3b0": "Im Bot-Ordner gibt es keine To-do-Liste.",
+  "ce2f21ed64fe7c82": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
+  "5fb8e97c912575f2": "Die To-do-Liste ist leer.",
+  "b5d9ada59fb5a6a6": "24 Std.",
+  "808c9b0a602e6e89": "Letzte 24 Stunden",
+  "38a1344129f36659": "7 T.",
+  "dffc5fdf9ef947ab": "Letzte 7 Tage",
+  "ae0871f26313fba4": "30 T.",
+  "64b1023f84cd0e93": "Letzte 30 Tage",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " Token"],
+        "other": [["tokens"], " Tokens"]
+      }
+    ]
+  ],
+  "9d3d5a48cc9cc65e": "All",
+  "1de8b4e6dfd6f1de": "Filter token usage by machine",
+  "b670613867803a6f": "Token-Nutzung konnte nicht gelesen werden.",
+  "c854dec61eb51f0a": "Keine Token-Nutzung in diesem Zeitraum.",
+  "d924c7145f0ef1f5": "Zu API-Listenpreisen. Eine Abo-Rechnung fällt anders aus.",
+  "5b1bfab58992edac": "Nutzung im Zeitverlauf",
   "c317fa79a76d4963": "Quelltext",
   "552a619e54d5a384": "Keine Artefakte für diese Version",
   "92bb23bf0e906311": ["Dieser Branch ist nicht auf dem Stand von ", ["baseBranch"], "."],
@@ -18536,8 +18615,8 @@
   "e466d65f3252de93": [["provider"], " konnte nicht aktualisiert werden"],
   "f3d22b20bb1626fd": "Der Update-Befehl des Anbieters konnte nicht gestartet werden.",
   "bf8dc75bfb03ff52": "Anbieterinstanz konnte nicht aktualisiert werden",
-  "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
   "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
+  "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
   "169deb753849aaea": ["Die Anbieterinstanz ", ["provider"], " entfernen?"],
   "c7cbf68c5346e288": "Anbieterinstanz konnte nicht gelöscht werden",
   "e2b388715f77b641": "Anbieter gelöscht, aber verwaltete Dateien sind noch vorhanden",
@@ -22446,6 +22525,39 @@
   "30337227be32fc13": "Gecachte Eingabe",
   "75c9bfc379dc7215": "Nicht gecachte Eingabe",
   "4d2f2a8680252882": "Ausgabe",
+  "78026a1190107d3a": "Nach Quelle",
+  "84f7d6459f5b2209": "By machine",
+  "afa080e52a3fa77e": "Nach Eintrag",
+  "ede4e6ca8e8a4810": [["tokens"], " Kontext"],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keinen bekannten Preis und fehlt in den Kosten."],
+        "other": [["count"], " Runden haben keinen bekannten Preis und fehlen in den Kosten."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegierte Aufgabe lief auf einem anderen Rechner, der ihre Nutzung erfasst."
+        ],
+        "other": [
+          ["count"],
+          " delegierte Aufgaben liefen auf anderen Rechnern, die ihre Nutzung erfassen."
+        ]
+      }
+    ]
+  ],
+  "076a528d2c6605a5": "Hauptchat",
+  "e17537fab9705fe2": "Routinen",
+  "093bd32b540051c5": "Delegierte Aufgaben",
   "3871b65032981a52": "Cache-Ersparnis",
   "d31a081b889a9bd7": "Nutzungsaufschlüsselung",
   "867635f7b1a0258b": "Stunde",
@@ -23890,11 +24002,11 @@
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
   "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
-  "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
-  "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
   "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
   "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
   "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
+  "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
+  "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
   "ecc1823f3b7b99dc": [["label"], " Konto für ", ["owner"], " auf ", ["host"]],
   "371d90deafc56de4": [["label"], " Konto für ", ["repository"], " auf ", ["host"]],
   "54603e12d94d2b7d": [["label"], " Konto · ", ["environment"]],

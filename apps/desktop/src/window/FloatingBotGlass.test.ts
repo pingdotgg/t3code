@@ -252,6 +252,27 @@ describe("FloatingBotGlass", () => {
     expect(computeFloatingBotResizedBounds(squeezed, tall, area).y).toBe(area.y);
   });
 
+  it("widens rightward when room exists, slides left near the right edge, and restores x on shrink", () => {
+    const wide = { width: 720, height: 480 };
+    const leftParked = { x: 200, y: 400, ...panel };
+    const widenedRight = computeFloatingBotResizedBounds(leftParked, wide, area);
+    expect(widenedRight.x).toBe(leftParked.x);
+    expect(floatingBotContentSize(widenedRight)).toEqual(wide);
+    expect(
+      computeFloatingBotResizedBounds(widenedRight, compact, area, leftParked.y, leftParked.x),
+    ).toEqual(leftParked);
+
+    // Parked flush against the right screen edge: widening extends leftward to stay on screen,
+    // and closing restores the original right-edge anchor via collapsedX.
+    const rightParked = { x: area.x + area.width - panel.width, y: 400, ...panel };
+    const widenedLeft = computeFloatingBotResizedBounds(rightParked, wide, area);
+    expect(widenedLeft.x + widenedLeft.width).toBe(area.x + area.width);
+    expect(widenedLeft.x).toBeLessThan(rightParked.x);
+    expect(
+      computeFloatingBotResizedBounds(widenedLeft, compact, area, rightParked.y, rightParked.x),
+    ).toEqual(rightParked);
+  });
+
   it("resizes from a dragged edge, keeping the opposite edge and the minimum size", () => {
     const startBounds = { x: 600, y: 300, ...panel };
     const resize = (edge: "n" | "e" | "sw" | "nw", dx: number, dy: number) =>

@@ -44,9 +44,11 @@ import {
   readFloatingBotContentSize,
   setFloatingBotComposerOnly,
   setFloatingBotExpanded,
+  setFloatingBotWorkOpen,
   stashFloatingBot,
   subscribeFloatingBotHeadroom,
   toggleFloatingBot,
+  toggleFloatingBotWork,
   unstashFloatingBot,
   useFloatingBotStore,
   type FloatingBotSurface,
@@ -65,6 +67,7 @@ import {
   floatingBotTargetContentSize,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
+  resolveFloatingBotWorkLayout,
   stepSpring,
   type FloatingBotFeedFade,
   type FloatingBotFit,
@@ -101,6 +104,10 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import {
+  FloatingBotWorkSidebar,
+  FloatingBotWorkToggleButton,
+} from "./floatingBot/FloatingBotWorkSidebar";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { useBotBubbleThemeStyle } from "./floatingBot/useBotBubbleThemeStyle";
 import { Button } from "./ui/button";
@@ -227,11 +234,17 @@ function pressTargetAt(
   }
   const island = target.closest("[data-floating-glass-rect]");
   if (island === null) return "air";
-  return island.matches(FLOATING_BOT_DOCK_SELECTOR) ? "other" : "message";
+  if (
+    island.matches(FLOATING_BOT_DOCK_SELECTOR) ||
+    island.getAttribute("data-floating-glass-rect") === "panel"
+  ) {
+    return "other";
+  }
+  return "message";
 }
 
 function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
-  return value === "bubble" || value === "pending" || value === "composer";
+  return value === "bubble" || value === "pending" || value === "composer" || value === "panel";
 }
 
 function isClientPointInsideBox(
@@ -429,7 +442,12 @@ function FloatingBotInPageOverlay({ target }: { readonly target: BotTarget }) {
   const router = useRouter();
   const [floatingRouter] = useState(() => createFloatingBotRouter(router));
   const expanded = useFloatingBotStore((state) => state.expanded);
-  const content = floatingBotTargetContentSize(FLOATING_BOT_DEFAULT_CONTENT_SIZE, expanded);
+  const workAutoWidened = useFloatingBotStore((state) => state.workAutoWidened);
+  const workAutoHeightened = useFloatingBotStore((state) => state.workAutoHeightened);
+  const content = floatingBotTargetContentSize(FLOATING_BOT_DEFAULT_CONTENT_SIZE, expanded, {
+    workAutoWidened,
+    workAutoHeightened,
+  });
 
   return createPortal(
     <RouterContextProvider router={floatingRouter}>
@@ -487,6 +505,7 @@ function FloatingBotAirFloatShell({
   const open = useFloatingBotStore((state) => state.open);
   const expanded = useFloatingBotStore((state) => state.expanded);
   const composerOnly = useFloatingBotStore((state) => state.composerOnly);
+  const workOpen = useFloatingBotStore((state) => state.workOpen);
   const isComposerOnly = desktopPanel && composerOnly;
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const stash = useFloatingBotStore((state) => state.stash);
@@ -559,10 +578,25 @@ function FloatingBotAirFloatShell({
   const [hudError, setHudError] = useState<string | null>(null);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [openedFile, setOpenedFile] = useState<ChatFileAttachment | null>(null);
+  const [jump, setJump] = useState<{ readonly itemId: string } | null>(null);
+  const [panelWidth, setPanelWidth] = useState(() => {
+    const state = useFloatingBotStore.getState();
+    return floatingBotTargetContentSize(state.size, state.expanded, {
+      workAutoWidened: state.workAutoWidened,
+      workAutoHeightened: state.workAutoHeightened,
+    }).width;
+  });
   const [optimisticByThread, setOptimisticByThread] = useState<
     Readonly<Record<string, ReadonlyArray<FloatingBotOptimisticMessage>>>
   >({});
   const optimisticMessages = optimisticByThread[threadKey] ?? [];
+  const workLayout = resolveFloatingBotWorkLayout(panelWidth, workOpen && !isComposerOnly);
+  const narrowWorkOverlayRef = useRef(workLayout.narrowOverlay);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps narrow-overlay state readable inside imperative rAF glass sync and Escape handler
+  useLayoutEffect(() => {
+    narrowWorkOverlayRef.current = workLayout.narrowOverlay;
+  }, [workLayout.narrowOverlay]);
 
   const fitRef = useRef<FloatingBotFit | null>(null);
   const fitTimerRef = useRef<number | null>(null);
@@ -576,10 +610,13 @@ function FloatingBotAirFloatShell({
     status === "preparing" ||
     optimisticMessages.length > 0 ||
     draftHasContent;
-  // Previews open inside the panel's window, which only the whole box leaves them room in, and a
-  // stash button sits against the edge of the whole box.
+  // Previews and the work sidebar need the whole box height, and a stash button sits against its edge.
   const holdsWholeBox =
-    poppedOut || expandedImage !== null || openedFile !== null || buttonStash !== null;
+    poppedOut ||
+    expandedImage !== null ||
+    openedFile !== null ||
+    buttonStash !== null ||
+    workLayout.sidebarVisible;
 
   /** How much of the box, from its bottom, the window shows; null for the whole box. */
   const fitWindowHeight = useStableCallback(
@@ -717,6 +754,7 @@ function FloatingBotAirFloatShell({
     const elements: FloatingBotMeasuredElement[] = [];
     const nodes = stack.querySelectorAll<HTMLElement>("[data-floating-glass-rect]");
     for (const node of nodes) {
+      if (node.closest("[data-floating-glass-suppressed]") !== null) continue;
       const role = node.getAttribute("data-floating-glass-rect");
       if (!isGlassRole(role)) continue;
       const rect = node.getBoundingClientRect();
@@ -739,9 +777,10 @@ function FloatingBotAirFloatShell({
       });
     }
 
-    const feedBounds = isComposerOnly
-      ? undefined
-      : stack.querySelector("[data-floating-bot-feed-viewport]")?.getBoundingClientRect();
+    const feedBounds =
+      isComposerOnly || narrowWorkOverlayRef.current
+        ? undefined
+        : stack.querySelector("[data-floating-bot-feed-viewport]")?.getBoundingClientRect();
     const feedClip =
       feedBounds !== undefined && feedBounds.height > 0
         ? {
@@ -1049,13 +1088,26 @@ function FloatingBotAirFloatShell({
     scheduleGeometrySync();
   }, [threadKey, clearHudError, scheduleGeometrySync]);
 
-  const geometryTrigger = `${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
+  const geometryTrigger = `${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${workLayout.sidebarVisible ? workLayout.mode : "closed"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches, and refits the native window when a run, a draft or a preview stops holding its height or a wait to follow the conversation ran out
   useEffect(() => {
     if (geometryTrigger.length > 0 && openSpringRef.current.x > 0) {
       scheduleGeometrySync();
     }
   }, [geometryTrigger, scheduleGeometrySync]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks rendered content width so edge drags switch live between side-by-side and narrow overlay work panel
+  useEffect(() => {
+    if (!panelMounted) return;
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const syncWidth = () => {
+      const next = Math.round(panel.clientWidth);
+      if (next > 0) setPanelWidth((current) => (current === next ? current : next));
+    };
+    syncWidth();
+    return observeResize(panel, syncWidth);
+  }, [panelMounted]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active rAF loops, timers, drag tracking, and hides the native panel cleanly on abrupt unmount
   useEffect(() => {
@@ -1186,6 +1238,10 @@ function FloatingBotAirFloatShell({
       if (event.key === "Escape") {
         if (hasOpenPopup(doc) || event.defaultPrevented) return;
         event.preventDefault();
+        if (narrowWorkOverlayRef.current) {
+          setFloatingBotWorkOpen(false);
+          return;
+        }
         closeFloatingBot();
       }
     };
@@ -1521,15 +1577,29 @@ function FloatingBotAirFloatShell({
       onOpenMain={openInMainApp}
     />
   );
+  const workToggle = (
+    <FloatingBotWorkToggleButton
+      threadRef={threadRef}
+      open={workLayout.sidebarVisible}
+      onToggle={toggleFloatingBotWork}
+    />
+  );
   const closeButton = <FloatingBotCloseButton onClose={closeFloatingBot} />;
   const dockBar = (
     <FloatingBotDockBar
       draggable={desktopPanel}
       dragHandlers={dockDragHandlers}
       menu={menu}
+      workToggle={workToggle}
       closeButton={closeButton}
     />
   );
+  const handleJumpToMessage = useStableCallback((itemId: string) => {
+    setJump({ itemId });
+    if (narrowWorkOverlayRef.current) setFloatingBotWorkOpen(false);
+  });
+  const handleJumped = useStableCallback(() => setJump(null));
+  const sidebarTopOffset = desktopPanel ? DRAG_BAR_HEIGHT_PX + 6 : 0;
 
   return (
     <div
@@ -1620,7 +1690,13 @@ function FloatingBotAirFloatShell({
           <div
             ref={panelRef}
             inert={stash !== null || undefined}
-            className="flex min-h-0 flex-1 flex-col gap-1.5"
+            data-work-layout={workLayout.sidebarVisible ? workLayout.mode : "closed"}
+            className={cn(
+              "relative flex min-h-0 flex-1",
+              workLayout.sidebarVisible && workLayout.mode === "wide"
+                ? "flex-row gap-2.5"
+                : "flex-col gap-1.5",
+            )}
             style={
               buttonStash === null
                 ? undefined
@@ -1629,85 +1705,122 @@ function FloatingBotAirFloatShell({
                   }
             }
           >
-            {poppedOut ? (
-              <>
-                <div
-                  data-floating-glass-rect="bubble"
-                  data-floating-glass-radius="16"
-                  className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
-                >
-                  <PoppedOutThreadState threadRef={threadRef} />
-                </div>
-                {dockBar}
-              </>
-            ) : shell === null ? (
-              <>
-                <FloatingBotBootstrapState target={target} threadRef={threadRef} />
-                {dockBar}
-              </>
-            ) : (
-              <FloatingBotFeed
-                key={`feed:${threadKey}`}
-                threadRef={threadRef}
-                open={open}
-                desktopPanel={desktopPanel}
-                keepPlace
-                feedVisible={!isComposerOnly}
-                feedRevealRef={feedRevealRef}
-                optimisticMessages={optimisticMessages}
-                working={status === "working" || status === "preparing"}
-                onPruneOptimisticMessages={pruneOptimisticMessages}
-                onExpandImage={setExpandedImage}
-                onOpenFile={setOpenedFile}
-                fadeRef={feedFadeRef}
-                onGeometryChange={scheduleGeometrySync}
-                onGeometryFrame={syncGeometryNow}
-                startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
-                dock={
-                  <>
-                    {hudError !== null ? (
-                      <div
-                        role="alert"
-                        data-slot="floating-bot-error"
-                        data-floating-glass-rect="pending"
-                        data-floating-glass-radius="12"
-                        className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
-                      >
-                        <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
-                        <button
-                          type="button"
-                          aria-label={gt`Dismiss error`}
-                          onClick={clearHudError}
-                          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+            <div
+              data-slot="floating-bot-chat-column"
+              data-floating-glass-suppressed={workLayout.narrowOverlay ? "" : undefined}
+              inert={workLayout.narrowOverlay || undefined}
+              aria-hidden={workLayout.narrowOverlay || undefined}
+              className={cn(
+                "flex min-h-0 min-w-0 flex-1 flex-col gap-1.5",
+                workLayout.narrowOverlay && "pointer-events-none invisible absolute inset-0",
+              )}
+            >
+              {poppedOut ? (
+                <>
+                  <div
+                    data-floating-glass-rect="bubble"
+                    data-floating-glass-radius="16"
+                    className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
+                  >
+                    <PoppedOutThreadState threadRef={threadRef} />
+                  </div>
+                  {dockBar}
+                </>
+              ) : shell === null ? (
+                <>
+                  <FloatingBotBootstrapState target={target} threadRef={threadRef} />
+                  {dockBar}
+                </>
+              ) : (
+                <FloatingBotFeed
+                  key={`feed:${threadKey}`}
+                  threadRef={threadRef}
+                  open={open}
+                  desktopPanel={desktopPanel}
+                  keepPlace
+                  feedVisible={!isComposerOnly}
+                  feedRevealRef={feedRevealRef}
+                  optimisticMessages={optimisticMessages}
+                  working={status === "working" || status === "preparing"}
+                  onPruneOptimisticMessages={pruneOptimisticMessages}
+                  onExpandImage={setExpandedImage}
+                  onOpenFile={setOpenedFile}
+                  fadeRef={feedFadeRef}
+                  onGeometryChange={scheduleGeometrySync}
+                  onGeometryFrame={syncGeometryNow}
+                  startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
+                  jump={jump}
+                  onJumped={handleJumped}
+                  dock={
+                    <>
+                      {hudError !== null ? (
+                        <div
+                          role="alert"
+                          data-slot="floating-bot-error"
+                          data-floating-glass-rect="pending"
+                          data-floating-glass-radius="12"
+                          className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
                         >
-                          <XIcon className="size-3" />
-                        </button>
-                      </div>
-                    ) : null}
-                    {isComposerOnly ? null : (
-                      <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
-                    )}
-                    <FloatingBotComposer
-                      threadRef={threadRef}
-                      status={status}
-                      optimisticMessages={optimisticMessages}
-                      editorRef={editorRef}
-                      draggable={desktopPanel}
-                      dragHandlers={dockDragHandlers}
-                      menu={menu}
-                      closeButton={closeButton}
-                      onOptimisticMessage={addOptimisticMessage}
-                      onRemoveOptimisticMessage={removeOptimisticMessage}
-                      onExpandImage={setExpandedImage}
-                      onOpenFile={setOpenedFile}
-                      onError={showHudError}
-                      onGeometryChange={scheduleGeometrySync}
-                    />
-                  </>
-                }
-              />
-            )}
+                          <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                          <button
+                            type="button"
+                            aria-label={gt`Dismiss error`}
+                            onClick={clearHudError}
+                            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+                          >
+                            <XIcon className="size-3" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {isComposerOnly ? null : (
+                        <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                      )}
+                      <FloatingBotComposer
+                        threadRef={threadRef}
+                        status={status}
+                        optimisticMessages={optimisticMessages}
+                        editorRef={editorRef}
+                        draggable={desktopPanel}
+                        dragHandlers={dockDragHandlers}
+                        menu={menu}
+                        workToggle={workToggle}
+                        closeButton={closeButton}
+                        onOptimisticMessage={addOptimisticMessage}
+                        onRemoveOptimisticMessage={removeOptimisticMessage}
+                        onExpandImage={setExpandedImage}
+                        onOpenFile={setOpenedFile}
+                        onError={showHudError}
+                        onGeometryChange={scheduleGeometrySync}
+                      />
+                    </>
+                  }
+                />
+              )}
+            </div>
+            {workLayout.sidebarVisible ? (
+              <div
+                data-slot="floating-bot-work-column"
+                className={cn(
+                  "flex min-h-0 flex-col",
+                  workLayout.mode === "wide" ? "shrink-0" : "min-w-0 flex-1",
+                )}
+                style={{
+                  ...(workLayout.mode === "wide" ? { width: workLayout.sidebarWidth } : {}),
+                  ...(sidebarTopOffset > 0 ? { paddingTop: sidebarTopOffset } : {}),
+                }}
+              >
+                <FloatingBotWorkSidebar
+                  target={target}
+                  layoutMode={workLayout.mode}
+                  onCloseSidebar={() => setFloatingBotWorkOpen(false)}
+                  onOpenMain={openInMainApp}
+                  onCloseBot={closeFloatingBot}
+                  onJumpToMessage={handleJumpToMessage}
+                  onError={showHudError}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -280,11 +280,13 @@ export function FloatingBotDockBar({
   draggable,
   dragHandlers,
   menu,
+  workToggle,
   closeButton,
 }: {
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
   readonly menu: ReactNode;
+  readonly workToggle?: ReactNode;
   readonly closeButton: ReactNode;
 }) {
   return (
@@ -301,6 +303,7 @@ export function FloatingBotDockBar({
       {closeButton}
       {menu}
       <div className="min-w-4 flex-1" aria-hidden />
+      {workToggle}
     </div>
   );
 }

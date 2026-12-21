@@ -13903,6 +13903,82 @@
   "21143872c444ccc5": "Impossible de charger les artefacts",
   "8a1f9bbe21d7c3c8": "Précédent",
   "5eb8c8980296dbfb": "Suivant",
+  "f8d9f7cd7fdae259": "Clos",
+  "4fdfde178cb118dd": "Les fils que le bot démarre apparaissent ici dès qu’il a un groupe de fils. Activez Groupes de fils pour qu’il en ait un.",
+  "0c9bdd5306173034": "Le bot n’a encore démarré aucun agent.",
+  "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
+  "ae34c537dfc5679e": "Agent géré par le fournisseur",
+  "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "65b1b0fe71ddecc8": "This machine is offline",
+  "b66b7f57300969f6": "Impossible de lire les questions.",
+  "3e56a26d0d9459e4": "La liste de questions est dans un format que cette version ne peut pas lire.",
+  "fe486a4dd9c80301": "Le bot n'a aucune question pour vous.",
+  "79b238660725c293": "Masquer le panneau de travail",
+  "0a99446d8f00c253": "Afficher le panneau de travail",
+  "596e2c1bca774842": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " en attente de votre action"],
+        "other": [["label"], ", ", ["count"], " en attente de votre action"]
+      }
+    ]
+  ],
+  "99f2e82d703c209d": [["label"], ", en cours"],
+  "1c921624673c6e99": ["Code · ", ["count"]],
+  "1834303e11bbbebd": ["Questions · ", ["count"]],
+  "4972c994dbd3eaec": ["Tâches · ", ["count"]],
+  "8989dd321826d18b": "Tokens",
+  "d8af9ef5b1e4d98d": "Le compactage n’est pas disponible pour le moment",
+  "8edb8cf13dad54c5": "Fermer les agents, les questions et les tâches",
+  "c19929cba539edc1": "Modèle et raisonnement",
+  "490f48bca6eedfb9": "Options du bot",
+  "5140d02126c7be94": ["Fenêtre de contexte : ", ["used"], " tokens utilisés"],
+  "2d6b69433d8adfb7": ["Fenêtre de contexte : ", ["percentage"], " utilisée"],
+  "a68d5d74846411f7": "Compacter le contexte",
+  "52dc93a40982a2a0": "Impossible de mettre à jour le fil",
+  "f65f3bee24798a3c": "Ne répond pas à Arrêter",
+  "a796b45c2e893fdf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en attente"],
+        "other": [["count"], " en attente"]
+      }
+    ]
+  ],
+  "21e816caa15266ba": "Reporté",
+  "c92b6506debbe40f": ["Reporté, encore ", ["time"]],
+  "26eefc67379c4b39": "Clos",
+  "a3f19ba5f71bb931": "Rouvrir",
+  "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",
+  "6cb81447c13cf3b0": "Le dossier du bot ne contient pas de liste de tâches.",
+  "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",
+  "5fb8e97c912575f2": "La liste de tâches est vide.",
+  "b5d9ada59fb5a6a6": "24 h",
+  "808c9b0a602e6e89": "Dernières 24 heures",
+  "38a1344129f36659": "7 j",
+  "dffc5fdf9ef947ab": "7 derniers jours",
+  "ae0871f26313fba4": "30 j",
+  "64b1023f84cd0e93": "30 derniers jours",
+  "caba8b8c1ca63a47": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["tokens"], " token"],
+        "other": [["tokens"], " tokens"]
+      }
+    ]
+  ],
+  "9d3d5a48cc9cc65e": "All",
+  "1de8b4e6dfd6f1de": "Filter token usage by machine",
+  "b670613867803a6f": "Impossible de lire l'utilisation des tokens.",
+  "c854dec61eb51f0a": "Aucune utilisation de tokens sur cette période.",
+  "d924c7145f0ef1f5": "Aux prix catalogue de l'API. Une facture d'abonnement est différente.",
+  "5b1bfab58992edac": "Utilisation dans le temps",
   "c317fa79a76d4963": "Code source",
   "552a619e54d5a384": "Aucun artefact pour cette révision",
   "92bb23bf0e906311": ["Cette branche n’est pas à jour par rapport à ", ["baseBranch"], "."],
@@ -18547,8 +18623,8 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
-  "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
   "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
+  "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
@@ -22477,6 +22553,39 @@
   "30337227be32fc13": "Entrée en cache",
   "75c9bfc379dc7215": "Entrée hors cache",
   "4d2f2a8680252882": "Sortie",
+  "78026a1190107d3a": "Par source",
+  "84f7d6459f5b2209": "By machine",
+  "afa080e52a3fa77e": "Par élément",
+  "ede4e6ca8e8a4810": [["tokens"], " de contexte"],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour n'a pas de prix connu et n'est pas compté dans le coût."],
+        "other": [["count"], " tours n'ont pas de prix connu et ne sont pas comptés dans le coût."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tâche déléguée s'est exécutée sur une autre machine, qui en conserve l'utilisation."
+        ],
+        "other": [
+          ["count"],
+          " tâches déléguées se sont exécutées sur d'autres machines, qui en conservent l'utilisation."
+        ]
+      }
+    ]
+  ],
+  "076a528d2c6605a5": "Principal",
+  "e17537fab9705fe2": "Routines",
+  "093bd32b540051c5": "Tâches déléguées",
   "3871b65032981a52": "Économies de cache",
   "d31a081b889a9bd7": "Répartition de l’utilisation",
   "867635f7b1a0258b": "Heure",
@@ -23935,11 +24044,11 @@
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
   "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
-  "1774ab1bf4f8947d": "Largeur de panneau partagée",
-  "0a29678f5952bd2d": "droite latéral panneau diff modifications navigateur redimensionner taille chaque tous fils",
   "b782e83d7a9d58a7": "Utilise la même largeur de panneau de droite dans chaque fil. Si désactivé, chaque fil conserve sa propre largeur.",
   "73002d07c97d5cdf": "Réinitialiser la largeur de panneau partagée à la valeur par défaut",
   "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil",
+  "1774ab1bf4f8947d": "Largeur de panneau partagée",
+  "0a29678f5952bd2d": "droite latéral panneau diff modifications navigateur redimensionner taille chaque tous fils",
   "ecc1823f3b7b99dc": ["Compte ", ["label"], " pour ", ["owner"], " sur ", ["host"]],
   "371d90deafc56de4": ["Compte ", ["label"], " pour ", ["repository"], " sur ", ["host"]],
   "54603e12d94d2b7d": ["Compte ", ["label"], " · ", ["environment"]],
