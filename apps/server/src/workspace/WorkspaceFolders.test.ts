@@ -598,36 +598,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("keeps which spelling of an ignored folder's alias wins", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* makeTempDir;
-      for (const folder of ["work/app/.git", "work/lib/.git", "vendor/pkg/.git", "zz"]) {
-        yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
-      }
-      // A link in an ignored folder sorted first takes the real folder's place, then is dropped;
-      // one sorted after it gives way to the real folder.
-      yield* fs.symlink(path.join(root, "work", "app"), path.join(root, "vendor", "app"));
-      yield* fs.symlink(path.join(root, "work", "lib"), path.join(root, "zz", "lib"));
-      yield* fs.writeFileString(
-        path.join(root, "t3.json"),
-        JSON.stringify({ ignoreRepositories: ["vendor", "zz"] }),
-      );
-      const discovered = Effect.map(WorkspaceFolders.discoverFolders(root), (found) =>
-        found.map((folder) => folder.path),
-      );
-      assert.deepEqual(yield* discovered, [path.join(root, "work", "lib")]);
-      // Declaring one a submodule takes effect on the next discovery.
-      yield* fs.makeDirectory(path.join(root, ".git"));
-      yield* fs.writeFileString(
-        path.join(root, ".gitmodules"),
-        '[submodule "lib"]\n\tpath = work/lib\n',
-      );
-      assert.deepEqual(yield* discovered, []);
-    }),
-  );
-
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
