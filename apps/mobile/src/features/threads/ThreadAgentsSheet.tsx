@@ -29,10 +29,11 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use, useState } from "react";
+import { use, useDeferredValue, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
@@ -236,14 +237,6 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
 
-function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
-  useAtomMount(
-    target === null
-      ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(target.environmentId, target.threadId, scope),
-  );
-}
-
 export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
   return useAtomValue(
     target === null
@@ -252,8 +245,12 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
   );
 }
 
-export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
-  useMountThreadFamily(target, "badge");
+function useThreadSubagentsSource(target: AgentsTarget | null, scope: "badge" | "sheet") {
+  useAtomMount(
+    target === null
+      ? NO_FAMILY_MOUNT_ATOM
+      : threadFamilies.mountAtom(target.environmentId, target.threadId, scope),
+  );
   const familySettled = useAtomValue(
     target === null
       ? NO_FAMILY_READ_ATOM
@@ -269,6 +266,14 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     target === null
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(target),
+  );
+  return { familySettled, subagentsSource, descendantShells };
+}
+
+export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
+    target,
+    "badge",
   );
   const hasRunningSubagent = useAtomValue(
     target === null
@@ -297,13 +302,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const gt = useGT();
   const messages = useMessages();
 
-  useMountThreadFamily(target, "sheet");
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+  // Let the native header and dismiss control commit before reading the entire agent history.
+  const ready = useDeferredValue(true, false);
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
+    ready ? target : null,
+    "sheet",
   );
-
-  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const parentShell = useQuietThreadShell(target)?.source ?? null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
@@ -325,7 +329,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
-    childShellsComplete: familyReadState === "settled",
+    childShellsComplete: familySettled,
     resolve: messages,
   });
   const reachSubagents = [
@@ -405,7 +409,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
 
-  const content = (
+  const content = !ready ? (
+    <View className="flex-1 items-center justify-center">
+      <AppActivityIndicator />
+    </View>
+  ) : (
     <LegendList
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled

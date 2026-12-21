@@ -28,7 +28,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -44,6 +44,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -92,16 +93,12 @@ function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolea
   return (shell?.runningSubagentCount ?? 0) > 0;
 }
 
-function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
+function useThreadSubagentsSource(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet") {
   useAtomMount(
     threadRef === null
       ? NO_FAMILY_MOUNT_ATOM
       : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
   );
-}
-
-export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
-  useMountThreadFamily(threadRef, "badge");
   const familySettled = useAtomValue(
     threadRef === null
       ? NO_FAMILY_READ_ATOM
@@ -117,6 +114,14 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
     threadRef === null
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
       : environmentThreadShells.descendantSubagentsAtom(threadRef),
+  );
+  return { familySettled, subagentsSource, descendantShells };
+}
+
+export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
+    threadRef,
+    "badge",
   );
   const hasRunningSubagent = useAtomValue(
     threadRef === null
@@ -431,13 +436,12 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useMountThreadFamily(threadRef, "sheet");
-  const familyReadState = threadFamilyRead(
-    useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
+  // Let the native header and dismiss control commit before reading the entire agent history.
+  const ready = useDeferredValue(true, false);
+  const { familySettled, subagentsSource, descendantShells } = useThreadSubagentsSource(
+    ready ? threadRef : null,
+    "sheet",
   );
-
-  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
@@ -468,10 +472,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
-        childShellsComplete: familyReadState === "settled",
+        childShellsComplete: familySettled,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, familySettled, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -572,7 +576,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+        {!ready ? (
+          <View key="loading" layout={{ alignItems: "center", paddingTop: 24 }}>
+            <ActivityIndicator />
+          </View>
+        ) : sections.length === 0 ? (
           <Text
             key="empty"
             fontSize={14}
