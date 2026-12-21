@@ -574,12 +574,6 @@ export const messageHitsQuery = (
   `;
 };
 
-const TitleCandidateRow = Schema.Struct({
-  thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
-  projectTitle: Schema.String,
-  latestUserMessageAt: Schema.NullOr(IsoDateTime),
-});
-
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -624,8 +618,8 @@ export class ThreadSearch extends Context.Service<
 const OLDER_SETTLED_TITLE_ROWS = 15;
 const OLDER_SETTLED_MESSAGE_ROWS = 5;
 
-// Only the fields the palette scorer reads, so an interactive search does not decode payloads.
-const OlderSettledTitleRow = Schema.Struct({
+// Only the fields the palette scorer reads, so a search does not decode payloads.
+const TitleCandidateRow = Schema.Struct({
   id: ThreadId,
   fields: Schema.String,
   projectTitle: Schema.String,
@@ -648,19 +642,81 @@ const decodeOlderSettledFields = Schema.decodeUnknownEffect(
 );
 const decodeOpensValue = Schema.decodeUnknownOption(OrchestrationV2ThreadOpens);
 
-// Older settled history rarely changes between keystrokes, so each search keeps the subjects it
-// scored and the next one reuses those whose extracted fields are unchanged. Reusing a subject
-// also reuses the palette scorer's prepared fields. Past these bounds nothing is kept.
-const OLDER_SETTLED_SUBJECTS_KEPT = 20_000;
-const OLDER_SETTLED_SUBJECT_CHARS_KEPT = 8_000_000;
+const decodeOpens = (rawOpens: unknown) =>
+  rawOpens === null ? null : Option.getOrNull(decodeOpensValue(rawOpens));
 
-interface OlderSettledSubject {
+// An agent's search scores the same fields, decoded as the thread contract decodes them, plus
+// the ids its hits carry.
+const appThreadFields = OrchestrationV2AppThreadJson.fields;
+const decodeTitleCandidateFields = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([
+      appThreadFields.id,
+      appThreadFields.projectId,
+      appThreadFields.title,
+      appThreadFields.branch,
+      Schema.NullOr(Schema.Array(ThreadPullRequestLink)),
+      Schema.NullOr(ThreadLinkedPullRequest),
+      Schema.NullOr(ThreadLinkedPullRequest),
+      Schema.NullOr(Schema.Array(ThreadIssueLink)),
+      // Opens decode leniently, as the thread contract decodes them.
+      Schema.Unknown,
+      appThreadFields.createdAt,
+    ]),
+  ),
+);
+
+// Thread fields rarely change between searches, so each search keeps the subjects it scored and
+// the next one of its kind reuses those whose extracted fields are unchanged. Reusing a subject
+// also reuses the palette scorer's prepared fields. Past these bounds nothing is kept.
+const SUBJECTS_KEPT = 20_000;
+const SUBJECT_CHARS_KEPT = 8_000_000;
+
+interface CachedSubject {
   readonly fields: string;
   readonly projectTitle: string;
-  readonly environmentLabel: string | null;
   readonly latestUserMessageAt: string | null;
   readonly base: ThreadSearchSubject & { readonly id: ThreadId };
 }
+
+interface OlderSettledSubject extends CachedSubject {
+  readonly environmentLabel: string | null;
+}
+
+interface TitleCandidateSubject extends CachedSubject {
+  readonly projectId: ProjectId;
+}
+
+const reuseSubjects = Effect.fn("ThreadSearch.reuseSubjects")(function* <
+  S extends CachedSubject,
+  E,
+>(
+  rows: ReadonlyArray<typeof TitleCandidateRow.Type>,
+  previous: ReadonlyMap<ThreadId, S>,
+  isCurrent: (kept: S) => boolean,
+  build: (row: typeof TitleCandidateRow.Type) => Effect.Effect<S, E>,
+) {
+  const subjects: S[] = [];
+  const next = new Map<ThreadId, S>();
+  let chars = 0;
+  for (const row of rows) {
+    const kept = previous.get(row.id);
+    const subject =
+      kept !== undefined &&
+      kept.fields === row.fields &&
+      kept.projectTitle === row.projectTitle &&
+      kept.latestUserMessageAt === row.latestUserMessageAt &&
+      isCurrent(kept)
+        ? kept
+        : yield* build(row);
+    subjects.push(subject);
+    next.set(row.id, subject);
+    chars += row.fields.length + row.projectTitle.length;
+  }
+  const kept =
+    next.size <= SUBJECTS_KEPT && chars <= SUBJECT_CHARS_KEPT ? next : new Map<ThreadId, S>();
+  return { subjects, kept };
+});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -685,12 +741,19 @@ export const make = Effect.gen(function* () {
     `,
   });
 
+  // One multi-path extract returns the scored fields in decodeTitleCandidateFields order. A
+  // payload that is not JSON yields NULL, which fails to decode as the whole payload did.
   const titleCandidates = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
     Result: TitleCandidateRow,
     execute: ({ projectId }) => sql`
       SELECT
-        threads.payload_json AS thread,
+        threads.thread_id AS id,
+        CASE WHEN json_valid(threads.payload_json) THEN json_extract(
+          threads.payload_json,
+          '$.id', '$.projectId', '$.title', '$.branch', '$.pullRequests', '$.linkedPullRequest',
+          '$.branchPullRequest', '$.issues', '$.opens', '$.createdAt'
+        ) END AS fields,
         projects.title AS "projectTitle",
         ${latestUserMessageAt(sql)} AS "latestUserMessageAt"
       FROM orchestration_v2_projection_threads AS threads
@@ -707,7 +770,7 @@ export const make = Effect.gen(function* () {
       before: Schema.String,
       projectIds: Schema.NullOr(TokenList),
     }),
-    Result: OlderSettledTitleRow,
+    Result: TitleCandidateRow,
     execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
   });
 
@@ -860,6 +923,46 @@ export const make = Effect.gen(function* () {
   const search: ThreadSearch["Service"]["search"] = (input) =>
     searchMessages({ ...input, projectIds: input.projectIds ?? null });
 
+  let titleCandidateSubjects = new Map<ThreadId, TitleCandidateSubject>();
+  const titleCandidateSubject = (row: typeof TitleCandidateRow.Type) =>
+    decodeTitleCandidateFields(row.fields).pipe(
+      Effect.map(
+        ([
+          id,
+          projectId,
+          title,
+          branch,
+          pullRequests,
+          linkedPullRequest,
+          branchPullRequest,
+          issues,
+          rawOpens,
+          createdAt,
+        ]): TitleCandidateSubject => ({
+          fields: row.fields,
+          projectTitle: row.projectTitle,
+          latestUserMessageAt: row.latestUserMessageAt,
+          projectId,
+          base: {
+            id,
+            title,
+            branch,
+            projectTitle: row.projectTitle,
+            pullRequests: threadSearchPullRequests({
+              pullRequests: pullRequests ?? undefined,
+              linkedPullRequest,
+              branchPullRequest,
+            }),
+            ...(issues ? { issues } : {}),
+            // Like the clients: what the user last wrote, else when the thread began.
+            activityAt: Date.parse(row.latestUserMessageAt ?? DateTime.formatIso(createdAt)),
+            opens: decodeOpens(rawOpens),
+          },
+        }),
+      ),
+      Effect.mapError((cause) => new ThreadSearchError({ operation: "decode", cause })),
+    );
+
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
   )(function* (input) {
@@ -868,41 +971,28 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
-    const subjectById = new Map(
-      candidates.map((row): [ThreadId, ThreadSearchSubject] => [
-        row.thread.id,
-        {
-          id: row.thread.id,
-          title: row.thread.title,
-          branch: row.thread.branch,
-          projectTitle: row.projectTitle,
-          pullRequests: threadSearchPullRequests(row.thread),
-          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
-          // Like the clients: what the user last wrote, else when the thread began.
-          activityAt: Date.parse(
-            row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
-          ),
-          opens: row.thread.opens ?? null,
-        },
-      ]),
+    const rows = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const { subjects: candidates, kept } = yield* reuseSubjects(
+      rows,
+      titleCandidateSubjects,
+      () => true,
+      titleCandidateSubject,
     );
-    const titleRanked = rankSearchItems(candidates, (row, options) =>
+    titleCandidateSubjects = kept;
+    const titleById = new Map(candidates.map(({ base }) => [base.id, base.title] as const));
+    const titleRanked = rankSearchItems(candidates, ({ base }, options) =>
       // An agent's search has no use for the user's palette picks.
-      scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
-        ...options,
-        picks: false,
-      }),
+      scoreThreadSearch(normalizedQuery, base, now, { ...options, picks: false }),
     );
     const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
-      threadId: item.thread.id,
-      projectId: item.thread.projectId,
-      title: item.thread.title,
+      threadId: item.base.id,
+      projectId: item.projectId,
+      title: item.base.title,
       source: "title",
     }));
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
-    const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
+    const shown = new Set(titleRanked.map(({ item }) => item.base.id));
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,
@@ -911,10 +1001,10 @@ export const make = Effect.gen(function* () {
       picks: false,
     });
     const messageHits = matches
-      .filter((match) => subjectById.has(match.threadId))
+      .filter((match) => titleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
         ...match,
-        title: subjectById.get(match.threadId)!.title,
+        title: titleById.get(match.threadId)!,
       }));
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
@@ -926,7 +1016,7 @@ export const make = Effect.gen(function* () {
 
   let olderSettledSubjects = new Map<ThreadId, OlderSettledSubject>();
   const olderSettledSubject = (
-    row: typeof OlderSettledTitleRow.Type,
+    row: typeof TitleCandidateRow.Type,
     environmentLabel: string | null,
   ) =>
     decodeOlderSettledFields(row.fields).pipe(
@@ -941,7 +1031,6 @@ export const make = Effect.gen(function* () {
           rawOpens,
           createdAt,
         ]): OlderSettledSubject => {
-          const opens = rawOpens === null ? null : Option.getOrNull(decodeOpensValue(rawOpens));
           return {
             fields: row.fields,
             projectTitle: row.projectTitle,
@@ -961,7 +1050,7 @@ export const make = Effect.gen(function* () {
               ...(issues ? { issues } : {}),
               // Like the clients: what the user last wrote, else when the thread began.
               activityAt: Date.parse(row.latestUserMessageAt ?? createdAt),
-              opens,
+              opens: decodeOpens(rawOpens),
             },
           };
         },
@@ -978,28 +1067,13 @@ export const make = Effect.gen(function* () {
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
     const label = environmentLabel ?? null;
-    const reused = olderSettledSubjects;
-    const candidates: OlderSettledSubject[] = [];
-    const next = new Map<ThreadId, OlderSettledSubject>();
-    let chars = 0;
-    for (const row of rows) {
-      const kept = reused.get(row.id);
-      const subject =
-        kept !== undefined &&
-        kept.fields === row.fields &&
-        kept.projectTitle === row.projectTitle &&
-        kept.environmentLabel === label &&
-        kept.latestUserMessageAt === row.latestUserMessageAt
-          ? kept
-          : yield* olderSettledSubject(row, label);
-      candidates.push(subject);
-      next.set(row.id, subject);
-      chars += row.fields.length + row.projectTitle.length;
-    }
-    olderSettledSubjects =
-      next.size <= OLDER_SETTLED_SUBJECTS_KEPT && chars <= OLDER_SETTLED_SUBJECT_CHARS_KEPT
-        ? next
-        : new Map();
+    const { subjects: candidates, kept } = yield* reuseSubjects(
+      rows,
+      olderSettledSubjects,
+      (subject) => subject.environmentLabel === label,
+      (row) => olderSettledSubject(row, label),
+    );
+    olderSettledSubjects = kept;
     // Picks on, as in the command palette: a thread picked for this query must make the cut.
     const titleIds = rankSearchItems(candidates, ({ base }, options) =>
       scoreThreadSearch(normalizedQuery, base, now, { ...options, picks: true }),

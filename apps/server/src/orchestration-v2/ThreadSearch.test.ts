@@ -31,6 +31,7 @@ import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSe
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
@@ -2093,6 +2094,51 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         ),
         ["Clean up auth tokens"],
       );
+
+      // Repeated searches follow renames, project titles, hidden threads and the scope.
+      const sql = yield* SqlClient.SqlClient;
+      const titleIds = (query: string, projectId?: ProjectId) =>
+        search
+          .searchThreads({ query, ...(projectId === undefined ? {} : { projectId }) })
+          .pipe(Effect.map(({ matches }) => matches.map((match) => match.threadId)));
+      yield* projections.apply(thread(midWord, project, { title: "Fix redirect loop" }));
+      assert.deepEqual(yield* titleIds("auth", project), [wordStart, messageOnly]);
+      yield* sql`UPDATE projection_projects SET title = 'Kestrel' WHERE project_id = ${project}`;
+      assert.sameMembers(yield* titleIds("kestrel", project), [wordStart, midWord, messageOnly]);
+      yield* projections.apply(thread(wordStart, project, { archivedAt: at(5) }));
+      assert.deepEqual(yield* titleIds("auth", project), [messageOnly]);
+      assert.include(yield* titleIds("auth"), elsewhere);
+    }),
+  );
+
+  it.effect("reads only the fields it scores from each candidate thread", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:wren");
+      const narrow = ThreadId.make("thread:narrow");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(narrow, project, { title: "Narrow reads" }),
+          thread(ThreadId.make("thread:narrow-other"), project, { title: "Other" }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const traced = traceSqlRouting();
+      const { matches } = yield* traced.trace(
+        search.searchThreads({ query: "narrow", projectId: project }),
+      );
+      assert.deepEqual(
+        matches.map((match) => match.threadId),
+        [narrow],
+      );
+      // Every payload_json must sit inside a JSON function; anything else selects the whole payload.
+      const wholePayloadReads = traced.queries.filter(({ query }) =>
+        /\bpayload_json\b/.test(query.replace(/\bjson_\w+\(\s*(?:\w+\.)?payload_json\b/g, "")),
+      ).length;
+      assert.equal(wholePayloadReads, 0, "searchThreads read whole thread payloads");
     }),
   );
 
