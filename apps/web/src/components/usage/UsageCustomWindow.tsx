@@ -228,7 +228,7 @@ export function UsageCustomWindow({
             // button would swallow the click that does so.
             aria-disabled={!nextBounds || Boolean(error) || undefined}
             onClick={() => {
-              if (!nextBounds || error) return;
+              if (!nextBounds) return;
               const saveNow = new Date();
               setNow(saveNow);
               if (customUsageBoundsError(nextBounds, saveNow.getTime())) return;
