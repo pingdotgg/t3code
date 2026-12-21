@@ -13,7 +13,6 @@ import {
 } from "@t3tools/shared/notebookOutput";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
-import { keepUnsafeInteger } from "../scheduledTasks/webhookTemplate.ts";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -3056,11 +3055,119 @@ const stripNotebookControls = (text: string) =>
     terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
   );
 
+const jsonStringEnd = (source: string, start: number) => {
+  let index = start + 1;
+  for (let code; (code = source.charCodeAt(index)) !== 34; index++) if (code === 92) index++;
+  return index + 1;
+};
+
+// Where each cells[i].outputs[j].data["application/json"] value starts in valid notebook JSON.
+// Iterative, so neither size nor nesting of the notebook costs more than this one pass.
+function notebookJsonDisplayOffsets(source: string) {
+  const found = new Map<number, Map<number, number>>();
+  const stack: Array<{
+    array: boolean;
+    index: number;
+    key?: string | undefined;
+    wantsKey: boolean;
+  }> = [];
+  const keyAt = (depth: number, key: string) => stack[depth]?.key === key;
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    const top = stack.at(-1);
+    if (char === "{" || char === "[")
+      stack.push({ array: char === "[", index: 0, wantsKey: char === "{" });
+    else if (char === "}" || char === "]") stack.pop();
+    else if (char === "," && top) {
+      top.index++;
+      top.wantsKey = !top.array;
+    } else if (char === '"') {
+      const end = jsonStringEnd(source, index);
+      if (top?.wantsKey) {
+        top.wantsKey = false;
+        const depth = stack.length;
+        // Deeper keys cannot name a display value, so they are not decoded.
+        const key: unknown = depth <= 6 ? JSON.parse(source.slice(index, end)) : undefined;
+        top.key = typeof key === "string" ? key : undefined;
+        const cell = stack[1]?.array ? stack[1].index : undefined;
+        const output = keyAt(2, "outputs") && stack[3]?.array ? stack[3].index : undefined;
+        // A repeated key replaces the earlier value, as JSON.parse does.
+        if (depth === 1 && key === "cells") found.clear();
+        else if (!keyAt(0, "cells") || cell === undefined) {
+          // Not inside a cell.
+        } else if (depth === 3 && key === "outputs") found.delete(cell);
+        else if (output === undefined) {
+          // Not inside an output.
+        } else if (depth === 5 && key === "data") found.get(cell)?.delete(output);
+        else if (depth === 6 && keyAt(4, "data") && key === "application/json") {
+          const outputs = found.get(cell) ?? new Map<number, number>();
+          found.set(cell, outputs.set(output, source.indexOf(":", end) + 1));
+        }
+      }
+      index = end - 1;
+    }
+  }
+  return found;
+}
+
+const JSON_SCALAR = /[^\s,\]}]+/y;
+
+// Compact text of the JSON value at `start`, as JSON.stringify would print it, except that
+// integers a double cannot hold keep their source digits. Undefined when there is none in the
+// part of the value that can reach the output.
+function exactJsonDisplay(source: string, start: number) {
+  let text = "";
+  let depth = 0;
+  let exact = false;
+  let index = start;
+  do {
+    const char = source[index]!;
+    if (char === '"') {
+      const end = jsonStringEnd(source, index);
+      text += JSON.stringify(JSON.parse(source.slice(index, end)));
+      index = end;
+    } else if (/\s/u.test(char)) index++;
+    else if ("{}[],:".includes(char)) {
+      if (char === "{" || char === "[") depth++;
+      else if (char === "}" || char === "]") depth--;
+      text += char;
+      index++;
+    } else {
+      JSON_SCALAR.lastIndex = index;
+      const token = JSON_SCALAR.exec(source)![0];
+      index += token.length;
+      const value = Number(token);
+      if (/^-?\d+$/u.test(token) && !Number.isSafeInteger(value)) {
+        exact = true;
+        text += token;
+      } else text += Number.isNaN(value) ? token : JSON.stringify(value);
+    }
+  } while ((depth > 0 || !text) && text.length <= MAX_OUTPUT);
+  return exact ? text : undefined;
+}
+
 function* notebook(source: string): Generator<TextPart, void> {
-  // JSON display data is printed back out, so integers above 2^53 keep their source digits.
-  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""), keepUnsafeInteger);
+  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
   if (!book || typeof book !== "object" || !("cells" in book) || !Array.isArray(book.cells))
     throw new Error("Invalid notebook");
+  const cells: readonly unknown[] = book.cells;
+  // JSON.parse rounds integers above 2^53 (64-bit IDs), which have at least 16 digits. Only a
+  // notebook that has such a run pays for finding its JSON displays in the source.
+  let jsonDisplayOffsets: Map<unknown, number> | undefined;
+  const jsonDisplayOffset = (output: unknown) => {
+    if (!jsonDisplayOffsets) {
+      jsonDisplayOffsets = new Map();
+      if (/\d{16}/u.test(source))
+        for (const [cellIndex, outputs] of notebookJsonDisplayOffsets(source)) {
+          const cell = cells[cellIndex];
+          if (!cell || typeof cell !== "object" || !("outputs" in cell)) continue;
+          if (!Array.isArray(cell.outputs)) continue;
+          for (const [outputIndex, offset] of outputs)
+            jsonDisplayOffsets.set(cell.outputs[outputIndex], offset);
+        }
+    }
+    return jsonDisplayOffsets.get(output);
+  };
   function* lines(value: unknown): Generator<string, void> {
     if (typeof value === "string") yield value;
     else if (Array.isArray(value))
@@ -3131,7 +3238,10 @@ function* notebook(source: string): Generator<TextPart, void> {
           (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
           try {
-            text = JSON.stringify(output.data["application/json"]);
+            const offset = jsonDisplayOffset(output);
+            text =
+              (offset === undefined ? undefined : exactJsonDisplay(source, offset)) ??
+              JSON.stringify(output.data["application/json"]);
           } catch {
             // Extremely nested display data need not hide the rest of the notebook.
           }
