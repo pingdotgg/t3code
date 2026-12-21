@@ -5508,23 +5508,7 @@ interface IntakeOptions {
   readonly localPaths?: ReadonlyArray<string | null>;
   /** Files whose path could not be used: they upload, without trying the path again. */
   readonly uploadOnly?: boolean;
-  /** Keep a file whose name, type and size match one the draft holds, as a pasted chip's copy. */
-  readonly allowDuplicates?: boolean;
 }
-
-/** apps/web's composerFileDedupKey: the draft takes a file with a held one's name, type and size once. */
-const fileDedupKey = (file: {
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-}) => `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
-
-const sourceDedupKey = (source: File) =>
-  fileDedupKey({
-    name: source.name,
-    mimeType: composerFileAttachmentMimeType(source),
-    sizeBytes: source.size,
-  });
 
 /** An empty image is refused before it takes a slot a readable image later in the batch needs. */
 const emptyImageError = (source: File, m: Messages) =>
@@ -5658,19 +5642,10 @@ const intake = (
   // apps/web: a picked file that matches a lost one takes its place, and its chip, in no new slot.
   const markers =
     options.replaces === undefined ? liveReattach({ reattach: $.model.reattach, draft: base }) : [];
-  const claimed = new Set<string>();
   // A file matching a held one by name, type and size uploads so its bytes can be compared, and a
-  // byte-for-byte repeat is dropped once it lands. A held file whose bytes are unknown can't be
-  // compared, so the match is dropped here, as apps/web drops one whose held copy has no bytes.
-  const heldFiles = new Set(
-    options.allowDuplicates === true
-      ? []
-      : $.model.attachments.flatMap((held) =>
-          held.type === "file" && $.model.imageKeys[held.id] === undefined
-            ? [fileDedupKey(held)]
-            : [],
-        ),
-  );
+  // byte-for-byte repeat is dropped once it lands. A held file restored without its bytes can't
+  // be compared, so apps/web never counts it as repeated.
+  const claimed = new Set<string>();
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
@@ -5695,9 +5670,6 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
-    if (kind === "file" && marker === undefined && heldFiles.has(sourceDedupKey(source))) {
-      continue;
-    }
     const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
     // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
     // that restores a needs-reattach marker uploads, or the marker would stay broken.
@@ -9438,9 +9410,7 @@ export const ComposerNoDeps = ComposerDef.make({
             [file],
             // apps/web compares a pasted file's bytes with a held one of its name, type and
             // size: it uploads, and lands as a repeat of the held one when the bytes match.
-            annotation === null
-              ? { replaces: [[contextId]], allowDuplicates: true }
-              : { annotation, allowDuplicates: true },
+            annotation === null ? { replaces: [[contextId]] } : { annotation },
           );
           return $.evolve(fields).run(...uploads);
         },

@@ -1608,6 +1608,34 @@ it.effect("a saved draft's image comes back with its thumbnail", () =>
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("an edited copy of a file restored without its bytes attaches next to it", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const key = threadKey({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-1"),
+    });
+    // A reload restores the uploaded file, but not the bytes a repeat is compared with.
+    yield* api.saveDraft(key, {
+      text: "",
+      attachments: [
+        {
+          type: "file",
+          id: ChatAttachmentId.make("att-notes"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 4,
+        },
+      ],
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
+      files: [new File(["gold"], "notes.txt", { type: "text/plain" })],
+    });
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("editing a queued message leaves the thread's saved draft alone", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
