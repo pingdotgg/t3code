@@ -6,6 +6,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -16,6 +18,31 @@ import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const REMOTE_URL = "https://forgejo.test/maria/project.git";
+
+/** The real Forgejo CLI service, signed in with fj to an in-memory server. */
+const forgejoServer = (host: string, respond: (url: URL) => unknown) =>
+  Layer.effect(ForgejoCli.ForgejoCli, ForgejoCli.make).pipe(
+    Layer.provide([
+      TestSourceControlHost.layer({
+        process: { run: () => Effect.succeed(TestSourceControlHost.processOutput("")) },
+      }),
+      FileSystem.layerNoop({
+        exists: () => Effect.succeed(true),
+        readFileString: () =>
+          Effect.succeed(
+            encodeJson({ hosts: { [host]: { type: "Application", token: "test-token" } } }),
+          ),
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(encodeJson(respond(url)))),
+          ),
+        ),
+      ),
+    ]),
+  );
 
 it.effect(
   "tells a Forgejo conflict from a pending check by merging the pull request's commits locally",
@@ -85,55 +112,53 @@ it.effect(
                   ),
               },
             }),
-            Layer.mock(ForgejoCli.ForgejoCli)({
-              api: (input) => {
-                const [route] = input.path.split("?");
-                const pullBody = (number: string) => {
-                  const pull = pulls[number];
-                  return pull === undefined
-                    ? undefined
-                    : {
-                        number: Number(number),
-                        title: `Pull request ${number}`,
-                        body: "",
-                        html_url: `https://forgejo.test/maria/project/pulls/${number}`,
-                        user: { login: "maria" },
-                        state: "open",
-                        draft: pull.draft,
-                        // Forgejo says false for a conflict, a running check, and a draft alike.
-                        mergeable: false,
-                        merged: false,
-                        head: { ref: `refs/pull/${number}/head`, sha: pull.head, repo: null },
-                        base: { ref: "main", sha: base, repo: null },
-                        merge_base: start,
-                        created_at: "2026-11-16T00:00:00Z",
-                        updated_at: "2026-11-16T00:00:00Z",
-                        closed_at: null,
-                        merged_at: null,
-                        labels: [],
-                      };
-                };
-                const number = /^repos\/maria\/project\/pulls\/(\d+)$/.exec(route ?? "")?.[1];
-                const pull = number === undefined ? undefined : pullBody(number);
-                const body =
-                  pull !== undefined
-                    ? pull
-                    : route === "repos/maria/project/pulls"
-                      ? input.path.includes("page=1")
-                        ? [pullBody("7")]
-                        : []
-                      : route === "user"
-                        ? { login: "maria" }
-                        : route === "repos/maria/project"
-                          ? {
-                              full_name: "maria/project",
-                              permissions: { push: true, admin: false },
-                            }
-                          : route === "repos/maria/project/branches/main"
-                            ? {}
-                            : [];
-                return Effect.succeed(TestSourceControlHost.processOutput(encodeJson(body)));
-              },
+            forgejoServer("forgejo.test", (url) => {
+              const route = url.pathname.replace("/api/v1/", "");
+              const pullBody = (number: string) => {
+                const pull = pulls[number];
+                return pull === undefined
+                  ? undefined
+                  : {
+                      number: Number(number),
+                      title: `Pull request ${number}`,
+                      body: "",
+                      html_url: `https://forgejo.test/maria/project/pulls/${number}`,
+                      user: { login: "maria" },
+                      state: "open",
+                      draft: pull.draft,
+                      // Forgejo says false for a conflict, a running check, and a draft alike.
+                      mergeable: false,
+                      merged: false,
+                      head: { ref: `refs/pull/${number}/head`, sha: pull.head, repo: null },
+                      base: { ref: "main", sha: base, repo: null },
+                      merge_base: start,
+                      created_at: "2026-11-16T00:00:00Z",
+                      updated_at: "2026-11-16T00:00:00Z",
+                      closed_at: null,
+                      merged_at: null,
+                      labels: [],
+                    };
+              };
+              const number = /^repos\/maria\/project\/pulls\/(\d+)$/.exec(route)?.[1];
+              const pull = number === undefined ? undefined : pullBody(number);
+              const body =
+                pull !== undefined
+                  ? pull
+                  : route === "repos/maria/project/pulls"
+                    ? url.searchParams.get("page") === "1"
+                      ? [pullBody("7")]
+                      : []
+                    : route === "user"
+                      ? { login: "maria" }
+                      : route === "repos/maria/project"
+                        ? {
+                            full_name: "maria/project",
+                            permissions: { push: true, admin: false },
+                          }
+                        : route === "repos/maria/project/branches/main"
+                          ? {}
+                          : [];
+              return body;
             }),
           ),
         ),
@@ -215,31 +240,24 @@ it.effect.each([
                   ),
               },
             }),
-            Layer.mock(ForgejoCli.ForgejoCli)({
-              api: () =>
-                Effect.succeed(
-                  TestSourceControlHost.processOutput(
-                    encodeJson({
-                      number: 7,
-                      title: "Pull request 7",
-                      body: "",
-                      html_url: "https://forgejo.test/maria/project/pulls/7",
-                      user: { login: "maria" },
-                      state: "open",
-                      draft: false,
-                      mergeable: false,
-                      merged: false,
-                      head: { ref: "refs/pull/7/head", sha: "b".repeat(40), repo: null },
-                      base: { ref: "main", sha: "a".repeat(40), repo: null },
-                      created_at: "2026-11-16T00:00:00Z",
-                      updated_at: "2026-11-16T00:00:00Z",
-                      closed_at: null,
-                      merged_at: null,
-                      labels: [],
-                    }),
-                  ),
-                ),
-            }),
+            forgejoServer(host, () => ({
+              number: 7,
+              title: "Pull request 7",
+              body: "",
+              html_url: "https://forgejo.test/maria/project/pulls/7",
+              user: { login: "maria" },
+              state: "open",
+              draft: false,
+              mergeable: false,
+              merged: false,
+              head: { ref: "refs/pull/7/head", sha: "b".repeat(40), repo: null },
+              base: { ref: "main", sha: "a".repeat(40), repo: null },
+              created_at: "2026-11-16T00:00:00Z",
+              updated_at: "2026-11-16T00:00:00Z",
+              closed_at: null,
+              merged_at: null,
+              labels: [],
+            })),
           ),
         ),
       );
