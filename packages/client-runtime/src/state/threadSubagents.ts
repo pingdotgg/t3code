@@ -1343,56 +1343,55 @@ type AgentListInput = {
   readonly projection: Pick<Projection, "runs" | "subagents"> | null;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly childShellsComplete: boolean;
+  readonly locale: string;
   readonly resolve: M;
 };
 
 export function makeThreadAgentListSelector<Items>(
   prepare: (rows: ThreadSubagentsOverview["rows"]) => Items,
 ) {
-  const build = (input: AgentListInput) => {
+  const build = (input: Omit<AgentListInput, "locale">) => {
     const { rows, liveCount, shellsById, workflowMemberDescendants, remoteAgents } =
       deriveThreadSubagentsOverview(input);
     return { items: prepare(rows), liveCount, shellsById, workflowMemberDescendants, remoteAgents };
   };
 
-  // The badge keeps the immutable source alive between sheet mounts. Only workflow labels use
-  // the resolver, which React Native recreates on each mount even when the locale is unchanged.
+  // The badge keeps the source alive across sheet mounts, but React Native recreates the resolver.
   const cache = new WeakMap<
     NonNullable<AgentListInput["projection"]>,
     {
       threadId: ThreadId;
       shells: AgentListInput["shells"];
       complete: boolean;
-      resolve: M | undefined;
+      locale: string;
       list: ReturnType<typeof build>;
     }
   >();
-  return ({
-    projection,
-    currentThreadId,
-    shells,
-    childShellsComplete,
-    resolve,
-  }: AgentListInput) => {
+  return (input: AgentListInput) => {
+    const { projection, currentThreadId, shells, childShellsComplete, locale } = input;
     const previous = projection === null ? undefined : cache.get(projection);
     if (
       previous !== undefined &&
       previous.threadId === currentThreadId &&
       previous.shells === shells &&
       previous.complete === childShellsComplete &&
-      (previous.resolve === undefined || previous.resolve === resolve)
+      previous.locale === locale
     ) {
       return previous.list;
     }
-    const list = build({ projection, currentThreadId, shells, childShellsComplete, resolve });
+    const list = build({
+      projection,
+      currentThreadId,
+      shells,
+      childShellsComplete,
+      resolve: input.resolve,
+    });
     if (projection === null) return list;
     cache.set(projection, {
       threadId: currentThreadId,
       shells,
       complete: childShellsComplete,
-      resolve: projection.subagents.some((agent) => agent.workflow !== undefined)
-        ? resolve
-        : undefined,
+      locale,
       list,
     });
     return list;

@@ -28,7 +28,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
+import { part, plural, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -272,6 +272,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const openLinkedRead = useOpenLinkedThreadRead();
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
+  const locale = useLocale();
   const gt = useGT();
   const messages = useMessages();
 
@@ -294,6 +295,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     }
   }
   const overview = selectAgentList({
+    locale,
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,

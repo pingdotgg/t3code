@@ -32,7 +32,7 @@ import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -421,6 +421,7 @@ const selectAgentList = makeThreadAgentListSelector(agentSections);
 export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["ThreadAgents"];
   const inspector = props?.inspector;
@@ -459,13 +460,14 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const overview = useMemo(
     () =>
       selectAgentList({
+        locale,
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
         childShellsComplete: familyReadState === "settled",
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [descendantShells, familyReadState, locale, m, subagentsSource, threadRef.threadId],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, overview.remoteAgents);
   const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<

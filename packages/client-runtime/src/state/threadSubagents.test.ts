@@ -513,6 +513,7 @@ describe("deriveThreadSubagentsOverview", () => {
       currentThreadId: parentId,
       projection: { runs, subagents },
       childShellsComplete: true,
+      locale: "en",
       resolve: mSource,
     };
     expect(select({ ...input, shells: shells.slice(0, 1) }).liveCount).toBe(1);
@@ -657,6 +658,7 @@ it("reuses unchanged history and replaces rows after family or projection change
     projection: { runs: [], subagents: [child] },
     shells: [],
     childShellsComplete: false,
+    locale: "en",
     resolve: mSource,
   };
   const pending = select(input);
@@ -667,4 +669,30 @@ it("reuses unchanged history and replaces rows after family or projection change
   const changed = select({ ...input, projection: { runs: [], subagents: [child, active] } });
   expect(changed.items).toEqual(["thread:thread-child-two", "thread:thread-child-one"]);
   expect(changed.liveCount).toBe(1);
+});
+
+it("reuses workflow phases across remounts until the catalog language changes", () => {
+  const select = makeThreadAgentListSelector((rows) => rows[0]?.workflowGroup?.phases);
+  const workflow = subagent({
+    id: "workflow",
+    childThreadId: null,
+    workflow: {
+      phases: [],
+      agents: [{ index: 1, label: "worker", state: "running", phaseIndex: 0 }],
+    },
+  });
+  const input = {
+    currentThreadId: workflow.threadId,
+    projection: { runs: [activeRun], subagents: [workflow] },
+    shells: [],
+    childShellsComplete: true,
+    locale: "en",
+    resolve: mSource,
+  };
+  const first = select(input);
+  expect(first.items?.[0]?.title).toBe("Phase 1");
+  const reopened = select({ ...input, resolve: m });
+  expect(reopened.items).toBe(first.items);
+  const switched = select({ ...input, locale: "de", resolve: m });
+  expect(switched.items).not.toBe(first.items);
 });
