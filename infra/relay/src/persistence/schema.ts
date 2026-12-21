@@ -239,6 +239,7 @@ export const relayHostRequests = pgTable(
     environmentPublicKey: text("environment_public_key").notNull(),
     hostKeyThumbprint: varchar("host_key_thumbprint", { length: 64 }).notNull(),
     addressDigest: varchar("address_digest", { length: 64 }).notNull(),
+    networkDigest: varchar("network_digest", { length: 64 }),
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
     reportedJson: jsonb("reported_json").notNull().$type<RelayHostRequestReported>(),
     observedJson: jsonb("observed_json").$type<RelayHostRequestObserved>(),
@@ -257,3 +258,9 @@ export const relayHostRequests = pgTable(
     index("idx_relay_host_requests_expires").on(table.expiresAt),
   ],
 );
+
+export const relayHostRequestAddresses = pgTable("relay_host_request_addresses", {
+  userId: varchar("user_id", { length: 255 }).primaryKey(),
+  digests: jsonb("digests").notNull().$type<string[]>(),
+  expiresAt: varchar("expires_at", { length: 64 }).notNull(),
+});
