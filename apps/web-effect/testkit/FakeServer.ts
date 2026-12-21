@@ -16,6 +16,7 @@ import * as Feedback from "./server/Feedback.ts";
 import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
 import * as PullRequests from "./server/PullRequests.ts";
+import * as Review from "./server/Review.ts";
 import * as Secrets from "./server/Secrets.ts";
 import * as Settings from "./server/Settings.ts";
 import * as Shell from "./server/Shell.ts";
@@ -59,6 +60,7 @@ export interface FakeServerOptions {
   readonly voice?: Voice.VoiceOptions;
   readonly settings?: Settings.SettingsOptions;
   readonly sourceControl?: SourceControl.SourceControlOptions;
+  readonly review?: Review.ReviewOptions;
   readonly pullRequests?: PullRequests.PullRequestsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly answers?: FakeAnswers;
@@ -185,6 +187,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     voice: Voice.install(ctx, options.voice),
     settings: Settings.install(ctx, options.settings),
     sourceControl: SourceControl.install(ctx, options.sourceControl),
+    review: Review.install(ctx, options.review),
     pullRequests: PullRequests.install(ctx, options.pullRequests),
     connections: Connections.install(ctx, options.connections),
     guests: Guests.install(ctx, shell, threads),

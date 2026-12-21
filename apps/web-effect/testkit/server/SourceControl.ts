@@ -1,7 +1,5 @@
 import { type VcsStatusStreamEvent, WS_METHODS } from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
 
 import type { ServerContext } from "./Context.ts";
 
@@ -11,7 +9,7 @@ export interface SourceControlOptions {
   readonly vcs?: VcsStatusStreamEvent;
 }
 
-/** The checkout's live status and refs, and its review diff. */
+/** The checkout's live status and refs. */
 export const install = (ctx: ServerContext, options: SourceControlOptions = {}) => {
   const status = subscription(ctx.host, WS_METHODS.subscribeVcsStatus, () =>
     options.vcs === undefined ? [] : [options.vcs],
@@ -27,10 +25,6 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
     nextCursor: null,
     totalCount: local?.refName == null ? 0 : 1,
   }));
-  // A clean checkout: its review preview holds nothing.
-  answer(ctx.host, WS_METHODS.reviewGetDiffPreview, ({ cwd }) =>
-    Effect.map(DateTime.now, (generatedAt) => ({ cwd, generatedAt, sources: [] })),
-  );
   return { status, refLists };
 };
 

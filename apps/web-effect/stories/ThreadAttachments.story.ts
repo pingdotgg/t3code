@@ -248,3 +248,24 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a sent file opens in the right panel in its own tab, with its attachment header", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Preview clamp.txt" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.txt/ })).toExist();
+    yield* play.expect(Locator.text("Attachment")).toExist();
+    yield* play.expect(Locator.text("12 B")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Save file" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close clamp.txt" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.txt/ })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      appOn(
+        { projection: clampTurnWithNotes },
+        { held: { "clamp-notes": new TextEncoder().encode("hello world!") } },
+      ),
+    ),
+  ),
+);
