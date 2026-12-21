@@ -3013,6 +3013,8 @@ export const layer: Layer.Layer<
           (attachment, index, all) =>
             all.findIndex((other) => other.id === attachment.id) === index,
         );
+      const providerContinuation =
+        message.createdBy === "agent" && message.creationSource === "provider";
       const sideChatParentThreadId =
         activeSideChatHandoffs.length > 0 &&
         run.freshContext !== true &&
@@ -3024,7 +3026,8 @@ export const layer: Layer.Layer<
         activeSideChatHandoffs.length > 0 &&
         sideChatHandoff === undefined &&
         run.freshContext !== true &&
-        contextBoundary === 0
+        contextBoundary === 0 &&
+        !providerContinuation
           ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
               turnItemTypes: ["compaction"],
               turnItemStatuses: ["completed"],
@@ -3093,7 +3096,7 @@ export const layer: Layer.Layer<
         });
       };
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
-        if (run.freshContext === true) return undefined;
+        if (run.freshContext === true || providerContinuation) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
         if (contextBoundary > 0) return undefined;
         const hasFullSummary = effectiveHandoffs.some(
