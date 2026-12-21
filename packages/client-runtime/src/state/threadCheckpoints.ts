@@ -135,9 +135,7 @@ export function deriveThreadCheckpointSummaries(
 export function findLatestTurnChangingFile<
   Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
     readonly repositories?: ReadonlyArray<
-      Pick<TurnRepositoryChanges, "relativePath" | "files" | "filesTotal"> & {
-        readonly cwd?: string;
-      }
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
     >;
   },
 >(
@@ -148,17 +146,11 @@ export function findLatestTurnChangingFile<
   const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
+    // Links resolve in the thread's folder, so a repository outside it neither matches nor hides one.
     const repositories = (summary.repositories ?? []).filter(
-      (repository): repository is typeof repository & { readonly relativePath: string } => {
-        const { relativePath, cwd } = repository;
-        if (relativePath === undefined || !isRelativePathInsideFolder(relativePath, cwd)) {
-          return false;
-        }
-        return (
-          cwd?.startsWith("/") === true ||
-          (!relativePath.startsWith("..\\") && !relativePath.startsWith("\\"))
-        );
-      },
+      (repository): repository is typeof repository & { readonly relativePath: string } =>
+        repository.relativePath !== undefined &&
+        isRelativePathInsideFolder(repository.relativePath, repository.cwd),
     );
     const paths = new Set([
       ...summary.files.map((file) => file.path),
