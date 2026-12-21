@@ -2,6 +2,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -550,6 +551,26 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const changed = yield* Effect.flip(save("three\n", "two\n"));
         expect(changed._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
+
+        // Somebody else, or a save whose answer got lost, already wrote this text.
+        yield* save("from an agent\n", "two\n");
+
+        // Two clients save at once, both from the text on disk.
+        const saves = yield* Effect.forEach(
+          ["a\n", "b\n"],
+          (contents) => Effect.exit(save(contents, "from an agent\n")),
+          { concurrency: "unbounded" },
+        );
+        expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
+        );
+
+        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
+        const large = "x".repeat(1024 * 1024 + 1);
+        yield* writeTextFile(cwd, "notes.md", large);
+        yield* save(`${large}y`, large);
+        expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
 
         // A deleted file reads as empty, which is not the same as an empty file.
         yield* fileSystem.remove(file);

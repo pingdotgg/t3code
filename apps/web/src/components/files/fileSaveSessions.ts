@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -29,7 +30,6 @@ import {
   getProjectFileQueryAtom,
   getUnsavedProjectFile,
   isAnyFileChangedOnDisk,
-  readProjectFileText,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
@@ -177,11 +177,14 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
-    /** Saves the file's unsaved draft, also when no surface holds the file open. */
+    /** Saves the file's unsaved draft at once, also when no surface holds the file open. */
     save(target: FileSaveTarget, onPendingChange: FilePendingListener): void {
       const release = acquire(target, onPendingChange);
       const session = sessions.get(fileSaveKey(target));
-      if (session) recover(target, session.coordinator);
+      if (session) {
+        recover(target, session.coordinator);
+        session.coordinator.flush();
+      }
       release();
     },
     /** Forgets the file's unsaved draft and its visible failure. */
@@ -208,9 +211,11 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
-  canPersist: ({ environmentId, cwd, relativePath }) =>
-    readEnvironmentScope(environmentId, AuthFilesystemWriteScope) &&
-    !getUnsavedProjectFile(environmentId, cwd, relativePath)?.changedOnDisk,
+  canPersist: ({ environmentId, cwd, relativePath }) => {
+    if (!readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) return false;
+    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+    return !unsaved?.changedOnDisk || unsaved.replaces === null;
+  },
   subscribeWritable: ({ environmentId }, onWritable) => {
     const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
     // A dropped connection keeps the stale grant while waiting, and reconnecting
@@ -225,26 +230,30 @@ const fileSaveSessions = createFileSaveSessions({
     });
   },
   persist: async ({ environmentId, cwd, relativePath }, contents) => {
-    const replaces = getUnsavedProjectFile(environmentId, cwd, relativePath)?.replaces;
+    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+    // Without a draft there is nothing to save, and nothing that says what a save may replace.
+    if (unsaved === null) return AsyncResult.success(undefined);
+    const { replaces } = unsaved;
     const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
       input: {
         cwd,
         relativePath,
         contents,
-        ...(replaces ? { ifRevisions: replaces.map(fileContentRevision) } : {}),
+        ...(replaces === null ? {} : { ifRevisions: replaces }),
       },
     });
-    if (isChangedOnDisk(result)) {
+    if (result._tag === "Success") return result;
+    if (replaces === null) {
+      // The person's decision covers one save, so the question is open again.
+      updateUnsavedProjectFile(environmentId, cwd, relativePath, { replaces: [] });
+    } else if (isChangedOnDisk(result)) {
       updateUnsavedProjectFile(environmentId, cwd, relativePath, { changedOnDisk: true });
       appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
-    } else if (
-      replaces &&
-      (isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result))
-    ) {
+    } else if (isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result)) {
       // The save may have arrived without an answer, and must not look like somebody else's change.
       updateUnsavedProjectFile(environmentId, cwd, relativePath, {
-        replaces: [...replaces, contents],
+        replaces: [...replaces, fileContentRevision(contents)],
       });
     }
     return result;
@@ -296,17 +305,13 @@ export function changeFileSaveSession(target: FileSaveTarget, contents: string):
   fileSaveSessions.change(target, contents);
 }
 
-/** The person keeps their own text over the change on disk that the last read brought, not a later one. */
+/** The person decided that their text wins, whatever the file holds by now. The question stays until the answer. */
 export function saveOverChangedFile(
   target: FileSaveTarget,
   onPendingChange: FilePendingListener,
 ): void {
-  const { environmentId, cwd, relativePath } = target;
-  const text = readProjectFileText(environmentId, cwd, relativePath);
-  updateUnsavedProjectFile(environmentId, cwd, relativePath, {
-    // Without an answer from the host the save keeps its condition, so it asks again.
-    ...(text === undefined ? {} : { replaces: text === null ? null : [text] }),
-    changedOnDisk: false,
+  updateUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath, {
+    replaces: null,
   });
   fileSaveSessions.save(target, onPendingChange);
 }

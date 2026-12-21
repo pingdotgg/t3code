@@ -1,5 +1,6 @@
 import type { ProjectReadFileResult } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());
@@ -58,7 +59,7 @@ describe("project files queries", () => {
     setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
     // Nothing is saved yet, so a save still replaces the text that was read.
     expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
-      initial.contents,
+      fileContentRevision(initial.contents),
     ]);
 
     expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
@@ -68,7 +69,9 @@ describe("project files queries", () => {
     expect(
       confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
     ).toBe(false);
-    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([older]);
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
+      fileContentRevision(older),
+    ]);
 
     expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
       relativePath: "convex.json",

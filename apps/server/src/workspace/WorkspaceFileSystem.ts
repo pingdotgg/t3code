@@ -14,6 +14,7 @@ import type {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -436,9 +437,10 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
-    "WorkspaceFileSystem.readFile",
-  )(function* (input) {
+  const readFileUpTo = Effect.fn("WorkspaceFileSystem.readFile")(function* (
+    maxBytes: number,
+    input: ProjectReadFileInput,
+  ) {
     const target = yield* resolveReadTarget(input);
     const absentResult = {
       relativePath: target.relativePath,
@@ -503,7 +505,7 @@ export const make = Effect.gen(function* () {
             });
           }
 
-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
+          const bytesToRead = Math.min(stat.size, maxBytes);
           const buffer = Buffer.alloc(bytesToRead);
           let offset = 0;
           while (offset < bytesToRead) {
@@ -523,7 +525,7 @@ export const make = Effect.gen(function* () {
             offset += bytesRead;
           }
           const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -578,6 +580,9 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const readFile: WorkspaceFileSystem["Service"]["readFile"] = (input) =>
+    readFileUpTo(PROJECT_READ_FILE_MAX_BYTES, input);
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
@@ -661,25 +666,38 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
+  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+  ) {
     const realTargetPath = target.realTargetPath;
-    const { ifRevisions } = input;
-    if (ifRevisions !== undefined) {
-      // Read as the client read it, so a BOM or a cut-off file compares the same way.
-      const expected = yield* readFile({
+    const replacesFile = yield* fileSystem
+      .exists(realTargetPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
+    const keepsBom =
+      replacesFile &&
+      !input.contents.startsWith(UTF8_BOM) &&
+      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
+
+    if (input.ifRevisions !== undefined) {
+      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+      // A revision starts with the size, so a file larger than all of them needs no complete read.
+      const maxBytes =
+        Math.max(...accepted.map((revision) => Number.parseInt(revision, 10) || 0)) +
+        Buffer.byteLength(UTF8_BOM);
+      const expected = yield* readFileUpTo(maxBytes, {
         cwd: input.cwd,
         relativePath: input.relativePath,
         allowMissing: true,
       }).pipe(
         Effect.map(
-          (disk) =>
+          (disk: ProjectReadFileResult) =>
             disk.exists !== false &&
             !disk.truncated &&
-            ifRevisions.includes(fileContentRevision(disk.contents)),
+            accepted.includes(fileContentRevision(disk.contents)),
         ),
         Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
       );
@@ -691,15 +709,6 @@ export const make = Effect.gen(function* () {
         });
       }
     }
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
-    const keepsBom =
-      replacesFile &&
-      !input.contents.startsWith(UTF8_BOM) &&
-      (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
-    const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
       Effect.mapError(
@@ -741,6 +750,16 @@ export const make = Effect.gen(function* () {
       yield* workspaceEntries.refresh(input.cwd);
     }
     return { relativePath: target.relativePath };
+  });
+
+  // One at a time per file: two saves made from the same text must not both replace it.
+  const writeLocks = yield* KeyedLock.make<string>();
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    return yield* writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });

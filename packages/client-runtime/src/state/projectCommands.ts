@@ -45,11 +45,11 @@ export type OptimisticProjectFile = {
   | {
       readonly saved: false;
       /**
-       * The texts a save may replace: what the person saw before the edit, and what a save that got
-       * no answer may have left. Null replaces a file that has no text to name, by the person's choice.
+       * Revisions of the texts a save may replace: what the person saw before the edit, and what a
+       * save that got no answer may have left. Null is the person's decision to replace anything.
        */
       readonly replaces: ReadonlyArray<string> | null;
-      /** The file has another text on disk, so saving waits until the person chooses. */
+      /** The file has another text on disk, so only a save that the person decided on goes out. */
       readonly changedOnDisk: boolean;
     }
   | {

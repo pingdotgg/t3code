@@ -55,11 +55,7 @@ import {
   saveOverChangedFile,
   useFileSaveSession,
 } from "./fileSaveSessions";
-import {
-  getProjectFileQueryAtom,
-  getUnsavedProjectFile,
-  setProjectFileQueryData,
-} from "./projectFilesQueryState";
+import { getUnsavedProjectFile, setProjectFileQueryData } from "./projectFilesQueryState";
 
 const target = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
@@ -73,8 +69,7 @@ function edit(contents: string, shown: string) {
   setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, contents, shown);
   changeFileSaveSession(target, contents);
 }
-const unsavedText = () =>
-  getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath)?.data.contents;
+const draft = () => getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
@@ -171,13 +166,6 @@ describe("file save sessions in React", () => {
     });
     await using _screen = await render(<EditorSurface />, { router: false });
     using _timers = fakeTimers();
-    // An open panel keeps the last read.
-    const { environmentId, cwd, relativePath } = target;
-    using _read = {
-      [Symbol.dispose]: appAtomRegistry.mount(
-        getProjectFileQueryAtom(environmentId, cwd, relativePath),
-      ),
-    };
     edit("read, mine", "read");
     await vi.runAllTimersAsync();
     expect(disk.text).toBe("read, mine");
@@ -188,25 +176,31 @@ describe("file save sessions in React", () => {
     edit("read, mine, more, still", "read, mine, more");
     await vi.runAllTimersAsync();
     expect(disk.text).toBe("from an agent");
-    expect(unsavedText()).toBe("read, mine, more, still");
+    expect(draft()?.data.contents).toBe("read, mine, more, still");
 
-    // The choice covers the change that was asked about, not one that comes after it.
-    disk.text = "from an agent, later";
+    // The decision covers one save. If that one fails, the next must not remove a later change.
+    runAtomCommand.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")));
     saveOverChangedFile(target, onPendingChange);
+    await vi.runAllTimersAsync();
+    disk.text = "from an agent, later";
+    edit("mine, still", "read, mine, more, still");
     await vi.runAllTimersAsync();
     expect(disk.text).toBe("from an agent, later");
+
+    // It writes at once, and the question stays until the answer.
     saveOverChangedFile(target, onPendingChange);
+    expect(disk.text).toBe("mine, still");
+    expect(draft()?.changedOnDisk).toBe(true);
     await vi.runAllTimersAsync();
-    expect(disk.text).toBe("read, mine, more, still");
-    expect(unsavedText()).toBeUndefined();
+    expect(draft()).toBeNull();
 
     disk.text = "from an agent again";
-    edit("mine again", "read, mine, more, still");
+    edit("mine again", "mine, still");
     await vi.runAllTimersAsync();
     dropFileDraft(target);
     await vi.runAllTimersAsync();
     expect(disk.text).toBe("from an agent again");
-    expect(unsavedText()).toBeUndefined();
+    expect(draft()).toBeNull();
 
     // A save can arrive while its answer is lost. The next one is not a conflict with itself.
     runAtomCommand.mockImplementationOnce(async (_registry, _command, { input }) => {

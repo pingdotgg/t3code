@@ -197,12 +197,24 @@ describe("project query refresh", () => {
       registry.set(optimistic, {
         saved: false,
         data: file("unsaved draft"),
-        replaces: null,
+        replaces: [],
         changedOnDisk: false,
       });
       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
         "unsaved draft",
       );
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;

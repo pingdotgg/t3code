@@ -2094,6 +2094,7 @@ function FilePreviewPanelContent({
           <Button
             size="xs"
             variant="outline"
+            disabled={!canWriteFiles || file.isOverwriting}
             onClick={() =>
               saveOverChangedFile({ environmentId, cwd, relativePath }, handlePendingChange)
             }
@@ -2103,6 +2104,7 @@ function FilePreviewPanelContent({
           <Button
             size="xs"
             variant="outline"
+            disabled={file.isOverwriting}
             onClick={() => {
               dropFileDraft({ environmentId, cwd, relativePath });
               handlePendingChange(relativePath, false);

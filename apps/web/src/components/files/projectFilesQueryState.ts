@@ -20,6 +20,7 @@ import { projectEnvironment } from "~/state/projects";
 import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -58,6 +59,8 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly isFile: boolean;
   /** A save was refused, because the file has another text on disk. */
   readonly changedOnDisk: boolean;
+  /** The person decided to save over that text, and the save has no answer yet. */
+  readonly isOverwriting: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -102,7 +105,7 @@ export function setProjectFileQueryData(
   appAtomRegistry.set(atom, {
     ...(previous?.saved === false
       ? previous
-      : { saved: false, replaces: [shown], changedOnDisk: false }),
+      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
     data: {
       relativePath,
       contents,
@@ -157,22 +160,6 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/**
- * The text that the last read found on disk, null when the file has none that can be named (deleted,
- * binary or cut off), and undefined when the host gave no answer.
- */
-export function readProjectFileText(
-  environmentId: EnvironmentId,
-  cwd: string,
-  relativePath: string,
-): string | null | undefined {
-  const read = appAtomRegistry.get(getProjectFileQueryAtom(environmentId, cwd, relativePath));
-  if (read._tag !== "Success") {
-    return isProjectReadFileError(failureCause(read)) ? null : undefined;
-  }
-  return read.value.exists === false || read.value.truncated ? null : read.value.contents;
-}
-
 /** Whether a draft waits until the person chooses between it and the file on disk. */
 export const isAnyFileChangedOnDisk = (): boolean =>
   [...unsavedFileMounts.keys()].some((atom) => {
@@ -191,7 +178,11 @@ export function confirmProjectFileQueryData(
   if (optimisticFile?.data.contents !== contents) {
     // A newer draft now replaces what this save left on disk.
     if (optimisticFile?.saved === false) {
-      appAtomRegistry.set(atom, { ...optimisticFile, replaces: [contents] });
+      appAtomRegistry.set(atom, {
+        ...optimisticFile,
+        replaces: [fileContentRevision(contents)],
+        changedOnDisk: false,
+      });
     }
     return false;
   }
@@ -331,7 +322,7 @@ export function useProjectFileQuery(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
   const optimisticFile =
-    relativePath === null || (readError !== null && optimisticResult?.saved)
+    !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
       ? null
       : optimisticResult;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
@@ -352,6 +343,7 @@ export function useProjectFileQuery(
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
     changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
+    isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,
   };
 }
