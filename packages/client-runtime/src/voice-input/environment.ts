@@ -572,6 +572,10 @@ export const prepareSpeechSynthesis = (prepared: PreparedConnection, model: stri
 export const isSpeechModelBusyError = (error: unknown) =>
   isEnvironmentRequestInvalidError(error) && error.reason === "speech_busy";
 
+/** The environment found no matching catalog model for the request. */
+export const isSpeechModelNotFoundError = (error: unknown) =>
+  isEnvironmentRequestInvalidError(error) && error.reason === "invalid_command";
+
 /** A server-supplied reason a model download failed, when safe to show directly. */
 export const speechModelDownloadErrorDetail = (error: unknown) => {
   const detail = isEnvironmentInternalError(error) ? error.detail?.trim() : undefined;

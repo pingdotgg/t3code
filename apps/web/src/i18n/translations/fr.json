@@ -21087,6 +21087,7 @@
   "d3d4ee48c1a1c271": "Impossible d’annuler le téléchargement",
   "61dcc4eb4e4ea337": "Impossible de supprimer le modèle",
   "fcd0d677469f083a": "Impossible d’utiliser un modèle depuis ce chemin",
+  "bf891ecb23f4db40": "Aucun fichier à cet emplacement ne correspond à un modèle pris en charge du catalogue.",
   "f604a0ac7b8d5637": "Chemin d’un fichier ou dossier de modèle déjà présent dans cet environnement",
   "18cdcfdb859e8bde": "Déjà téléchargé ailleurs ? Collez le chemin du fichier ou du dossier du modèle",
   "798b900ac3d8496c": "En attente de la connexion de l’environnement",

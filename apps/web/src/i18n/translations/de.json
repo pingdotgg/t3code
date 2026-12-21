@@ -21052,6 +21052,7 @@
   "d3d4ee48c1a1c271": "Der Download konnte nicht abgebrochen werden",
   "61dcc4eb4e4ea337": "Das Modell konnte nicht gelöscht werden",
   "fcd0d677469f083a": "Ein Modell aus diesem Pfad konnte nicht verwendet werden",
+  "bf891ecb23f4db40": "Keine Datei unter diesem Pfad entspricht einem unterstützten Katalogmodell.",
   "f604a0ac7b8d5637": "Pfad zu einer Modelldatei oder einem Modellordner, der bereits in dieser Umgebung liegt",
   "18cdcfdb859e8bde": "Bereits anderswo heruntergeladen? Füge den Pfad der Modelldatei oder des Modellordners ein",
   "798b900ac3d8496c": "Warte auf die Verbindung der Umgebung",

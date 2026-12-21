@@ -6,6 +6,8 @@ import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
   installEnvironmentSpeechModel,
+  isSpeechModelBusyError,
+  isSpeechModelNotFoundError,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   linkEnvironmentSpeechModels,
@@ -778,7 +780,12 @@ function useVoiceModels(prepared: PreparedConnection | null) {
     };
   }, [downloading, prepared, refresh]);
 
-  const run = async (label: string, work: () => Promise<unknown>, downloadId?: string) => {
+  const run = async (
+    label: string,
+    work: () => Promise<unknown>,
+    downloadId?: string,
+    notFoundMessage?: string,
+  ) => {
     if (!prepared || !canManage) return;
     const current = epoch.current;
     if (downloadId) setRequestedDownload(downloadId);
@@ -790,10 +797,13 @@ function useVoiceModels(prepared: PreparedConnection | null) {
         toastManager.add({
           type: "error",
           title: label,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : String(error),
+          description: isSpeechModelBusyError(error)
+            ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+            : notFoundMessage && isSpeechModelNotFoundError(error)
+              ? notFoundMessage
+              : error instanceof Error
+                ? (thrownErrorMessage(error, m) ?? error.message)
+                : String(error),
           ...(speechModelDownloadErrorDetail(error) !== undefined
             ? { data: { fullDescription: true } }
             : {}),
@@ -1268,10 +1278,15 @@ function SpeechModelBrowser(props: {
           className="mb-2 flex flex-col items-start gap-2 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(gt`Could not use a model from that path`, async () => {
-              await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, existingPath));
-              setExistingPath("");
-            });
+            void run(
+              gt`Could not use a model from that path`,
+              async () => {
+                await runEnvironmentSpeech(linkEnvironmentSpeechModels(prepared, existingPath));
+                setExistingPath("");
+              },
+              undefined,
+              gt`No file at that path matches a supported catalog model.`,
+            );
           }}
         >
           <div className="w-full min-w-0 flex-1">

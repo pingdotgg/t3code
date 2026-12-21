@@ -20993,6 +20993,7 @@
   "d3d4ee48c1a1c271": "Não foi possível cancelar o download",
   "61dcc4eb4e4ea337": "Não foi possível excluir o modelo",
   "fcd0d677469f083a": "Não foi possível usar um modelo desse caminho",
+  "bf891ecb23f4db40": "Nenhum arquivo nesse caminho corresponde a um modelo compatível do catálogo.",
   "f604a0ac7b8d5637": "Caminho de um arquivo ou pasta de modelo que já está neste ambiente",
   "18cdcfdb859e8bde": "Já baixou em outro lugar? Cole o caminho do arquivo ou da pasta do modelo",
   "798b900ac3d8496c": "Aguardando o ambiente se conectar",

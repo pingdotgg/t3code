@@ -20720,6 +20720,7 @@
   "d3d4ee48c1a1c271": "Could not cancel the download",
   "61dcc4eb4e4ea337": "Could not delete the model",
   "fcd0d677469f083a": "Could not use a model from that path",
+  "bf891ecb23f4db40": "No file at that path matches a supported catalog model.",
   "f604a0ac7b8d5637": "Path to a model file or folder already on this environment",
   "18cdcfdb859e8bde": "Already downloaded elsewhere? Paste the model file or folder path",
   "798b900ac3d8496c": "Waiting for the environment to connect",

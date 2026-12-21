@@ -65,6 +65,7 @@ export {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
   isSpeechModelBusyError,
+  isSpeechModelNotFoundError,
   speechModelDownloadErrorDetail,
   speakSpeechMath,
   linkSpeechSynthesisModels,
