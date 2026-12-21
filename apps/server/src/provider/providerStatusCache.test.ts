@@ -6,8 +6,11 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
-import { hydrateCachedProvider } from "./providerStatusCache.ts";
+import { hydrateCachedProvider, writeProviderStatusCache } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -100,4 +103,24 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it.effect("reclaims atomic-write folders a killed server abandoned in the cache directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-cache-" });
+      const abandoned = path.join(cacheDir, "t3-write-abandoned");
+      yield* fs.makeDirectory(abandoned);
+      yield* fs.writeFileString(path.join(abandoned, "contents.tmp"), "{}");
+      // Node reads numeric times as epoch seconds: 2000-01-01, long past any idle threshold.
+      yield* fs.utimes(abandoned, 946_684_800, 946_684_800);
+
+      yield* writeProviderStatusCache({
+        filePath: path.join(cacheDir, "codex.json"),
+        provider: makeProvider(CODEX_DRIVER),
+      });
+
+      assert.deepStrictEqual(yield* fs.readDirectory(cacheDir), ["codex.json"]);
+    }),
+  );
 });
