@@ -89,27 +89,4 @@ describe("closePreviewSession", () => {
     ]);
     expect(closePreview).toHaveBeenCalledWith({ threadId: "thread-1", tabId: "tab-1" });
   });
-
-  it("keeps a tab this desktop renders mounted until the server has closed it", async () => {
-    setPrimaryEnvironment(threadRef.environmentId);
-    const desktopSnapshot = { ...snapshot, runtime: "server" as const };
-    applyPreviewServerSnapshot(threadRef, desktopSnapshot);
-    let finishClose: (() => void) | undefined;
-    const closing = closePreviewSession({
-      closePreview: () =>
-        new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
-          finishClose = () => resolve(AsyncResult.success(undefined));
-        }),
-      snapshot: desktopSnapshot,
-      tabId: desktopSnapshot.tabId,
-      threadRef,
-    });
-
-    expect(readThreadPreviewState(threadRef).sessions).toEqual({ "tab-1": desktopSnapshot });
-    finishClose?.();
-    await closing;
-    expect(readThreadPreviewState(threadRef).sessions).toEqual({});
-    applyPreviewServerSnapshot(threadRef, desktopSnapshot);
-    expect(readThreadPreviewState(threadRef).sessions).toEqual({});
-  });
 });

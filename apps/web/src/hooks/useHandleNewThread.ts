@@ -320,9 +320,10 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
         }
-        const storedDraft = getComposerDraft(emptyStoredDraftThread.draftId);
-        const storedDraftHasExplicitModelPick = hasExplicitComposerModelSelection(storedDraft);
-        if (!storedDraftHasExplicitModelPick) {
+        if (
+          !isDraftAlreadyOpen ||
+          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
+        ) {
           applyStickyState(emptyStoredDraftThread.draftId);
           const modelSelectionOverride = resolveModelSelectionOverride(
             emptyStoredDraftThread.draftId,

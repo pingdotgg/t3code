@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
+import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
 import {
   parseThreadSegmentFromAttachmentId,
   resolveAttachmentPathById,
@@ -28,6 +29,7 @@ export class HandoffImport extends Context.Service<
     readonly applyBundle: (input: {
       readonly repoRoot: string;
       readonly handoffId: string;
+      readonly uploadOwner: string;
       readonly bundle: {
         readonly attachmentId: string;
         readonly branch: string | null;
@@ -44,6 +46,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
+  const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
 
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
@@ -52,6 +55,12 @@ const make = Effect.gen(function* () {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "The bundle must be a pending upload from t3_attachment_prepare_upload.",
+      });
+    }
+    if (!uploadOwners.owns(input.bundle.attachmentId, input.uploadOwner)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Only the caller that prepared a pending upload can import it.",
       });
     }
     const bundlePath = resolveAttachmentPathById({
@@ -116,6 +125,7 @@ const make = Effect.gen(function* () {
             Effect.provideService(ServerConfig.ServerConfig, config),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.ignore,
+            Effect.andThen(uploadOwners.forget(input.bundle.attachmentId)),
           ),
         ),
       );
@@ -129,4 +139,6 @@ const make = Effect.gen(function* () {
   return HandoffImport.of({ applyBundle });
 });
 
-export const layer = Layer.effect(HandoffImport, make);
+export const layer = Layer.effect(HandoffImport, make).pipe(
+  Layer.provide(PendingUploadOwners.layer),
+);

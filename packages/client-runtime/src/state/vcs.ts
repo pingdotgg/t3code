@@ -70,7 +70,7 @@ function canUseVcsRefsCache(input: VcsListRefsInput): boolean {
   );
 }
 
-export const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(function* (
+const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(function* (
   registry: AtomRegistry.AtomRegistry,
   cache: Persistence.EnvironmentCacheStore["Service"],
   input: {

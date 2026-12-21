@@ -14,14 +14,14 @@ import {
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
+  normalizeFileMetadataPath,
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { useContext } from "react";
 
 import { useEnvironmentScope } from "../state/session";
 import { projectEnvironment } from "../state/projects";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQueryData } from "../state/query";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
 export function getFileMetadataQueryAtom(
@@ -33,7 +33,7 @@ export function getFileMetadataQueryAtom(
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = literal ? path : splitFilePathPosition(path).path;
-  const targetPath = normalizeProjectPathForComparison(
+  const targetPath = normalizeFileMetadataPath(
     uri
       ? safeDecodeURIComponent(uri.path)
       : hostPath.startsWith("~/") || !cwd
@@ -70,9 +70,11 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  return useEnvironmentQuery(
+  // Data only: a message can hold dozens of file links, and the full result re-renders each
+  // one on every refetch's `waiting` and `timestamp` change.
+  return useEnvironmentQueryData(
     environmentId && canRead
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
       : null,
-  ).data;
+  );
 }

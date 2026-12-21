@@ -15,11 +15,21 @@ export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
 const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
 
 /**
- * A declared failure's closed code: the orchestrator's `code`, else the error's tag. Any other
- * field can hold a value, so none is read.
+ * Where an error whose tag covers several causes declares a finer closed code. The getter must
+ * pick from a fixed list in the source, never build the code from a value.
+ */
+export const FailureCode: unique symbol = Symbol.for("t3/mcp/FailureCode");
+
+/**
+ * A declared failure's closed code: the orchestrator's `code`, else the code the error declares
+ * under `FailureCode`, else its tag. Any other field can hold a value, so none is read.
  */
 export const declaredFailureCode = (error: unknown) => {
   if (isOrchestratorFailure(error)) return error.code;
+  if (typeof error === "object" && error !== null && FailureCode in error) {
+    const code = error[FailureCode];
+    if (typeof code === "string") return code;
+  }
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
   return typeof tag === "string" ? tag : undefined;
 };

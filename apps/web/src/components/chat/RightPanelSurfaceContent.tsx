@@ -5,6 +5,7 @@ import type {
   IssueTrackerKind,
   PreviewAnnotationPayload,
   ProjectId,
+  ProjectScript,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
   ThreadLinkedPullRequest,
@@ -23,6 +24,7 @@ import {
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
@@ -54,6 +56,7 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
+  readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
@@ -71,7 +74,7 @@ export function RightPanelSurfaceContent(props: {
   readonly visible: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly keybindings: ResolvedKeybindingsConfig;
-  readonly configuredPreviewUrls: ReadonlyArray<string>;
+  readonly previewScripts: ReadonlyArray<ProjectScript> | undefined;
   readonly workspaceMutationId: string | null;
   /** What the diff is read under, as the Changes totals are; see `useWorkspaceRevision`. */
   readonly workspaceRevision: string | null;
@@ -98,7 +101,7 @@ export function RightPanelSurfaceContent(props: {
             mode="embedded"
             threadRef={threadRef}
             tabId={surface.resourceId}
-            configuredUrls={props.configuredPreviewUrls}
+            configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
             onSendAnnotation={props.onSendAnnotation}
           />
@@ -293,6 +296,7 @@ export function RightPanelSurfaceContent(props: {
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
+            onAttachFile={files.onAttachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

@@ -34,7 +34,7 @@ import {
   formatItemFullDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";

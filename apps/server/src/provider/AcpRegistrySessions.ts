@@ -191,6 +191,7 @@ const make = Effect.gen(function* () {
             new AcpRegistryOperationError({
               reason: "session_import_failed",
               message: "Could not import the ACP session history.",
+              threadId,
               cause,
             }),
         ),
@@ -261,6 +262,7 @@ const make = Effect.gen(function* () {
             new AcpRegistryOperationError({
               reason: "session_import_failed",
               message: "Could not import the ACP session history.",
+              threadId: launchedThreadId,
               cause,
             }),
         ),

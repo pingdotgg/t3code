@@ -15,6 +15,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
+import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -31,6 +32,7 @@ import {
   type FleetNode,
   type FleetStack,
   fleetLinkBackOffered,
+  fleetNameMatches,
   fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
@@ -134,7 +136,8 @@ export interface FleetDetailsProps {
   /** The list's own row for a saved environment, or null where the list has none. */
   readonly renderSavedEnvironment: (environment: EnvironmentPresentation) => ReactNode;
   readonly renderConnectMachine: (environmentId: EnvironmentId) => ReactNode;
-  readonly onAddEnvironment: (host?: string) => void;
+  /** Pairs with a machine seen only through a link, as that machine and at its address. */
+  readonly onAddEnvironment: (target: AddEnvironmentPrefill) => void;
 }
 
 const SECTION = "px-3 py-3 sm:px-4";
@@ -441,11 +444,10 @@ function StackDetails({
       },
     ];
   });
-  const needle = query.trim().toLocaleLowerCase();
-  const shown =
-    needle === ""
-      ? members
-      : members.filter((member) => member.label.toLocaleLowerCase().includes(needle));
+  const filtering = query.trim() !== "";
+  const shown = filtering
+    ? members.filter((member) => fleetNameMatches(member.label, query))
+    : members;
   const range =
     stack.firstLabel === stack.lastLabel
       ? stack.firstLabel
@@ -524,11 +526,11 @@ function StackDetails({
               }}
             />
           </div>
-          {needle === "" ? null : (
+          {filtering ? (
             <span role="status" className="text-muted-foreground">
               {gt`${{ shown: shown.length }} of ${{ count: members.length }}`}
             </span>
-          )}
+          ) : null}
         </div>
       ) : null}
       <div
@@ -747,7 +749,13 @@ function NodeDetails({
           <Button
             size="xs"
             variant="outline"
-            onClick={() => onAddEnvironment(node.address ?? undefined)}
+            onClick={() =>
+              onAddEnvironment({
+                environmentId: node.environmentId,
+                label: node.label,
+                host: node.address,
+              })
+            }
           >
             <PlusIcon className="size-3" />
             {gt`Add environment`}

@@ -10,6 +10,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -238,6 +239,7 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
+  const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
@@ -276,7 +278,13 @@ export function groupIssues(
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
-      group?.errors.push({ ...error, environmentId });
+      const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
+      const reportedKey = `${repository}\n${error.message}`;
+      const reportedBy = reported.get(reportedKey) ?? environmentId;
+      // One environment can fail a repository's scopes separately (a fork and its upstream).
+      if (!group || reportedBy !== environmentId) continue;
+      reported.set(reportedKey, environmentId);
+      group.errors.push({ ...error, environmentId });
     }
   }
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
@@ -348,4 +356,32 @@ export function issueFilterScopes(
     }
   }
   return scopes;
+}
+
+/** The issue list's label and assignee filters, shared by the list and its filter pickers. */
+export interface IssueListFilters {
+  readonly labels: ReadonlyArray<string>;
+  /** Kept with the name the picker showed, so the chip can say who without the candidates. */
+  readonly assignee: { readonly login: string; readonly name: string | null } | null;
+}
+
+/** The picks the listed scopes no longer offer, which a picker still lists so they can be removed. */
+export function unofferedIssueFilters(
+  filters: IssueListFilters,
+  offered: {
+    readonly labels: ReadonlyArray<{ readonly name: string }>;
+    readonly assignees: ReadonlyArray<{ readonly login: string }>;
+  },
+): IssueListFilters {
+  const login = filters.assignee?.login;
+  return {
+    labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
+    assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,
+  };
+}
+
+/** A pasted wall of text searches by its start rather than failing the server's 200-unit limit. */
+export function issueSearchQuery(typed: string): string {
+  const trimmed = typed.trim();
+  return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }

@@ -365,9 +365,6 @@ const provisionSshRegistration = Effect.fn(
   };
 });
 
-export const prepareSshRegistration = (input: SshConnectionInput) =>
-  provisionSshRegistration(input).pipe(Effect.map(({ registration }) => registration));
-
 const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",
 )(function* (input: SshConnectionInput) {

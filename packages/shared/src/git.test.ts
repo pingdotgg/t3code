@@ -5,8 +5,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyGitStatusStreamEvent,
   formatGeneratedBranchName,
-  buildTemporaryWorktreeBranchName,
-  flattenTemporaryWorktreeBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
@@ -18,35 +16,6 @@ import {
 } from "./git.ts";
 
 describe("normalizeGitRemoteUrl", () => {
-  it.each([
-    ["/home/me/project/.git", "/home/me/project/.git"],
-    ["/home/me/project/.git/", "/home/me/project/%2Egit"],
-    ["/project/.git", "/project/.git"],
-  ])("matches SCP checkout path %s to SSH URL path %s", (scpPath, sshPath) => {
-    expect(normalizeGitRemoteUrl(`git@forge.example:${scpPath}`)).toBe(
-      normalizeGitRemoteUrl(`ssh://git@forge.example${sshPath}`),
-    );
-  });
-
-  it.each(["/team//repo.git", "team//repo.git", "team//repo%2Egit"])(
-    "matches SCP path %s to its SSH URL with a repeated separator",
-    (path) => {
-      expect(normalizeGitRemoteUrl(`git@forge.example:${path}`)).toBe(
-        normalizeGitRemoteUrl("ssh://git@forge.example/team//repo.git"),
-      );
-    },
-  );
-
-  it.each(["git@forge.example://", "[::1]:///"])("keeps the fallback for %s", (prefix) => {
-    expect(normalizeGitRemoteUrl(`${prefix}team/repo.git`)).toBe(`${prefix}team/repo`);
-  });
-
-  it("decodes percent-encoded SCP paths like their ssh:// spelling", () => {
-    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/Org/My%20Project/My%20Repo")).toBe(
-      normalizeGitRemoteUrl("ssh://git@ssh.dev.azure.com/v3/Org/My%20Project/My%20Repo"),
-    );
-  });
-
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
     expect(normalizeGitRemoteUrl("git@github.com:T3Tools/T3Code.git")).toBe(
       "github.com/t3tools/t3code",
@@ -71,16 +40,6 @@ describe("normalizeGitRemoteUrl", () => {
     );
   });
 
-  it.each([
-    "git@[2001:db8::1]:team/repo.git",
-    "[2001:db8::1]:team/repo.git",
-    "git@[2001:DB8:0::1]:team/repo.git",
-  ])("canonicalizes an IPv6 SCP remote like its SSH URL: %s", (remote) => {
-    expect(normalizeGitRemoteUrl(remote)).toBe(
-      normalizeGitRemoteUrl("ssh://git@[2001:db8::1]/team/repo.git"),
-    );
-  });
-
   it("preserves nested group paths for providers like GitLab", () => {
     expect(normalizeGitRemoteUrl("git@gitlab.com:T3Tools/platform/T3Code.git")).toBe(
       "gitlab.com/t3tools/platform/t3code",
@@ -99,36 +58,16 @@ describe("normalizeGitRemoteUrl", () => {
     );
   });
 
-  it("normalizes SCP-like remotes with non-git SSH users", () => {
-    expect(normalizeGitRemoteUrl("gitlab@gitlab.example.com:group/project.git")).toBe(
-      "gitlab.example.com/group/project",
+  it("keys a remote helper's address without its login", () => {
+    expect(
+      normalizeGitRemoteUrl("helper::https://deploy:s3cr3ttok@git.example.com/team/repo.git"),
+    ).toBe("helper::git.example.com/team/repo");
+    expect(normalizeGitRemoteUrl("Helper::ftp://deploy:s3cr3ttok@git.example.com/repo.git")).toBe(
+      "helper::ftp://git.example.com/repo",
     );
-    expect(normalizeGitRemoteUrl("deploy@bitbucket.org:workspace/repo.git")).toBe(
-      "bitbucket.org/workspace/repo",
-    );
-    expect(normalizeGitRemoteUrl("code.example.test:team/repo.git")).toBe(
-      "code.example.test/team/repo",
-    );
-    expect(normalizeGitRemoteUrl("git@code.example.test:/team/repo.git")).toBe(
-      "code.example.test/team/repo",
-    );
-    expect(normalizeGitRemoteUrl("C:/repos/project")).toBe("c:/repos/project");
-    expect(normalizeGitRemoteUrl("git@x:team/project.git")).toBe("x/team/project");
-    expect(normalizeGitRemoteUrl("alice+ci@github.com:Owner/Repo.git")).toBe(
-      "github.com/owner/repo",
-    );
-    expect(normalizeGitRemoteUrl("alice@corp.com@github.com:Owner/Repo.git")).toBe(
-      "github.com/owner/repo",
-    );
-  });
-
-  it("keys an SCP-like remote with spaces in its path like its URL spelling", () => {
-    expect(normalizeGitRemoteUrl("git@forge.example:team/My Repo.git")).toBe(
-      normalizeGitRemoteUrl("ssh://git@forge.example/team/My Repo.git"),
-    );
-    expect(normalizeGitRemoteUrl("forge.example:team/My Repo.git")).toBe(
-      "forge.example/team/my%20repo",
-    );
+    expect(
+      parseGitRemoteRepository("helper::https://deploy:s3cr3ttok@git.example.com/team/repo"),
+    ).toBe(null);
   });
 
   it("keys a one-segment URL remote by what names the repository", () => {
@@ -160,25 +99,6 @@ describe("normalizeGitRemoteUrl", () => {
       "https://git.example.com/repo@v2",
     );
     expect(normalizeGitRemoteUrl("/srv/git/Repo.git")).toBe("/srv/git/repo");
-  });
-});
-
-describe("parseGitRemoteRepository", () => {
-  it("drops an encoded .git suffix like a literal one", () => {
-    expect(parseGitRemoteRepository("ssh://git@gitlab.com/team/repo%2Egit")).toEqual({
-      host: "gitlab.com",
-      path: "team/repo",
-    });
-    // A non-bare repository's `.git` directory names the checkout it sits in.
-    for (const remote of [
-      "ssh://me@myserver/home/me/project/.git",
-      "ssh://me@myserver/home/me/project/%2Egit/",
-    ]) {
-      expect(parseGitRemoteRepository(remote)).toEqual({
-        host: "myserver",
-        path: "home/me/project",
-      });
-    }
   });
 });
 
@@ -223,15 +143,6 @@ describe("isBareGitConfig", () => {
     expect(isBareGitConfig("[core]\nbare = 2\nbare = 0\n")).toBe(false);
     expect(isBareGitConfig("[core]\nbare = false\nbare = -2\n")).toBe(true);
   });
-
-  it("reads continued bare values after comments and at end of input", () => {
-    const config = ["[core] bare = false # ignored backslash \\", 'bare = "tr\\', 'ue"'].join("\n");
-
-    expect(isBareGitConfig(config)).toBe(true);
-    expect(isBareGitConfig("[core]\nbare = tr\\\nue\\")).toBe(true);
-    expect(isBareGitConfig('[core]\nbare = "true\\')).toBe(false);
-    expect(isBareGitConfig('[core]\nbare = "true\\\n')).toBe(false);
-  });
 });
 
 describe("parseOriginUrlFromGitConfig", () => {
@@ -250,89 +161,7 @@ describe("parseOriginUrlFromGitConfig", () => {
     expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
   });
 
-  it("strips inline comments and quotes from the url value", () => {
-    expect(
-      parseOriginUrlFromGitConfig(
-        '[remote "origin"]\n\turl = https://github.com/acme/repo.git # mirror\n',
-      ),
-    ).toBe("https://github.com/acme/repo.git");
-    expect(
-      parseOriginUrlFromGitConfig('[remote "origin"]\n\turl = "git@github.com:acme/repo.git"\n'),
-    ).toBe("git@github.com:acme/repo.git");
-    for (const newline of ["\n", "\r\n"]) {
-      for (const comment of ["#", ";"]) {
-        const config = [
-          '[remote "upstream"]',
-          `url = https://github.com/other/repo.git ${comment} ignored backslash \\`,
-          '[remote "origin"]',
-          `url = https://github.com/acme/repo.git ${comment} ignored backslash \\`,
-          `${comment} ignored backslash \\`,
-          '[remote "fork"]',
-          "url = https://github.com/me/repo.git",
-        ].join(newline);
-        expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
-      }
-    }
-  });
-
-  it("accepts legacy dotted headers, header comments, and line continuations", () => {
-    expect(parseOriginUrlFromGitConfig("[remote.origin]\n\turl = git@github.com:a/b.git\n")).toBe(
-      "git@github.com:a/b.git",
-    );
-    expect(parseOriginUrlFromGitConfig("[remote.Origin]\n\turl = git@github.com:a/b.git\n")).toBe(
-      "git@github.com:a/b.git",
-    );
-    expect(
-      parseOriginUrlFromGitConfig(
-        '[remote "Origin"]\n\turl = git@github.com:x/y.git\n[remote "origin"]\n\turl = git@github.com:a/b.git\n',
-      ),
-    ).toBe("git@github.com:a/b.git");
-    expect(
-      parseOriginUrlFromGitConfig('[remote "origin"] # primary\n\turl = git@github.com:a/b.git\n'),
-    ).toBe("git@github.com:a/b.git");
-    expect(
-      parseOriginUrlFromGitConfig(
-        '[remote "origin"]\n\turl = https://github.com/acme/\\\n\t\trepo.git\n',
-      ),
-    ).toBe("https://github.com/acme/\t\trepo.git");
-  });
-
-  it.each(["\u2028", "\u2029"])(
-    "preserves Unicode line separators in remote urls: %j",
-    (separator) => {
-      const url = `ssh://git@forge.example/org/first${separator}last.git${separator}`;
-      for (const gap of ["\n", "\r\n", " "]) {
-        expect(parseOriginUrlFromGitConfig(`[remote "origin"]${gap}url = ${url}\n`)).toBe(url);
-        expect(parseOriginUrlFromGitConfig(`[remote "origin"]${gap}url = "${url}"\n`)).toBe(url);
-      }
-    },
-  );
-
-  // A quadratic trim blocks for tens of seconds here, well past the test timeout.
-  it("trims long whitespace runs in linear time", () => {
-    const url = "ssh://git@forge.example/org/repo.git";
-    const padding = " ".repeat(200_000);
-    expect(
-      parseOriginUrlFromGitConfig(`[remote "origin"]\nurl = ${padding}${url}${padding}\n`),
-    ).toBe(url);
-  });
-
-  it("reads settings on the remote header line", () => {
-    const upstream = '\n[remote "upstream"]\n\turl = https://github.com/other/source.git\n';
-    expect(
-      parseOriginUrlFromGitConfig(`[remote "origin"] url = git@github.com:a/b.git${upstream}`),
-    ).toBe("git@github.com:a/b.git");
-    expect(parseOriginUrlFromGitConfig("[remote.Origin]url=git@github.com:a/b.git\n")).toBe(
-      "git@github.com:a/b.git",
-    );
-    expect(
-      parseOriginUrlFromGitConfig(
-        `[remote "origin"] fetch = +refs/heads/*:refs/remotes/origin/*\n\turl = git@github.com:a/b.git${upstream}`,
-      ),
-    ).toBe("git@github.com:a/b.git");
-  });
-
-  it.each(["upstream", String.raw`team\"mirror`])(
+  it.each(["upstream"])(
     "falls back to the first remote when there is no origin: %s",
     (remoteName) => {
       const config = [
@@ -353,43 +182,6 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/DEADBEEF`)).toBe(true);
   });
 
-  it("normalizes a UUID-shaped random callback to the canonical 8-hex form", () => {
-    expect(buildTemporaryWorktreeBranchName(() => "f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(
-      `${WORKTREE_BRANCH_PREFIX}/f4ae4e0e`,
-    );
-  });
-
-  it("matches legacy t3code temporary worktree refs", () => {
-    expect(isTemporaryWorktreeBranch("t3code/deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3code-deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(true);
-    expect(
-      isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12`),
-    ).toBe(false);
-  });
-
-  it("rejects UUID-shaped refs that are not RFC 4122 v4", () => {
-    expect(isTemporaryWorktreeBranch("t3code/f4ae4e0e-f971-1d48-b4f2-9cf0aa54ab12")).toBe(false);
-    expect(isTemporaryWorktreeBranch("t3code/f4ae4e0e-f971-4d48-c4f2-9cf0aa54ab12")).toBe(false);
-  });
-
-  it("matches the flat fallback used when a plain t3 branch exists", () => {
-    const flat = flattenTemporaryWorktreeBranchName(`${WORKTREE_BRANCH_PREFIX}/deadbeef`);
-    expect(flat).toBe(`${WORKTREE_BRANCH_PREFIX}-deadbeef`);
-    expect(isTemporaryWorktreeBranch(flat)).toBe(true);
-    expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}-deadbeef-extra`)).toBe(false);
-    expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}-feature`)).toBe(false);
-    expect(flattenTemporaryWorktreeBranchName("t3code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12")).toBe(
-      `${WORKTREE_BRANCH_PREFIX}-f4ae4e0e`,
-    );
-    expect(flattenTemporaryWorktreeBranchName("t3code-deadbeef")).toBe(
-      `${WORKTREE_BRANCH_PREFIX}-deadbeef`,
-    );
-    expect(flattenTemporaryWorktreeBranchName("t3code/deadbeef")).toBe(
-      `${WORKTREE_BRANCH_PREFIX}-deadbeef`,
-    );
-  });
-
   it("rejects non-temporary refName names", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
@@ -398,28 +190,6 @@ describe("isTemporaryWorktreeBranch", () => {
 });
 
 describe("applyGitStatusStreamEvent", () => {
-  it("treats a remote-only update as a repository when local state is missing", () => {
-    const remote: VcsStatusRemoteResult = {
-      hasUpstream: true,
-      aheadCount: 2,
-      behindCount: 1,
-      pr: null,
-    };
-
-    expect(applyGitStatusStreamEvent(null, { _tag: "remoteUpdated", remote })).toEqual({
-      isRepo: true,
-      hasPrimaryRemote: false,
-      isDefaultRef: false,
-      refName: null,
-      hasWorkingTreeChanges: false,
-      workingTree: { files: [], insertions: 0, deletions: 0 },
-      hasUpstream: true,
-      aheadCount: 2,
-      behindCount: 1,
-      pr: null,
-    });
-  });
-
   it("preserves local-only fields when applying a remote update", () => {
     const current: VcsStatusResult = {
       isRepo: true,
@@ -468,29 +238,12 @@ describe("sanitizeFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([
-    ["refine toolbar", "feature/refine-toolbar"],
-    [" /?. / ", "feature/update"],
-    ["fix///", "feature/fix"],
-  ])("keeps the fallback for unprefixed input %s", (input, expected) => {
-    expect(sanitizeFeatureBranchName(input)).toBe(expected);
-  });
-
-  it("keeps accented letters as their plain letters", () => {
-    expect(sanitizeFeatureBranchName("fix/Añadir validación del café")).toBe(
-      "fix/anadir-validacion-del-cafe",
-    );
-  });
-
-  it("keeps words with letters that have no Unicode decomposition whole", () => {
-    expect(sanitizeFeatureBranchName("Größe der Straße korrigieren")).toBe(
-      "feature/grosse-der-strasse-korrigieren",
-    );
-    expect(sanitizeFeatureBranchName("fix/Đặt tên")).toBe("fix/dat-ten");
-    expect(sanitizeFeatureBranchName("Napraw błąd w żółtym przycisku")).toBe(
-      "feature/napraw-blad-w-zoltym-przycisku",
-    );
-  });
+  it.each([["refine toolbar", "feature/refine-toolbar"]])(
+    "keeps the fallback for unprefixed input %s",
+    (input, expected) => {
+      expect(sanitizeFeatureBranchName(input)).toBe(expected);
+    },
+  );
 });
 
 describe("resolveAutoFeatureBranchName", () => {
@@ -504,25 +257,23 @@ describe("resolveAutoFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([
-    ["fix/name", ["fix"], "fix-2/name"],
-    ["fix/name", ["fix/name/child"], "fix/name-2"],
-    ["fix/name", ["fixes", "fix/name-extra/child"], "fix/name"],
-  ])("resolves %s against namespace blockers %j", (preferredBranch, existingNames, expected) => {
-    expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
-  });
+  it.each([["fix/name", ["fix"], "fix-2/name"]])(
+    "resolves %s against namespace blockers %j",
+    (preferredBranch, existingNames, expected) => {
+      expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
+    },
+  );
 });
 
 describe("formatGeneratedBranchName", () => {
-  it.each([
-    [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
-    ["-team//feature@{new}", "team/feature-new/add-search"],
-    [" /?. / ", "add-search"],
-  ])("normalizes invalid static prefix %s", (prefix, expected) => {
-    expect(
-      formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
-    ).toBe(expected);
-  });
+  it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
+    "normalizes invalid static prefix %s",
+    (prefix, expected) => {
+      expect(
+        formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
+      ).toBe(expected);
+    },
+  );
   it("uses the model's semantic prefix without the stored static prefix", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {

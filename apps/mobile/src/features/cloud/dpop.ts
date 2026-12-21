@@ -1,6 +1,7 @@
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Result from "effect/Result";
@@ -143,30 +144,53 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
   },
 );
 
-export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
-  function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
+const loadStoredDpopProofKeyPair = Effect.fn("dpop.loadStoredDpopProofKeyPair")(
+  function* (): Effect.fn.Return<DpopProofKeyPair | null, CloudDpopError> {
     const stored = yield* Effect.tryPromise({
       try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
       catch: cloudDpopError(m(msg("Could not read the DPoP proof key."))),
     });
-    if (stored) {
-      const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
-        Effect.mapError(cloudDpopError(m(msg("Stored DPoP proof key is invalid.")))),
-      );
-      const { d, ...publicJwk } = storedPrivateJwk;
-      const matches = yield* Effect.tryPromise({
-        try: async () =>
-          (await nativeDpopKeys()).dpopKeyMatches(
-            base64UrlToBytes(d),
-            uncompressedPublicKeyFromJwk(publicJwk),
-          ),
-        catch: cloudDpopError(m(msg("Stored DPoP proof key is invalid."))),
-      });
-      if (!matches) {
-        return yield* new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
-      }
-      return { privateJwk: storedPrivateJwk, publicJwk };
+    if (!stored) return null;
+    const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
+      Effect.mapError(cloudDpopError(m(msg("Stored DPoP proof key is invalid.")))),
+    );
+    const { d, ...publicJwk } = storedPrivateJwk;
+    const matches = yield* Effect.tryPromise({
+      try: async () =>
+        (await nativeDpopKeys()).dpopKeyMatches(
+          base64UrlToBytes(d),
+          uncompressedPublicKeyFromJwk(publicJwk),
+        ),
+      catch: cloudDpopError(m(msg("Stored DPoP proof key is invalid."))),
+    });
+    if (!matches) {
+      return yield* new CloudDpopError({ message: m(msg("Stored DPoP proof key is invalid.")) });
     }
+    return { privateJwk: storedPrivateJwk, publicJwk };
+  },
+);
+
+// Every connection signs with this key, but the connect path first asks for it after its route
+// checks, and the read and check then queue behind the launch render (~2 s on a mid-range phone).
+let prewarmedKeyPair: Promise<Exit.Exit<DpopProofKeyPair | null, CloudDpopError>> | null = null;
+
+/** Starts reading the stored key at launch. It only reads; a missing key is created on first use. */
+export function prewarmDpopProofKeyPair(): void {
+  prewarmedKeyPair ??= Effect.runPromiseExit(loadStoredDpopProofKeyPair());
+}
+
+export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
+  function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
+    const prewarmed = prewarmedKeyPair;
+    prewarmedKeyPair = null;
+    // A launch read can fail where a later one succeeds (iOS keeps the keychain locked until the
+    // first unlock), so only its success is used.
+    const launchRead = prewarmed === null ? null : yield* Effect.promise(() => prewarmed);
+    const stored =
+      launchRead !== null && Exit.isSuccess(launchRead)
+        ? launchRead.value
+        : yield* loadStoredDpopProofKeyPair();
+    if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();
     const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
       Effect.mapError(cloudDpopError(m(msg("Could not encode the DPoP proof key.")))),

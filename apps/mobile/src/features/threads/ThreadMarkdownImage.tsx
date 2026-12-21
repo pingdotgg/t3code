@@ -24,6 +24,11 @@ import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import {
+  decodeDataUriComponent,
+  INLINE_SVG_DATA_URL,
+  SVG_BASE64_MARKER,
+} from "../../lib/svgDataUrl";
+import {
   MARKDOWN_IMAGE_MAX_WIDTH,
   type MarkdownImageDisplaySize,
   resolveMarkdownImageDisplaySize,
@@ -39,24 +44,11 @@ class SvgLoadError extends Schema.TaggedError<SvgLoadError>()("SvgLoadError", {
   cause: Schema.Defect(),
 }) {}
 
-function decodeDataUriComponent(content: string): string {
-  const codePointEscapes =
-    /%[0-7][0-9a-f]|%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-4](?:%[89ab][0-9a-f]){3}/gi;
-  return content.replace(codePointEscapes, (escapes) => {
-    try {
-      return decodeURIComponent(escapes);
-    } catch {
-      return escapes;
-    }
-  });
-}
-
 async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
-  if (uri.startsWith("data:image/svg+xml")) {
+  if (INLINE_SVG_DATA_URL.test(uri)) {
     const comma = uri.indexOf(",");
-    if (comma < 0) throw new Error("SVG data URI has no content");
     const content = uri.slice(comma + 1);
-    if (!/;base64[\t\n\f\r ]*$/i.test(uri.slice(0, comma))) return decodeDataUriComponent(content);
+    if (!SVG_BASE64_MARKER.test(uri.slice(0, comma))) return decodeDataUriComponent(content);
     const base64 = decodeURIComponent(content.split("#", 1)[0]!);
     return new TextDecoder().decode(
       Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),

@@ -2058,7 +2058,7 @@ function ImportCandidateRow({
       <SharedTooltipTrigger
         render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
         label={candidate.path}
-        variant="code"
+        variant="path"
       >
         {label !== undefined ? <span className="truncate text-sm font-medium">{label}</span> : null}
         {path !== undefined ? (

@@ -89,6 +89,8 @@ export const make = Effect.gen(function* () {
   const launcher = DesktopCliShim.launcherPath(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
+  // Written before PATH changes, so a retry can claim an entry whose record failed.
+  const pendingPathMarker = path.join(environment.stateDir, "cli-command-path-entry-pending");
   const firstLaunchMarker = path.join(environment.stateDir, "cli-command-first-launch");
 
   const fail = (message: string) => new DesktopCliCommandError({ message });
@@ -303,11 +305,37 @@ export const make = Effect.gen(function* () {
         );
       }
       const entries = pathEntries(yield* readUserPath, ";");
-      if (!entries.some((entry) => sameWindowsPath(entry, binDirectory))) {
-        yield* writeUserPath([...entries, binDirectory].join(";"));
+      const present = entries.some((entry) => sameWindowsPath(entry, binDirectory));
+      if (!present) {
+        yield* fs
+          .writeFileString(pendingPathMarker, `${binDirectory}\n`)
+          .pipe(
+            Effect.mapError(() =>
+              fail("Could not record t3 on your PATH, so it was left unchanged."),
+            ),
+          );
+        // PowerShell can fail after setting PATH (e.g. on the change notification), so the pending
+        // record is dropped only when the entry did not land.
+        yield* writeUserPath([...entries, binDirectory].join(";")).pipe(
+          Effect.tapError(() =>
+            readUserPath.pipe(
+              Effect.map((value) =>
+                pathEntries(value, ";").some((entry) => sameWindowsPath(entry, binDirectory)),
+              ),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((landed) =>
+                landed ? Effect.void : fs.remove(pendingPathMarker).pipe(Effect.ignore),
+              ),
+            ),
+          ),
+        );
+      }
+      // An entry already present is ours only if an earlier install began adding it.
+      if (!present || (!(yield* exists(ownedPathMarker)) && (yield* exists(pendingPathMarker)))) {
         yield* fs
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
           .pipe(Effect.mapError(() => fail("Added t3 to your PATH but could not record it.")));
+        yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       }
       return yield* state;
     }
@@ -379,6 +407,7 @@ export const make = Effect.gen(function* () {
         if (kept.length !== entries.length) yield* writeUserPath(kept.join(";"));
         yield* fs.remove(ownedPathMarker).pipe(Effect.ignore);
       }
+      yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {

@@ -65,6 +65,7 @@ function lineLength(line: Line): number {
 const lineWidths = new WeakMap<Line, number>();
 const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
+const LEADING_MARKS = /^[\p{Mark}\p{Default_Ignorable_Code_Point}]*/u;
 
 const DETACHED_MARK = /[\p{Mark}\p{Default_Ignorable_Code_Point}\uDC00-\uDFFF]/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
@@ -146,7 +147,12 @@ function lineWidth(line: Line): number {
 // Strip oldest styles to bound work on color-per-character output.
 const MAX_LINE_RUNS = 2_048;
 
-function sliceLine(line: Line, start: number, end: number): Array<Run> {
+function sliceLine(
+  line: Line,
+  start: number,
+  end: number,
+  includeLeadingMarks = start === 0 && end > 0,
+): Array<Run> {
   const out: Array<Run> = [];
   let col = 0;
   let base = 0;
@@ -173,7 +179,9 @@ function sliceLine(line: Line, start: number, end: number): Array<Run> {
         baseEnd = col + width;
       }
       if (width === 0) {
-        if (base >= start && base < end && baseEnd <= end) text += character;
+        const keep =
+          baseEnd === 0 ? includeLeadingMarks : base >= start && base < end && baseEnd <= end;
+        if (keep) text += character;
       } else if (col < end && col + width > start) {
         // Overwriting either half of a wide glyph clears that glyph's other cell.
         text +=
@@ -240,10 +248,10 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length))) pushRun(runs, run);
+  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
   return runs;
 }
 
@@ -742,7 +750,7 @@ function styleAt(text: string, index: number): { readonly start: number; readonl
 }
 
 /** Keeps the last `maxChars`, preferring to start on a fresh line. */
-export function terminalOutputTail(
+function terminalOutputTail(
   text: string,
   maxChars: number,
 ): { readonly text: string; readonly truncated: boolean } {
@@ -1114,13 +1122,16 @@ function lastFrame(line: string): string {
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
+  // Marks before a line's first glyph survive every later repaint, as in appendTerminalOutput.
+  let leadingMarks = "";
   for (const frame of frames.reverse()) {
+    leadingMarks = LEADING_MARKS.exec(frame)![0] + leadingMarks;
     const frameWidth = textWidth(frame);
     if (frameWidth <= width) continue;
-    row += sliceLine([{ pen: "", text: frame }], width, frameWidth)[0]?.text ?? "";
+    row += sliceLine([{ pen: "", text: frame }], width, frameWidth, false)[0]?.text ?? "";
     width = frameWidth;
   }
-  return row;
+  return leadingMarks + row;
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {

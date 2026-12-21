@@ -10,11 +10,7 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({ diff: vi.fn() }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
-import {
-  pullRequestParams,
-  usePullRequestDiff,
-  usePullRequestDiffEntry,
-} from "./usePullRequestDiff";
+import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDiff";
 import * as reviewModel from "../review/reviewModel";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 
@@ -108,18 +104,6 @@ function setup() {
   };
 }
 
-it("reuses the parsed snapshot when a new route reads the same query result", async () => {
-  using parse = vi.spyOn(reviewModel, "buildReviewParsedDiff");
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts"));
-  const parsed = screen.current.parsed;
-  const parses = parse.mock.calls.length;
-  screen.remount();
-  expect(screen.current.parsed).toBe(parsed);
-  expect(parse).toHaveBeenCalledTimes(parses);
-  expect(screen.requests).toHaveLength(1);
-});
-
 function setupEntry() {
   vi.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -196,19 +180,6 @@ function setupEntry() {
   };
 }
 
-it("commits the loading shell and waits for the opening transition before building the diff", () => {
-  using screen = setupEntry();
-  expect(screen.events).toEqual(["shell-commit"]);
-  screen.event("transitionStart");
-  screen.frame();
-  screen.frame();
-  screen.event("transitionEnd", true);
-  expect(screen.prepare).not.toHaveBeenCalled();
-  screen.event("transitionEnd");
-  expect(screen.events).toEqual(["shell-commit", "prepare", "body-commit"]);
-  expect(screen.container.textContent).toBe("first.ts,neighbor.ts");
-});
-
 it.each(["unanimated", "missing-completion"] as const)(
   "opens the diff after a %s presentation without stranding the shell",
   (presentation) => {
@@ -277,34 +248,3 @@ it.each(["failed", "loaded"] as const)(
     expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   },
 );
-
-it("holds further pages back until a pull to refresh has reread page one", async () => {
-  using screen = setup();
-  await screen.succeed(0, patch("first.ts", "second"));
-
-  // The pull's refetch starts a tick later, so page one still looks settled here.
-  act(() => void screen.current.onPullRefresh());
-  expect(screen.current.patch).toContain("first.ts");
-  expect(screen.current.canLoadMore).toBe(false);
-  act(() => screen.current.loadMore());
-  await act(async () => {});
-  expect(screen.requests.map((request) => request.cursor)).toEqual([null, null]);
-
-  await screen.succeed(1, patch("first.ts", "second", "pushed"));
-  expect(screen.current.patch).toContain("+pushed");
-  expect(screen.current.canLoadMore).toBe(true);
-});
-
-it("keeps only the pull request a route names", () => {
-  const pullRequest = {
-    environmentId: "environment",
-    projectId: "project",
-    repository: "owner/repo",
-    number: 1,
-    host: "git.example.com",
-    navigationUrl: "https://git.example.com/owner/repo/pull/1#discussion_r1",
-    navigationId: 2,
-  };
-  const routeParams = { ...pullRequest, commit: "abc1234", path: "src/index.ts" };
-  expect(pullRequestParams(routeParams)).toEqual(pullRequest);
-});

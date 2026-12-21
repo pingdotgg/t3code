@@ -1,4 +1,4 @@
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
+import { resolveOlderSettledScopes } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
@@ -72,6 +72,8 @@ export function useThreadListV2(input: {
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ReadonlyMap<string, unknown>;
+  readonly projectTitleByKey?: LayoutInput["projectTitleByKey"];
+  readonly environmentLabelById?: LayoutInput["environmentLabelById"];
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -140,10 +142,12 @@ export function useThreadListV2(input: {
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
     () =>
-      olderSettledScopes({
-        environmentId: input.environmentId,
+      resolveOlderSettledScopes({
+        environmentIds:
+          input.environmentId === null
+            ? [...input.settlementEnvironmentIds]
+            : [input.environmentId],
         projectRefs: input.projectRefs,
-        settlementEnvironmentIds: input.settlementEnvironmentIds,
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
   );
@@ -163,6 +167,12 @@ export function useThreadListV2(input: {
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
+        ...(input.projectTitleByKey === undefined
+          ? {}
+          : { projectTitleByKey: input.projectTitleByKey }),
+        ...(input.environmentLabelById === undefined
+          ? {}
+          : { environmentLabelById: input.environmentLabelById }),
         settlementEnvironmentIds: input.settlementEnvironmentIds,
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
@@ -195,6 +205,8 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
+      input.projectTitleByKey,
+      input.environmentLabelById,
       input.settlementEnvironmentIds,
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
@@ -268,21 +280,4 @@ export function useThreadListV2(input: {
     ],
   );
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
-}
-
-/** The list's scope per environment: its projects there, or every project. */
-function olderSettledScopes(input: {
-  readonly environmentId: EnvironmentId | null;
-  readonly projectRefs: LayoutInput["projectRefs"];
-  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-}): ReadonlyArray<OlderSettledScope> {
-  const environmentIds =
-    input.environmentId === null ? [...input.settlementEnvironmentIds] : [input.environmentId];
-  return environmentIds.flatMap((environmentId): ReadonlyArray<OlderSettledScope> => {
-    if (input.projectRefs == null) return [{ environmentId, projectIds: null }];
-    const projectIds = input.projectRefs.flatMap((ref) =>
-      ref.environmentId === environmentId ? [ref.projectId] : [],
-    );
-    return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
-  });
 }

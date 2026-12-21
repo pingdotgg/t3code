@@ -126,7 +126,7 @@ type ThreadDetail<K extends keyof typeof environmentThreadDetails> = Atom.Type<
  * settling. A thread that failed to load before any projection arrived counts
  * as settled, so the citation fails instead of waiting on the stream's retries.
  */
-export function citedThreadSnapshot(input: {
+function citedThreadSnapshot(input: {
   readonly thread: ThreadDetail<"quietThreadAtom">;
   readonly history: ThreadDetail<"historyAtom">;
   readonly status: ThreadDetail<"statusAtom">;

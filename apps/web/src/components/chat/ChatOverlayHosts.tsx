@@ -86,6 +86,8 @@ export function PullRequestThreadDialogHost(props: {
 }) {
   const state = useThreadOverlay(pullRequestThreadDialogAtom, props.threadKey);
   if (state === null) return null;
+  // A checkout can finish after its dialog was replaced or its route left; ignore it then.
+  const isCurrent = () => appAtomRegistry.get(pullRequestThreadDialogAtom)?.value === state;
   return (
     <PullRequestThreadDialog
       key={state.key}
@@ -95,9 +97,9 @@ export function PullRequestThreadDialogHost(props: {
       cwd={props.cwd}
       initialReference={state.initialReference}
       onOpenChange={(open) => {
-        if (!open) closeThreadOverlay(pullRequestThreadDialogAtom);
+        if (!open && isCurrent()) closeThreadOverlay(pullRequestThreadDialogAtom);
       }}
-      onPrepared={props.onPrepared}
+      onPrepared={(input) => (isCurrent() ? props.onPrepared(input) : undefined)}
     />
   );
 }

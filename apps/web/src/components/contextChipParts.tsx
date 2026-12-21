@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
+import { localFileUrl } from "~/components/files/archiveImageUrl";
 import { documentChipKindForFileName } from "~/pierre-icons";
 
 import { PULL_REQUEST_STATE_PRESENTATION } from "~/components/pullRequest/pullRequestIcons";
@@ -250,7 +251,7 @@ export function FileChip(props: {
 
 function SvgFileChip(props: ComponentProps<typeof FileChip>) {
   const preview = props.svgPreview;
-  const [local, setLocal] = useState<{ file: Blob; url: string }>();
+  const [local, setLocal] = useState<{ file: Blob; url: string | null }>();
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>();
   const asset = useAssetUrlState(
     preview?.file ? null : (preview?.environmentId ?? null),
@@ -264,23 +265,30 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
         }
       : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates an object URL for the local SVG file and revokes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the local SVG file into a data URL and ignores the result after cleanup
   useEffect(() => {
     const file = preview?.file;
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    // oxlint-disable-next-line react/set-state-in-effect -- Publish a Blob URL with its cleanup registered.
-    setLocal({ file, url });
-    return () => URL.revokeObjectURL(url);
-  }, [preview?.file]);
+    let disposed = false;
+    void localFileUrl(new Blob([file], { type: "image/svg+xml" }), props.name).then(
+      ({ url }) => {
+        if (!disposed) setLocal({ file, url });
+      },
+      () => {
+        if (!disposed) setLocal({ file, url: null });
+      },
+    );
+    return () => {
+      disposed = true;
+    };
+  }, [preview?.file, props.name]);
+  const read = preview?.file && local?.file === preview.file ? local : undefined;
   const url = preview?.file
-    ? local?.file === preview.file
-      ? local.url
-      : undefined
+    ? (read?.url ?? undefined)
     : asset._tag === "Success"
       ? asset.url
       : undefined;
-  if (url !== undefined && failedPreviewUrl === url) {
+  if (read?.url === null || (url !== undefined && failedPreviewUrl === url)) {
     return <FileChip {...props} svgPreview={undefined} />;
   }
   return (

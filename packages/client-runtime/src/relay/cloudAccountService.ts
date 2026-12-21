@@ -47,7 +47,7 @@ export type CloudAccountStep =
  * while the app was closed does not linger. The service only plans that step
  * once Clerk's API has confirmed the sign-out.
  */
-export function planCloudAccountStep(
+function planCloudAccountStep(
   previous: string | null | undefined,
   next: string | null,
 ): CloudAccountStep {

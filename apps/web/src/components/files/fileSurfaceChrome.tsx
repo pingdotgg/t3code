@@ -63,10 +63,14 @@ export function FileSurfaceAction(props: {
   readonly label: string;
   readonly pressed?: boolean;
   readonly disabled?: boolean;
+  /** Keeps a disabled button focusable, so pressing it does not drop keyboard focus. */
+  readonly focusableWhenDisabled?: boolean;
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
   const pressed = props.pressed;
+  const disabled = props.disabled ?? false;
+  const focusable = disabled && props.focusableWhenDisabled === true;
   return (
     <SharedTooltipTrigger
       render={
@@ -74,8 +78,9 @@ export function FileSurfaceAction(props: {
           <Button
             type="button"
             className="shrink-0"
-            disabled={props.disabled ?? false}
-            onClick={props.onPress}
+            disabled={disabled && !focusable}
+            aria-disabled={focusable || undefined}
+            onClick={focusable ? undefined : props.onPress}
             aria-label={props.label}
             variant="ghost"
             size="icon-sm"

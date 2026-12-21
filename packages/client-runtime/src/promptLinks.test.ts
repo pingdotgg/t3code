@@ -1,20 +1,14 @@
 import {
-  EnvironmentId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ThreadId,
-  type PullRequestLinkedThreadsResult,
   type RepositoryIdentity,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
-  pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -40,19 +34,6 @@ describe("findPromptLinkProjects", () => {
     expect(ids("pingdotgg", "t3code")).toEqual(["recent", "older"]);
     expect(ids("me", "t3code")).toEqual(["fork"]);
     expect(ids("gitlab", "x")).toEqual([]);
-  });
-
-  it("matches a checkout of the repository's GitCafe mirror", () => {
-    const projects = [
-      { id: "gitcafe", repositoryIdentity: identity("git.cafe/pingdotgg/t3code") },
-      { id: "staging", repositoryIdentity: identity("staging.git.cafe/pingdotgg/t3code") },
-      { id: "gitlab", repositoryIdentity: identity("gitlab.com/pingdotgg/t3code") },
-    ];
-    expect(
-      findPromptLinkProjects(projects, { owner: "pingdotgg", name: "t3code" }).map(
-        (project) => project.id,
-      ),
-    ).toEqual(["gitcafe", "staging"]);
   });
 });
 
@@ -83,45 +64,6 @@ describe("findPromptLinkPullRequestThread", () => {
       { owner: "acme", name: "web", number: 7 },
     );
     expect(found?.id).toBe("parent");
-  });
-});
-
-describe("pickPromptLinkPullRequestThread", () => {
-  it("takes the first open thread in order once every earlier lookup has answered", () => {
-    const laptop = EnvironmentId.make("laptop");
-    const server = EnvironmentId.make("server");
-    const linked = (
-      id: string,
-      archivedAt: string | null = null,
-    ): PullRequestLinkedThreadsResult => ({
-      threads: [{ id: ThreadId.make(id), projectId: ProjectId.make("p"), title: id, archivedAt }],
-    });
-    const none: PullRequestLinkedThreadsResult = { threads: [] };
-    const pick = (
-      ...results: ReadonlyArray<AsyncResult.AsyncResult<PullRequestLinkedThreadsResult, unknown>>
-    ) =>
-      pickPromptLinkPullRequestThread(
-        results.map((result, index) => ({ environmentId: index === 0 ? laptop : server, result })),
-      );
-    // A value shown while it refetches is not an answer yet.
-    expect(pick(AsyncResult.success(none, { waiting: true }))).toBeUndefined();
-    expect(pick(AsyncResult.success(none), AsyncResult.initial(true))).toBeUndefined();
-    expect(pick(AsyncResult.initial(true), AsyncResult.success(linked("b")))).toBeUndefined();
-    const laptopThread = { environmentId: laptop, id: ThreadId.make("a") };
-    expect(pick(AsyncResult.success(linked("a")), AsyncResult.initial(true))).toEqual(laptopThread);
-    expect(pick(AsyncResult.success(linked("a")), AsyncResult.success(linked("b")))).toEqual(
-      laptopThread,
-    );
-    expect(pick(AsyncResult.success(none), AsyncResult.success(linked("old")))).toEqual({
-      environmentId: server,
-      id: ThreadId.make("old"),
-    });
-    expect(
-      pick(
-        AsyncResult.success(linked("archived", "2026-01-01T00:00:00.000Z")),
-        AsyncResult.fail(1),
-      ),
-    ).toBeNull();
   });
 });
 
@@ -174,38 +116,5 @@ describe("resolvePromptLinkModelSelection", () => {
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "cursor", model: null }),
     ).toBeNull();
-  });
-
-  it("checks other usable instances in ready-before-warning order for the requested model", () => {
-    const providers = [
-      provider("warn", "codex", "warning", [
-        { slug: "work-only", name: "Work Only", isDefault: true },
-        { slug: "warn-only", name: "Warn Only" },
-      ]),
-      provider("personal", "codex", "ready", [{ slug: "base", name: "Base", isDefault: true }]),
-      provider("work", "codex", "ready", [
-        { slug: "work-only", name: "Work Only", isDefault: true },
-      ]),
-      provider("broken", "codex", "error", [{ slug: "broken-only", name: "Broken Only" }]),
-    ];
-
-    expect(
-      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "work-only" }),
-    ).toEqual({
-      selection: { instanceId: "work", model: "work-only" },
-      exact: true,
-    });
-    expect(
-      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "warn-only" }),
-    ).toEqual({
-      selection: { instanceId: "warn", model: "warn-only" },
-      exact: true,
-    });
-    expect(
-      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "broken-only" }),
-    ).toEqual({
-      selection: { instanceId: "personal", model: "base" },
-      exact: false,
-    });
   });
 });

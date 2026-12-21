@@ -63,6 +63,8 @@ export interface DesktopBrowserTabDebugger {
   readonly cookiesCleared?: () => Promise<void>;
   /** Whether the person at this window is annotating the page, whose overlay is theirs alone. */
   readonly annotating?: () => boolean;
+  /** Paints a base64 PNG's transparent pixels white. */
+  readonly flattenScreenshot?: (pngBase64: string) => string;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -182,6 +184,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
+    readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
@@ -234,6 +237,7 @@ export const make = Effect.gen(function* () {
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
   // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
+  const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
@@ -535,27 +539,46 @@ export const make = Effect.gen(function* () {
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     // Read when the pointer queue reaches the event: a guest the window shows routes its own input.
     const routeMouse: PointerRoute = (params) =>
-      shownTabs.get(keyOf(tab.key)) === true ? Promise.resolve(null) : routeHidden(params);
+      isShown(tab.key) ? Promise.resolve(null) : routeHidden(params);
     // The annotation overlay lives in the guest and takes any input sent there as the
     // person's at this window, so relayed input waits until they finish.
     const annotated = (method: string) =>
       method.startsWith("Input.") && tab.debuggee.annotating?.() === true;
-    const send = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
+    // JPEG has no alpha, so Chromium has already turned transparent pixels black there.
+    const flattenScreenshot = (result: unknown, params: Record<string, unknown>) => {
+      const flatten = tab.debuggee.flattenScreenshot;
+      const data = (result as { readonly data?: unknown } | null)?.data;
+      if (!flatten || (params["format"] ?? "png") !== "png" || typeof data !== "string") {
+        return result;
+      }
+      return { ...(result as object), data: flatten(data) };
+    };
+    const send = async (
+      method: string,
+      params: Record<string, unknown>,
+      sessionId?: string,
+      received?: () => void,
+    ) => {
       // Asked again at each dispatch: an annotation can start while the input waits its turn.
       const refuseAnnotated = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
       };
       refuseAnnotated();
-      const result = await sendPageCommand(
-        webContents,
-        debuggee,
-        method,
-        params,
-        sessionId,
-        routeMouse,
-        refuseAnnotated,
-        routeKeys,
-      );
+      const result = await (method === "Page.getFrameTree" && received !== undefined
+        ? debuggee.sendCommand(method, params, sessionId).then((result) => {
+            received();
+            return result;
+          })
+        : sendPageCommand(
+            webContents,
+            debuggee,
+            method,
+            params,
+            sessionId,
+            routeMouse,
+            refuseAnnotated,
+            routeKeys,
+          ));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -564,7 +587,7 @@ export const make = Effect.gen(function* () {
     const streamingOwners = new Set<string>();
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
-        send: (method, params, sessionId, owner) => {
+        send: (method, params, sessionId, owner, received) => {
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -597,7 +620,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId);
+                : send(method, params, sessionId, received);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
@@ -611,7 +634,7 @@ export const make = Effect.gen(function* () {
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
                   held ? holdFocus(tab, owner, () => forward(current)) : forward(current),
-              )
+              ).then((result) => flattenScreenshot(result, params))
             : method === "Page.startScreencast"
               ? holdFocus(tab, owner, forward).then(
                   (result) => {
@@ -964,6 +987,7 @@ export const make = Effect.gen(function* () {
     attach,
     detach,
     loadFailed,
+    isShown,
     setShown,
     setCaptureDrawn,
     placeDownload,

@@ -110,10 +110,11 @@ export function contextChipLabel(
 export function composerChipSizeSuffix(
   record?: { readonly kind?: string; readonly sizeBytes?: number },
   resolve: MessageResolver = m,
+  locale?: string,
 ): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";
   return typeof record.sizeBytes === "number"
-    ? formatAttachmentSize(record.sizeBytes, resolve)
+    ? formatAttachmentSize(record.sizeBytes, resolve, locale)
     : "";
 }
 

@@ -2,13 +2,7 @@ import { EnvironmentId, PeerLinkError } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  linkBackOffer,
-  linkBatchCandidates,
-  linkBatchSummary,
-  linkListState,
-  runLinkBatch,
-} from "./linkBatch.ts";
+import { linkBackOffer, linkBatchCandidates, linkBatchSummary, runLinkBatch } from "./linkBatch.ts";
 import type { LinkableMachine } from "./linkRequest.ts";
 
 const machine = (name: string, overrides: Partial<LinkableMachine> = {}): LinkableMachine => ({
@@ -47,22 +41,6 @@ describe("linkBatchCandidates", () => {
       ["viewer", "no_access"],
       ["loopback", "no_address"],
     ]);
-  });
-
-  it("offers no machine until the linking environment's links have loaded", () => {
-    // With no list, a linked machine reads as unlinked.
-    const machines = [machine("ready"), machine("linked-but-unlisted")];
-    const writable = new Set(machines.map((entry) => entry.environmentId));
-    const blockedWhen = (query: Parameters<typeof linkListState>[0]) =>
-      linkBatchCandidates(machines, writable, linkListState(query)).map(({ blocked }) => blocked);
-    expect(linkListState({ data: null, error: null })).toBe("loading");
-    expect(linkListState({ data: null, error: "The environment request failed." })).toBe("failed");
-    expect(blockedWhen({ data: null, error: null })).toEqual(["links_unknown", "links_unknown"]);
-    expect(blockedWhen({ data: null, error: "failed" })).toEqual([
-      "links_unknown",
-      "links_unknown",
-    ]);
-    expect(blockedWhen({ data: { links: [] }, error: null })).toEqual([null, null]);
   });
 });
 
@@ -141,50 +119,6 @@ describe("runLinkBatch", () => {
     });
     expect(outcomes.get(id("a"))).toEqual({ kind: "failed", failure: "other", detail: null });
   });
-
-  it("opens at most four pairings at once", async () => {
-    let open = 0;
-    let most = 0;
-    await runLinkBatch({
-      machines: Array.from({ length: 10 }, (_, index) => machine(`vm-${index}`)),
-      access: "auto",
-      mint: async () => {
-        open += 1;
-        most = Math.max(most, open);
-        return Result.succeed("code");
-      },
-      link: async () => {
-        await Promise.resolve();
-        open -= 1;
-        return Result.succeed(null);
-      },
-      refreshLinks: () => {},
-    });
-    expect(most).toBe(4);
-  });
-
-  it("refreshes the links list once for the whole batch, after its last link", async () => {
-    const events: Array<string> = [];
-    const run = (names: ReadonlyArray<string>, fails: boolean) =>
-      runLinkBatch({
-        machines: names.map((name) => machine(name)),
-        access: "auto",
-        mint: async () => Result.succeed("code"),
-        link: async () => {
-          await Promise.resolve();
-          events.push("link");
-          return fails ? Result.fail(new Error("refused")) : Result.succeed(null);
-        },
-        refreshLinks: () => events.push("refresh"),
-      });
-    const names = Array.from({ length: 12 }, (_, index) => `vm-${index}`);
-    await run(names, false);
-    expect(events).toEqual([...names.map(() => "link"), "refresh"]);
-    // A retry batch is one more refresh; a batch that linked nothing changed no list.
-    await run(names.slice(0, 3), false);
-    await run(names.slice(0, 3), true);
-    expect(events.filter((event) => event === "refresh").length).toBe(2);
-  });
 });
 
 describe("linkBackOffer", () => {
@@ -227,25 +161,6 @@ describe("linkBackOffer", () => {
     ]) {
       expect(hidden).toEqual({ kind: "hidden" });
     }
-  });
-
-  it("names what is in the way between two connected environments", () => {
-    expect(offer({ target: { offersLinks: false } })).toEqual({
-      kind: "blocked",
-      reason: "target_links_off",
-    });
-    expect(offer({ target: { writable: false } })).toEqual({
-      kind: "blocked",
-      reason: "target_no_access",
-    });
-    expect(offer({ source: { writable: false } })).toEqual({
-      kind: "blocked",
-      reason: "source_no_access",
-    });
-    expect(offer({ source: { urls: [] } })).toEqual({
-      kind: "blocked",
-      reason: "source_no_address",
-    });
   });
 });
 

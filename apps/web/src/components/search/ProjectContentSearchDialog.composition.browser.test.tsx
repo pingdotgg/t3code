@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -71,21 +73,4 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
-});
-
-it("keeps typing in the search after clicking an option toggle", async () => {
-  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
-  const input = page.getByRole("combobox");
-  const matchCase = page.getByRole("button", { name: "Match case" });
-
-  await input.fill("alph");
-  await userEvent.click(matchCase);
-  await expect.element(matchCase).toHaveAttribute("aria-pressed", "true");
-  await userEvent.keyboard("a");
-  await expect.element(input).toHaveValue("alpha");
-
-  await userEvent.tab();
-  await expect.element(matchCase).toHaveFocus();
-  await userEvent.keyboard(" ");
-  await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
 });

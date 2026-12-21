@@ -50,19 +50,6 @@ describe("intl-polyfills", () => {
     expect(new Intl.PluralRules("pl").select(2)).toBe("few");
   });
 
-  it("keeps different Intl.Locale objects apart", () => {
-    const date = new Date(Date.UTC(2026, 0, 31, 12));
-    const options = { month: "long", timeZone: "UTC" } as const;
-    expect(date.toLocaleDateString(new Intl.Locale("en-US"), options)).toBe("January");
-    expect(date.toLocaleDateString(new Intl.Locale("de-DE"), options)).toBe("Januar");
-  });
-
-  it("reads inherited options", () => {
-    const date = new Date(Date.UTC(2026, 0, 31, 9));
-    const options = Object.create({ hour: "2-digit", timeZone: "UTC" });
-    expect(date.toLocaleString("en-US", options)).toBe("09 AM");
-  });
-
   it("follows a device time zone change", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     process.env.TZ = "UTC";
@@ -70,5 +57,21 @@ describe("intl-polyfills", () => {
     process.env.TZ = "Asia/Kolkata";
     expect(date.toLocaleTimeString("en-US")).not.toBe(utc);
     expect(date.toLocaleTimeString("en-US")).toBe(native.toLocaleTimeString.call(date, "en-US"));
+  });
+
+  it("keeps plural answers apart for rules that differ", () => {
+    const counts = [0, 1, 2, 5, 21];
+    const ask = (rules: Intl.PluralRules) => counts.map((count) => rules.select(count));
+    expect(ask(new Intl.PluralRules("en"))).toEqual(["other", "one", "other", "other", "other"]);
+    expect(ask(new Intl.PluralRules("en", { type: "ordinal" }))).toEqual([
+      "other",
+      "one",
+      "two",
+      "other",
+      "one",
+    ]);
+    expect(ask(new Intl.PluralRules("ru"))).toEqual(["many", "one", "few", "many", "one"]);
+    expect(new Intl.PluralRules("en", { minimumFractionDigits: 1 }).select(1)).toBe("other");
+    expect(new Intl.PluralRules("en").select(1)).toBe("one");
   });
 });

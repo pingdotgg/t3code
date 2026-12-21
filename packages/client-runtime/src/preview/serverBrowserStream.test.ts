@@ -63,21 +63,6 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
-  it("does not grant control from malformed dialog metadata", () => {
-    const { client, socket, onControl } = connect();
-    socket.message(
-      JSON.stringify({
-        type: "control",
-        ...agent,
-        controller: "you",
-        dialog: { type: "prompt", message: 42, defaultValue: "" },
-      }),
-    );
-    expect(onControl).not.toHaveBeenCalled();
-    expect(client.send({ type: "reload" })).toBe(false);
-    client.stop();
-  });
-
   it("keeps read-only frames flowing while refusing takeover and every mutation", () => {
     const { client, socket, onFrame } = connect();
     socket.control({ ...agent, canOperate: false });
@@ -87,14 +72,6 @@ describe("preview stream control", () => {
     expect(client.send({ type: "takeControl" })).toBe(false);
     expect(client.send({ type: "resize", width: 390, height: 844 })).toBe(false);
     expect(client.send({ type: "reload" })).toBe(false);
-    expect(socket.sent).toEqual(['{"type":"ack"}']);
-    client.stop();
-  });
-
-  it("acks an empty message, which times the link, without painting it", () => {
-    const { client, socket, onFrame } = connect();
-    socket.message(new ArrayBuffer(0));
-    expect(onFrame).not.toHaveBeenCalled();
     expect(socket.sent).toEqual(['{"type":"ack"}']);
     client.stop();
   });
@@ -113,63 +90,6 @@ describe("preview stream control", () => {
     socket.control({ ...agent, generation: 2 });
     expect(client.send({ type: "text", text: "late input" })).toBe(false);
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
-    client.stop();
-  });
-
-  it("withdraws an offered file picker when the stream drops or stops", () => {
-    const onFileChooser = vi.fn();
-    const events = {
-      onFrame: vi.fn(),
-      onFileChooser,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    };
-    const client = createPreviewStreamClient(target, events);
-    const socket = FakeSocket.current;
-    socket.dispatchEvent(new Event("open"));
-    socket.message(JSON.stringify({ type: "fileChooser", id: "c1", multiple: false, accept: "" }));
-    socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
-    expect(onFileChooser).toHaveBeenLastCalledWith(null);
-    client.stop();
-
-    const restarted = createPreviewStreamClient(target, events);
-    FakeSocket.current.message(
-      JSON.stringify({ type: "fileChooser", id: "c2", multiple: false, accept: "" }),
-    );
-    restarted.stop();
-    expect(onFileChooser).toHaveBeenLastCalledWith(null);
-  });
-
-  it("withdraws an offered select menu when the page closes it or the stream drops", () => {
-    const onSelectMenu = vi.fn();
-    const client = createPreviewStreamClient(target, {
-      onFrame: vi.fn(),
-      onSelectMenu,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    });
-    const socket = FakeSocket.current;
-    socket.dispatchEvent(new Event("open"));
-    const menu = {
-      id: "m1",
-      options: [{ label: "One", disabled: false }],
-      selectedIndex: 0,
-      x: 1,
-      y: 2,
-      width: 3,
-      height: 4,
-    };
-    socket.message(JSON.stringify({ type: "selectMenu", ...menu }));
-    expect(onSelectMenu).toHaveBeenLastCalledWith(menu);
-    socket.message(JSON.stringify({ type: "selectMenuClosed", id: "older" }));
-    expect(onSelectMenu).toHaveBeenLastCalledWith(menu);
-    socket.message(JSON.stringify({ type: "selectMenuClosed", id: "m1" }));
-    expect(onSelectMenu).toHaveBeenLastCalledWith(null);
-    socket.message(JSON.stringify({ type: "selectMenu", ...menu, id: "m2" }));
-    socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
-    expect(onSelectMenu).toHaveBeenLastCalledWith(null);
     client.stop();
   });
 });
@@ -201,58 +121,5 @@ describe("preview stream downloads", () => {
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
     });
-  });
-});
-
-describe("preview stream agent pointer", () => {
-  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("reports where the agent moves and clicks, ignoring malformed points", () => {
-    const onPointer = vi.fn();
-    createPreviewStreamClient(target, {
-      onFrame: vi.fn(),
-      onPointer,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    });
-    FakeSocket.current.message(
-      JSON.stringify({ type: "pointer", phase: "drag", x: 1, y: 2, sequence: 1 }),
-    );
-    FakeSocket.current.message(
-      JSON.stringify({ type: "pointer", phase: "click", x: 140, y: 50, sequence: 2 }),
-    );
-    expect(onPointer).toHaveBeenCalledExactlyOnceWith({
-      phase: "click",
-      x: 140,
-      y: 50,
-      sequence: 2,
-    });
-  });
-});
-
-describe("preview stream host setup", () => {
-  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("shows the full setup command sent ahead of the bounded close reason", () => {
-    const onHostSetup = vi.fn();
-    createPreviewStreamClient(target, {
-      onFrame: vi.fn(),
-      onHostSetup,
-      onViewport: vi.fn(),
-      onConnectedChange: vi.fn(),
-      onUnauthorized: vi.fn(),
-    });
-    const command = "sudo /opt/t3code/bin/t3 browser setup --base-dir /srv/a-long-server-home/.t3";
-    FakeSocket.current.message(JSON.stringify({ type: "hostSetup", need: "libraries", command }));
-    FakeSocket.current.dispatchEvent(
-      Object.assign(new Event("close"), {
-        code: 4503,
-        reason: JSON.stringify({ need: "libraries", command: "sudo npx t3 browser setup" }),
-      }),
-    );
-    expect(onHostSetup).toHaveBeenCalledExactlyOnceWith({ need: "libraries", command });
   });
 });

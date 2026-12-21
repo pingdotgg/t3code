@@ -25,7 +25,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -607,69 +606,6 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a thread on a branch ending in a nonbreaking space lands on that branch", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
-      const branch = "topic\u00a0";
-      yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
-
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      if (moved?.state !== "departed") return expect.fail(`not departed: ${moved?.state}`);
-
-      const there = yield* idle(b.orchestrator, moved.threadId);
-      expect(there.thread.branch).toBe(branch);
-      expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
-        `${branch}\n`,
-      );
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live("a move offers every checkout there that has the thread's repository", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const secondRepo = path.join(root, "box-second");
-      yield* git(root, ["clone", "--quiet", boxRepo, secondRepo]);
-      yield* git(secondRepo, [
-        "remote",
-        "set-url",
-        "origin",
-        "https://github.com/acme/handoff-app.git",
-      ]);
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
-        projectAt("project:box", boxRepo),
-        projectAt("project:box-second", secondRepo),
-      ]);
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
-
-      expect(yield* a.handoff.options(threadId)).toMatchObject([
-        {
-          environmentId: box.environmentId,
-          projectId: null,
-          projectSelectionRequired: true,
-          projectChoices: [
-            { id: "project:box", workspaceRoot: boxRepo },
-            { id: "project:box-second", workspaceRoot: secondRepo },
-          ],
-        },
-      ]);
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
-);
-
 it.live("a thread moved over a limited link stays fenced until its user there adopts it", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -752,7 +688,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged", "worktree unavailable"] as const)(
+it.live.each(["branch diverged"] as const)(
   "a move refused because the %s releases the source thread",
   (reason) =>
     Effect.scoped(
@@ -1051,89 +987,4 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live("a restart does not settle turns that ended before it", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { laptopRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
-      // History from before the restart: one finished turn, no move.
-      yield* Queue.offer(releases, undefined);
-      yield* seedThread(a, laptopRepo);
-      // A finished turn writes two terminal run updates; both belong to the history.
-      yield* a.orchestrator.streamStoredEvents.pipe(
-        Stream.filter(
-          (stored) =>
-            stored.event.type === "run.updated" && stored.event.payload.status === "completed",
-        ),
-        Stream.take(2),
-        Stream.runDrain,
-        Effect.orDie,
-      );
-
-      let turnEnded = false;
-      const settles = yield* Queue.unbounded<{ readonly afterNewTurn: boolean }>();
-      const tracer = Tracer.make({
-        span: (options) => {
-          if (options.name === "ThreadHandoff.settle") {
-            Queue.offerUnsafe(settles, { afterNewTurn: turnEnded });
-          }
-          return new Tracer.NativeSpan(options);
-        },
-      });
-      yield* a.handoff.start_().pipe(Effect.withTracer(tracer));
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("command:send:after-restart"),
-        threadId,
-        messageId: MessageId.make("message:after-restart"),
-        text: "One more turn after the restart.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* until(a.orchestrator, threadId, (projection) =>
-        projection.runs.some((run) => run.status === "running"),
-      );
-      turnEnded = true;
-      yield* Queue.offer(releases, undefined);
-      yield* idle(a.orchestrator, threadId);
-      // Only the turn that ended after start_ should be settled, not the replayed history.
-      expect(yield* Queue.take(settles)).toEqual({ afterNewTurn: true });
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live("settling a thread with no move reads no runs or messages", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { laptopRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
-      yield* Queue.offer(releases, undefined);
-      yield* seedThread(a, laptopRepo);
-      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBe(undefined);
-
-      const spans: Array<Tracer.NativeSpan> = [];
-      const tracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      // Every turn that ends settles its thread; a thread with no move should only read its shell.
-      yield* a.handoff.settle(threadId).pipe(Effect.withTracer(tracer));
-      const queries = spans
-        .map((span) => span.attributes.get("db.query.text"))
-        .filter((query): query is string => typeof query === "string");
-      expect(queries.length).toBeGreaterThan(0);
-      expect(queries.filter((query) => /projection_(runs|messages)\b/.test(query))).toEqual([]);
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
 );

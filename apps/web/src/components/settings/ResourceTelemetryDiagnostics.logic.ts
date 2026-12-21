@@ -82,6 +82,14 @@ export function formatCpuTime(seconds: number, resolve: MessageResolver = m): st
   );
 }
 
+export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResolver = m): string {
+  const minutes = Math.round(windowMs / 60_000);
+  const hours = Math.round(minutes / 60);
+  return minutes < 60
+    ? resolve(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
+    : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+}
+
 export function formatSamplingStatus(intervalMs: number, resolve: MessageResolver = m): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));

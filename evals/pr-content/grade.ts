@@ -7,3 +7,6 @@ export const gradePrContent = (generated: { title: string; body: string }) =>
 
 export const hasConventionalCommitPrefix = (title: string) =>
   /^[a-z]+(\([^()\n]+\))?!?: \S/.test(title);
+
+export const gradeEmptyBodyPrContent = (generated: { title: string; body: string }) =>
+  /retir|deprecat|legacy/i.test(generated.title) && generated.body.trim() === "";

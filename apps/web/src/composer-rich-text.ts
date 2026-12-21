@@ -140,6 +140,22 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
     while (index < end) {
       const top = stack.at(-1);
+      const below = stack.at(-2);
+      if (
+        canClose &&
+        end - index === 2 &&
+        top?.mark === "italic" &&
+        top.delimiter === char &&
+        below?.mark === "bold" &&
+        text.startsWith(below.delimiter, index) &&
+        below.start + 2 === top.start
+      ) {
+        stack.length -= 2;
+        stack.push({ delimiter: char, mark: "italic", start: below.start, pieces: [] });
+        for (const piece of top.pieces) push(piece.start, piece.end, ["bold", ...piece.marks]);
+        index += 2;
+        continue;
+      }
       const opensNestedBold =
         top?.mark === "italic" &&
         end - index === 2 &&

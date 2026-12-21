@@ -149,6 +149,9 @@ export function useSideChat(input: {
           runtimeMode,
           interactionMode: "default",
           createdAt: new Date().toISOString(),
+          // The server confirms a resent command id from its receipt, so a lost reply cannot
+          // restore a question it already accepted.
+          resendUntilAnswered: true,
         },
       });
       if (turn._tag === "Failure") {

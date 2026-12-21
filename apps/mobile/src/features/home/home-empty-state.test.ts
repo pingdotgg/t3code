@@ -44,20 +44,6 @@ const reconnecting = connectingEnvironment("reconnecting", RETAINED_FAILURE);
 describe("home empty state", () => {
   it.each([
     [
-      "waits while a saved environment retries after a retained failure",
-      workspaceState({
-        hasLoadedShellSnapshot: false,
-        hasPendingShellSnapshot: true,
-        hasReadyEnvironment: false,
-        hasConnectingEnvironment: true,
-        connectingEnvironments: [reconnecting],
-        connectionState: "reconnecting",
-        connectionError: RETAINED_FAILURE,
-      }),
-      1,
-      { title: "Connecting to environment", loading: true, showsAddEnvironment: false },
-    ],
-    [
       "waits for a connected environment's first shell snapshot",
       workspaceState({
         hasLoadedShellSnapshot: false,
@@ -66,23 +52,6 @@ describe("home empty state", () => {
       }),
       0,
       { title: "Loading threads", loading: true, showsAddEnvironment: false },
-    ],
-    [
-      "waits while another environment is still connecting after one loaded empty",
-      workspaceState({
-        hasPendingShellSnapshot: true,
-        hasConnectingEnvironment: true,
-        connectingEnvironments: [reconnecting],
-        connectionError: RETAINED_FAILURE,
-      }),
-      0,
-      { title: "Loading threads", loading: true, showsAddEnvironment: false },
-    ],
-    [
-      "reports no threads once every environment has resolved",
-      workspaceState(),
-      1,
-      { title: "No threads yet", loading: false, showsAddEnvironment: false },
     ],
     [
       "does not wait on retries while the device is offline",

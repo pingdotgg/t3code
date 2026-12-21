@@ -37,8 +37,14 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   const withStubs: PullRequestBodySegment[] = [];
   let added = 0;
   for (const segment of segments) {
+    const bomLength =
+      segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
+        ? 1
+        : 0;
     const citations =
-      segment.kind === "markdown" ? markdownFootnoteCitations(segment.text, labels) : [];
+      segment.kind === "markdown"
+        ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
+        : [];
     if (segment.kind !== "markdown" || citations.length === 0) {
       withStubs.push(segment);
       continue;
@@ -61,7 +67,6 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     }
     const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
     cited.push(...citations);
-    const bomLength = segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF") ? 1 : 0;
     withStubs.push({
       ...segment,
       text: prefix + segment.text.slice(bomLength),

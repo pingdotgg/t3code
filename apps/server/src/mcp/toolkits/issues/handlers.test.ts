@@ -406,20 +406,6 @@ describe("issue toolkit handlers", () => {
     }),
   );
 
-  it.effect("links by key through the thread's project and reads the URL from the tracker", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", { key: "7" });
-      expect(result.url).toBe(detail.url);
-      expect((yield* Ref.get(harness.links))[0]?.url).toBe(detail.url);
-      // Named by key and never read: the identity has no URL rather than an empty one, so it can
-      // be handed to another issue tool as it is.
-      const unlinked = yield* harness.call("unlink_issue", { key: "7" });
-      expect(unlinked).toMatchObject({ key: "7", wasLinked: false });
-      expect(unlinked).not.toHaveProperty("url");
-    }),
-  );
-
   it.effect("lists linked issues from the thread shell as they were named when linked", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([

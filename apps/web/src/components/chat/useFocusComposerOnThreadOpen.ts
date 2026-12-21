@@ -19,8 +19,9 @@ export function useFocusComposerOnThreadOpen(
       root,
       focusComposer: () => {
         frame = window.requestAnimationFrame(() => {
-          // Double-clicking a sidebar row opens its thread and its rename field in one gesture.
-          if (document.activeElement?.matches("[data-sidebar-row] input")) return;
+          // Keep focus on a sidebar rename input or the draft project picker trigger.
+          const active = document.activeElement;
+          if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
           focusComposer();
         });
       },

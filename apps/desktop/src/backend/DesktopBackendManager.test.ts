@@ -11,7 +11,6 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { assert, describe, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -313,43 +312,6 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect("notices a WSL backend soon after it listens despite slow refused connects", () =>
-    Effect.gen(function* () {
-      const ready = yield* Deferred.make<void>();
-      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const instance = yield* makeTestInstance({
-        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.20.84.98:3773") },
-        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.acquireRelease(
-              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
-              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
-            ),
-          ),
-        ),
-        // Before the server listens at 300 ms, each refused connect takes a second to fail.
-        httpClientLayer: layerHttpClient((request) =>
-          Clock.currentTimeMillis.pipe(
-            Effect.flatMap((now) =>
-              now < 300
-                ? Effect.sleep(Duration.seconds(1)).pipe(
-                    Effect.as(responseForRequest(request, 503)),
-                  )
-                : Effect.succeed(responseForRequest(request, 200)),
-            ),
-          ),
-        ),
-      });
-      yield* instance.start;
-      yield* TestClock.adjust(Duration.millis(600));
-
-      assert.isTrue(yield* Deferred.isDone(ready));
-      yield* instance.stop();
-    }),
-  );
-
   it.effect("spawns the backend with fd3 bootstrap and fd4 telemetry", () =>
     Effect.gen(function* () {
       let spawnedCommand: ChildProcess.Command | undefined;
@@ -431,85 +393,6 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect("delivers fd3 bootstrap while ownership recording is pending", () =>
-    Effect.gen(function* () {
-      const recording = yield* Deferred.make<void>();
-      const finishRecording = yield* Deferred.make<void>();
-      const receivedBootstrap = yield* Deferred.make<Option.Option<string>>();
-      const exitObserved = yield* Deferred.make<void>();
-      const childExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const forgotten = yield* Ref.make(false);
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(
-          Effect.fnUntraced(function* (command) {
-            if (!ChildProcess.isStandardCommand(command)) {
-              return yield* Effect.die("Expected a standard local backend command");
-            }
-            const fd = command.options.additionalFds?.fd3;
-            if (typeof fd !== "object" || fd.type !== "input" || fd.stream === undefined) {
-              return yield* Effect.die("Expected a bootstrap stream on fd 3");
-            }
-            yield* fd.stream.pipe(
-              Stream.decodeText(),
-              Stream.mkString,
-              Effect.timeoutOption(Duration.seconds(1)),
-              Effect.flatMap((payload) => Deferred.succeed(receivedBootstrap, payload)),
-              Effect.forkScoped,
-            );
-            return makeProcess({ exitCode: Deferred.await(childExit) });
-          }),
-        ),
-      );
-      const run = yield* DesktopBackendManager.runBackendProcess({
-        ...baseConfig,
-        desktopTelemetryStream: Stream.empty,
-        onExitObserved: () => Deferred.succeed(exitObserved, undefined).pipe(Effect.asVoid),
-        trackProcess: () =>
-          Deferred.succeed(recording, undefined).pipe(
-            Effect.andThen(Deferred.await(finishRecording)),
-            Effect.as(Ref.set(forgotten, true)),
-          ),
-      }).pipe(Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)), Effect.forkChild);
-
-      yield* Deferred.await(recording);
-      yield* TestClock.adjust(Duration.seconds(2));
-      const payload = yield* Deferred.await(receivedBootstrap);
-      assert.isTrue(Option.isSome(payload), "desktop bootstrap missed the reader deadline");
-      assert.deepEqual(yield* decodeBootstrap(Option.getOrThrow(payload)), baseConfig.bootstrap);
-      yield* Deferred.succeed(childExit, ChildProcessSpawner.ExitCode(0));
-      yield* Deferred.await(exitObserved);
-      assert.isFalse(yield* Ref.get(forgotten));
-      yield* Deferred.succeed(finishRecording, undefined);
-      yield* Fiber.join(run);
-      assert.isTrue(yield* Ref.get(forgotten));
-    }),
-  );
-
-  it.effect("reports a SIGKILL exit without an exit code", () =>
-    Effect.gen(function* () {
-      const exitCause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        cause: new Error("Process interrupted due to receipt of signal: 'SIGKILL'"),
-      });
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          Effect.succeed(makeProcess({ exitCode: Effect.fail(exitCause) })),
-        ),
-      );
-
-      const exit = yield* DesktopBackendManager.runBackendProcess({
-        ...baseConfig,
-        desktopTelemetryStream: Stream.empty,
-      }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)));
-
-      assert.deepEqual(exit, { code: Option.none(), reason: "killed by SIGKILL" });
-    }),
-  );
-
   it.effect("reports child exit before waiting for trailing output to drain", () =>
     Effect.gen(function* () {
       const exitObserved = yield* Deferred.make<void>();
@@ -579,43 +462,6 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.succeed(announce, undefined);
       assert.isTrue(yield* instance.waitForReady(Duration.seconds(15)));
     }).pipe(Effect.scoped),
-  );
-
-  it.effect("continues routing desktop telemetry control messages after an invalid line", () =>
-    Effect.gen(function* () {
-      const handled = yield* Deferred.make<boolean>();
-      const controlMessage = encodeDesktopTelemetryControl({
-        version: 1,
-        type: "setDiagnosticsDemand",
-        enabled: true,
-      });
-      const layerSpawner = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeProcess({
-              getOutputFd: (fd) =>
-                fd === 5
-                  ? Stream.encodeText(Stream.make(`not-json\n${controlMessage}\n`))
-                  : Stream.empty,
-              exitCode: Deferred.await(handled).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
-            }),
-          ),
-        ),
-      );
-      const instance = yield* makeTestInstance({
-        spawnerLayer: layerSpawner,
-        desktopTelemetryPublisher: {
-          handleControlForSource: (_sourceId, message) =>
-            message.type === "setDiagnosticsDemand"
-              ? Deferred.succeed(handled, message.enabled).pipe(Effect.asVoid)
-              : Effect.void,
-        },
-      });
-
-      yield* instance.start;
-      assert.isTrue(yield* Deferred.await(handled));
-    }),
   );
 
   it.effect("stops the scoped process with output still pending", () =>

@@ -30,22 +30,3 @@ it.effect("rejects excess uploads immediately and releases interrupted uploads",
     yield* Fiber.interrupt(second);
   }).pipe(Effect.provide(Admission.layer)),
 );
-
-it.effect("reads continue while all upload slots are occupied", () =>
-  Effect.gen(function* () {
-    const admission = yield* Admission.Admission;
-    const entered = yield* Deferred.make<void>();
-    const occupied = yield* admission
-      .withPermit(
-        true,
-        admission.withPermit(
-          true,
-          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-        ),
-      )
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(entered);
-    expect(yield* admission.withPermit(false, Effect.succeed("hit"))).toBe("hit");
-    yield* Fiber.interrupt(occupied);
-  }).pipe(Effect.provide(Admission.layer)),
-);

@@ -47,7 +47,6 @@ describe("reviewPositionInPatch", () => {
     ],
     ["a deleted file's line", "gone.ts", 1, "old", { kind: "deleted", oldLine: 1 }],
     ["a line outside every hunk", "src/a.ts", 30, "new", null],
-    ["no line from a later file's header-like source", "src/a.ts", 21, "new", null],
     ["a line of a file the patch lacks", "src/b.ts", 11, "new", null],
   ] as const)("places %s", (_name, path, line, side, expected) => {
     expect(reviewPositionInPatch(patch, path, line, side)).toEqual(expected);

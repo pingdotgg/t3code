@@ -247,7 +247,7 @@ const make = Effect.gen(function* () {
         const createdAtMs = parseTimestampMs(row.createdAt);
         if (createdAtMs === null) continue;
         const day = toDay(createdAtMs);
-        if (!inDayRange(day)) continue;
+        if (day === null || !inDayRange(day)) continue;
         const threadId = nonEmptyString(row.threadId);
         if (threadId !== null) sessionIds.add(threadId);
         messages += 1;
@@ -258,7 +258,7 @@ const make = Effect.gen(function* () {
         const eventAtMs = parseTimestampMs(row.eventAt);
         if (eventAtMs === null) continue;
         const day = toDay(eventAtMs);
-        if (!inDayRange(day)) continue;
+        if (day === null || !inDayRange(day)) continue;
 
         const threadId = nonEmptyString(row.threadId);
         if (row.isUserThread === 1 && threadId !== null) {

@@ -83,6 +83,16 @@ export function useOlderSettledShelf(input: {
   };
 }
 
+/** A failed page was already counted when it was first asked for, so retrying it shows no more. */
+export function showMoreOlderSettled(
+  shelf: { readonly failed: boolean; readonly retry: () => void },
+  showMore: () => void,
+) {
+  const { failed } = shelf;
+  shelf.retry();
+  if (!failed) showMore();
+}
+
 /** Reads the next pages while the shelf lists fewer rows than it shows. */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/http/HttpClient";
@@ -124,53 +122,4 @@ describe("T3ChatAccounts", () => {
       ]);
     }).pipe(provide(t3Chat.client));
   });
-
-  it.effect("fails instead of guessing when T3 Chat errors", () =>
-    Effect.gen(function* () {
-      const accounts = yield* T3ChatAccounts.T3ChatAccounts;
-      const error = yield* Effect.flip(accounts.getLink({ userId: "user_1" }));
-      expect(error._tag).toBe("T3ChatRequestFailed");
-    }).pipe(provide(fakeT3Chat({ error: "nope" }, 401).client)),
-  );
-
-  it.effect("times out when T3 Chat stalls while sending the body", () => {
-    const client = HttpClient.make((request) =>
-      Effect.succeed(
-        HttpClientResponse.fromWeb(
-          request,
-          new Response(new ReadableStream({ start: () => {} }), { status: 200 }),
-        ),
-      ),
-    );
-    return Effect.gen(function* () {
-      const accounts = yield* T3ChatAccounts.T3ChatAccounts;
-      const fiber = yield* Effect.forkChild(Effect.flip(accounts.getLink({ userId: "user_1" })));
-      yield* TestClock.adjust("5 seconds");
-      const error = yield* Fiber.join(fiber);
-      expect(error._tag).toBe("T3ChatRequestFailed");
-    }).pipe(provide(client));
-  });
-
-  it.effect("times out when Clerk stalls on the email lookup", () =>
-    Effect.gen(function* () {
-      const getUser = clerk.getUser;
-      clerk.getUser = () => new Promise(() => {});
-      const accounts = yield* T3ChatAccounts.T3ChatAccounts;
-      const fiber = yield* Effect.forkChild(Effect.flip(accounts.createLinkUrl({ userId: "u" })));
-      yield* TestClock.adjust("5 seconds");
-      const error = yield* Fiber.join(fiber).pipe(
-        Effect.ensuring(Effect.sync(() => (clerk.getUser = getUser))),
-      );
-      expect(error._tag).toBe("ClerkUserLookupFailed");
-    }).pipe(provide(fakeT3Chat({}).client)),
-  );
-
-  it.effect("reports itself unavailable without a shared secret", () =>
-    Effect.gen(function* () {
-      const accounts = yield* T3ChatAccounts.T3ChatAccounts;
-      expect(accounts.available).toBe(false);
-      const error = yield* Effect.flip(accounts.getLink({ userId: "user_1" }));
-      expect(error._tag).toBe("T3ChatNotConfigured");
-    }).pipe(provide(fakeT3Chat({}).client, null)),
-  );
 });

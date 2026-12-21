@@ -100,6 +100,12 @@ export class GitHubApiResponseError extends Schema.TaggedError<GitHubApiResponse
   }
 }
 
+/** GraphQL reports a refusal as typed errors on an HTTP 200. */
+export const isForbiddenResponse = (error: GitHubApiResponseError): boolean =>
+  error.status === 403 ||
+  (error.githubErrorTypes?.includes("FORBIDDEN") === true &&
+    error.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"));
+
 export type GitHubApiError =
   | GitHubCredentials.GitHubCredentialUnavailableError
   | GitHubAppSignIn.GitHubAppSessionError

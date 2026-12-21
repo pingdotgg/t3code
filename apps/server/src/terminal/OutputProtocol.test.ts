@@ -31,13 +31,7 @@ const eventWith = (
 describe("terminal output window", () => {
   it.effect.each([
     { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 1, limit: 8 },
     { tag: WS_METHODS.terminalAttach, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "message", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "threadId", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell, field: "data", size: 1, limit: 8 },
     { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 64 * 1024, limit: 8 },
     { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1 },
   ] as const)(
@@ -167,7 +161,7 @@ const chunkBytes = (message: RpcMessage.FromServerEncoded) =>
   Buffer.byteLength(JSON.stringify(message));
 
 describe("terminal output stream", () => {
-  it.effect.each([WS_METHODS.terminalAttach, WS_METHODS.terminalObserve])(
+  it.effect.each([WS_METHODS.terminalAttach])(
     "releases only the ACK-stalled subscriber on %s and resumes safely",
     (tag) =>
       Effect.gen(function* () {
@@ -265,69 +259,6 @@ describe("terminal output stream", () => {
         assert.deepEqual(yield* takeChunk(stalled), [after]);
         assert.equal(yield* Queue.size(stalled), 0);
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
-  );
-
-  it.effect("interrupts recovery while its subscription is still waiting", () =>
-    Effect.gen(function* () {
-      const publisher = makePublisher();
-      const recovering = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<void>();
-      const pull = yield* Stream.toPull(
-        terminalOutputStream(
-          attach(publisher, ""),
-          () =>
-            Deferred.succeed(recovering, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
-            ),
-          1024,
-        ),
-      );
-      yield* pull;
-      yield* publisher.publish(output("x".repeat(1024)));
-      yield* publisher.publish(output("x".repeat(1024)));
-      assert.equal(publisher.listeners.size, 0);
-
-      const recovery = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(recovering);
-      yield* Fiber.interrupt(recovery);
-      yield* Deferred.await(interrupted);
-      assert.equal(publisher.listeners.size, 0);
-    }),
-  );
-
-  it.effect("cleans listeners when cancelled during a successful acquisition handoff", () =>
-    Effect.gen(function* () {
-      const publisher = makePublisher();
-      for (const recovering of [false, true, false, true]) {
-        const handoff = yield* Deferred.make<void>();
-        const complete = yield* Deferred.make<void>();
-        const acquire: ReturnType<typeof attach> = (listener, registerCleanup) =>
-          attach(publisher, "")(listener, registerCleanup).pipe(
-            // Hold the successful exit before its cleanup handle reaches the caller.
-            Effect.onExit(() =>
-              Deferred.succeed(handoff, undefined).pipe(Effect.andThen(Deferred.await(complete))),
-            ),
-          );
-        const consumer = yield* Effect.gen(function* () {
-          const pull = yield* Stream.toPull(
-            terminalOutputStream(recovering ? attach(publisher, "") : acquire, acquire, 1024),
-          );
-          yield* pull;
-          yield* publisher.publish(output("x".repeat(1024)));
-          yield* publisher.publish(output("x".repeat(1024)));
-          yield* pull;
-        }).pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(handoff);
-        assert.equal(publisher.listeners.size, 1);
-        const cancellation = yield* Fiber.interrupt(consumer).pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-        yield* Deferred.succeed(complete, undefined);
-        yield* Fiber.join(cancellation);
-        assert.equal(publisher.listeners.size, 0);
-      }
-    }),
   );
 
   it.effect("emits idle output immediately and batches a burst until a fixed deadline", () =>

@@ -52,7 +52,14 @@ import {
   type Switch,
   type SwitchCase,
 } from "./report.ts";
-import { analyzeTrace, END_LABEL, MARK_PREFIX, Trace, type CallSite } from "./trace.ts";
+import {
+  analyzeTrace,
+  END_LABEL,
+  MARK_PREFIX,
+  originalPosition,
+  Trace,
+  type CallSite,
+} from "./trace.ts";
 import { prepareHome, SCENARIO_MACHINE_ENV } from "../../scenarios/start-app.ts";
 import { run } from "../../scenarios/shell.ts";
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
@@ -593,15 +600,21 @@ const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, c
   };
 });
 
-const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, label: string) {
+const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (
+  h: Harness,
+  cdp: CDPSession,
+  label: string,
+) {
   const read = browserPromise("performance metrics", () => cdp.send("Performance.getMetrics")).pipe(
     Effect.map(({ metrics }) => new Map(metrics.map(({ name, value }) => [name, value]))),
   );
+  yield* startRenders(h);
   const startedAt = yield* nowMs;
   const before = yield* read;
   yield* Effect.sleep(Duration.seconds(IDLE_SECONDS));
   const after = yield* read;
   const seconds = ((yield* nowMs) - startedAt) / 1_000;
+  const renders = yield* stopRenders(h, `idle:${label}`, 0);
   const pct = (name: string) =>
     Math.round((((after.get(name) ?? 0) - (before.get(name) ?? 0)) / seconds) * 1_000) / 10;
   const idle: Idle = {
@@ -611,6 +624,7 @@ const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, l
     scriptPct: pct("ScriptDuration"),
     stylePct: pct("RecalcStyleDuration"),
     layoutPct: pct("LayoutDuration"),
+    ...(renders === undefined ? {} : { renders }),
   };
   return idle;
 });
@@ -1118,12 +1132,13 @@ const loadSourceMaps = Effect.fn("clientMetrics.loadSourceMaps")(function* (
     maps.set(file, new NodeModule.SourceMap(payload));
   }
   return (url: string, line: number, column: number) => {
-    const entry = maps.get(fileOf(url))?.findEntry(line, column);
-    if (entry === undefined || !("originalSource" in entry)) return undefined;
+    const map = maps.get(fileOf(url));
+    const position = map && originalPosition(map, line, column);
+    if (position === undefined) return undefined;
     // Sources sit relative to the map in apps/web/dist/assets.
     return {
-      source: path.relative(checkout, path.resolve(assets, entry.originalSource)),
-      line: entry.originalLine,
+      source: path.relative(checkout, path.resolve(assets, position.source)),
+      line: position.line,
     };
   };
 });
@@ -1404,9 +1419,11 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     ] as const) {
       yield* onThread(h, thread);
       const before = yield* seeded.workingStatus;
-      const sample = yield* idleCpu(cdp, label);
+      const loggedBefore = h.probeLog.length;
+      const sample = yield* idleCpu(h, cdp, label);
       const after = yield* seeded.workingStatus;
       if (before !== "running" || after !== "running") {
+        h.probeLog.splice(loggedBefore);
         const reason = `renderer CPU ${label}: the working thread was ${before === "running" ? after : before}, not streaming`;
         skipped.push({ case: "working", reason });
         yield* Console.error(`skipping ${reason}`);
@@ -1579,7 +1596,7 @@ const measureFlags = {
   renders: Flag.Boolean("renders").pipe(
     Flag.withDefault(false),
     Flag.withDescription(
-      "Count React commits and component renders per measured step, with their top components and causes. Near-deterministic, so compare gates on them; the probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
+      "Count React commits and component renders per measured step and per window that samples renderer CPU while a thread streams, with their top components and causes. Step and switch counts are near-deterministic, so compare gates on them; a window's count varies with the replay's bursts. The probe slows commits a little, so compare like with like. Pair with --unminified for readable names.",
     ),
   ),
   slotDiff: Flag.String("slot-diff").pipe(

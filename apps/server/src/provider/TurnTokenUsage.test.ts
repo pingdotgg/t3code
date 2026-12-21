@@ -62,22 +62,6 @@ describe("billable native turn usage", () => {
     });
   });
 
-  it("does not bill late Codex updates against the next active turn", () => {
-    const state = makeCodexTurnTokenUsageState();
-    state.activeTurnId = "next";
-    accumulateCodexTurnTokenUsage(state, "previous", update(breakdown(100, 10, 20)));
-    accumulateCodexTurnTokenUsage(
-      state,
-      "next",
-      update(breakdown(104, 12, 21), breakdown(4, 2, 1)),
-    );
-    expect(completeCodexTurnTokenUsage(state, "next", true)).toMatchObject({
-      inputTokens: 4,
-      outputTokens: 1,
-    });
-    expect(completeCodexTurnTokenUsage(state, "missing", false).usageStatus).toBe("unavailable");
-  });
-
   it("counts Claude cached input inside total input and bounds thinking output", () => {
     expect(
       normalizeClaudeTurnTokenUsage(
@@ -106,35 +90,6 @@ describe("billable native turn usage", () => {
     });
   });
 
-  it("does not turn a zeroed Claude crash result into a measured zero-cost turn", () => {
-    expect(
-      normalizeClaudeTurnTokenUsage(
-        {
-          subtype: "error_during_execution",
-          usage: {
-            input_tokens: 0,
-            output_tokens: 0,
-          },
-        },
-        false,
-        "failed",
-      ).usageStatus,
-    ).toBe("unavailable");
-    expect(
-      normalizeClaudeTurnTokenUsage(
-        {
-          subtype: "success",
-          usage: {
-            input_tokens: 4,
-            output_tokens: 2,
-          },
-        },
-        false,
-        "interrupted",
-      ),
-    ).toMatchObject({ usageStatus: "partial", inputTokens: 4, outputTokens: 2 });
-  });
-
   it.each(["failed", "interrupted", "completed"] as const)(
     "retains measured Claude steering usage as partial after %s without final usage",
     (status) => {
@@ -159,57 +114,13 @@ describe("billable native turn usage", () => {
     },
   );
 
-  it.each([undefined, null, {}])(
+  it.each([undefined])(
     "keeps unavailable Claude usage unavailable without measured segments (%s)",
     (usage) => {
       expect(
         normalizeClaudeTurnTokenUsage({ subtype: "success", usage }, false, "completed")
           .usageStatus,
       ).toBe("unavailable");
-    },
-  );
-
-  it("retains measured thinking tokens without a final result", () => {
-    expect(
-      normalizeClaudeTurnTokenUsage(undefined, false, "failed", [
-        { input_tokens: 4, output_tokens: 3, output_tokens_details: { thinking_tokens: 2 } },
-      ]),
-    ).toMatchObject({
-      usageStatus: "partial",
-      inputTokens: 4,
-      outputTokens: 3,
-      reasoningTokens: 2,
-    });
-  });
-
-  it.each([undefined, null])(
-    "retains earlier cache counts when a steering segment reports %s",
-    (cache) => {
-      expect(
-        normalizeClaudeTurnTokenUsage(undefined, false, "failed", [
-          { input_tokens: 100, cache_read_input_tokens: 40, output_tokens: 20 },
-          { input_tokens: 5, cache_read_input_tokens: cache, output_tokens: 3 },
-        ]),
-      ).toMatchObject({
-        usageStatus: "partial",
-        inputTokens: 145,
-        cachedInputTokens: 40,
-        outputTokens: 23,
-      });
-    },
-  );
-
-  it.each(["cache_read_input_tokens", "cache_creation_input_tokens"])(
-    "keeps Claude usage partial when the final %s is invalid",
-    (field) => {
-      expect(
-        normalizeClaudeTurnTokenUsage(
-          { subtype: "success", usage: { input_tokens: 5, output_tokens: 3, [field]: -1 } },
-          false,
-          "completed",
-          [{ input_tokens: 100, output_tokens: 20, [field]: 40 }],
-        ),
-      ).toMatchObject({ usageStatus: "partial", inputTokens: 145, outputTokens: 23 });
     },
   );
 

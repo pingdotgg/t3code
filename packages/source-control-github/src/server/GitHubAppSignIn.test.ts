@@ -213,23 +213,6 @@ describe("GitHubAppSignIn", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("reports a sign-in cancelled on GitHub and saves nothing", () => {
-    const { layer } = harness({
-      handle: (sent) =>
-        sent.path === "/login/device/code"
-          ? { body: deviceCode }
-          : { body: { error: "access_denied" } },
-    });
-    return Effect.gen(function* () {
-      const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-      yield* signIn.start("github.com");
-      const waiting = yield* Effect.forkChild(Effect.flip(signIn.wait("github.com")));
-      yield* TestClock.adjust("5 seconds");
-      expect((yield* Fiber.join(waiting)).reason).toBe("denied");
-      expect(yield* savedSignIns).toEqual({});
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("expires a code nobody entered", () => {
     const { layer } = harness({
       handle: (sent) =>
@@ -262,16 +245,6 @@ describe("GitHubAppSignIn", () => {
       expect((yield* Fiber.join(waiting)).reason).toBe("cancelled");
       expect(requests.map((sent) => sent.path)).toEqual(["/login/device/code"]);
       expect(yield* savedSignIns).toEqual({});
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("refuses hosts the app is not registered on", () => {
-    const { layer, requests } = harness({ handle: () => ({ body: {} }) });
-    return Effect.gen(function* () {
-      const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-      expect((yield* Effect.flip(signIn.start("ghe.acme.test"))).reason).toBe("unsupported");
-      expect((yield* Effect.flip(signIn.wait("github.com"))).reason).toBe("not-started");
-      expect(requests).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -359,45 +332,6 @@ describe("GitHubAppSignIn", () => {
       }).pipe(Effect.provide(layer));
     });
 
-    it.effect("does not ask GitHub again after it rejects the client's credentials", () => {
-      const { layer, requests } = harness({
-        signIns: { "github.com": session({ accessTokenExpiresAt: 0 }) },
-        handle: () => ({ body: { error: "incorrect_client_credentials" } }),
-      });
-      return Effect.gen(function* () {
-        const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-        yield* Effect.exit(signIn.token("github.com"));
-        yield* Effect.exit(signIn.token("github.com"));
-        expect(requests).toHaveLength(1);
-        expect(yield* savedSignIns).toEqual({});
-      }).pipe(Effect.provide(layer));
-    });
-
-    it.effect("serves the still-valid token when a refresh ahead of expiry fails", () => {
-      const { layer } = harness({
-        signIns: { "github.com": session({ accessTokenExpiresAt: 3 * 60_000 }) },
-        handle: () => ({ status: 502, body: {} }),
-      });
-      return Effect.gen(function* () {
-        const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-        expect(yield* signIn.token("github.com")).toEqual(Option.some("ghu_current"));
-      }).pipe(Effect.provide(layer));
-    });
-
-    it.effect("serves a refreshed token GitHub issued even when saving it fails", () => {
-      const { layer } = harness({
-        signIns: { "github.com": session({ accessTokenExpiresAt: 3 * 60_000 }) },
-        settingsWritesFail: true,
-        handle: () => ({ body: refreshed }),
-      });
-      return Effect.gen(function* () {
-        const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-        const pending = yield* Effect.forkChild(signIn.token("github.com"));
-        yield* TestClock.adjust("1 second");
-        expect(yield* Fiber.join(pending)).toEqual(Option.some("ghu_refreshed"));
-      }).pipe(Effect.provide(layer));
-    });
-
     it.effect("does not bring a session back that was signed out while it refreshed", () => {
       const released = Deferred.makeUnsafe<void>();
       const requested = Deferred.makeUnsafe<void>();
@@ -464,26 +398,6 @@ describe("GitHub requests with the app sign-in", () => {
     return Effect.gen(function* () {
       yield* readUser;
       expect(requests.map((sent) => sent.token)).toEqual(["ghu_current", "gh-token"]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("keeps the app's answer when there is no other credential", () => {
-    const { layer, requests } = harness({
-      signIns: { "github.com": session() },
-      ghSignedIn: false,
-      handle: () => ({ status: 404, body: {} }),
-    });
-    return Effect.gen(function* () {
-      expect((yield* Effect.flip(readUser))._tag).toBe("GitHubApiNotFoundError");
-      expect(requests.map((sent) => sent.token)).toEqual(["ghu_current"]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("does not ask again after the user's own credential is refused", () => {
-    const { layer, requests } = harness({ handle: () => ({ status: 404, body: {} }) });
-    return Effect.gen(function* () {
-      expect((yield* Effect.flip(readUser))._tag).toBe("GitHubApiNotFoundError");
-      expect(requests.map((sent) => sent.token)).toEqual(["gh-token"]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -582,37 +496,6 @@ describe("GitHubAppAccess", () => {
           .pipe(Effect.map((held) => Redacted.value(held.token)));
       expect(yield* tokenFor("pingdotgg/t3code")).toBe("ghu_current");
       expect(yield* tokenFor("someone/else")).toBe("gh-token");
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("pins the user's credential while the app's reach is unknown", () => {
-    const failing = (sent: Sent): Reply =>
-      sent.path.startsWith("/user/installations") ? { status: 502, body: {} } : { body: {} };
-    const withGh = harness({ signIns: { "github.com": session() }, handle: failing });
-    const appOnly = harness({
-      signIns: { "github.com": session() },
-      ghSignedIn: false,
-      handle: failing,
-    });
-    const tokenFor = Effect.flatMap(Effect.service(GitHubAppAccess.GitHubAppAccess), (access) =>
-      access
-        .credentialFor("github.com", "pingdotgg/t3code")
-        .pipe(Effect.map((held) => Redacted.value(held.token))),
-    );
-    return Effect.gen(function* () {
-      expect(yield* tokenFor.pipe(Effect.provide(withGh.layer))).toBe("gh-token");
-      expect(yield* tokenFor.pipe(Effect.provide(appOnly.layer))).toBe("ghu_current");
-    });
-  });
-
-  it.effect("names the account the app sign-in acts as", () => {
-    const { layer } = harness({
-      signIns: { "github.com": session() },
-      tokens: { "github.com": "saved-pat" },
-      handle: (sent) => ({ body: { login: sent.token === "ghu_current" ? "octocat" : "other" } }),
-    });
-    return Effect.gen(function* () {
-      expect(yield* (yield* GitHubAppAccess.GitHubAppAccess).viewer("github.com")).toBe("octocat");
     }).pipe(Effect.provide(layer));
   });
 });

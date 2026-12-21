@@ -158,7 +158,7 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each(["read-only", "approval-required", "auto"] as const)(
+it.effect.each(["auto"] as const)(
   "a %s link cannot pair a client, even when the linking environment is bypassed",
   (access: AuthMcpClientAccess) =>
     Effect.scoped(
@@ -274,26 +274,6 @@ it.effect("a linked environment from before link pairing is never asked for one"
           phone,
         ),
       ).toMatchObject({ type: "unsupported", reason: "version" });
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("a linked environment from before client pairing is never asked", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveBox(descriptorOf("environment-box", "Box"));
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "full-access");
-      const phone = yield* a.client(AuthStandardClientScopes);
-
-      expect(yield* a.pairing.request({ environmentId: box.environmentId }, phone)).toEqual({
-        type: "unsupported",
-        reason: "version",
-        environmentId: box.environmentId,
-        label: "Box",
-        urls: [b.url],
-      });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -95,7 +95,10 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
           const delivery = yield* workflows
             .signal(address, value, { id, ...(answeredBy === undefined ? {} : { answeredBy }) })
             .pipe(Effect.mapError(refused));
-          return { delivery };
+          // Older CLIs read only `delivered` and `buffered`.
+          return delivery === "already_delivered"
+            ? { delivery: "delivered", alreadyDelivered: true }
+            : { delivery };
         }
         if (input.action === "withdraw") {
           const runId = yield* required(input.runId, "runId");

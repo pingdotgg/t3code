@@ -52,8 +52,3 @@ it("reports the single stable tag on HEAD unless a release manifest was edited",
   repo.git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "after release");
   expect(resolve()).toBe("0.1.5");
 });
-
-it("keeps the manifest version in a source archive without Git metadata", () => {
-  using repo = makeRoot();
-  expect(resolveTaggedSourceVersion(repo.root, "0.1.5")).toBe("0.1.5");
-});

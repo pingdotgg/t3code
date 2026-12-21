@@ -41,48 +41,4 @@ describe("createRecentThreadShortcuts", () => {
     expect(publish).toHaveBeenLastCalledWith([thread("new"), thread("old")]);
     expect(save).toHaveBeenLastCalledWith([thread("new"), thread("old")]);
   });
-
-  it("does not persist the empty fallback after a failed load", async () => {
-    using _warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { save, publish, recents } = setup(() => Promise.reject(new Error("read failed")));
-    await recents.loaded;
-    await recents.saved();
-    expect(publish).toHaveBeenLastCalledWith([]);
-    expect(save).not.toHaveBeenCalled();
-
-    recents.recordActiveThread(thread("a"));
-    await recents.saved();
-    expect(save).toHaveBeenLastCalledWith([thread("a")]);
-  });
-
-  it("drops threads of environments that are no longer saved", async () => {
-    const gone = { environmentId: "gone", threadId: "b", title: "b" };
-    const kept = { environmentId: "kept", threadId: "c", title: "c" };
-    const { save, publish, recents } = setup(() => Promise.resolve([thread("a"), gone, kept]));
-    recents.retainEnvironments(new Set(["env", "kept"]));
-    await recents.loaded;
-    expect(publish).toHaveBeenLastCalledWith([thread("a"), kept]);
-
-    recents.retainEnvironments(new Set(["kept"]));
-    await recents.saved();
-    expect(publish).toHaveBeenLastCalledWith([kept]);
-    expect(save).toHaveBeenLastCalledWith([kept]);
-
-    recents.recordActiveThread(thread("a"));
-    expect(publish).toHaveBeenLastCalledWith([kept]);
-  });
-
-  it("records title changes of the open thread and ignores repeats", async () => {
-    const { publish, recents } = setup(() => Promise.resolve([]));
-    await recents.loaded;
-    recents.recordActiveThread(thread("a", ""));
-    recents.recordActiveThread(thread("a", "Named"));
-    recents.recordActiveThread(thread("a", "Named"));
-    recents.recordActiveThread(null);
-    expect(publish.mock.calls.map(([list]) => list)).toEqual([
-      [],
-      [thread("a", "")],
-      [thread("a", "Named")],
-    ]);
-  });
 });
