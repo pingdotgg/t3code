@@ -8006,6 +8006,69 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "serves local-only refKind snapshots with defaultBranch and overlaps merged remote filtering cleanly",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(cwd, ["remote", "add", "upstream", remote]);
+          yield* git(cwd, ["push", "-u", "upstream", "main"]);
+          yield* git(cwd, ["remote", "set-head", "upstream", "main"]);
+
+          // Create one merged remote branch and one unmerged remote branch.
+          yield* git(cwd, ["checkout", "-b", "merged-feature"]);
+          yield* git(cwd, ["push", "upstream", "merged-feature"]);
+          yield* git(cwd, ["checkout", "-b", "unmerged-feature"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "unmerged"]);
+          yield* git(cwd, ["push", "upstream", "unmerged-feature"]);
+          yield* git(cwd, ["checkout", "main"]);
+          yield* git(cwd, ["branch", "-D", "merged-feature", "unmerged-feature"]);
+          yield* git(cwd, ["fetch", "upstream"]);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          // Cold local-only read resolves defaultBranch even with a non-origin primary remote.
+          const localOnly = yield* driver.listRefs({ cwd, refKind: "local" });
+          assert.equal(localOnly.hasPrimaryRemote, true);
+          assert.equal(
+            localOnly.refs.every((ref) => !ref.isRemote),
+            true,
+          );
+          const localMain = localOnly.refs.find((ref) => ref.name === "main");
+          assert.ok(localMain);
+          assert.equal(localMain.isDefault, true);
+          assert.equal(localMain.current, true);
+
+          // Full read with hideMergedRemoteBranches filters merged remote branches while keeping unmerged ones.
+          const filtered = yield* driver.listRefs(
+            { cwd },
+            { remoteBranchDisplayDays: 0, hideMergedRemoteBranches: true },
+          );
+          assert.equal(
+            filtered.refs.some((ref) => ref.name === "upstream/merged-feature"),
+            false,
+          );
+          assert.equal(
+            filtered.refs.some((ref) => ref.name === "upstream/unmerged-feature"),
+            true,
+          );
+          // Subsequent local-only read after full snapshot still matches local refs accurately.
+          const localAfterFull = yield* driver.listRefs({ cwd, refKind: "local" });
+          assert.deepEqual(
+            localAfterFull.refs.map((ref) => ({
+              name: ref.name,
+              isDefault: ref.isDefault,
+              current: ref.current,
+            })),
+            [{ name: "main", isDefault: true, current: true }],
+          );
+        }),
+    );
+
     it.effect("preserves exact custom names and refuses collisions without a suffix", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
