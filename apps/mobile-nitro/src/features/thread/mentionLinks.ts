@@ -101,6 +101,17 @@ const modelMentionsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel("nitro:model-mentions"));
 });
 
+/** The models `text` names, as the environment's providers label them. */
+export function useMentionedModels(
+  environmentId: EnvironmentId,
+  text: string,
+): ReadonlyArray<MentionModel> {
+  const sources = useMemo(() => mentionedModelSources(text), [text]);
+  return useAtomValue(
+    sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,
+  );
+}
+
 export function hasMentionCandidates(text: string): boolean {
   const candidates = mentionCandidates(text);
   return candidates.skills || candidates.models;
