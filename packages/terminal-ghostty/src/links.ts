@@ -296,10 +296,11 @@ const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// tsc prints unquoted paths with spaces in both pretty and plain diagnostics, and so do the C#, F#,
-// VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal logger indents.
+// tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
+// so do the C#, F#, VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal
+// logger indents.
 const TSC_SPACED_LOCATION_PATTERN =
-  /^\s*((?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:)))/du;
+  /^\s*((?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning)(?: TS\d+:|: ))|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:)))/du;
 // webpack and Rspack leave a spaced module path unquoted: `ERROR in ./my dir/a.js 5:0-30`.
 const WEBPACK_SPACED_MODULE_PATTERN =
   /^(?:ERROR|WARNING) in ((?=\S*[\\/])(?:[A-Za-z]:)?[^\s:"`<>]+(?: +[^\s:"`<>]+)+?)(?= \d+:\d+(?:-\d+(?::\d+)?)?\s*$)/du;
