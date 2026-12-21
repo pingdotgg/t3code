@@ -11,7 +11,7 @@ import type {
 import { lazy, Suspense, useEffect, useEffectEvent, useRef } from "react";
 
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
 } from "~/components/chat/rightPanelSurfacePreload";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
@@ -32,7 +32,6 @@ import {
 } from "~/rightPanelStore";
 
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 
 const EMPTY_SET = new Set<string>();
 const EMPTY_RECORD = {} as const;
