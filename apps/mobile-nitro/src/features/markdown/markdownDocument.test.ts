@@ -144,6 +144,18 @@ describe("markdownWithHtmlScriptNumbers", () => {
     expect(markdownWithHtmlScriptNumbers("- text <!--\n10<sup>6</sup> -->")).toBe(
       "- text <!--\n10<sup>6</sup> -->",
     );
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n~~~\n-->\n`10<sup>6</sup>\nmore`")).toBe(
+      "Intro <!--\n~~~\n-->\n`10<sup>6</sup>\nmore`",
+    );
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n```\n-->\n`10<sup>6</sup>\nmore`")).toBe(
+      "Intro <!--\n```\n-->\n`10<sup>6</sup>\nmore`",
+    );
+    expect(markdownWithHtmlScriptNumbers("Use `<!--` here\n~~~\n`\n~~~\n10<sup>6</sup>\n`")).toBe(
+      "Use `<!--` here\n~~~\n`\n~~~\n10⁶\n`",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers("Literal \\<!-- here\n~~~\n`\n~~~\n10<sup>6</sup>\n`"),
+    ).toBe("Literal \\<!-- here\n~~~\n`\n~~~\n10⁶\n`");
     const refLinks = [
       "![<sup>6</sup>][]",
       "![<sup>6</sup>]",

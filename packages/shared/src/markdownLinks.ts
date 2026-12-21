@@ -1127,6 +1127,47 @@ const LINK_SCAN_BLOCK_PATTERN =
 
 const COMMENT_BLOCK_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}$/;
 
+function commentStateAfterLine(line: string, inComment: boolean): boolean {
+  let pos = 0;
+  if (inComment) {
+    const close = line.indexOf("-->");
+    if (close < 0) return true;
+    pos = close + 3;
+  }
+  if (!line.includes("<!--", pos)) return false;
+  let closersByLength: Map<number, { ends: number[]; next: number }> | null = null;
+  if (line.includes("`", pos)) {
+    closersByLength = new Map();
+    const runPattern = /`+/g;
+    runPattern.lastIndex = pos;
+    for (let run = runPattern.exec(line); run; run = runPattern.exec(line)) {
+      const closers = closersByLength.get(run[0].length) ?? { ends: [], next: 0 };
+      closers.ends.push(run.index + run[0].length);
+      closersByLength.set(run[0].length, closers);
+    }
+  }
+  const token = /\\[!-/:-@[-`{-~]|`+|<!--/g;
+  token.lastIndex = pos;
+  for (let match = token.exec(line); match; match = token.exec(line)) {
+    const text = match[0];
+    if (text.startsWith("\\")) continue;
+    if (text.startsWith("`")) {
+      const closers = closersByLength?.get(text.length);
+      if (!closers) continue;
+      while ((closers.ends[closers.next] ?? Infinity) - text.length < token.lastIndex) {
+        closers.next++;
+      }
+      const end = closers.ends[closers.next];
+      if (end !== undefined) token.lastIndex = end;
+      continue;
+    }
+    const close = line.indexOf("-->", match.index + 2);
+    if (close < 0) return true;
+    token.lastIndex = close + 3;
+  }
+  return false;
+}
+
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string, skipComments = false) {
   const boundaries: number[] = [];
@@ -1143,19 +1184,8 @@ function linkScanSource(text: string, skipComments = false) {
         inComment = false;
       } else {
         if (boundary === "start" || boundary === "around") inComment = false;
-        if (inComment) {
-          if (line.includes("-->")) inComment = false;
-          return inComment;
-        }
-        const commentAt = line.indexOf("<!--");
-        if (commentAt >= 0 && COMMENT_BLOCK_PREFIX.test(line.slice(0, commentAt))) {
-          if (line.indexOf("-->", commentAt + 2) < 0) {
-            inComment = true;
-            return true;
-          }
-          return false;
-        }
-        return false;
+        inComment = commentStateAfterLine(line, inComment);
+        return inComment;
       }
     }
     if (!code) return comments ? false : undefined;
