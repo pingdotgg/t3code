@@ -62,6 +62,23 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+
+  it.each(["title-bar", "style-guide", "script-card", "plaintext-view"])(
+    "does not treat custom element <%s> as a raw-text HTML tag",
+    (tag) => {
+      const html = `<!doctype html><html><head><${tag}>App</${tag}><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("<head>") + "<head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+
+      const beforeHead = `<!doctype html><${tag}></${tag}><html><head><meta charset="utf-8"></head><body>Hi</body></html>`;
+      const injectedBeforeHead = injectHtmlRenderBootstrap(beforeHead);
+      expect(injectedBeforeHead.match(/<head>/g)).toHaveLength(1);
+      expect(injectedBeforeHead.match(/charset/g)).toHaveLength(1);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
