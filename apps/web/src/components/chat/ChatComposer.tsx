@@ -1113,7 +1113,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readonly insertAt: { readonly prompt: string; readonly at: number };
   } | null>(null);
   // The dialog belongs to the draft it opened for; switching threads or to a question's draft closes it.
-  if (addingSecret !== null && addingSecret.targetKey !== attachmentTargetKey) {
+  if (addingSecret !== null && (hiddenThread || addingSecret.targetKey !== attachmentTargetKey)) {
     setAddingSecret(null);
   }
   /** `at` is where the key goes: the caret, or where `/secret` was typed. */
@@ -4189,7 +4189,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!png) return true;
         if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
           return false;
-        if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+        if (appendAtEnd && !composerFormRef.current?.closest("[inert]"))
+          composerEditorRef.current?.focusAtEnd();
         const file = new File([Uint8Array.from(png)], "image.png", { type: "image/png" });
         const result = await stageComposerAttachments([file]);
         return result.staged > 0;

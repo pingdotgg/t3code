@@ -56,6 +56,7 @@ type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: stri
  * at once when another side chat is still starting, so the caller can keep what it would have sent.
  */
 export function useSideChat(input: {
+  readonly currentWindow: () => Window | null;
   readonly threadRef: ScopedThreadRef | null;
   readonly readSettings: () => {
     readonly runtimeMode: RuntimeMode;
@@ -119,7 +120,9 @@ export function useSideChat(input: {
           .filter(Boolean)
           .join("\n\n");
         const question = `${m(FORGET_SIDE_CHAT_ATTEMPT)}\n${warning}`;
-        const confirmation = requestConfirmDialog(question, { variant: "destructive" });
+        const view = input.currentWindow();
+        const confirmation =
+          view && requestConfirmDialog(question, { variant: "destructive" }, view);
         if (!confirmation) input.onError(warning);
         void confirmation?.then((forget) => {
           if (forget) unconfirmedForks.clear(threadRef, commandId, turnKey);

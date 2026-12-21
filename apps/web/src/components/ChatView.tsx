@@ -3505,6 +3505,7 @@ export default function ChatView(props: ChatViewProps) {
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
+    currentWindow: () => (currentRouteThreadKeyRef.current === routeThreadKey ? view : null),
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
       runtimeMode,

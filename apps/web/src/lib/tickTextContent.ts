@@ -31,6 +31,10 @@ export function tickTextContent(
       if (node.textContent !== text) node.textContent = text;
     };
     write();
-    return live ? (clock ?? secondTick).subscribe(write) : undefined;
+    if (!live) return;
+    const slot = node.closest<HTMLElement>("[data-thread-slot]");
+    return (clock ?? secondTick).subscribe(() => {
+      if (!slot?.inert) write();
+    });
   };
 }
