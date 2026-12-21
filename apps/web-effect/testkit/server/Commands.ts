@@ -1,12 +1,16 @@
 import {
+  CommandId,
   ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -38,25 +42,67 @@ export interface CommandsOptions {
 }
 
 /**
- * The server's refusal of a command it judged, with its domain error as the cause a real server
- * sends, which tells the client the command was not applied.
+ * The server's own error for a command it judged and turned down (`OrchestratorCommandRejectedError`
+ * in apps/server, which clients can't import; the contract carries it as the refusal's cause, and
+ * the client reads its name to know the command was not applied).
  */
+class CommandRejected extends Schema.TaggedError<CommandRejected>()(
+  "OrchestratorCommandRejectedError",
+  { commandId: CommandId, commandType: Schema.String },
+) {}
+
+/** The server's refusal of a command it judged, as the server sends it. */
 export const refusal = (command: OrchestrationV2Command, message: string) =>
   new OrchestrationV2DispatchCommandError({
     commandId: command.commandId,
     commandType: command.type,
     message,
-    cause: Object.assign(new Error(message), { name: "OrchestratorCommandRejectedError" }),
+    cause: new CommandRejected({ commandId: command.commandId, commandType: command.type }),
   });
 
 const encodeModelSelection = Schema.encodeSync(Schema.toCodecJson(ModelSelection)) as (
   selection: ModelSelection,
 ) => (typeof OrchestrationV2ThreadShell.Encoded)["modelSelection"];
 
+// apps/server ProjectionStore's isInterruptibleRunForShell and isActivityRunForShell.
+const interruptible = (run: OrchestrationV2Run) =>
+  run.status === "preparing" || run.status === "starting" || run.status === "running";
+const active = (
+  run: OrchestrationV2Run,
+): run is OrchestrationV2Run & {
+  readonly status: "preparing" | "starting" | "running" | "waiting";
+} => interruptible(run) || run.status === "waiting";
+const newest = <Run extends OrchestrationV2Run>(runs: ReadonlyArray<Run>) =>
+  runs.toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
+
+/** The shell fields ProjectionStore derives from a thread's runs, messages and items. */
+const shellRunFields = (projection: OrchestrationV2ThreadProjection) => {
+  const latest = latestUnheldRun(projection.runs);
+  const activity = newest(projection.runs.filter(active));
+  const latestUserMessage = projection.messages
+    .filter((message) => message.role === "user")
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+    )[0];
+  return {
+    latestRunId: latest?.id ?? null,
+    latestRunRequestedAt: latest?.requestedAt ?? null,
+    latestRunStartedAt: latest?.startedAt ?? null,
+    latestRunCompletedAt: latest?.completedAt ?? null,
+    activeRunId: newest(projection.runs.filter(interruptible))?.id ?? null,
+    activityRunStatus: activity?.status ?? null,
+    status: latest?.status ?? "idle",
+    latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
+    visibleItemCount: projection.visibleTurnItems.length,
+  } satisfies Partial<OrchestrationV2ThreadShell>;
+};
+
 /**
  * The commands a server takes, applied as its projection applies them: a message becomes its
- * thread's next run, and the sidebar's commands change the shell. It keeps receipts, so a command
- * sent again is answered as before and not applied twice.
+ * thread's next run and visible prompt, and the sidebar's commands change the shell. It keeps
+ * receipts, so a command sent again is answered as before and not applied twice. A command no
+ * story has needed yet is a miss: add it here, as the server applies it, when one does.
  */
 export const install = (
   ctx: ServerContext,
@@ -68,33 +114,83 @@ export const install = (
     change: (current: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell,
   ) => {
     const current = shell.thread(threadId);
-    if (current !== undefined && current.archivedAt === null) shell.updateThread(change(current));
+    if (current === undefined) ctx.miss(`a command for unknown thread ${threadId}`);
+    else shell.updateThread(change(current));
   };
 
-  // What the server's projection does with each command it takes; others change nothing here.
+  // apps/server Orchestrator.dispatchMessage: an idle thread starts the message's run at once;
+  // a busy one queues it behind the active run.
+  const takeMessage = (
+    command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+    now: DateTime.Utc,
+  ) => {
+    const projection = threads.projection(command.threadId);
+    if (projection === undefined) {
+      ctx.miss(`a message for unknown thread ${command.threadId}`);
+      return;
+    }
+    const queued = projection.runs.some(active);
+    const ordinal = projection.runs.length + 1;
+    const runId = `${command.threadId}-run-${ordinal}`;
+    const itemOrdinal =
+      Math.max(-1, ...projection.visibleTurnItems.map((row) => row.item.ordinal)) + 1;
+    threads.updateProjection(command.threadId, (current) => ({
+      ...current,
+      runs: [
+        ...current.runs,
+        Timeline.run(
+          command.threadId,
+          runId,
+          ordinal,
+          queued ? "queued" : "starting",
+          command.messageId,
+          {
+            queuePosition: queued
+              ? current.runs.filter((run) => run.status === "queued").length + 1
+              : null,
+            requestedAt: now,
+            startedAt: null,
+            completedAt: null,
+          },
+        ),
+      ],
+      messages: [
+        ...current.messages,
+        {
+          ...Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      visibleTurnItems: [
+        ...current.visibleTurnItems,
+        Timeline.item(command.threadId, itemOrdinal, {
+          id: `user-${command.messageId}`,
+          type: "user_message",
+          runId,
+          messageId: command.messageId,
+          inputIntent: queued ? "queued_turn" : "turn_start",
+          text: command.text,
+          attachments: command.attachments,
+          createdBy: command.createdBy,
+          creationSource: command.creationSource,
+          status: queued ? "pending" : "completed",
+          startedAt: queued ? null : now,
+          completedAt: queued ? null : now,
+          updatedAt: now,
+        }),
+      ],
+    }));
+    const taken = threads.projection(command.threadId);
+    if (taken !== undefined)
+      changeThread(command.threadId, (current) => ({ ...current, ...shellRunFields(taken) }));
+  };
+
   const apply = (command: OrchestrationV2Command) =>
     Effect.map(DateTime.now, (now) => {
       switch (command.type) {
         case "message.dispatch":
-          return threads.updateProjection(command.threadId, (projection) => {
-            const ordinal = projection.runs.length + 1;
-            const runId = `${command.threadId}-run-${ordinal}`;
-            return {
-              ...projection,
-              runs: [
-                ...projection.runs,
-                Timeline.run(command.threadId, runId, ordinal, "running", command.messageId, {
-                  requestedAt: now,
-                  startedAt: now,
-                  completedAt: null,
-                }),
-              ],
-              messages: [
-                ...projection.messages,
-                Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
-              ],
-            };
-          });
+          return takeMessage(command, now);
         case "thread.fork": {
           const source = shell.thread(command.sourceThreadId);
           return shell.updateThread(
@@ -106,6 +202,13 @@ export const install = (
           );
         }
         case "thread.metadata.update":
+          if (
+            command.regenerateTitle !== undefined ||
+            command.continuation !== undefined ||
+            command.linkedPullRequest !== undefined ||
+            command.limitRecovery !== undefined
+          )
+            break;
           return changeThread(command.threadId, (current) => ({
             ...current,
             ...(command.title === undefined ? {} : { title: command.title }),
@@ -131,39 +234,6 @@ export const install = (
             unsettledAt: now,
             updatedAt: now,
           }));
-        case "thread.snooze":
-          return changeThread(command.threadId, (current) => ({
-            ...current,
-            snoozedUntil: DateTime.makeUnsafe(command.snoozedUntil),
-            snoozedAt: now,
-            updatedAt: now,
-          }));
-        case "thread.unsnooze":
-          return changeThread(command.threadId, (current) => ({
-            ...current,
-            snoozedUntil: null,
-            snoozedAt: null,
-            updatedAt: now,
-          }));
-        case "thread.pin":
-          return changeThread(command.threadId, (current) => ({
-            ...current,
-            pinnedAt: current.pinnedAt ?? now,
-            ...(command.orderKey === undefined ? {} : { pinOrderKey: command.orderKey }),
-            settledOverride:
-              current.settledOverride === "settled" ? "active" : current.settledOverride,
-            settledAt: current.settledOverride === "settled" ? null : current.settledAt,
-            snoozedUntil: null,
-            snoozedAt: null,
-            updatedAt: now,
-          }));
-        case "thread.unpin":
-          return changeThread(command.threadId, (current) => ({
-            ...current,
-            pinnedAt: null,
-            pinOrderKey: null,
-            updatedAt: now,
-          }));
         case "thread.visit":
           return changeThread(command.threadId, (current) => ({
             ...current,
@@ -181,15 +251,10 @@ export const install = (
             interactionMode: command.interactionMode,
             updatedAt: now,
           }));
-        case "thread.archive":
-          return shell.archiveThread(command.threadId, now);
-        case "thread.unarchive":
-          return shell.unarchiveThread(command.threadId);
         case "thread.delete":
           return shell.removeThread(command.threadId);
-        default:
-          return undefined;
       }
+      ctx.miss(`the command ${command.type}, which the fake server does not apply yet`);
     });
 
   let sequence = 1;

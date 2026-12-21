@@ -5,7 +5,6 @@ import {
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechTranscriptionResult,
 } from "@t3tools/contracts";
-import { route } from "@t3tools/client-runtime/testkit/Wire";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -90,7 +89,7 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
   });
   const cleanups: Array<EnvironmentSpeechPostProcessingRequest> = [];
   const voice = {
-    statusReads: route(ctx.host, "/api/voice/status", () =>
+    statusReads: ctx.route("/api/voice/status", () =>
       Effect.sync(() =>
         Response.json({
           ...READY_SPEECH_STATUS,
@@ -98,13 +97,13 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
         }),
       ),
     ),
-    prepares: route(ctx.host, "/api/voice/models/prepare", () =>
+    prepares: ctx.route("/api/voice/models/prepare", () =>
       Effect.succeed(Response.json({ prepared: true })),
     ),
-    modelReads: route(ctx.host, "/api/voice/models", () =>
+    modelReads: ctx.route("/api/voice/models", () =>
       Effect.sync(() => Response.json(speechModels())),
     ),
-    downloads: route(ctx.host, "/api/voice/models/download", () =>
+    downloads: ctx.route("/api/voice/models/download", () =>
       orFailure(options.download?.() ?? Effect.void, () => {
         modelInstalled = true;
         return Response.json(speechModels());
@@ -112,30 +111,28 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
     ),
     transcriptions,
     cleanups,
-    cloudKeyReads: route(ctx.host, "/api/voice/cloud/keys", () =>
+    cloudKeyReads: ctx.route("/api/voice/cloud/keys", () =>
       Effect.succeed(
         Response.json(encodeCloudKeys(options.cloudKeys ?? { openai: false, xai: false })),
       ),
     ),
   };
-  route(ctx.host, "/api/voice/transcribe", ({ bytes }) => {
+  ctx.route("/api/voice/transcribe", ({ bytes }) => {
     transcriptions.push({ cloudProvider: null, model: null, samples: heard(bytes) });
     return transcribed(transcribe({ cloudProvider: null }));
   });
-  ctx.host.setHttpPatternHandler(
-    "cloud-transcription",
-    (pathname) => /^\/api\/voice\/cloud\/[^/]+\/transcribe$/.test(pathname),
-    ({ url, bytes }) => {
-      const cloudProvider = url.pathname.split("/")[4] ?? null;
+  ctx.route(
+    "/api/voice/cloud/:provider/transcribe",
+    ({ url, bytes, params: { provider = "" } }) => {
       transcriptions.push({
-        cloudProvider,
+        cloudProvider: provider,
         model: url.searchParams.get("model"),
         samples: heard(bytes),
       });
-      return transcribed(transcribe({ cloudProvider }));
+      return transcribed(transcribe({ cloudProvider: provider }));
     },
   );
-  route(ctx.host, "/api/voice/post-process", ({ body }) => {
+  ctx.route("/api/voice/post-process", ({ body }) => {
     const request = decodeCleanUp(body ?? "");
     cleanups.push(request);
     return orFailure(options.cleanUp?.(request) ?? Effect.succeed(request.transcript), (text) =>

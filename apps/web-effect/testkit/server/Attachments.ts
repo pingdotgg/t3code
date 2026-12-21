@@ -33,50 +33,47 @@ export const install = (ctx: ServerContext, options: AttachmentsOptions = {}) =>
       expiresAt: Number.MAX_SAFE_INTEGER,
     };
   });
-  const uploads: Array<{
-    readonly attachmentId: string;
-    readonly contentType: string | null;
-    readonly size: number;
-  }> = [];
   const uploadReply = options.upload ?? (() => Effect.succeed(200));
-  ctx.host.setHttpPatternHandler(
-    "attachment-uploads",
-    (pathname) => pathname.startsWith("/api/attachments/upload/"),
-    ({ url, headers }) => {
-      const attachmentId = url.pathname.slice("/api/attachments/upload/".length);
-      uploads.push({
-        attachmentId,
-        contentType: headers.get("content-type"),
-        size: Number(headers.get("content-length") ?? 0),
-      });
-      return Effect.map(uploadReply(attachmentId), (status) => new Response(null, { status }));
-    },
+  const uploadRequests = ctx.route(
+    "/api/attachments/upload/:attachmentId",
+    ({ params: { attachmentId = "" } }) =>
+      Effect.map(uploadReply(attachmentId), (status) => new Response(null, { status })),
   );
+  /** What each upload sent, as the server read it. */
+  const uploads = () =>
+    uploadRequests.map(({ params, headers }) => ({
+      attachmentId: params.attachmentId ?? "",
+      contentType: headers.get("content-type"),
+      size: Number(headers.get("content-length") ?? 0),
+    }));
   answer(ctx.host, WS_METHODS.assetsCreateUrl, ({ resource }) => ({
     relativeUrl: `/api/assets/token/${resource._tag === "attachment" ? resource.attachmentId : "asset"}`,
     expiresAt: Number.MAX_SAFE_INTEGER,
   }));
   const deleted = answer(ctx.host, WS_METHODS.attachmentsDelete, () => undefined);
-  const assetReads: Array<string> = [];
-  ctx.host.setHttpPatternHandler(
-    "attachment-assets",
-    (pathname) => pathname.startsWith("/api/assets/token/"),
-    ({ url }) => {
-      const id = decodeURIComponent(url.pathname.slice("/api/assets/token/".length));
-      assetReads.push(id);
-      const held = options.held?.[id];
-      if (held === undefined) {
-        ctx.miss(`asset of attachment ${id}, which the server does not hold`);
-        return Effect.succeed(new Response("not found", { status: 404 }));
-      }
-      return Effect.map(
-        Effect.isEffect(held) ? held : Effect.succeed(held),
-        (body) => new Response(body),
-      );
-    },
-  );
+  const assetRequests = ctx.route("/api/assets/token/:id", ({ params: { id = "" } }) => {
+    const held = options.held?.[id];
+    if (held === undefined) {
+      ctx.miss(`asset of attachment ${id}, which the server does not hold`);
+      return Effect.succeed(new Response("not found", { status: 404 }));
+    }
+    return Effect.map(
+      Effect.isEffect(held) ? held : Effect.succeed(held),
+      (body) => new Response(body),
+    );
+  });
+  /** The attachments whose assets the page read, in order. */
+  const assetReads = () => assetRequests.map(({ params }) => params.id ?? "");
 
-  return { uploads, deleted, assetReads };
+  return {
+    get uploads() {
+      return uploads();
+    },
+    deleted,
+    get assetReads() {
+      return assetReads();
+    },
+  };
 };
 
 export type FakeAttachments = ReturnType<typeof install>;

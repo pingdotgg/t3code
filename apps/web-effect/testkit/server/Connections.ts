@@ -1,4 +1,4 @@
-import { type PeerLinkName, type PeerLinkSummary, WS_METHODS } from "@t3tools/contracts";
+import { type PeerLinkName, WS_METHODS } from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
@@ -7,8 +7,6 @@ import type { ServerContext } from "./Context.ts";
 export interface ConnectionsOptions {
   /** The machines this server is peer-linked to, whose threads its agents can read; none unless set. */
   readonly peerLinks?: ReadonlyArray<PeerLinkName>;
-  /** The links settings lists, with their access and state; none unless set. */
-  readonly peerLinkSummaries?: ReadonlyArray<PeerLinkSummary>;
 }
 
 /**
@@ -29,10 +27,7 @@ export const install = (ctx: ServerContext, options: ConnectionsOptions = {}) =>
   const peerLinkNameReads = answer(ctx.host, WS_METHODS.peerLinksNames, () => ({
     links: options.peerLinks ?? [],
   }));
-  const peerLinkReads = answer(ctx.host, WS_METHODS.peerLinksList, () => ({
-    links: options.peerLinkSummaries ?? [],
-  }));
-  return { peerLinkNameReads, peerLinkReads };
+  return { peerLinkNameReads };
 };
 
 export type FakeConnections = ReturnType<typeof install>;

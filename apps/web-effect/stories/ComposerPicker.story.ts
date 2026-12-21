@@ -20,7 +20,15 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import { MeasurePermissionsFit } from "../src/components/composer/permissionsFit.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { CODEX_ENCODED, codex, type FakeAnswers, provider, replay } from "../testkit/FakeServer.ts";
+import {
+  CODEX_ENCODED,
+  codex,
+  type FakeAnswers,
+  provider,
+  replay,
+  PULL_REQUESTS,
+  WORKSPACE_FILES,
+} from "../testkit/FakeServer.ts";
 
 import {
   HostedComposer,
@@ -123,7 +131,14 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
       { id: "reasoningEffort", value: "high" },
     ]);
     assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "start_immediately" });
-  }).pipe(Effect.provide(playComposer())),
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        workspace: { files: WORKSPACE_FILES },
+        pullRequests: { entries: PULL_REQUESTS },
+      }),
+    ),
+  ),
 );
 
 it.effect(

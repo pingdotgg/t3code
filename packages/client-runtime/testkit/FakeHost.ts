@@ -673,7 +673,10 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         customHttpHandlers.get(url.pathname) ??
         [...customHttpPatternHandlers.values()].find((entry) => entry.match(url.pathname))?.handler;
       if (custom !== undefined) {
-        return yield* custom({ url, method, headers, body, bytes, signal: undefined }).pipe(
+        // Suspended, so a handler that throws while building its reply is recorded too.
+        return yield* Effect.suspend(() =>
+          custom({ url, method, headers, body, bytes, signal: undefined }),
+        ).pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
             faults.push({
@@ -920,7 +923,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       };
       socketMap.set(reqKey, entry);
       const outer = Effect.runForkWith(services)(
-        custom({ socket, request: frame, interrupted }).pipe(
+        Effect.suspend(() => custom({ socket, request: frame, interrupted })).pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
             faults.push({

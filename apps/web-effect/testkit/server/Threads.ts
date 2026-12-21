@@ -71,14 +71,10 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     return { ...base, thread: threadProjection(shellThread).thread };
   };
 
-  const loads: Array<string> = [];
-  ctx.host.setHttpPatternHandler(
-    "thread-snapshots",
-    (pathname) => /^\/api\/orchestration\/threads\/[^/]+\/bounded$/.test(pathname),
-    ({ url }) =>
+  const loads = ctx.route(
+    "/api/orchestration/threads/:threadId/bounded",
+    ({ params: { threadId = "" } }) =>
       Effect.sync(() => {
-        const threadId = decodeURIComponent(url.pathname.split("/")[4] ?? "");
-        loads.push(threadId);
         const projection = projectionOf(threadId);
         if (projection === undefined) {
           ctx.miss(`thread snapshot of unknown thread ${threadId}`);
@@ -96,15 +92,11 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         );
       }),
   );
-  const historyReads: Array<{ readonly threadId: string; readonly cursor: string }> = [];
-  ctx.host.setHttpPatternHandler(
-    "thread-history",
-    (pathname) => /^\/api\/orchestration\/threads\/[^/]+\/history$/.test(pathname),
-    ({ url }) =>
+  const historyReads = ctx.route(
+    "/api/orchestration/threads/:threadId/history",
+    ({ url, params: { threadId = "" } }) =>
       Effect.sync(() => {
-        const threadId = decodeURIComponent(url.pathname.split("/")[4] ?? "");
         const cursor = url.searchParams.get("cursor") ?? "";
-        historyReads.push({ threadId, cursor });
         const earlier = timelines[threadId]?.earlier ?? [];
         const index = earlier.findIndex((_, candidate) => pageCursor(candidate) === cursor);
         const page = earlier[index];
@@ -178,7 +170,10 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       const sequence = sequenceOf(threadId) + 1;
       held.set(threadId, next);
       sequences.set(threadId, sequence);
-      streams.push({ kind: "snapshot", snapshotSequence: sequence, projection: next });
+      streams.push(
+        [{ kind: "snapshot", snapshotSequence: sequence, projection: next }],
+        (opened) => opened.threadId === threadId,
+      );
     },
   };
 };

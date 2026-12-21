@@ -236,10 +236,14 @@ export const answerQuote: AssistantCitation = {
 };
 
 /** The composer over a server whose Codex provider reports `changes`. */
-export const playComposerWithCodex = (changes: Partial<typeof ServerProvider.Encoded>) =>
+export const playComposerWithCodex = (
+  changes: Partial<typeof ServerProvider.Encoded>,
+  server: Omit<PlayHost, "environmentId" | "serverConfig"> = {},
+) =>
   composerApp({
     url: "/threads/thread-1",
     primary: {
+      ...server,
       serverConfig: {
         providers: [replay, provider({ ...CODEX_ENCODED, ...changes })],
       },

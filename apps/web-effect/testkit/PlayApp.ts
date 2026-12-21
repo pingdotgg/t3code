@@ -65,7 +65,8 @@ export class PlayServers extends Context.Service<
   PlayServers,
   {
     readonly primary: FakeServer;
-    readonly byId: ReadonlyMap<EnvironmentId, FakeServer>;
+    /** The server of a machine the Play has; dies naming it when the Play has no such machine. */
+    readonly get: (environmentId: EnvironmentId) => FakeServer;
   }
 >()("@t3tools/web-effect/testkit/PlayApp/PlayServers") {}
 
@@ -229,9 +230,20 @@ const servers = (options: PlayAppOptions) =>
     return Layers.layerOnPlatform(environments, browserPlatform).pipe(
       Layer.merge(Layer.succeed(PlayDevice, platform)),
       Layer.merge(
-        Layer.succeed(PlayServers, {
-          primary,
-          byId: new Map(all.map((server) => [server.host.environmentId, server])),
+        Layer.sync(PlayServers, () => {
+          const byId = new Map(all.map((server) => [server.host.environmentId, server]));
+          return {
+            primary,
+            get: (environmentId) => {
+              const server = byId.get(environmentId);
+              if (server === undefined) {
+                throw new Error(
+                  `The Play has no server for ${environmentId}; save it in \`saved\`.`,
+                );
+              }
+              return server;
+            },
+          };
         }),
       ),
     );

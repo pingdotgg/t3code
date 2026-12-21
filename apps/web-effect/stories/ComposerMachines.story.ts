@@ -220,7 +220,7 @@ it.effect(
   "with this device offline, a saved machine's composer says it is offline and Reconnect tries anyway",
   () =>
     Effect.gen(function* () {
-      const laptop = (yield* PlayServers).byId.get(LAPTOP);
+      const laptop = (yield* PlayServers).get(LAPTOP);
       const device = yield* PlayDevice;
       const play = yield* HtmlPlay.make(HostedComposer, {
         ...threadComposerProps,
@@ -229,7 +229,7 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Message")).toExist();
 
       yield* device.setNetworkStatus("offline");
-      laptop?.host.dropSockets();
+      laptop.host.dropSockets();
       yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Laptop is offline/);
       yield* play.expect(Locator.text("This device is offline")).toExist();
       // The platform's offline report can be wrong, so an explicit reconnect still tries.
@@ -290,7 +290,7 @@ it.effect("a thread group heading dropped on the composer adds every member, as 
 
 it.effect("a reloaded draft's image goes up again on the new machine from its kept bytes", () =>
   Effect.gen(function* () {
-    const laptop = (yield* PlayServers).byId.get(LAPTOP);
+    const laptop = (yield* PlayServers).get(LAPTOP);
     const image = {
       type: "image" as const,
       id: ChatAttachmentId.make("upload-image"),
@@ -308,7 +308,7 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
     });
     yield* HtmlPlay.make(HostedComposer, draftComposerProps(LAPTOP));
     assert.deepStrictEqual(
-      laptop?.attachments.uploads.map((upload) => upload.contentType),
+      laptop.attachments.uploads.map((upload) => upload.contentType),
       ["image/png"],
     );
   }).pipe(
@@ -337,7 +337,7 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const servers = yield* PlayServers;
-        const laptop = servers.byId.get(LAPTOP);
+        const laptop = servers.get(LAPTOP);
         const api = yield* ComposerApi.ComposerApi;
         const play = yield* HtmlPlay.make(
           HostedComposer,
@@ -355,7 +355,7 @@ it.effect(
         play.root.setProps(draftComposerProps(LAPTOP));
         yield* play.expect(HtmlLocator.label("Message")).toExist();
         assert.deepStrictEqual(
-          laptop?.attachments.uploads.map((upload) => upload.size),
+          laptop.attachments.uploads.map((upload) => upload.size),
           [new File(["data"], "local.txt").size],
         );
         assert.deepInclude(
@@ -504,7 +504,7 @@ it.effect(
         (yield* editorChips).map((chip) => chip.title),
         ["dump.bin"],
       );
-      assert.lengthOf((yield* PlayServers).byId.get(LAPTOP)?.attachments.uploads ?? [], 1);
+      assert.lengthOf((yield* PlayServers).get(LAPTOP).attachments.uploads, 1);
     }).pipe(
       Effect.provide(
         composerApp({
@@ -584,7 +584,7 @@ it.effect(
       yield* TestClock.adjust("1 second");
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       assert.match(yield* editorValue, /^Hi !\[shot\.png\]\([^)]+\) and \[Terminal 1 line 3\]/);
-      assert.deepStrictEqual(servers.byId.get(LAPTOP)?.attachments.assetReads, ["att-1"]);
+      assert.deepStrictEqual(servers.get(LAPTOP).attachments.assetReads, ["att-1"]);
       // Read from the laptop, the picture is attached again on this thread's machine.
       assert.lengthOf(servers.primary.attachments.uploads, 1);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -633,7 +633,7 @@ it.effect("`@` offers no machines where the composer's environment offers no lin
 
 it.effect("disconnecting a machine that stayed unreachable hides its threads and goes home", () =>
   Effect.gen(function* () {
-    const laptop = (yield* PlayServers).byId.get(LAPTOP)!;
+    const laptop = (yield* PlayServers).get(LAPTOP);
     const router = yield* Router.Router;
     const play = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
@@ -707,7 +707,7 @@ it.effect.each([
 it.effect("a user who navigated away while a machine disconnects stays where they went", () => {
   const held = Deferred.makeUnsafe<void>();
   return Effect.gen(function* () {
-    const laptop = (yield* PlayServers).byId.get(LAPTOP)!;
+    const laptop = (yield* PlayServers).get(LAPTOP);
     const device = yield* PlayDevice;
     const router = yield* Router.Router;
     const play = yield* HtmlPlay.make(HostedComposer, {

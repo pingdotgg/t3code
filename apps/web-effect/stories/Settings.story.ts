@@ -22,7 +22,7 @@ const settingsApp = (url: string) =>
 it.effect("a server setting saves on the machine the scope picker chose", () =>
   Effect.gen(function* () {
     const servers = yield* PlayServers;
-    const studio = servers.byId.get(STUDIO)!;
+    const studio = servers.get(STUDIO);
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
     const workflows = HtmlLocator.label("Workflows");

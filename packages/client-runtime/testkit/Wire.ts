@@ -72,8 +72,14 @@ export const answer = <T extends WsTag>(
 
 export interface WsSubscription<T extends WsTag> {
   readonly payloads: ReadonlyArray<WsPayload<T>>;
-  /** Sends `items` to every open subscription. */
-  readonly push: (...items: ReadonlyArray<WsChunk<T>>) => void;
+  /**
+   * Sends `items` to the open subscriptions whose opening payload `to` accepts, as a server sends
+   * a thread's events only to that thread's subscribers; to every one when `to` is omitted.
+   */
+  readonly push: (
+    items: ReadonlyArray<WsChunk<T>>,
+    to?: (payload: WsPayload<T>) => boolean,
+  ) => void;
 }
 
 /** Holds a streaming RPC's subscriptions open, sending `initial` to each as it opens. */
@@ -84,11 +90,15 @@ export const subscription = <T extends WsTag>(
 ): WsSubscription<T> => {
   const { decodePayload, encodeSuccess } = codecs(tag);
   const payloads: Array<WsPayload<T>> = [];
-  const open = new Set<{ readonly socket: FakeWebSocket; readonly id: string | number }>();
+  const open = new Set<{
+    readonly socket: FakeWebSocket;
+    readonly id: string | number;
+    readonly payload: WsPayload<T>;
+  }>();
   host.setRpcHandler(tag, ({ socket, request, interrupted }) => {
     const payload = decodePayload(request.payload) as WsPayload<T>;
     payloads.push(payload);
-    const entry = { socket, id: request.id };
+    const entry = { socket, id: request.id, payload };
     open.add(entry);
     const items = initial(payload);
     if (items.length > 0) socket.sendChunk(request.id, items.map(encodeSuccess));
@@ -96,8 +106,10 @@ export const subscription = <T extends WsTag>(
   });
   return {
     payloads,
-    push: (...items) => {
-      for (const { socket, id } of open) socket.sendChunk(id, items.map(encodeSuccess));
+    push: (items, to) => {
+      for (const { socket, id, payload } of open) {
+        if (to === undefined || to(payload)) socket.sendChunk(id, items.map(encodeSuccess));
+      }
     },
   };
 };
@@ -109,18 +121,3 @@ export interface HttpRequest {
   readonly body: string | null;
   readonly bytes: Uint8Array | null;
 }
-
-/** Serves `pathname` on `host` with `reply` and returns the requests it got, in order. */
-export const route = (
-  host: FakeHost,
-  pathname: string,
-  reply: (request: HttpRequest) => Effect.Effect<Response>,
-): Array<HttpRequest> => {
-  const received: Array<HttpRequest> = [];
-  host.setHttpHandler(pathname, ({ url, method, headers, body, bytes }) => {
-    const request = { method, url, headers, body, bytes };
-    received.push(request);
-    return reply(request);
-  });
-  return received;
-};

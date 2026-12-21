@@ -7,8 +7,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import { edited } from "../testkit/ComposerHost.ts";
+import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -80,7 +83,13 @@ it.effect("answers a secret request and loads earlier history", () =>
 
     yield* play.click(HtmlLocator.role("button", { name: "Load earlier turns" }));
     yield* play.expect(Locator.text("The repo is set up.")).toExist();
-    assert.deepStrictEqual(server.threads.historyReads, [{ threadId: THREAD, cursor: "page-0" }]);
+    assert.deepStrictEqual(
+      server.threads.historyReads.map(({ params, url }) => [
+        params.threadId,
+        url.searchParams.get("cursor"),
+      ]),
+      [[THREAD, "page-0"]],
+    );
 
     yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-test");
     yield* play.click(HtmlLocator.role("button", { name: "Save securely" }));
@@ -95,4 +104,85 @@ it.effect("answers a secret request and loads earlier history", () =>
       },
     ]);
   }).pipe(Effect.provide(threadApp)),
+);
+
+/** A thread with one answered turn. */
+const answered = (threadId: string, prompt: string, answer: string) => ({
+  projection: {
+    runs: [Timeline.run(threadId, `${threadId}-run-1`, 1, "completed", `${threadId}-msg`)],
+    messages: [Timeline.userMessage(threadId, `${threadId}-msg`, `${threadId}-run-1`, prompt)],
+    visibleTurnItems: [
+      Timeline.item(threadId, 10, {
+        id: `${threadId}-user`,
+        type: "user_message",
+        runId: `${threadId}-run-1`,
+        messageId: `${threadId}-msg`,
+        inputIntent: "turn_start",
+        text: prompt,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      Timeline.item(threadId, 11, {
+        id: `${threadId}-answer`,
+        type: "assistant_message",
+        runId: `${threadId}-run-1`,
+        messageId: `${threadId}-reply`,
+        text: answer,
+        streaming: false,
+      }),
+    ],
+  },
+});
+
+it.effect("a thread left for another keeps its own turns while the other is sent a message", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Called it.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^Port the sidebar/ }));
+    yield* play.expect(Locator.text("Ported it.")).toExist();
+    yield* play.mounted(MountPromptEditor, edited("And the tests?"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    // The server's echo of the send reaches thread-2's view, as its own new turn, and the
+    // sidebar sees the run it started.
+    yield* play.expect(Locator.text("And the tests?")).toExist();
+    yield* play
+      .expect(
+        Locator.inside(
+          HtmlLocator.role("button", { name: /^Port the sidebar/ }),
+          Locator.text("Working"),
+        ),
+      )
+      .toExist();
+    assert.deepStrictEqual(
+      (yield* PlayServers).primary.threads.streams.payloads.map((opened) => opened.threadId),
+      [THREAD, "thread-2"],
+    );
+    yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+    yield* play.expect(Locator.text("Call the API")).toExist();
+    yield* play.expect(Locator.text("Called it.")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({ id: THREAD, projectId: "proj-1" }),
+                thread({ id: "thread-2", projectId: "proj-1", title: "Port the sidebar" }),
+              ],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: answered(THREAD, "Call the API", "Called it."),
+                "thread-2": answered("thread-2", "Port it", "Ported it."),
+              },
+            },
+          },
+        }),
+        ImageLightbox.layer,
+      ),
+    ),
+  ),
 );

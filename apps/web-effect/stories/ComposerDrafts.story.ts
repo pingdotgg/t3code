@@ -38,7 +38,7 @@ import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { DraftPendingKeys } from "../src/components/composer/pendingKeys.ts";
 import { readDraftContext, writeDraftContext } from "../src/components/composer/draftContext.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { thread, refusal } from "../testkit/FakeServer.ts";
+import { refusal, thread, WORKSPACE_FILES } from "../testkit/FakeServer.ts";
 
 import {
   BUILD_FAILURE,
@@ -526,7 +526,10 @@ it.effect(
       );
     }).pipe(
       Effect.provide(
-        playComposerWithCodex({ skills: [{ name: "readme", path: "README.md", enabled: true }] }),
+        playComposerWithCodex(
+          { skills: [{ name: "readme", path: "README.md", enabled: true }] },
+          { workspace: { files: WORKSPACE_FILES } },
+        ),
       ),
     ),
 );
