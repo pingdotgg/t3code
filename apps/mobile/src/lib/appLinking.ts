@@ -17,9 +17,15 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   );
 }
 
-/** `t3code://pair?pairingUrl=…`, the app link `t3 pair` prints, opens the pairing form. */
+/**
+ * `t3code://pair?pairingUrl=…`, the app link `t3 pair` prints, fills the pairing form. Only the
+ * pairing URL carries over: the form's own `autoConnect` developer flag must not come from it.
+ */
 export function pairingAppLinkPath(path: string): string {
-  return path.replace(/^\/?pair\/?(?=[?#]|$)/, "connections/new");
+  const match = /^\/?pair\/?(?:\?([^#]*))?(?:#.*)?$/.exec(path);
+  if (!match) return path;
+  const pairingUrl = new URLSearchParams(match[1] ?? "").get("pairingUrl")?.trim();
+  return pairingUrl ? `connections/new?${new URLSearchParams({ pairingUrl })}` : path;
 }
 
 /**

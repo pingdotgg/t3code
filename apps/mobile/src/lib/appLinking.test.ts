@@ -32,11 +32,13 @@ describe("shouldHandleAppLink", () => {
 });
 
 describe("pairingAppLinkPath", () => {
-  it("opens pair links on the pairing form and leaves other paths alone", () => {
-    expect(pairingAppLinkPath("pair?pairingUrl=x")).toBe("connections/new?pairingUrl=x");
-    expect(pairingAppLinkPath("/pair/?pairingUrl=x")).toBe("connections/new?pairingUrl=x");
-    expect(pairingAppLinkPath("pair/other?pairingUrl=x")).toBe("pair/other?pairingUrl=x");
-    expect(pairingAppLinkPath("pairing?pairingUrl=x")).toBe("pairing?pairingUrl=x");
+  it("opens pair links on the pairing form with only the pairing URL", () => {
+    const pairingUrl = "https://box.example/#token=abc";
+    const query = new URLSearchParams({ pairingUrl });
+    expect(pairingAppLinkPath(`pair?${query}&autoConnect=1`)).toBe(`connections/new?${query}`);
+    expect(pairingAppLinkPath(`/pair/?${query}`)).toBe(`connections/new?${query}`);
+    expect(pairingAppLinkPath("pair?pairingUrl=%20")).toBe("pair?pairingUrl=%20");
+    expect(pairingAppLinkPath(`pair/other?${query}`)).toBe(`pair/other?${query}`);
   });
 });
 
