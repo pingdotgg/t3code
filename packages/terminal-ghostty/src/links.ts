@@ -1009,6 +1009,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const prettierFile =
+    continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
+      ? null
+      : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1046,6 +1050,7 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
@@ -1115,10 +1120,6 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("psql:")
       ? null
       : PSQL_LOCATION_PATTERN.exec(separatedLine);
-  const prettierFile =
-    continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
-      ? null
-      : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const xsltprocFile =
     separatedLine.startsWith("compilation error: file ") ||
@@ -1164,7 +1165,6 @@ function extractUnframedLinks(
       ...(rustcFile ? [rustcFile] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
-      ...(prettierFile ? [prettierFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
