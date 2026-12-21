@@ -503,7 +503,8 @@ export function mountWord(
             text.setAttribute("role", "link");
             text.tabIndex = 0;
             text.addEventListener("click", (event) => {
-              if (event.button === 0 && (getSelection()?.isCollapsed ?? true)) follow(link);
+              const selection = text.ownerDocument.getSelection();
+              if (event.button === 0 && (selection?.isCollapsed ?? true)) follow(link);
             });
             text.addEventListener("keydown", (event) => {
               if (event.key !== "Enter") return;
