@@ -36,6 +36,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   ListDataSource,
   List,
@@ -293,6 +294,7 @@ function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
+  const isAndroid = Platform.OS === "android";
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
       <View
@@ -307,12 +309,15 @@ function ModelRowView(props: MainRowMap["model"]) {
           onPress={() => actions?.current.selectModel(props.option.key)}
           layout={{
             flex: 1,
+            minWidth: 0,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
             paddingLeft: 12,
             paddingRight: 8,
-            minHeight: 48,
+            paddingTop: isAndroid ? 6 : 0,
+            paddingBottom: isAndroid ? 6 : 0,
+            minHeight: isAndroid ? 56 : 48,
           }}
         >
           {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
@@ -320,16 +325,22 @@ function ModelRowView(props: MainRowMap["model"]) {
             fontSize={16}
             fontWeight={props.selected ? "semibold" : "medium"}
             color={theme.foreground}
-            numberOfLines={1}
+            numberOfLines={isAndroid ? 2 : 1}
             iosRenderer="label"
             ellipsizeMode="tail"
-            layout={{ flexShrink: 1 }}
+            layout={{ flexShrink: 1, minWidth: 0 }}
           >
             {props.option.label}
           </Text>
           {props.option.isDefault ? (
             <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              layout={{
+                flexShrink: 0,
+                paddingLeft: 6,
+                paddingRight: 6,
+                paddingTop: 2,
+                paddingBottom: 2,
+              }}
               style={{
                 background: themeColorWithAlpha(
                   theme.foreground,
@@ -345,7 +356,13 @@ function ModelRowView(props: MainRowMap["model"]) {
           ) : null}
           {props.option.isLegacy ? (
             <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+              layout={{
+                flexShrink: 0,
+                paddingLeft: 6,
+                paddingRight: 6,
+                paddingTop: 2,
+                paddingBottom: 2,
+              }}
               style={{
                 background: themeColorWithAlpha(
                   theme.foreground,
