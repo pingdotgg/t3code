@@ -575,9 +575,14 @@ export interface AcpAdapterFlavor {
   >;
   readonly customModels?: ReadonlyArray<string>;
   /** The agent may run another model than session/new reports, so the model is always written. */
-  readonly alwaysSetModel?: boolean;
+  readonly alwaysSetModel?: AcpNegotiatedFlag;
   /** Values the client shows for options a new session's selection leaves unset. */
-  readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
+  readonly unsetOptionDefaults?: Effect.Effect<
+    | NonNullable<ModelSelection["options"]>
+    | ((
+        initializeResult: EffectAcpSchema.InitializeResponse,
+      ) => NonNullable<ModelSelection["options"]>)
+  >;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
   /**
    * The agent advertises its model option only after `session/new` returns
@@ -11060,7 +11065,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               yield* runtime
                 .setConfigOption(modelOption.id, requestedModel, {
-                  resendCurrentValue: flavor.alwaysSetModel === true,
+                  resendCurrentValue: readNegotiatedFlag(
+                    flavor.alwaysSetModel,
+                    startResult.initializeResult,
+                  ),
                 })
                 .pipe(Effect.mapError(rejectedModel));
             } else if (
@@ -11308,7 +11316,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           started,
           input.modelSelection,
           input.runtimePolicy,
-          started.sessionId !== input.initialNativeThreadId ? unsetOptionDefaults : [],
+          started.sessionId !== input.initialNativeThreadId
+            ? typeof unsetOptionDefaults === "function"
+              ? unsetOptionDefaults(started.initializeResult)
+              : unsetOptionDefaults
+            : [],
         );
         yield* Ref.set(activeSelection, input.modelSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
