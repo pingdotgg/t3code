@@ -460,7 +460,11 @@ export function resolveServerConfigValue(
   if (
     projection?.source === "live" &&
     (initialConfig === null ||
-      projection.config.environment.serverVersion === initialConfig.environment.serverVersion)
+      projection.config.environment.serverVersion === initialConfig.environment.serverVersion ||
+      // A reconnect can reach a replacement server while the session keeps its first snapshot.
+      (projection.config.serverTime !== undefined &&
+        initialConfig.serverTime !== undefined &&
+        Date.parse(projection.config.serverTime) > Date.parse(initialConfig.serverTime)))
   ) {
     return projection.config;
   }

@@ -284,6 +284,17 @@ describe("server state projection", () => {
         initial,
       ),
     ).toBe(live);
+
+    // A reconnect can replace the server without replacing the session's initial config.
+    const before = { ...staleLive, serverTime: "2026-11-28T17:15:01.000Z" };
+    const after = { ...live, serverTime: "2026-11-28T17:15:05.000Z" };
+    const resolveLive = (config: ServerConfig, bootstrap: ServerConfig) =>
+      resolveServerConfigValue(
+        { config, latestEvent: snapshotEvent(config), source: "live" },
+        bootstrap,
+      );
+    expect(resolveLive(after, before)).toBe(after);
+    expect(resolveLive(before, after)).toBe(after);
   });
 
   it("merges fetched workspace snapshots only from servers that omit them", () => {
