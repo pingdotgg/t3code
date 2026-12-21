@@ -1,3 +1,4 @@
+import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -7,6 +8,7 @@ import {
   type DesktopPreviewBridge,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../test/render";
@@ -18,7 +20,18 @@ const mocks = vi.hoisted(() => ({
   closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
   registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
   getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
+  catalog: null as unknown as Atom.Writable<EnvironmentCatalogState>,
 }));
+
+vi.mock(import("~/connection/catalog"), async (original) => {
+  const actual = await original();
+  const { Atom: ReactAtom } = await import("effect/reactivity");
+  mocks.catalog = ReactAtom.make<EnvironmentCatalogState>({ isReady: true, entries: new Map() });
+  return {
+    ...actual,
+    environmentCatalog: { ...actual.environmentCatalog, catalogValueAtom: mocks.catalog },
+  };
+});
 
 vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
 
@@ -57,7 +70,7 @@ import {
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
 
 const threadRef = scopeThreadRef(
@@ -81,10 +94,14 @@ function setup(): Disposable {
   mocks.createTab.mockReset().mockResolvedValue(undefined);
   mocks.closeTab.mockReset().mockResolvedValue(undefined);
   mocks.registerWebview.mockReset().mockResolvedValue(undefined);
-  mocks.getPreviewConfig.mockReset().mockResolvedValue({
+  mocks.getPreviewConfig.mockReset().mockImplementation(async () => ({
     partition: "persist:t3-preview-default",
     webPreferences: "contextIsolation=yes",
     preloadUrl: null,
+  }));
+  appAtomRegistry.set(mocks.catalog, {
+    isReady: true,
+    entries: new Map(),
   });
   return {
     [Symbol.dispose]() {
@@ -160,5 +177,48 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("re-fetches preview config only when its environment's tunnel routing changes and keeps listeners intact when config fields match", async () => {
+    using _state = setup();
+    const env = EnvironmentId.make("host-webview-config-narrow");
+    const other = EnvironmentId.make("unrelated-env");
+    const local = { target: { _tag: "PrimaryConnectionTarget" } };
+    const remote = (id: string) => ({
+      target: { _tag: "BearerConnectionTarget", connectionId: id },
+    });
+    const setCatalog = (entries: ReadonlyArray<readonly [EnvironmentId, unknown]>) =>
+      appAtomRegistry.set(mocks.catalog, {
+        isReady: true,
+        entries: new Map(entries) as EnvironmentCatalogState["entries"],
+      });
+    setCatalog([[env, local]]);
+    reconcilePreviewServerSessions(scopeThreadRef(env, ThreadId.make("thread-webview-config")), {
+      sessions: [{ ...snapshot("tab_1", "2026-01-01T00:00:01.000Z"), profileId: "default" }],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    await vi.waitFor(() => expect(screen.container.querySelector("webview")).not.toBeNull());
+    const calls = () => mocks.getPreviewConfig.mock.calls.filter(([id]) => id === env);
+    expect(calls()).toEqual([[env, "default", false]]);
+    using removeSpy = vi.spyOn(screen.container.querySelector("webview")!, "removeEventListener");
+
+    await act(async () =>
+      setCatalog([
+        [env, local],
+        [other, remote("r1")],
+      ]),
+    );
+    expect(calls()).toHaveLength(1);
+    await act(async () =>
+      setCatalog([
+        [env, remote("remote-1")],
+        [other, remote("r1")],
+      ]),
+    );
+    await vi.waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toEqual([env, "default", true]);
+    expect(removeSpy).not.toHaveBeenCalled();
   });
 });

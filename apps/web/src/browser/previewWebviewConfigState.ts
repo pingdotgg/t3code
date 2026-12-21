@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -77,16 +78,35 @@ const parseConfigKey = (key: string): { environmentId: EnvironmentId; profileId?
   };
 };
 
+const samePreviewWebviewConfig = (
+  left: DesktopPreviewWebviewConfig,
+  right: DesktopPreviewWebviewConfig,
+): boolean =>
+  left.partition === right.partition &&
+  left.webPreferences === right.webPreferences &&
+  left.preloadUrl === right.preloadUrl;
+
 const previewWebviewConfigAtom = Atom.family((key: string) => {
   const { environmentId, profileId } = parseConfigKey(key);
+  const tunnelLoopbackAtom = Atom.make((get) =>
+    tunnelsEnvironmentLoopback(
+      get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target,
+    ),
+  );
   // The catalog knows the target before the environment connects, and a change re-routes the partition.
   return Atom.make((get) =>
-    loadPreviewWebviewConfig(
-      environmentId,
-      profileId,
-      tunnelsEnvironmentLoopback(
-        get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target,
-      ),
+    loadPreviewWebviewConfig(environmentId, profileId, get(tunnelLoopbackAtom)).pipe(
+      Effect.map((next) => {
+        const previous = Option.flatMap(
+          get.self<
+            AsyncResult.AsyncResult<DesktopPreviewWebviewConfig, PreviewWebviewConfigError>
+          >(),
+          AsyncResult.value,
+        );
+        return Option.isSome(previous) && samePreviewWebviewConfig(previous.value, next)
+          ? previous.value
+          : next;
+      }),
     ),
   ).pipe(
     Atom.swr({
