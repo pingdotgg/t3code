@@ -39,7 +39,11 @@ function CommandDialogTrigger(props: CommandDialogPrimitive.Trigger.Props) {
 function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.Backdrop.Props) {
   return (
     <CommandDialogPrimitive.Backdrop
-      className={cn(DIALOG_BACKDROP_CLASS, "data-ending-style:pointer-events-none", className)}
+      className={cn(
+        DIALOG_BACKDROP_CLASS,
+        "transition-none data-ending-style:pointer-events-none",
+        className,
+      )}
       data-slot="command-dialog-backdrop"
       {...props}
     />
@@ -137,7 +141,8 @@ function CommandDialogPopup({
           className={cn(
             DIALOG_POPUP_CLASS,
             COMMAND_POPUP_CLASS,
-            "data-ending-style:pointer-events-none",
+            // Opened from the keyboard many times a day, so it appears at once.
+            "transition-none data-ending-style:pointer-events-none",
             className,
           )}
           data-slot="command-dialog-popup"
