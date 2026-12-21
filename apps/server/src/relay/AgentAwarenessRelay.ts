@@ -555,7 +555,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-  // Bumped when the link is forgotten, so a confirmation armed under it does not publish to the next.
+  // Bumped when the link is forgotten, so nothing armed or in flight under it reaches the next.
   let linkGeneration = 0;
   const publishRetries = new Map<
     ThreadId,
@@ -609,6 +609,29 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
+
+  // Everything published or owed belongs to the link, so the next link must not replay it. This
+  // never waits on a publish: unlink has to answer within the CLI's deadline. The rate limit is
+  // the environment's, so its deadline stays.
+  const forgetLink = Effect.suspend(() => {
+    linkGeneration += 1;
+    pendingRemovals.clear();
+    pausedThreads.clear();
+    return Effect.all(
+      [
+        cancelPublishRetries,
+        resetPublishedConnection,
+        secrets
+          .remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to clear pending agent activity removals", { error }),
+            ),
+          ),
+      ],
+      { discard: true },
+    );
+  }).pipe(Effect.uninterruptible, Effect.withSpan("AgentAwarenessRelay.forgetLink"));
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
@@ -951,6 +974,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const generation = linkGeneration;
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;
@@ -964,7 +988,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        if (Cause.hasInterruptsOnly(cause) || generation !== linkGeneration) return Effect.void;
         const error = Cause.findErrorOption(cause);
         const rejectedCredential = publishedRelayConfig?.environmentCredential;
         if (
@@ -988,6 +1012,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       }),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
+    // The link was forgotten while this publish ran, so what it recorded belongs to no link.
+    if (generation !== linkGeneration) yield* forgetLink;
   });
 
   const worker = yield* makeAgentAwarenessPublishWorker(processThreadPublish);
@@ -1135,34 +1161,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       scope,
     ).pipe(Effect.asVoid);
   };
-
-  // Everything published or owed belongs to the link, so the next link must not replay it. The
-  // drain lets queued and in-flight publishes settle first; one that fails after the clear would
-  // put its thread back. The rate limit is the environment's, so its deadline stays.
-  const forgetLink = worker.drain.pipe(
-    Effect.andThen(
-      Effect.suspend(() => {
-        linkGeneration += 1;
-        pendingRemovals.clear();
-        pausedThreads.clear();
-        return Effect.all(
-          [
-            cancelPublishRetries,
-            resetPublishedConnection,
-            secrets
-              .remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("failed to clear pending agent activity removals", { error }),
-                ),
-              ),
-          ],
-          { discard: true },
-        );
-      }),
-    ),
-    Effect.withSpan("AgentAwarenessRelay.forgetLink"),
-  );
 
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {

@@ -822,9 +822,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         ) {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
         }
-        if (yield* dropRevokedCloudLink.pipe(withSecrets)) {
-          yield* forgetAwarenessLink;
-        }
+        // Uninterruptible so a dropped link cannot leave its owed activity behind.
+        yield* dropRevokedCloudLink.pipe(
+          withSecrets,
+          Effect.tap((dropped) => (dropped ? forgetAwarenessLink : Effect.void)),
+          Effect.uninterruptible,
+        );
       }
       yield* validateLinkedCloudUser(payload.cloudUserId);
       const endpointRuntimeJson = payload.endpointRuntime
@@ -1498,9 +1501,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               secrets.remove(CLOUD_LINK_REVOKED),
             ],
             { concurrency: 10 },
-          );
+            // Also when the caller gives up: once the credential may be gone, its owed activity goes.
+          ).pipe(Effect.ensuring(forgetAwarenessLink));
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
-          yield* forgetAwarenessLink;
           return {
             hostRequest,
             result: {

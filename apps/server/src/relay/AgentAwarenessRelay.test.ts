@@ -164,7 +164,7 @@ describe("startup agent activity", () => {
 
 const makeTestRelay = Effect.fnUntraced(function* (
   options: {
-    readonly respond?: (attempt: number) => Response;
+    readonly respond?: (attempt: number) => Response | Promise<Response>;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
@@ -1090,6 +1090,60 @@ it.effect.each([
     assert.equal(publications.length, status === null ? 1 : 2);
     assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
   }),
+);
+
+it.effect.each([429, 503] as const)(
+  "forgets the link without waiting for a publish the relay answers later with %i",
+  (status) =>
+    Effect.gen(function* () {
+      let answer = (_response: Response) => {};
+      let reached = () => {};
+      const held = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const { relay, secrets, currentShell, publications } = yield* makeTestRelay({
+        respond: (attempt) => {
+          if (attempt !== 2) return Response.json({ ok: true, deliveries: [] });
+          reached();
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, null);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* Effect.promise(() => held);
+
+      yield* secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      yield* relay.forgetLink;
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      answer(
+        status === 429
+          ? Response.json(
+              {
+                _tag: "RelayAgentActivityPublishRateLimitedError",
+                code: "agent_activity_publish_rate_limited",
+                retryAfterSeconds: 60,
+                traceId: "trace",
+              },
+              { status },
+            )
+          : new Response("unavailable", { status }),
+      );
+      yield* relay.drain;
+      yield* relay.start();
+      for (const step of ["1 second", "60 seconds", "5 seconds"] as const) {
+        yield* TestClock.adjust(step);
+        yield* relay.drain;
+      }
+      assert.equal(publications.length, 2);
+      assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+    }),
 );
 
 const runTerminalRestartCase = (phase: "completed" | "failed") =>
