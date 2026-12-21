@@ -111,6 +111,7 @@ import {
 } from "./threadInspectorContext.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
+import { hostFileImageDimensionsKey } from "./imageDimensionsCacheKey.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -1336,7 +1337,7 @@ function EnvironmentMessageImage(props: {
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
   const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
+  const cacheKey = hostFileImageDimensionsKey(props.environmentId, props.resource);
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }

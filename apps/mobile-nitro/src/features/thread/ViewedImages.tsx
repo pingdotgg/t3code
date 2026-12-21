@@ -15,13 +15,9 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
-import {
-  clampImageDisplaySize,
-  viewedImageCacheKey,
-  viewedImageColumnWidth,
-} from "./embedWidth.logic.ts";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
+import { hostFileImageDimensionsKey } from "./imageDimensionsCacheKey.ts";
 
 const GAP = 8;
 const MAX_SIDE = 480;
@@ -62,7 +58,17 @@ export function rememberImageDimensions(
 
 /** apps/mobile's resolveMarkdownImageDisplaySize, else its 16:9 placeholder. */
 export function displaySize(width: number, source: ImageDimensions | undefined) {
-  return clampImageDisplaySize(width, source, MAX_SIDE);
+  const maxWidth = Math.min(width, MAX_SIDE);
+  if (source === undefined || source.width <= 0 || source.height <= 0) {
+    return { width: maxWidth, height: Math.round((maxWidth * 9) / 16) };
+  }
+  const scale = Math.min(
+    1,
+    width / source.width,
+    MAX_SIDE / source.width,
+    MAX_SIDE / source.height,
+  );
+  return { width: Math.round(source.width * scale), height: Math.round(source.height * scale) };
 }
 
 export function ViewedImage(props: {
@@ -73,7 +79,7 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useImageAssetUrlState(props.environmentId, props.asset.resource);
-  const cacheKey = viewedImageCacheKey(props.environmentId, props.asset.resource);
+  const cacheKey = hostFileImageDimensionsKey(props.environmentId, props.asset.resource);
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -125,7 +131,8 @@ export function ViewedImages(props: {
     projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
   );
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
-  const width = viewedImageColumnWidth(useTimelineEmbedWidth(), GAP);
+  // The embed width is 0 before the first layout pass.
+  const width = Math.max(0, Math.floor((useTimelineEmbedWidth() - GAP) / 2));
   const resolved = props.images
     .map((entry) => ({
       ...entry,
