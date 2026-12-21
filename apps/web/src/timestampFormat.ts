@@ -97,11 +97,18 @@ function getTimestampFormatter(
     timestampFormat === "locale" && locale !== timestampLocale
       ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
       : undefined;
-  const formatter = new Intl.DateTimeFormat(locale, {
+  const options: Intl.DateTimeFormatOptions = {
     ...getTimestampFormatOptions(timestampFormat, includeSeconds),
     ...(hourCycle === undefined ? {} : { hourCycle }),
     timeZone,
-  });
+  };
+  let formatter = new Intl.DateTimeFormat(locale, options);
+  // A `-u-hc-h24` locale tag prints midnight as 24:15, which TimeField cannot parse back.
+  // `hour12` would override `hourCycle`, so drop it; h24 only resolves on a 24-hour clock.
+  if (formatter.resolvedOptions().hourCycle === "h24") {
+    const { hour12: _hour12, ...rest } = options;
+    formatter = new Intl.DateTimeFormat(locale, { ...rest, hourCycle: "h23" });
+  }
   timestampFormatterCache.set(cacheKey, formatter);
   return formatter;
 }
