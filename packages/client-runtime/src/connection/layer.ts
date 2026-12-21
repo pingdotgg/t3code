@@ -131,38 +131,31 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation it started in, so a
- * listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them. Each state carries the relay generation captured when its refresh
+ * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
-    let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
     const catalogLoadedRef = registry.persistedCatalogLoaded;
     const initiallyLoaded =
       catalogLoadedRef === undefined || (yield* SubscriptionRef.get(catalogLoadedRef));
     const discoveryUpdates = SubscriptionRef.changes(discovery.state).pipe(
-      // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
-      // generation it started in and a sign-out cleanup in between still rejects it.
-      Stream.mapEffect(
-        Effect.fnUntraced(function* (current) {
+      Stream.filterEffect(
+        Effect.fnUntraced(function* () {
           if (!asked) {
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
             yield* discovery.refresh.pipe(Effect.forkIn(scope));
-          } else if (!current.listed && current.refreshing) {
-            // Only a refresh that starts. A reset or an offline update is not a new listing.
-            listingGeneration = yield* registry.relayGeneration;
+            return false;
           }
-          return { current, generation: listingGeneration };
+          return true;
         }),
       ),
-      Stream.buffer({ capacity: "unbounded" }),
     );
     const updates =
       initiallyLoaded || catalogLoadedRef === undefined
@@ -172,16 +165,13 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             SubscriptionRef.changes(catalogLoadedRef).pipe(
               Stream.filter((loaded) => loaded),
               Stream.take(1),
-              Stream.mapEffect(() =>
-                SubscriptionRef.get(discovery.state).pipe(
-                  Effect.map((current) => ({ current, generation: listingGeneration })),
-                ),
-              ),
+              Stream.mapEffect(() => SubscriptionRef.get(discovery.state)),
             ),
           );
     yield* updates.pipe(
       Stream.runForEach(
-        Effect.fnUntraced(function* ({ current, generation }) {
+        Effect.fnUntraced(function* (current) {
+          const generation = current.relayGeneration;
           if (!current.listed || generation === undefined) return;
           if (catalogLoadedRef !== undefined && !(yield* SubscriptionRef.get(catalogLoadedRef))) {
             return;
@@ -379,9 +369,18 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provide(layerRegistry),
     Layer.provide(layerBridgeHostGateway),
   );
+  const layerDiscovery = Layer.effect(
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+    Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      return yield* RelayEnvironmentDiscovery.make({
+        readRelayGeneration: registry.relayGeneration,
+      });
+    }),
+  ).pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer.pipe(Layer.provide(layerRegistry)),
+    layerDiscovery,
     layerOnboarding,
     layerResolver,
     layerBridgeHostGateway,
