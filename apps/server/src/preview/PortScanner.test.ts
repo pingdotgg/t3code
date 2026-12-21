@@ -635,6 +635,69 @@ effectIt.effect(
   },
 );
 
+effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "walks a large real Linux process table for socket owners off the event loop",
+  () => {
+    // Only this process is real; absent pids size the table around the worker threshold.
+    const scanWithProcessTable = (absentPids: number, port: number) => {
+      let fdReadLinks = 0;
+      const fileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
+          FileSystem.FileSystem.of({
+            ...real,
+            readDirectory: (path, options) =>
+              path === "/proc"
+                ? Effect.succeed([
+                    String(process.pid),
+                    ...Array.from({ length: absentPids }, (_, i) => String(99_999_000 + i)),
+                  ])
+                : real.readDirectory(path, options),
+            readLink: (path) => {
+              if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
+              return real.readLink(path);
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(NodeServices.layer));
+      return Effect.gen(function* () {
+        const scanner = yield* ownedScanner([process.pid]);
+        const servers = yield* scanner.scan();
+        return {
+          owner: servers
+            .filter((server) => server.port === port)
+            .map(({ pid, processName }) => ({ pid, processName })),
+          fdReadLinks,
+        };
+      }).pipe(
+        Effect.provide(layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem)),
+      );
+    };
+    return Effect.gen(function* () {
+      const port = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<{ readonly server: NodeNet.Server; readonly port: number }>((resolve) => {
+              const server = NodeNet.createServer();
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                resolve({ server, port: typeof address === "object" ? address!.port : 0 });
+              });
+            }),
+        ),
+        ({ server }) =>
+          Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
+      ).pipe(Effect.map(({ port }) => port));
+      const inWorker = yield* scanWithProcessTable(127, port);
+      const onEventLoop = yield* scanWithProcessTable(126, port);
+      expect(inWorker.owner).toEqual([{ pid: process.pid, processName: expect.any(String) }]);
+      expect(inWorker.owner).toEqual(onEventLoop.owner);
+      expect(onEventLoop.fdReadLinks).toBeGreaterThan(0);
+      expect(inWorker.fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
+    }).pipe(Effect.scoped);
+  },
+);
+
 effectIt.effect.each([
   { mode: "missing", fallback: true },
   { mode: "denied", fallback: true },
