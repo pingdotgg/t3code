@@ -1048,7 +1048,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const replacementSynchronizedRoutes = yield* Ref.make(0);
   const connectReplacement = Effect.fnUntraced(function* (
     lease: ConnectedLease,
-    onResume: Effect.Effect<void>,
+    resumeTime: Effect.Effect<bigint>,
   ) {
     const latest = yield* Ref.get(currentEntry);
     const scope = yield* Scope.make();
@@ -1075,7 +1075,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       {
         ...(cooledDownRouteIds === undefined ? {} : { cooledDownRouteIds }),
         replacing: lease.prepared,
-        onResume,
+        resumeTime,
       },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
@@ -1391,7 +1391,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* armSilentSocketCheck(next);
       let resumeDue: Fiber.Fiber<void> | undefined;
       // Resume and network events can arrive in either order during the same probe.
-      const resumed = yield* Deferred.make<void>();
+      const resumed = yield* Deferred.make<bigint>();
       const startReplacement = Effect.gen(function* () {
         yield* Ref.set(replacementSynchronizedRoutes, 0);
         replacement = yield* connectReplacement(lease, Deferred.await(resumed)).pipe(
@@ -1400,7 +1400,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag !== "Wakeup") return;
-        if (isResume(signal)) yield* Deferred.succeed(resumed, undefined);
+        if (isResume(signal)) yield* Deferred.succeed(resumed, yield* Clock.monotonicTimeNanos);
         const failed = replacementStatus(replacement) === "failed";
         if (failed) yield* dropReplacement;
         const dialNow =

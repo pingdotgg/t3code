@@ -1,6 +1,8 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
@@ -83,7 +85,7 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 export interface ConnectionConnectOptions {
   readonly retry?: boolean;
   readonly replacing?: PreparedConnection;
-  readonly onResume?: Effect.Effect<void>;
+  readonly resumeTime?: Effect.Effect<bigint>;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -181,38 +183,55 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
         : undefined;
-    // On resume, race the previous route against the public checks already
-    // running ahead of it. A silent LAN must not delay a working tunnel.
+    // A network change can start the checks before the app wakes. Keep waiting
+    // for resume until a preferred address answers or all have failed.
     const previous = options?.replacing;
     const activeIndex = previous
       ? routes.findIndex(
           (route) => connectionRouteId(route.target) === connectionRouteId(previous.target),
         )
       : -1;
-    if (activeIndex > 0 && options?.onResume) {
-      const better = checks.slice(0, activeIndex);
-      const resume = yield* Effect.raceAllFirst([
-        options.onResume.pipe(Effect.as(true)),
-        ...better.map((check) => Fiber.join(check).pipe(Effect.as(false))),
-        ...(headStart ? [Fiber.join(headStart).pipe(Effect.as(false))] : []),
+    if (activeIndex > 0 && options?.resumeTime) {
+      const better = yield* Effect.raceAll(
+        checks.slice(0, activeIndex).map((check, index) =>
+          Fiber.join(check).pipe(
+            Effect.filterOrFail((result) => result === "answered"),
+            Effect.as(index),
+          ),
+        ),
+      ).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.forkChild,
+      );
+      const resumedAt = yield* Effect.raceAllFirst([
+        options.resumeTime,
+        Fiber.join(better).pipe(Effect.asVoid),
+        ...(headStart ? [Fiber.join(headStart)] : []),
       ]);
-      if (resume) {
+      if (resumedAt !== undefined) {
         const provisional = yield* Scope.fork(attemptScope);
         const dial = yield* attemptInTier(routes[activeIndex]!, provisional).pipe(
           Effect.forkIn(provisional),
         );
-        const answered = Effect.raceAllFirst(
-          better.map((check, index) =>
-            Fiber.join(check).pipe(
-              Effect.flatMap((result) =>
-                result === "answered" ? Effect.succeed(index) : Effect.never,
-              ),
-            ),
-          ),
-        );
-        const first = yield* Effect.raceFirst(Fiber.join(dial), answered);
-        if (typeof first !== "number" && first._tag === "Success")
-          return { ...first.success, refusedRouteIds, attemptedRouteIds };
+        let first =
+          (yield* Effect.raceFirst(Fiber.join(dial), Fiber.join(better))) ??
+          (yield* Fiber.join(dial));
+        if (typeof first !== "number" && first._tag === "Success") {
+          // A fast tunnel can finish just before a reachable LAN answers. Bound
+          // that wait from resume, including the probe's head start on short wakes.
+          const elapsed = (yield* Clock.monotonicTimeNanos) - resumedAt;
+          const remaining =
+            Duration.toNanosUnsafe(Duration.millis(ROUTE_CHECK_HEAD_START_MS)) - elapsed;
+          const preferred = yield* Fiber.join(better).pipe(
+            Effect.timeoutOrElse({
+              duration: Duration.nanos(remaining > 0n ? remaining : 0n),
+              orElse: () => Effect.undefined,
+            }),
+          );
+          if (preferred === undefined)
+            return { ...first.success, refusedRouteIds, attemptedRouteIds };
+          first = preferred;
+        }
         // A half-open socket may take a second to close. Do not make LAN wait for it.
         yield* Scope.close(provisional, Exit.void).pipe(
           Effect.forkIn(attemptScope, { startImmediately: true, uninterruptible: true }),

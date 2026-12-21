@@ -486,7 +486,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Network.wakeup("application-active-long"),
         Story.advance("100 millis"),
         Connection.expectTransport(box, { socketCount: 4 }),
-        Story.advance("500 millis"),
+        Story.advance("400 millis"),
+        Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectState(box, {
           phase: "connected",
@@ -496,7 +497,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.setEndpoint(box, {
           httpSilent: false,
           socketSilent: false,
-          httpDelay: "100 millis",
+          httpDelay: "350 millis",
         }),
         Connection.setEndpoint(box, {
           origin: "https://tunnel-routes.example.test",

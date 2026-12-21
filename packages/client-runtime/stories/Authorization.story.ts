@@ -460,6 +460,17 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.expectAttempt("slow", { sharedToken: { count: 1 } }),
       Auth.expectDpopCache(box, { relaySameAs: "original" }),
       Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 0 }),
+
+      // A revoked session may first answer on the retry, while discovery is on cooldown.
+      Auth.setHostFault(box, {
+        wsTicket: { status: 401, credentialFailureReason: "session_revoked", once: true },
+      }),
+      Auth.startAttempt(box, { as: "revoked", kind: "dpop" }),
+      Story.advance("3100 millis"),
+      Story.Connection.setEndpoint(box, { httpDelay: null }),
+      Story.advance("3300 millis"),
+      Auth.expectAttempt("revoked", { sharedToken: { count: 1 } }),
+      Auth.expectCounts(box, { relayConnectsDelta: 2, tokenExchangesDelta: 1 }),
     );
   });
 
