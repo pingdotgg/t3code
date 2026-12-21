@@ -42,6 +42,7 @@ import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { isProcessAlive } from "../../serverRuntimeState.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -342,14 +343,24 @@ export type ClaudeAdapterDriverEnv =
 // Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
 export const catalogMaxAgeMs = 4 * 60 * 60_000;
 
+// Session settings may outlive the catalog TTL. Another server may share this directory.
+export const liveClaudeSettings = new Set<string>();
+
 const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
   function* (directory: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cutoff = (yield* Clock.currentTimeMillis) - catalogMaxAgeMs;
     for (const name of yield* fs.readDirectory(directory)) {
-      if (!/^[a-f0-9]{64}(?:\.(?:stale|[a-f0-9-]{36}))?$/.test(name)) continue;
       const file = path.join(directory, name);
+      const owner = /^settings-(\d+)-[a-f0-9-]{36}\.json$/.exec(name);
+      if (owner) {
+        const pid = Number(owner[1]);
+        if (pid === process.pid ? !liveClaudeSettings.has(file) : !isProcessAlive(pid))
+          yield* fs.remove(file).pipe(Effect.ignore);
+        continue;
+      }
+      if (!/^[a-f0-9]{64}(?:\.(?:stale|[a-f0-9-]{36}))?$/.test(name)) continue;
       const stat = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
       if (stat && Option.isSome(stat.mtime) && stat.mtime.value.getTime() <= cutoff)
         yield* fs.remove(file).pipe(Effect.ignore);

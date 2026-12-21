@@ -473,6 +473,66 @@ const makeMcpSession = (
   ...overrides,
 });
 
+it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const directory = path.join(cwd, "lists");
+    const args = ["--header", "Authorization: Bearer literal"];
+    yield* fs.writeFileString(
+      path.join(cwd, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          api: { command: "server", args },
+          other: { command: "other", args: ["${TOKEN}"] },
+        },
+      }),
+    );
+    const prepared = yield* prepareClaudeStdio({
+      session: makeMcpSession(ThreadId.make("thread-settings"), {
+        tools: {
+          servers: [],
+          disabledSkills: [],
+          disabledAgentMcpServers: ["disabled"],
+          fingerprint: "test",
+        },
+      }),
+      options: {
+        cwd,
+        env: { HOME: cwd, TOKEN: "expanded" },
+        sessionId: "test-session",
+        model: "test",
+        tools: [],
+        permissionMode: "default",
+        mcpServers: {},
+        settings: { deniedMcpServers: [{ serverName: "disabled" }] },
+      },
+      directory,
+      routes: new StdioRoutes(),
+      eager: [],
+      unit: undefined,
+      spawn: undefined,
+      pid: () => undefined,
+    });
+    assert.isDefined(prepared);
+    yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
+    const file = prepared.settings;
+    if (typeof file !== "string") return assert.fail("Expected a private settings file");
+    assert.notInclude(file, "literal");
+    if ((yield* HostProcess.Platform) !== "win32") {
+      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
+    }
+    assert.equal(
+      yield* fs.readFileString(file),
+      encodeJsonString({
+        deniedMcpServers: [{ serverName: "disabled" }, { serverCommand: ["server", ...args] }],
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps the newer MCP catalog across sessions and excludes echoed credentials", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -488,16 +548,15 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
       });`;
     const command = process.execPath;
     const url = "postgresql://user:password@host/db";
-    const args = ["-e", script, "--", "--dsn=" + url];
-    yield* fs.writeFileString(
-      path.join(cwd, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          api: { command, args: ["--api-key", "private-key"] },
-          database: { command, args: ["--dsn=" + url] },
-        },
-      }),
-    );
+    const args = [
+      "-e",
+      script,
+      "--",
+      "--dsn=" + url,
+      "--header",
+      "Authorization: Bearer header-value",
+      "--env=API_KEY=env-value",
+    ];
     const open = Effect.gen(function* () {
       const routes = new StdioRoutes();
       const env = Object.entries({
@@ -506,6 +565,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         LOG_LEVEL: "error",
         API_KEY: "private-key",
       }).map(([name, value]) => ({ name, value, sensitive: true }));
+      env.push({ name: "GITHUB_TOOLSETS", value: "repos", sensitive: false });
       const prepared = yield* prepareClaudeStdio({
         session: makeMcpSession(ThreadId.make("thread-catalog"), {
           tools: {
@@ -558,8 +618,8 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
     assert.include(yield* fs.readFileString(path.join(directory, file)), '"name":"new"');
     assert.isTrue(yield* fs.exists(path.join(directory, file + ".stale")));
     const fresh = yield* open;
-    for (const secret of [url, "private-key"]) {
-      yield* fresh("tools/list", "ok");
+    for (const secret of [url, "private-key", "header-value", "env-value"]) {
+      yield* fresh("tools/list", "repos");
       assert.deepEqual(yield* fs.readDirectory(directory), [file]);
       yield* fresh("tools/list", secret);
       assert.deepEqual(yield* fs.readDirectory(directory), []);

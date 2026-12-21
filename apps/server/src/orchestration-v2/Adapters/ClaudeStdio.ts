@@ -24,7 +24,11 @@ import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import { claudeLocalSettingsDirectory } from "../../provider/Drivers/ClaudeHome.ts";
 import { claudeManagedSettingsPaths } from "../../provider/Drivers/ClaudeSkills.ts";
-import { catalogMaxAgeMs, type ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterSupport.ts";
+import {
+  catalogMaxAgeMs,
+  liveClaudeSettings,
+  type ClaudeAgentSdkQueryOptions,
+} from "./ClaudeAdapterSupport.ts";
 
 const UserServer = Schema.Struct({
   type: Schema.optionalKey(Schema.Literal("stdio")),
@@ -79,13 +83,6 @@ function catalogTtl(catalog: typeof Catalog.Type) {
 }
 
 const credentialUrl = /^[a-z][\w+.-]*:\/\/[^/]*@/i;
-function secretArguments(args: ReadonlyArray<string>) {
-  return args.flatMap((arg, i) => {
-    const flag = /^--?[^=]*(?:key|token|password|secret|auth|authorization)(?:=(.*))?$/i.exec(arg);
-    const value = arg.replace(/^--?[^=]+=/, "");
-    return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(value) ? [value] : [];
-  });
-}
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
@@ -197,8 +194,7 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   const servers = Object.entries(parsed.mcpServers).flatMap(([name, s]) => {
     if (
       !isUserServer(s) ||
-      // Claude matches expanded commands. A deny rule would expose the arguments in its argv.
-      secretArguments(s.args ?? []).length > 0 ||
+      // Never copy an expanded environment value into the session settings file.
       [s.command, ...(s.args ?? [])].some((arg) => arg.search(REFERENCE) !== -1) ||
       ignored.has(name) ||
       commands.has(stringify([s.command, ...(s.args ?? [])])) ||
@@ -304,6 +300,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const platform = yield* HostProcess.Platform;
     const startupMs = timeoutMs(source.environment.MCP_TIMEOUT, 30_000);
     const toolMs = timeoutMs(source.environment.MCP_TOOL_TIMEOUT, 100_000_000);
+    const ensureDirectory = fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     const servers: Record<string, McpServerConfig> = { ...mcpServers };
     const denied: NonNullable<Settings["deniedMcpServers"]> = [];
     const late: Record<string, McpServerConfig> = {};
@@ -407,7 +404,6 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         });
         return connectStdio(child, push);
       };
-      const ensureDirectory = fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
       let revision = saved?.revision;
       // A newer session can save a change and clear its marker before our reply arrives.
       const current = Effect.fn("ClaudeAdapter.catalogCurrent")(function* (
@@ -486,18 +482,41 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         headers: { Authorization: session.authorizationHeader },
       };
     }
+    // Claude matches entire commands. Inline deny rules would put every argument in its argv.
+    const settingsFile = denied.length
+      ? path.join(directory, `settings-${process.pid}-${NodeCrypto.randomUUID()}.json`)
+      : undefined;
+    const removeSettings = () => {
+      if (settingsFile && liveClaudeSettings.delete(settingsFile))
+        runFork(fs.remove(settingsFile).pipe(Effect.ignore));
+    };
+    if (settingsFile) {
+      const text = stringify({
+        ...settings,
+        deniedMcpServers: [...(settings.deniedMcpServers ?? []), ...denied],
+      });
+      yield* ensureDirectory;
+      yield* fs.chmod(directory, 0o700);
+      liveClaudeSettings.add(settingsFile);
+      yield* fs
+        .writeFileString(settingsFile, text, { mode: 0o600, flag: "wx" })
+        .pipe(Effect.onError(() => Effect.sync(removeSettings)));
+    }
     for (const [id, route] of owned) routes.set(id, route);
+    const closeRoutes = () => {
+      for (const [id, route] of owned) {
+        routes.delete(id);
+        route.close();
+      }
+    };
     return {
       servers,
       late: Object.keys(late).length ? late : undefined,
-      settings: denied.length
-        ? { ...settings, deniedMcpServers: [...(settings.deniedMcpServers ?? []), ...denied] }
-        : options.settings,
+      settings: settingsFile ?? options.settings,
+      closeRoutes,
       close: () => {
-        for (const [id, route] of owned) {
-          routes.delete(id);
-          route.close();
-        }
+        closeRoutes();
+        removeSettings();
       },
     };
   },
@@ -511,7 +530,22 @@ function exposesSecret(
   session: McpProviderSessionConfig,
 ) {
   const secrets = [
-    ...secretArguments(transport.args),
+    ...transport.args.flatMap((arg, i, args) => {
+      const header =
+        arg === "--header" ? args[i + 1] : arg.startsWith("--header=") ? arg.slice(9) : undefined;
+      if (header) {
+        const value = header.replace(/^[^:]*:\s*/, "");
+        return [value, value.replace(/^Bearer /i, "")];
+      }
+      const value = arg.replace(/^--?[^=]+=/, "");
+      const assignment = /^([A-Za-z_][A-Za-z_0-9]*)=(.+)$/.exec(value);
+      if (assignment && credentialName.test(assignment[1]!)) return [assignment[2]];
+      const flag =
+        /^--?(?:[^=]*(?:key|token|password|secret|auth|authorization|bearer|pat)|k)(?:=(.*))?$/i.exec(
+          arg,
+        );
+      return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(value) ? [value] : [];
+    }),
     session.authorizationHeader.replace(/^Bearer /, ""),
     env.CLAUDE_CODE_SESSION_ID,
     ...(session.tools?.servers.flatMap((s) =>
@@ -519,8 +553,11 @@ function exposesSecret(
         ? s.transport.headers.flatMap(({ value }) => [value, value.replace(/^Bearer /i, "")])
         : [],
     ) ?? []),
-    ...transport.env.flatMap(({ value }) =>
-      !/^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value) ? [value] : [],
+    ...transport.env.flatMap(({ value, sensitive }) =>
+      /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value) ||
+      (!sensitive && /^[a-z]{1,12}$/i.test(value))
+        ? []
+        : [value],
     ),
     ...Object.entries(env).flatMap(([key, s]) =>
       s && (credentialName.test(key) || credentialUrl.test(s)) ? [s] : [],

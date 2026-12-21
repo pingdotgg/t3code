@@ -86,10 +86,12 @@ fails, reconnect the server or start a new session.
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
 manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
 in Claude settings, Claude handles startup. The same applies when launch flags change which
-servers or settings Claude loads. Claude also starts user servers whose commands contain
-variable references or credential arguments. This keeps those values off Claude’s command line.
-Project and plugin servers stay with Claude. A subagent
-that uses the exact same command and arguments as a user server can lose access to that command.
+servers or settings Claude loads. Claude starts user commands with variable references so
+expanded values stay off disk. For other user commands, T3 Code keeps Claude's startup rules
+in a private settings file until Claude exits.
+
+Project and plugin servers stay with Claude. A subagent that uses the exact same command and
+arguments as a user server can lose access to that command.
 For these servers, or for one that must start right away to watch files or open a port, turn on
 **Start with every Claude session** in Settings → Tools.
 

@@ -1992,6 +1992,10 @@ export const makeClaudeQueryRunner = (
             )
           : undefined;
       const mcpServers = stdio?.servers ?? originalServers;
+      // Stop the routes now. The CLI can still read its settings until it exits.
+      const closeStdio = Effect.sync(() =>
+        spawnedProcess && !processExited ? stdio?.closeRoutes() : stdio?.close(),
+      );
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
@@ -2127,7 +2131,7 @@ export const makeClaudeQueryRunner = (
               ),
             ),
           ),
-          Effect.onError(() => Effect.sync(() => stdio?.close())),
+          Effect.onError(() => closeStdio),
         ),
       );
 
@@ -2450,7 +2454,7 @@ export const makeClaudeQueryRunner = (
           processExited || descendants === undefined ? Effect.void : descendants.refresh,
         ).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
-          Effect.andThen(Effect.sync(() => stdio?.close())),
+          Effect.andThen(closeStdio),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
           Effect.tap(() =>
             logProtocolEvent({
