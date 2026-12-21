@@ -81,7 +81,7 @@ refreshes the list in the background. If the tool list is empty, more than four 
 or the server reported a change and never sent a new list, the next session starts the server
 to get a new list. Each session has its own process, so the server can ask for consent again
 when it starts. If a connected server exits, the next call starts a new process. If startup
-fails, reconnect the server or start a new session.
+fails, reconnect the server or start a new session. Reconnect starts the server and gets a fresh tool list.
 
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
 manages MCP servers, your settings allow or deny specific servers, or your project sets `env`

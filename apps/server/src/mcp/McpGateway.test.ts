@@ -911,6 +911,13 @@ it.effect("replaces empty and partial tool lists when the server finishes loadin
       yield* post("initialize", 4);
       const list = HttpServerResponse.toWeb(yield* post("tools/list", 5));
       assert.include(yield* Effect.promise(() => list.text()), "late");
+      yield* route.reset;
+      yield* post("initialize", 6);
+      const reloaded = HttpServerResponse.toWeb(yield* post("tools/list", 7));
+      assert.include(
+        yield* Effect.promise(() => reloaded.text()),
+        JSON.stringify({ tools: initial }),
+      );
       route.close();
     }
   }),
@@ -1173,6 +1180,14 @@ it.live(
         403,
       );
       assert.strictEqual(starts, 0);
+      const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+      assert.isDefined(relay);
+      servers.splice(
+        servers.findIndex((server) => server.name === "docs"),
+        1,
+      );
+      yield* route();
+      assert.isFalse(yield* relay.active);
       // The client can reuse its list request ID while the refresh is pending.
       for (const id of [2, 4]) {
         const response = yield* call(handler, path, {

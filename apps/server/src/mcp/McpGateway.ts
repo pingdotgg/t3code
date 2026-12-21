@@ -200,27 +200,28 @@ const make = Effect.gen(function* () {
     const freshRevoked = yield* Deferred.make<void>();
     const displaced = yield* Ref.modify(bindings, (map) => {
       const previous = map.get(input.threadId);
-      const same =
-        previous !== undefined &&
-        previous.credentialId === input.credentialId &&
-        previous.providerInstanceId === input.providerInstanceId &&
-        sameUpstreams(previous, candidates, routed);
-      if (same) return [undefined, map] as const;
+      const sameSession =
+        previous?.credentialId === input.credentialId &&
+        previous.providerInstanceId === input.providerInstanceId;
+      if (sameSession && sameUpstreams(previous, candidates, routed))
+        return [undefined, map] as const;
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
-        stdio: new StdioRoutes(),
+        stdio: sameSession ? previous.stdio : new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
         revoked: freshRevoked,
       };
-      return [previous, new Map(map).set(input.threadId, binding)] as const;
+      return [{ previous, sameSession }, new Map(map).set(input.threadId, binding)] as const;
     });
-    if (displaced !== undefined) {
-      // A changed or raced route ends the displaced binding's relays immediately.
-      yield* revoke(displaced);
+    if (displaced?.previous) {
+      // An HTTP sign-in can change mid-query. The CLI still has its original command URLs.
+      yield* displaced.sameSession
+        ? Deferred.succeed(displaced.previous.revoked, undefined)
+        : revoke(displaced.previous);
     }
     return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });

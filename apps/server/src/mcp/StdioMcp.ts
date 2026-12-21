@@ -627,7 +627,12 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     ...server,
     handle,
     failed: () => current.failed(),
-    reset,
+    // Explicit reconnects must discover changes even when the previous list is fresh.
+    reset: Effect.gen(function* () {
+      latest = undefined;
+      yield* reset;
+      yield* forget;
+    }),
     close: () => {
       disposed = true;
       current.close();
