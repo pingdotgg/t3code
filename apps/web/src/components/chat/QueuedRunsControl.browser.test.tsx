@@ -225,3 +225,32 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("lets a queued voice recording be played before it is sent", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:voice"), userMessageId: "message:voice" },
+        text: "[Voice](t3-context://v1/file/file_attachment-voice)",
+        attachments: [
+          {
+            type: "file",
+            id: "attachment-voice",
+            name: "Voice.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 64_044,
+          },
+        ],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  const row = page.getByRole("listitem", { name: "Queued message 1 of 1, not sent" });
+  await expect.element(row).toBeVisible();
+  await expect.element(row.getByRole("button", { name: "Play recording" })).toBeVisible();
+});
