@@ -38,8 +38,6 @@ const isVersionedBundle = (entry: string, name: string) => {
   return /^\d[\d.]*$/.test(entry.slice(name.length + 1, -".app".length));
 };
 
-const MAX_ZED_VERSION_BYTES = 4096;
-
 // OpenZFS's event daemon is also named zed, and the Cursor Agent CLI installs a cursor script
 // that fails without an IDE behind it; both reject `--version` instead of starting.
 const isEditorCommand = Effect.fn("editor.isEditorCommand")(
@@ -52,28 +50,21 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
-    let bytes = 0;
-    const decoder = new TextDecoder();
-    const [stdout, exitCode] = yield* Effect.all(
+    // Drain stdout so the probe sees a prefix split across writes, but keep only that prefix.
+    const [prefix, exitCode] = yield* Effect.all(
       [
         handle.stdout.pipe(
+          Stream.decodeText(),
           Stream.runFold(
             () => "",
-            (acc, chunk) => {
-              bytes += chunk.byteLength;
-              return isZed && bytes <= MAX_ZED_VERSION_BYTES
-                ? acc + decoder.decode(chunk, { stream: true })
-                : acc;
-            },
+            (head, text) => (head + text).slice(0, "Zed".length),
           ),
         ),
         handle.exitCode,
       ],
       { concurrency: "unbounded" },
     );
-    return (
-      exitCode === 0 && (!isZed || (bytes <= MAX_ZED_VERSION_BYTES && stdout.startsWith("Zed")))
-    );
+    return exitCode === 0 && (!isZed || prefix === "Zed");
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.

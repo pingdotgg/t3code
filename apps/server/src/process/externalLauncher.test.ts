@@ -1268,7 +1268,7 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
 );
 
 it.effect.skipIf(windowsHost)(
-  "reads chunked Zed version output and rejects non-Zed or oversized output",
+  "recognizes Zed when its version output arrives in several writes",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1286,7 +1286,6 @@ it.effect.skipIf(windowsHost)(
           Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
         );
 
-      // Write "Zed 0.170.0\n" across two separate stdout chunks.
       yield* fs.writeFileString(
         zedBin,
         "#!/bin/sh\nprintf 'Z'\nsleep 0.05\nprintf 'ed 0.170.0\\n'\n",
@@ -1294,15 +1293,7 @@ it.effect.skipIf(windowsHost)(
       yield* fs.chmod(zedBin, 0o755);
       assert.deepEqual(yield* resolveOnLinux(), Option.some({ command: "zed", baseArgs: [] }));
 
-      // Non-Zed binary exiting 0 must be rejected.
       yield* fs.writeFileString(zedBin, "#!/bin/sh\nprintf 'NotZed 1.0.0\\n'\n");
-      assert.deepEqual(yield* resolveOnLinux(), Option.none());
-
-      // Oversized stdout past the 4 KiB probe cap must be rejected without stalling.
-      yield* fs.writeFileString(
-        zedBin,
-        "#!/bin/sh\nprintf 'Zed '\nhead -c 131072 /dev/zero | tr '\\0' 'x'\n",
-      );
       assert.deepEqual(yield* resolveOnLinux(), Option.none());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
