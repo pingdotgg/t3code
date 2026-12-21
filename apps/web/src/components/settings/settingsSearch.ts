@@ -561,6 +561,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "recent-threads-need-you",
+    title: msg("Recent threads that need you"),
+    to: "/settings/general",
+    searchTerms: [msg("ctrl tab switcher skip working snoozed settled recent threads")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  DEFAULT_CLIENT_SETTINGS,
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
@@ -25,6 +26,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentSummaries } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
@@ -164,7 +166,9 @@ function createTestRouter(onStash: () => void) {
   });
 }
 
-function createTestRegistry() {
+type ThreadShell = ReturnType<typeof threadShell>;
+
+function createTestRegistry(threads: readonly ThreadShell[]) {
   const atoms: Array<Atom.Atom<unknown>> = [];
   const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
     atoms.push(atom);
@@ -173,9 +177,9 @@ function createTestRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
-      seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
-      seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
-      ...ALL_THREADS.map((thread) =>
+      seed(environmentThreadShells.visibleThreadShellsAtom, threads),
+      seed(environmentThreadShells.liveNavigationThreadShellsAtom, threads),
+      ...threads.map((thread) =>
         seed(
           environmentThreadShells.quietThreadShellAtom(
             scopeThreadRef(thread.environmentId, thread.id),
@@ -199,9 +203,9 @@ function createTestRegistry() {
 }
 
 /** Visits A, B and C in turn, then focuses C's composer. */
-async function renderAfterVisitingThreeThreads() {
+async function renderAfterVisitingThreeThreads(threads: readonly ThreadShell[] = ALL_THREADS) {
   const onStash = vi.fn();
-  const registry = createTestRegistry();
+  const registry = createTestRegistry(threads);
   const router = createTestRouter(onStash);
   await router.load();
   await using stack = new AsyncDisposableStack();
@@ -259,6 +263,24 @@ it("taps back to the previous thread without drawing the list", async () => {
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("skips settled threads when only threads that need you are listed", async () => {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, recentThreadsNeedYouOnly: true });
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
+  const settledB = {
+    ...threadB,
+    settledOverride: "settled" as const,
+    settledAt: "2026-03-17T19:12:28.000Z",
+  };
+  const { router, app } = await renderAfterVisitingThreeThreads([threadA, settledB, threadC]);
+  await using _app = app;
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
 });
 
 it("shows the list on a held second Tab and opens the highlighted thread on release", async () => {

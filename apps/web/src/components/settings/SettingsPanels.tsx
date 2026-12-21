@@ -546,6 +546,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.recentThreadsNeedYouOnly !== DEFAULT_UNIFIED_SETTINGS.recentThreadsNeedYouOnly
+      ? [gt`Recent threads that need you`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -758,6 +761,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      recentThreadsNeedYouOnly: DEFAULT_UNIFIED_SETTINGS.recentThreadsNeedYouOnly,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1050,6 +1054,37 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("recent-threads-need-you")}
+          description={
+            <T>
+              The recent threads switcher skips threads that are working, snoozed or settled, so it
+              only cycles through threads waiting for you.
+            </T>
+          }
+          resetAction={
+            settings.recentThreadsNeedYouOnly !==
+            DEFAULT_UNIFIED_SETTINGS.recentThreadsNeedYouOnly ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset recent threads that need you to default`}
+                onClick={() =>
+                  updateSettings({
+                    recentThreadsNeedYouOnly: DEFAULT_UNIFIED_SETTINGS.recentThreadsNeedYouOnly,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.recentThreadsNeedYouOnly}
+              onCheckedChange={(checked) =>
+                updateSettings({ recentThreadsNeedYouOnly: Boolean(checked) })
+              }
+              aria-label={gt`Recent threads that need you`}
             />
           }
         />

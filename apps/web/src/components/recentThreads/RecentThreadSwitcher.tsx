@@ -19,6 +19,7 @@ import { type AtomRegistry } from "effect/reactivity";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
+import { getClientSettings } from "../../hooks/useSettings";
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -52,6 +53,7 @@ import {
   openSwitcher,
   switcherKeyEvent,
   tapTarget,
+  threadNeedsYou,
   updateSwitcher,
   type SwitcherEvent,
   type SwitcherOpen,
@@ -98,9 +100,11 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
 
   // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view).
   const openableThreadKeys = () => {
+    const needsYouOnly = getClientSettings().recentThreadsNeedYouOnly;
+    const now = new Date().toISOString();
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
-      .filter((t) => t.archivedAt === null);
+      .filter((t) => t.archivedAt === null && (!needsYouOnly || threadNeedsYou(t, now)));
     const moved = movedThreadCopyKeys(active);
     return new Set(
       active

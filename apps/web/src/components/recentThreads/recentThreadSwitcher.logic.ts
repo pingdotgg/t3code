@@ -1,3 +1,6 @@
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { KeybindingCommand } from "@t3tools/contracts";
 
 export interface SwitcherOpen {
@@ -88,4 +91,13 @@ export function switcherKeyEvent(
   if (press.key === "Tab") return { type: "tab", backwards: press.shiftKey };
   if (press.key === "Enter") return { type: "commit" };
   return null;
+}
+
+/** With "Recent threads that need you" on, the switcher skips working, snoozed and settled threads. */
+export function threadNeedsYou(thread: EnvironmentThreadShell, now: string): boolean {
+  return (
+    thread.settledOverride !== "settled" &&
+    !effectiveSnoozed(thread, { now }) &&
+    !isThreadWorking(thread)
+  );
 }
