@@ -2266,6 +2266,36 @@ describe("extractTerminalLinks", () => {
     ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
   });
 
+  it("opens the spaced script of a Node uncaught error header at its line", () => {
+    const line = "/w/my dir/scripts/build.cjs:12";
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text: line, start: 0, end: line.length }]);
+    expect(extractTerminalLinks(line, "/w").map((link) => link.text)).toEqual([line]);
+  });
+
+  it("reads no Node error header from a sentence that holds a second path", () => {
+    expect(extractTerminalLinks("/usr/bin/node is at /w/a.js:1").map((link) => link.text)).toEqual([
+      "/usr/bin/node",
+      "/w/a.js:1",
+    ]);
+    expect(extractTerminalLinks("see /x/my dir/a.js:3").map((link) => link.text)).toEqual([
+      "/x/my",
+      "dir/a.js:3",
+    ]);
+    expect(
+      extractTerminalLinks("/usr/bin/node failed in 'my dir/a.js' from src/b.js:1").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["/usr/bin/node", "my dir/a.js", "src/b.js:1"]);
+  });
+
+  it("reads no Node error header from a spaced row the viewport cuts off", () => {
+    expect(
+      extractTerminalLinks("/w/my dir/a.js:1", undefined, true).map((link) => link.text),
+    ).toEqual(["/w/my", "dir/a.js:1"]);
+  });
+
   it("reads no webpack position from a row the viewport cuts off", () => {
     expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
       { kind: "path", text: "./src/index.js", start: 9, end: 23 },
