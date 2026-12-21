@@ -90,6 +90,20 @@ describe("inspectThemeRoleFromUtilitiesAtElement", () => {
     );
     expect(inspectThemeRoleFromUtilitiesAtElement(trailingHover.target)?.role).toBe("sidebar");
   });
+
+  it("maps bg-code to codeBackground before border or input utilities", () => {
+    using shell = mount(`<div data-target class="border border-border bg-code"></div>`);
+    expect(inspectThemeRoleFromUtilitiesAtElement(shell.target)).toEqual({
+      element: shell.target,
+      role: "codeBackground",
+    });
+
+    using editor = mount(`<div data-target class="border border-input bg-code"></div>`);
+    expect(inspectThemeRoleFromUtilitiesAtElement(editor.target)).toEqual({
+      element: editor.target,
+      role: "codeBackground",
+    });
+  });
 });
 
 describe("inspectThemeRoleAtElement", () => {
