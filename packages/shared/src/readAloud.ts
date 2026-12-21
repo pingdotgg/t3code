@@ -29,11 +29,12 @@ const parser = unified()
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
-const CLOSING_MARKS = /["'”’“)\]）」』]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
+const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
+const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
 const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
 const SPACED_END = `[.!?۔।॥]${CLOSING_MARKS}`;
 const CJK_END = /[。！？]["'”’）」』]?[”’）」』]*/u.source;
-const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source;
+const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source + CLOSING_GUILLEMET;
 // Playback can restart after an Arabic question mark without a space. Audio chunks
 // need a word boundary there so alignment can still find the whole word.
 const CHUNK_END = new RegExp(
