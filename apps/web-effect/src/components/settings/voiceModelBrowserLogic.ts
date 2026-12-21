@@ -1,4 +1,5 @@
 import type { SpeechBenchmarkTier } from "@t3tools/contracts";
+import { speechModelMatchesSearch } from "@t3tools/client-runtime/speech-model-search";
 import { foldSearchText } from "@t3tools/shared/path";
 import { recommendSpeechModels } from "@t3tools/shared/speech";
 
@@ -115,10 +116,10 @@ export function filterSpeechModels(
     readonly sort: SpeechModelSort;
     readonly accuracyLanguage: string;
     readonly benchmarkTier: SpeechBenchmarkTier | undefined;
+    readonly locale: string;
   },
   recommendations = recommendSpeechModels(models, options.languages, options.benchmarkTier),
 ): ReadonlyArray<CoreSpeechModel> {
-  const query = foldSearchText(options.search.trim());
   const ranks = new Map([...recommendations.keys()].map((id, index) => [id, index]));
   const score = (model: CoreSpeechModel) => {
     switch (options.sort) {
@@ -139,7 +140,7 @@ export function filterSpeechModels(
       (model) =>
         options.languages.every((language) => model.languages.includes(language)) &&
         (!options.downloadedOnly || model.state === "installed") &&
-        (!query || foldSearchText(`${model.name} ${model.description}`).includes(query)),
+        speechModelMatchesSearch(model, options.search, options.locale),
     )
     .toSorted(
       (left, right) => score(left) - score(right) || modelSortOrder(left) - modelSortOrder(right),
