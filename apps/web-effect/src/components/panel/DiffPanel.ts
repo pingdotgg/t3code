@@ -1166,14 +1166,14 @@ const revealRequested = (props: DiffPanelProps, model: DiffPanelModel, diff: Sho
     ? activeFiles(model, diff).find((entry) => entry.patch.path === model.requestedPath)
     : undefined;
   if (file === undefined) return { model, commands: [] };
+  const jump = { key: file.id, id: (model.jump?.id ?? 0) + 1 };
+  // A file the folds already record as expanded leaves them, and the saved view, unchanged.
+  if (model.collapsed[file.id] === false) {
+    return { model: { ...model, revealPending: false, jump }, commands: [] };
+  }
   const collapsed = { ...model.collapsed, [file.id]: false };
   return {
-    model: {
-      ...model,
-      collapsed,
-      revealPending: false,
-      jump: { key: file.id, id: (model.jump?.id ?? 0) + 1 },
-    },
+    model: { ...model, collapsed, revealPending: false, jump },
     commands: [persistView(props, { ...model, collapsed })],
   };
 };

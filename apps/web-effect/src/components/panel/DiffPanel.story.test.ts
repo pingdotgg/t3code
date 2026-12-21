@@ -229,6 +229,17 @@ it("a tool call's diff shows the timeline's edit, opened, without a read", () =>
   // The edit is local, so its file is found and scrolled to at once.
   assert.strictEqual(s.model.revealPending, false);
   assert.strictEqual(s.model.jump?.key, "tool-call:item-1:src/a.ts");
+  // Revealing the already-expanded file again jumps without rewriting its folds, as apps/web.
+  const folds = s.model.collapsed;
+  const jumpId = s.model.jump?.id ?? 0;
+  const remembers = () =>
+    s.current.pending.filter((pending) => pending.command.name === "RememberDiffView");
+  for (const pending of remembers()) s.keepPending(pending.command);
+  const remembered = remembers().length;
+  s.send(DiffPanelMessage.RequestedRevealFile({ path: "src/a.ts", scope: "tool-call:item-1" }));
+  assert.strictEqual(s.model.collapsed, folds);
+  assert.strictEqual(s.model.jump?.id, jumpId + 1);
+  assert.lengthOf(remembers(), remembered);
 
   // Rewinding the turn discards the edit, so the panel goes back to the branch, as apps/web.
   assert.notInclude(s.current.subscriptions(), "rewound-edit");
