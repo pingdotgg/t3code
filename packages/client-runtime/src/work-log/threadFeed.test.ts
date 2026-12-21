@@ -2117,6 +2117,14 @@ describe("buildThreadFeed", () => {
     ["handoff divider before steer", "handoff", 8, undefined, true],
     ["run_interrupt_result before steer", "run_interrupt_result", 8, undefined, true],
     ["deferredWork anchor covering reply ordinal", "deferred", 1, undefined, false],
+    ["foreground html_render card before steer", "html-render", 8, undefined, false],
+    ["background html_render card started before reply", "html-render", 1, undefined, true],
+    ["late html_render card started after supersession", "html-render", 11, undefined, true],
+    ["final_answer before foreground html_render card", "html-render", 8, "final_answer", true],
+    ["foreground home_widget card before steer", "home-widget", 8, undefined, false],
+    ["foreground send_to_user card before steer", "sent-message", 8, undefined, false],
+    ["background send_to_user card started before reply", "sent-message", 1, undefined, true],
+    ["final_answer before foreground send_to_user card", "sent-message", 8, "final_answer", true],
   ] as const)(
     "matches web superseded retention on mobile for %s: retained=%s",
     (_label, kind, second, phase, retained) => {
@@ -2223,6 +2231,35 @@ describe("buildThreadFeed", () => {
               ordinal: 1,
               deferredWork: { cursor: "old-work", itemCount: 200, lastOrdinal: 200 },
             };
+          case "html-render":
+            return {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__html_render",
+              input: { title: "Chart", height: 300 },
+              output: {
+                structuredContent: {
+                  htmlRender: { attachmentId: "render-chart.html", title: "Chart", height: 300 },
+                },
+                content: [],
+              },
+            };
+          case "home-widget":
+            return {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__t3_widget_set",
+              input: { widgetId: "home-widget:1" },
+              output: { structuredContent: { widget: { id: "home-widget:1" } }, content: [] },
+            };
+          case "sent-message":
+            return {
+              ...base,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__send_to_user",
+              input: { message: "Standalone update" },
+              output: { structuredContent: { sentMessage: "Standalone update" }, content: [] },
+            };
         }
       };
       const oldReplyItem: OrchestrationV2TurnItem = {
@@ -2290,6 +2327,33 @@ describe("buildThreadFeed", () => {
         expect(
           presented.some((row) => row.type === "message" && row.message.id === "old-reply"),
         ).toBe(retained);
+        if (kind === "html-render" || kind === "home-widget" || kind === "sent-message") {
+          expect(presented.some((row) => row.type === kind)).toBe(true);
+        }
+      }
+      if (kind === "html-render" || kind === "home-widget" || kind === "sent-message") {
+        const cache = createThreadFeedCache();
+        const projectedItems = items.map((item, index) => projected(item, index));
+        const runningAttempts = [
+          { ...attempts[0]!, status: "running" as const, completedAt: null },
+        ];
+        buildThreadFeed(projectedItems.slice(0, 4), { attempts: runningAttempts, cache });
+        buildThreadFeed(projectedItems.slice(0, 5), { attempts, cache });
+        const rebuiltFeed = buildThreadFeed(projectedItems, { attempts, cache });
+        const rebuiltPresented = deriveThreadFeedPresentation(
+          rebuiltFeed,
+          { runId, status: "completed", startedAt: at(0), completedAt: at(14) },
+          new Set(),
+          new Set(),
+          null,
+          false,
+          undefined,
+          { toolCallVisibility: "showAll", revealedMessageId: null },
+        );
+        expect(
+          rebuiltPresented.some((row) => row.type === "message" && row.message.id === "old-reply"),
+        ).toBe(retained);
+        expect(rebuiltPresented.some((row) => row.type === kind)).toBe(true);
       }
     },
   );

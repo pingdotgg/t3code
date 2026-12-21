@@ -3571,6 +3571,26 @@ export function buildThreadFeed(
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
 
+  const hiddenSupersededWorkEntry = (
+    attempt: OrchestrationV2RunAttempt,
+    item: OrchestrationV2TurnItem,
+    createdAt: string,
+  ): Extract<RawThreadFeedEntry, { readonly type: "hidden-superseded-work" }> => ({
+    type: "hidden-superseded-work",
+    createdAt,
+    work: {
+      kind: "work",
+      attemptId: attempt.id,
+      attemptStatus: attempt.status,
+      attemptCompletedAt: attempt.completedAt,
+      startedAt: item.startedAt,
+      createdAt,
+      ordinal: item.ordinal,
+      hasDeferredWork: item.deferredWork !== undefined,
+      deferredWorkLastOrdinal: item.deferredWork?.lastOrdinal,
+    },
+  });
+
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
@@ -3582,21 +3602,7 @@ export function buildThreadFeed(
       const attempt = resolveAttempt(item);
       if (attempt?.status === "superseded") {
         const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-        entries.push({
-          type: "hidden-superseded-work",
-          createdAt,
-          work: {
-            kind: "work",
-            attemptId: attempt.id,
-            attemptStatus: attempt.status,
-            attemptCompletedAt: attempt.completedAt,
-            startedAt: item.startedAt,
-            createdAt,
-            ordinal: item.ordinal,
-            hasDeferredWork: item.deferredWork !== undefined,
-            deferredWorkLastOrdinal: item.deferredWork?.lastOrdinal,
-          },
-        });
+        entries.push(hiddenSupersededWorkEntry(attempt, item, createdAt));
         entryRows.push(index);
       }
       continue;
@@ -3632,22 +3638,30 @@ export function buildThreadFeed(
       continue;
     }
     const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
+    const pushStandaloneCard = (entry: RawThreadFeedEntry) => {
+      const rowEntries =
+        attempt?.status === "superseded"
+          ? [entry, hiddenSupersededWorkEntry(attempt, item, createdAt)]
+          : [entry];
+      projectedEntriesCache.set(row, { attempt, locale, entries: rowEntries });
+      for (const rowEntry of rowEntries) {
+        entries.push(rowEntry);
+        entryRows.push(index);
+      }
+    };
     const render =
       item.type === "dynamic_tool" && item.status === "completed"
         ? htmlRenderFromToolItem(item)
         : undefined;
     if (render) {
-      const entry: RawThreadFeedEntry = {
+      pushStandaloneCard({
         type: "html-render",
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         render,
-      };
-      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
+      });
       continue;
     }
     const homeWidgetId =
@@ -3655,17 +3669,14 @@ export function buildThreadFeed(
         ? homeWidgetIdFromToolItem(item)
         : undefined;
     if (homeWidgetId !== undefined) {
-      const entry: RawThreadFeedEntry = {
+      pushStandaloneCard({
         type: "home-widget",
         id: `home-widget:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         widgetId: homeWidgetId,
-      };
-      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
+      });
       continue;
     }
     const sentMessage =
@@ -3673,7 +3684,7 @@ export function buildThreadFeed(
         ? sentMessageFromToolItem(item)
         : undefined;
     if (sentMessage !== undefined) {
-      const entry: RawThreadFeedEntry = {
+      pushStandaloneCard({
         type: "sent-message",
         id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
@@ -3681,10 +3692,7 @@ export function buildThreadFeed(
         runId: item.runId,
         itemId: item.id,
         text: sentMessage,
-      };
-      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
+      });
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {

@@ -906,7 +906,10 @@ function retainedAssistantReplyEntryIds(
           entry.entry.itemType ?? entry.entry.projectedItem?.item.type,
         )) ||
         (entry.kind === "event" && turnItemCountsAsSupersededWork(entry.projectedItem.item.type)) ||
-        entry.kind === "proposed-plan")
+        entry.kind === "proposed-plan" ||
+        entry.kind === "html-render" ||
+        entry.kind === "home-widget" ||
+        entry.kind === "sent-message")
     ) {
       const item =
         entry.kind === "work"
@@ -921,7 +924,8 @@ function retainedAssistantReplyEntryIds(
         attemptCompletedAt: entry.attempt.completedAt,
         startedAt: item?.startedAt,
         createdAt: entry.createdAt,
-        ordinal: entry.kind === "proposed-plan" ? entry.historyOrdinal : item?.ordinal,
+        ordinal:
+          entry.kind === "work" || entry.kind === "event" ? item?.ordinal : entry.historyOrdinal,
         hasDeferredWork: item?.deferredWork !== undefined,
         deferredWorkLastOrdinal: item?.deferredWork?.lastOrdinal,
       });

@@ -2140,10 +2140,75 @@ describe("v2 run and attempt history", () => {
         },
         true,
       ],
+      [
+        "foreground html-render card before steer",
+        {
+          id: "html-render-fg",
+          kind: "html-render" as const,
+          createdAt: at(8),
+          historyOrdinal: 3,
+          runId,
+          attempt: supersededAttempt,
+          htmlRender: { attachmentId: "render-chart.html", title: "Chart", height: 300 },
+        },
+        false,
+      ],
+      [
+        "background html-render card started before reply",
+        {
+          id: "html-render-bg",
+          kind: "html-render" as const,
+          createdAt: at(1),
+          historyOrdinal: 3,
+          runId,
+          attempt: supersededAttempt,
+          htmlRender: { attachmentId: "render-chart.html", title: "Chart", height: 300 },
+        },
+        true,
+      ],
+      [
+        "post-steer html-render card",
+        {
+          id: "html-render-late",
+          kind: "html-render" as const,
+          createdAt: at(11),
+          historyOrdinal: 3,
+          runId,
+          attempt: supersededAttempt,
+          htmlRender: { attachmentId: "render-chart.html", title: "Chart", height: 300 },
+        },
+        true,
+      ],
+      [
+        "foreground home-widget card before steer",
+        {
+          id: "home-widget-fg",
+          kind: "home-widget" as const,
+          createdAt: at(8),
+          historyOrdinal: 3,
+          runId,
+          attempt: supersededAttempt,
+          widgetId: "home-widget:1",
+        },
+        false,
+      ],
+      [
+        "foreground sent-message card before steer",
+        {
+          id: "sent-message-fg",
+          kind: "sent-message" as const,
+          createdAt: at(8),
+          historyOrdinal: 3,
+          runId,
+          attempt: supersededAttempt,
+          text: "Standalone update",
+        },
+        false,
+      ],
     ] as const)(
       "classifies %s after a superseded reply consistently: retained=%s",
       (_label, trailingEntry, retained) => {
-        for (const visibility of ["showAll", "hideAll", "zen"] as const) {
+        for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
           const rows = deriveMessagesTimelineRows({
             toolCallVisibility: visibility,
             timelineEntries: [
@@ -2194,6 +2259,13 @@ describe("v2 run and attempt history", () => {
             supportsConversationRollback: false,
           });
           expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+          if (
+            trailingEntry.kind === "html-render" ||
+            trailingEntry.kind === "home-widget" ||
+            trailingEntry.kind === "sent-message"
+          ) {
+            expect(rows.some((row) => row.id === trailingEntry.id)).toBe(true);
+          }
         }
       },
     );
