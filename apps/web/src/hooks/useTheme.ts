@@ -483,7 +483,10 @@ function subscribe(listener: () => void): () => void {
       window.removeEventListener("storage", handleStorageChange);
     };
     // Changes made while nothing listened (e.g. since first paint) fired no event.
-    applyTheme(readSnapshot(), { suppressTransitions: true });
+    const previous = lastSnapshot;
+    const next = readSnapshot();
+    applyTheme(next, { suppressTransitions: true });
+    if (next !== previous) emitChange();
   }
 
   return () => {
