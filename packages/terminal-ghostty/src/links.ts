@@ -282,6 +282,12 @@ const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: [\w-]+ )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?(?= in(?: |$))`,
   "u",
 );
+// HLint names a Haskell file as given, before the position and severity of its hint, e.g.
+// `my dir/T.hs:2:7-9: Warning: Redundant bracket`. The path runs to the line and column, spaces included.
+const HLINT_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.l?hs:\d+:\d+(?=(?:-\d+)?: (?:Warning|Suggestion|Error): )`,
+  "u",
+);
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
 // The path runs to the line, spaces included.
 const RSPEC_RERUN_LOCATION_PATTERN = new RegExp(
@@ -1096,6 +1102,9 @@ function extractUnframedLinks(
   const sanitizerFile = separatedLine.startsWith("SUMMARY: ")
     ? SANITIZER_SUMMARY_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const hlintFile = separatedLine.includes("hs:")
+    ? HLINT_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1189,6 +1198,7 @@ function extractUnframedLinks(
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
+    (hlintFile?.[0].includes(" ") ? hlintFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
