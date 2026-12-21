@@ -120,7 +120,12 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+import {
+  attachmentPositionKey,
+  createPositionMemory,
+  PreviewPositionKey,
+  previewPositionKey,
+} from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
@@ -1515,9 +1520,11 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
   const positionKey =
-    props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
-      : null;
+    props.attachment !== undefined
+      ? attachmentPositionKey(props.environmentId, props.threadRef.threadId, props.attachment.id)
+      : relativePath !== null
+        ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+        : null;
   return (
     <PreviewPositionKey value={positionKey}>
       <FilePreviewPanelContent {...props} />
