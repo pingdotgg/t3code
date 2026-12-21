@@ -1,3 +1,4 @@
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useSyncExternalStore } from "react";
 import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -371,6 +372,7 @@ export function relocateDraftReviewComments(
   context: OrchestrationMessageContext | undefined,
   sectionId: string,
   files: ReadonlyArray<ReviewRenderableFile>,
+  repositoryPath = "",
 ): { text: string; context: OrchestrationMessageContext } | null {
   if (!context) return null;
   const moved = new Map<string, ReviewCommentContextRecord>();
@@ -378,7 +380,9 @@ export function relocateDraftReviewComments(
     if (record.kind !== "review-comment" || "payload" in record || record.sectionId !== sectionId) {
       return record;
     }
-    const file = files.find((candidate) => candidate.path === record.filePath);
+    const file = files.find(
+      (candidate) => repositoryFilePath(repositoryPath, candidate.path) === record.filePath,
+    );
     const relocated = file && relocateReviewComment(record, file.rows);
     if (!relocated) return record;
     moved.set(record.contextId, relocated);

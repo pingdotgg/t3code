@@ -143,6 +143,32 @@ function layer(input: {
 }
 
 describe("ReviewService", () => {
+  it.effect(
+    "distinguishes a missing repository from a broken Git configuration during discovery",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-discovery-" });
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+        yield* Effect.gen(function* () {
+          const review = yield* ReviewService.ReviewService;
+          assert.deepStrictEqual(yield* review.getRepositories({ cwd }), {
+            repositories: [],
+            truncated: false,
+          });
+          yield* fs.makeDirectory(`${cwd}/.git/objects`, { recursive: true });
+          yield* fs.makeDirectory(`${cwd}/.git/refs`);
+          yield* fs.writeFileString(`${cwd}/.git/HEAD`, "ref: refs/heads/main\n");
+          yield* fs.writeFileString(`${cwd}/.git/config`, "[broken\n");
+          const error = yield* review.getRepositories({ cwd }).pipe(Effect.flip);
+          assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
+          assert.deepStrictEqual((yield* review.getDiffPreview({ cwd })).sources, []);
+          yield* fs.remove(`${cwd}/.git/config`);
+          assert.lengthOf((yield* review.getRepositories({ cwd })).repositories, 1);
+        }).pipe(Effect.provide(layer({ workspaceRoot: cwd, baseDir })));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects diff preview cwd outside the configured workspace roots", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

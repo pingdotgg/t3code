@@ -34,7 +34,7 @@ export class VcsDriverRegistry extends Context.Service<
   {
     readonly get: (kind: VcsDriverKind) => Effect.Effect<VcsDriver.VcsDriver["Service"], VcsError>;
     readonly detect: (
-      input: VcsDriverResolveInput,
+      input: VcsDriverResolveInput & { readonly preserveProbeErrors?: boolean },
     ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
     readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
   }
@@ -87,16 +87,7 @@ const make = Effect.gen(function* () {
     driver: VcsDriver.VcsDriver["Service"],
     cwd: string,
   ) {
-    // Status, review and source control show a repository Git cannot read as none at all.
-    // Checkpoints need the failure, so CheckpointStore asks the driver directly.
-    const repository = yield* driver.detectRepository(cwd).pipe(
-      Effect.catchTags({
-        VcsProcessExitError: (error) =>
-          error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
-            ? Effect.succeed(null)
-            : Effect.fail(error),
-      }),
-    );
+    const repository = yield* driver.detectRepository(cwd);
     if (!repository) {
       return null;
     }
@@ -154,7 +145,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
+  const probe: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.probe")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
       const kind = normalizeDetectionKind(requestedKind);
@@ -179,10 +170,14 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
-  const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
-    detect(input).pipe(
-      Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
+  const detect = (input: VcsDriverResolveInput) =>
+    probe(input).pipe(
+      Effect.catchTags({
+        VcsProcessExitError: (error) =>
+          error.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+      }),
     );
 
   const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
@@ -206,7 +201,13 @@ const make = Effect.gen(function* () {
 
   return VcsDriverRegistry.of({
     get,
-    detect: detectOrNone,
+    detect: Effect.fn("VcsDriverRegistry.detect")((input) =>
+      input.preserveProbeErrors
+        ? probe(input)
+        : detect(input).pipe(
+            Effect.catchTags({ VcsRepositoryDetectionError: () => Effect.succeed(null) }),
+          ),
+    ),
     resolve,
   });
 });

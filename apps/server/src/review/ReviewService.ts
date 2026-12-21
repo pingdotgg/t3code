@@ -103,7 +103,25 @@ export const make = Effect.gen(function* () {
     "ReviewService.getRepositories",
   )(function* (input) {
     yield* assertWorkspaceBoundCwd("ReviewService.getRepositories", input.cwd);
-    const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+    const handle = yield* vcsRegistry
+      .detect({
+        cwd: input.cwd,
+        requestedKind: "auto",
+        preserveProbeErrors: true,
+      })
+      .pipe(
+        Effect.catchTags({
+          VcsProcessExitError: (cause) =>
+            Effect.fail(
+              new VcsRepositoryDetectionError({
+                operation: "ReviewService.getRepositories",
+                cwd: input.cwd,
+                detail: "Could not check the workspace for a Git repository.",
+                cause,
+              }),
+            ),
+        }),
+      );
     if (handle?.kind !== "git") return { repositories: [], truncated: false };
     return yield* git.getReviewRepositories(input);
   });

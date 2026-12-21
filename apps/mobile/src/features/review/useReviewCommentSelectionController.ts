@@ -6,6 +6,7 @@ import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Result from "effect/Result";
 
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
@@ -165,9 +166,7 @@ export function useReviewCommentSelectionController(input: {
       return;
     }
 
-    const filePath = input.repositoryPath
-      ? input.repositoryPath + "/" + target.filePath
-      : target.filePath;
+    const filePath = repositoryFilePath(input.repositoryPath ?? "", target.filePath);
     if (selectionMode === "file") {
       const anchor = {
         sectionId: selectedSection.id,

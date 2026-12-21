@@ -242,11 +242,11 @@ export function useReviewSections(input: {
     if (!enabled) {
       return;
     }
+    repositoriesQuery.refresh();
     if (selectedSection?.kind === "turn") {
       activeTurnDiff.refresh();
       if (!repositoryFailureVisible) return;
     }
-    repositoriesQuery.refresh();
     if (environmentId !== undefined && reviewCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"

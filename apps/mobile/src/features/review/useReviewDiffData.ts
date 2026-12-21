@@ -328,17 +328,18 @@ export function useReviewDiffData(input: {
       draftContext,
       selectedSectionId,
       parsedDiff.files,
+      repositoryPath,
     );
     if (!moved) return;
     setComposerDraftContext(threadKey, moved.context);
     setComposerDraftText(threadKey, moved.text);
-  }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
+  }, [draftContext, draftMessage, parsedDiff, repositoryPath, selectedSectionId, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
     }
-    const prefix = input.repositoryPath ? input.repositoryPath + "/" : "";
+    const prefix = repositoryPath ? repositoryPath + "/" : "";
     return inlineReviewComments
       .filter(
         (comment) => comment.sectionId === selectedSectionId && comment.text.trim().length > 0,
@@ -348,7 +349,7 @@ export function useReviewDiffData(input: {
           ? { ...comment, filePath: comment.filePath.slice(prefix.length) }
           : comment,
       );
-  }, [inlineReviewComments, selectedSectionId, input.repositoryPath]);
+  }, [inlineReviewComments, selectedSectionId, repositoryPath]);
   const { includePath } = input;
   const shownDiff = useMemo(
     () => filterPullRequestTestFiles(parsedDiff, hideTestFiles, includePath),

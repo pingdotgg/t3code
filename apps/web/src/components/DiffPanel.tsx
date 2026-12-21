@@ -468,7 +468,10 @@ export default function DiffPanel({
     })),
     ...trackedRepositories
       .filter((repository) => repository.cwd !== activeCwd && !submoduleCwds.has(repository.cwd))
-      .map((repository) => ({ ...repository, path: "" })),
+      .map((repository) => {
+        const folder = workspaceRelativeFilePath(repository.cwd, activeCwd);
+        return { ...repository, path: folder === "." ? "" : (folder ?? "") };
+      }),
   ];
   const savedGitRepository = gitRepositories.find(
     (repository) =>
