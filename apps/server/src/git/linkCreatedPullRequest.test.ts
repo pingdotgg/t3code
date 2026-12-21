@@ -21,6 +21,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -180,4 +181,152 @@ describe("linkCreatedPullRequest", () => {
       url: "http://forge.example:3000/acme/web/pulls/7",
     });
   });
+
+  it.effect("skips unneeded lookups when no PR is created or the URL already parses", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+
+      yield* projects.create({
+        commandId: CommandId.make("command:project:create"),
+        projectId: PROJECT_ID,
+        title: "Project",
+        workspaceRoot: "/workspace/project",
+      });
+      yield* enrichment.readRepositoryIdentity("/workspace/project");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:thread:create"),
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        title: "Thread",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const runCounted = (
+        input: Parameters<typeof linkCreatedPullRequest>[0],
+      ): Effect.Effect<{ thread: number; project: number; identity: number }> => {
+        const counts = { thread: 0, project: 0, identity: 0 };
+        return linkCreatedPullRequest(input).pipe(
+          Effect.provideService(Orchestrator.OrchestratorV2, {
+            ...orchestrator,
+            getThreadShell: (threadId) => {
+              counts.thread += 1;
+              return orchestrator.getThreadShell(threadId);
+            },
+          }),
+          Effect.provideService(ProjectService.ProjectService, {
+            ...projects,
+            getShell: (projectId) => {
+              counts.project += 1;
+              return projects.getShell(projectId);
+            },
+          }),
+          Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+            ...identities,
+            resolve: (cwd) => {
+              counts.identity += 1;
+              return identities.resolve(cwd);
+            },
+          }),
+          Effect.as(counts),
+        );
+      };
+
+      let commandIdCalls = 0;
+      const unusedCommandId = () =>
+        Effect.sync(() => {
+          commandIdCalls += 1;
+          return CommandId.make(`server:pr-created-link:unused-${commandIdCalls}`);
+        });
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({ status: "skipped_not_requested" }),
+          cwd: "/work/project",
+          commandId: unusedCommandId(),
+        }),
+      ).toEqual({ thread: 0, project: 0, identity: 0 });
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({ status: "created", url: "https://github.com/t3tools/t3code/pull/9" }),
+          cwd: "/work/project",
+          commandId: unusedCommandId(),
+        }),
+      ).toEqual({ thread: 0, project: 0, identity: 0 });
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({ status: "opened_existing", number: 9 }),
+          cwd: "/work/project",
+          commandId: unusedCommandId(),
+        }),
+      ).toEqual({ thread: 0, project: 0, identity: 0 });
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({
+            status: "created",
+            number: 42,
+            url: "https://github.com/t3tools/t3code/pull/42",
+          }),
+          cwd: "/work/project",
+          commandId: Effect.succeed(CommandId.make("server:pr-created-link:counted-1")),
+        }),
+      ).toEqual({ thread: 1, project: 0, identity: 0 });
+
+      expect(
+        yield* runCounted({
+          threadId: ThreadId.make("missing-thread"),
+          result: prResult({
+            status: "opened_existing",
+            number: 42,
+            url: "https://github.com/t3tools/t3code/pull/42",
+          }),
+          cwd: "/work/project",
+          commandId: unusedCommandId(),
+        }),
+      ).toEqual({ thread: 1, project: 0, identity: 0 });
+
+      expect(commandIdCalls).toBe(0);
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({ status: "created", number: 7, url: "https://ghe.internal/x/7" }),
+          cwd: "/work/tracked",
+          commandId: Effect.succeed(CommandId.make("server:pr-created-link:counted-2")),
+        }),
+      ).toEqual({ thread: 1, project: 0, identity: 1 });
+
+      expect(
+        yield* runCounted({
+          threadId: THREAD_ID,
+          result: prResult({ status: "created", number: 8, url: "https://ghe.internal/x/8" }),
+          cwd: "/work/no-remote",
+          commandId: Effect.succeed(CommandId.make("server:pr-created-link:counted-3")),
+        }),
+      ).toEqual({ thread: 1, project: 1, identity: 1 });
+
+      const linked = (yield* orchestrator.getThreadShell(THREAD_ID))?.pullRequests ?? [];
+      expect(linked.map((pr) => [pr.host, pr.repository, pr.number])).toEqual([
+        ["github.com", "t3tools/t3code", 42],
+        ["github.acme.test", "platform/tracked", 7],
+        ["github.acme.test", "platform/api", 8],
+      ]);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

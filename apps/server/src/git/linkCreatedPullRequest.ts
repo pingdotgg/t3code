@@ -72,19 +72,24 @@ export const linkCreatedPullRequest: <E>(input: {
     readonly result: Pick<GitRunStackedActionResult, "pr">;
     readonly commandId: Effect.Effect<CommandId, E>;
   }) {
-    const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const { status, number, url } = input.result.pr;
+    if ((status !== "created" && status !== "opened_existing") || number === undefined || !url) {
+      return;
+    }
     const engine = yield* Orchestrator.OrchestratorV2;
-    const projects = yield* ProjectService.ProjectService;
     const thread = yield* engine
       .getThreadShell(input.threadId)
       .pipe(Effect.map(Option.fromNullishOr));
     if (Option.isNone(thread)) return;
-    const project = Option.getOrUndefined(yield* projects.getShell(thread.value.projectId));
-    const key = createdPullRequestKey(
-      input.result,
-      (yield* identities.resolve(input.cwd).pipe(Effect.orElseSucceed(() => null))) ??
-        project?.repositoryIdentity,
-    );
+    let key = createdPullRequestKey(input.result, null);
+    if (key === null) {
+      const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const projects = yield* ProjectService.ProjectService;
+      const identity =
+        (yield* identities.resolve(input.cwd).pipe(Effect.orElseSucceed(() => null))) ??
+        Option.getOrUndefined(yield* projects.getShell(thread.value.projectId))?.repositoryIdentity;
+      key = createdPullRequestKey(input.result, identity);
+    }
     if (key === null) return;
     const commandId = yield* input.commandId;
     yield* engine
