@@ -84,11 +84,11 @@ function PdfPreviewSession(props: {
     };
   }, []);
   const retry = async () => {
-    setRetrying(true);
     if (props.onRetry) {
       props.onRetry();
       return;
     }
+    setRetrying(true);
     const next = await props.refreshUri?.().catch(() => null);
     if (closed.current) return;
     setRetrying(false);
