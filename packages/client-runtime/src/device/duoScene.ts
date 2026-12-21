@@ -191,6 +191,33 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
       root.updateMatrixWorld(true);
       camera.updateMatrixWorld(true);
       ray.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), camera);
+      const hit = ray.intersectObject(root, true)[0];
+      if (hit?.uv && hit.face && hit.object instanceof Mesh) {
+        const panel: DuoPanelId | null = surfaces[1].includes(hit.object)
+          ? 1
+          : surfaces[3].includes(hit.object)
+            ? 3
+            : null;
+        if (panel && panel === screen.screenId) {
+          const indices = [hit.face.a, hit.face.b, hit.face.c] as const;
+          const positions = hit.object.geometry.getAttribute("position");
+          const triangle = new Triangle(
+            ...(indices.map((index) =>
+              new Vector3()
+                .fromBufferAttribute(positions, index)
+                .applyMatrix4(hit.object.matrixWorld),
+            ) as [Vector3, Vector3, Vector3]),
+          );
+          const hitUvs = hit.object.geometry.getAttribute("uv");
+          const uv = indices.map((index) => new Vector2().fromBufferAttribute(hitUvs, index)) as [
+            Vector2,
+            Vector2,
+            Vector2,
+          ];
+          captured = { panel, triangle, uv, plane: triangle.getPlane(new Plane()), key };
+          return duoRawPoint(panel, hit.uv.x, 1 - hit.uv.y);
+        }
+      }
       if (extend && captured?.key === key) {
         const point = ray.ray.intersectPlane(captured.plane, new Vector3());
         const bary = point ? captured.triangle.getBarycoord(point, new Vector3()) : null;
@@ -202,29 +229,7 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
           .addScaledVector(captured.uv[2], bary.z);
         return duoRawPoint(captured.panel, uv.x, 1 - uv.y);
       }
-      const hit = ray.intersectObject(root, true)[0];
-      if (!hit?.uv || !hit.face || !(hit.object instanceof Mesh)) return null;
-      const panel: DuoPanelId | null = surfaces[1].includes(hit.object)
-        ? 1
-        : surfaces[3].includes(hit.object)
-          ? 3
-          : null;
-      if (!panel || panel !== screen.screenId) return null;
-      const indices = [hit.face.a, hit.face.b, hit.face.c] as const;
-      const positions = hit.object.geometry.getAttribute("position");
-      const triangle = new Triangle(
-        ...(indices.map((index) =>
-          new Vector3().fromBufferAttribute(positions, index).applyMatrix4(hit.object.matrixWorld),
-        ) as [Vector3, Vector3, Vector3]),
-      );
-      const hitUvs = hit.object.geometry.getAttribute("uv");
-      const uv = indices.map((index) => new Vector2().fromBufferAttribute(hitUvs, index)) as [
-        Vector2,
-        Vector2,
-        Vector2,
-      ];
-      captured = { panel, triangle, uv, plane: triangle.getPlane(new Plane()), key };
-      return duoRawPoint(panel, hit.uv.x, 1 - hit.uv.y);
+      return null;
     },
     dispose() {
       for (const [mesh, material] of originals) mesh.material = material;

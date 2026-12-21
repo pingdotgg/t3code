@@ -72,3 +72,31 @@ it("maps active display input through hardware mounting and blocks rear, inactiv
   expect(duoRawPoint(1, 0.2, 0.7)).toEqual({ x: 0.2, y: 0.7 });
   scene.dispose();
 });
+
+it("raycasts active folded inner displays across the hinge before plane fallback", () => {
+  const { scene, camera, innerLeft, innerRight } = fixture();
+  const screen = { width: 2007, height: 2853, orientation: "portrait" as const, screenId: 3 };
+  const key = duoDisplayKey(screen);
+  const project = (mesh: Mesh, localPoint: Vector3) => {
+    scene.root.updateMatrixWorld();
+    const ndc = mesh.localToWorld(localPoint.clone()).project(camera);
+    return { x: (ndc.x + 1) / 2, y: (1 - ndc.y) / 2 };
+  };
+  for (const angle of [120, 90, 60]) {
+    scene.cancelInput();
+    scene.setAngle(angle);
+    const start = project(innerLeft, new Vector3(-0.5, 0, 0.06));
+    const target = project(innerRight, new Vector3(0.5, 0, 0.06));
+    expect(scene.screenPoint(start.x, start.y, camera, screen, key)).toEqual(
+      expect.objectContaining({ x: expect.closeTo(0.5, 5), y: expect.closeTo(0.75, 5) }),
+    );
+    const dragged = scene.screenPoint(target.x, target.y, camera, screen, key, true);
+    expect(dragged?.x).toBeCloseTo(0.5, 5);
+    expect(dragged?.y).toBeCloseTo(0.25, 5);
+    const offEdge = project(innerRight, new Vector3(1.2, 0, 0.06));
+    const extended = scene.screenPoint(offEdge.x, offEdge.y, camera, screen, key, true);
+    expect(extended?.x).toBeCloseTo(0.5, 4);
+    expect(extended?.y).toBeCloseTo(-0.1, 4);
+  }
+  scene.dispose();
+});
