@@ -254,9 +254,9 @@ const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 const BASH_SPACED_SCRIPT_PATTERN =
   /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 // Lua does not quote a script path with spaces in an error, after the program, or in a traceback,
-// e.g. `lua: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
+// e.g. `lua: my dir/t.lua:2: boom`, `luajit: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
 const LUA_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?:luac?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
+  String.raw`^(?:lua(?:c|jit)?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
   "du",
 );
 // Icarus Verilog does not quote paths with spaces either, e.g. `my dir/bad.v:3: syntax error`.
