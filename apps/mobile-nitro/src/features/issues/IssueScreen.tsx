@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
   IssueComment,
@@ -46,7 +47,12 @@ import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import {
+  closedAgo,
+  formatCompactRelativeTime,
+  formatRelativeTimeSentence,
+  openedAgo,
+} from "@t3tools/client-runtime/relative-time";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type IssueParams,
@@ -58,6 +64,7 @@ import {
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
@@ -191,6 +198,9 @@ function Identity(props: Rows["identity"]) {
   const { params } = useIssueContext();
   const { detail, access } = props;
   const { nowMs } = props;
+  const age = detail.closedAt
+    ? formatRelativeTimeSentence(detail.closedAt, closedAgo, m, nowMs)
+    : formatRelativeTimeSentence(detail.createdAt, openedAgo, m, nowMs);
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
@@ -215,11 +225,11 @@ function Identity(props: Rows["identity"]) {
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-          {detail.closedAt
-            ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
-            : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
-        </Text>
+        {age ? (
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+            {age}
+          </Text>
+        ) : null}
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -526,10 +536,7 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      item={{
-        subject: props.detail.url,
-        issue: { ...input, host: params.host ?? props.detail.host },
-      }}
+      item={workflowRunsAboutIssue({ ...input, host: params.host }, props.detail)}
       headingSize={16}
       paddingBottom={20}
     />
@@ -591,7 +598,7 @@ function CommentRow(props: Rows["comment"]) {
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.tertiary}>
-            {relativeTime(comment.createdAt, props.nowMs)}
+            {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
@@ -627,6 +634,7 @@ function EventRow(props: Rows["event"]) {
         scope: target.repository,
         issueKey: String(target.number),
         title: `#${target.number}`,
+        url: target.url,
       });
     else if (sameHost)
       navigation.push("PullRequest", {
@@ -658,7 +666,7 @@ function EventRow(props: Rows["event"]) {
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
       <Text fontSize={11} color={theme.tertiary}>
-        {relativeTime(event.createdAt, props.nowMs)}
+        {formatCompactRelativeTime(event.createdAt, m, props.nowMs)}
       </Text>
     </View>
   );
@@ -746,7 +754,8 @@ export function IssueScreen() {
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);
@@ -918,7 +927,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     return failure;
   };
 
-  const url = detail?.url;
+  const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
     ...(access?.edit
       ? [
@@ -1044,7 +1053,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                   ? m(msg("Leave a comment"))
                   : (access?.blocked ?? m(msg("You cannot comment here.")))
               }
-              bottomInset={insets.bottom}
+              bottomInset={bottomInset}
               onSend={sendComment}
             />
           </KeyboardInset>

@@ -56,13 +56,14 @@ export function offerablePromptSuggestion(
 
 /**
  * Runs at most one prediction per thread in `scope`. A newer turn's prediction interrupts the
- * one it supersedes, so a slow older result never replaces the newer suggestion.
+ * one it supersedes. Pass null to cancel it when the new turn needs no prediction.
  */
 export const makeLatestPromptSampler = (scope: Scope.Scope, failureLog: string) => {
   const running = new Map<string, Fiber.Fiber<void>>();
-  return Effect.fnUntraced(function* <E>(threadId: string, sample: Effect.Effect<void, E>) {
+  return Effect.fnUntraced(function* <E>(threadId: string, sample: Effect.Effect<void, E> | null) {
     const previous = running.get(threadId);
     if (previous !== undefined) yield* Fiber.interrupt(previous).pipe(Effect.forkDetach);
+    if (sample === null) return;
     const fiber: Fiber.Fiber<void> = yield* sample.pipe(
       // Provider errors can carry response text, so only the tag is logged.
       Effect.catchCause((cause) => Effect.logDebug(failureLog, { error: causeErrorTag(cause) })),
