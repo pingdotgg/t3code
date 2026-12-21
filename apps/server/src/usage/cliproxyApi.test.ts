@@ -223,7 +223,7 @@ describe("CLIProxyAPI built-in management API", () => {
 
   it.effect("keeps usage and relative reset times when the credits endpoint fails", () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-09-06T16:00:00Z"));
+      yield* TestClock.setTime(1788710400000);
       const test = fixture({
         upstream: (request) =>
           request.url?.endsWith("rate-limit-reset-credits")

@@ -309,7 +309,8 @@ const CODEX_HUB: HubProvider = {
             resetsAt:
               window.reset_at ??
               (isResetDelay(window.reset_after_seconds)
-                ? Date.parse(checkedAt) / 1000 + window.reset_after_seconds
+                ? DateTime.toEpochMillis(DateTime.makeUnsafe(checkedAt)) / 1000 +
+                  window.reset_after_seconds
                 : null),
             ...(window.limit_window_seconds === undefined
               ? {}
