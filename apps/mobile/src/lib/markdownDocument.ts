@@ -94,6 +94,21 @@ export function decodeHtmlEntities(value: string): string {
   );
 }
 
+const SCRIPT_SIGN_ENTITIES: Readonly<Record<string, string>> = { minus: "\u2212", plus: "+" };
+
+// Single pass: `&amp;minus;` decodes to literal `&minus;`, which stays unconverted.
+function decodeScriptText(value: string): string {
+  return value.replace(
+    /&(?:(minus|plus)|#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
+    (entity, sign: string | undefined) =>
+      sign === undefined
+        ? decodeHtmlEntities(entity)
+        : Object.hasOwn(SCRIPT_SIGN_ENTITIES, sign)
+          ? SCRIPT_SIGN_ENTITIES[sign]!
+          : entity,
+  );
+}
+
 const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 
 function attribute(tag: string, name: string): string | null {
@@ -343,7 +358,7 @@ export function markdownHtmlContent(
       ? scriptPair(
           match[0],
           closing[0],
-          decodeHtmlEntities(content.slice(match.index + match[0].length, closing.index)),
+          decodeScriptText(content.slice(match.index + match[0].length, closing.index)),
         )
       : null;
     if (scripted !== null) {

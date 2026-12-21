@@ -17,6 +17,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  markdownWithHtmlScriptNumbers,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
@@ -32,6 +33,43 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
   expect(
     markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
   ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
+
+describe("markdownWithHtmlScriptNumbers", () => {
+  it("converts numeric sup and sub tags while preserving code, comments, attributes, and non-numeric markup", () => {
+    const markdown = [
+      "Cache holds 10<sup>6</sup> entries and H<sub>2</sub>O.",
+      "Signed: 10<sup>-3</sup>, 10<sup>&minus;3</sup>, 10<sup>&plus;2</sup>, 10<sup>&#54;</sup>, x<SUB>12</SUB>.",
+      'Unchanged: 10<sup>&amp;minus;3</sup>, 10<sup>&MINUS;3</sup>, note<sup>[2](#n2)</sup>, note<sup><a href="#n2">2</a></sup>, Q<sup>th</sup>, 10<sup>6</sub>, 10<sup/>6</sup>, 10\\<sup>6</sup>.',
+      "In link and table: [10<sup>6</sup> rows](https://example.com) and | 10<sup>6</sup> |.",
+      'In attributes: <a title="10<sup>6</sup>" href="https://example.com">10<sup>6</sup></a> and <img alt="10<sup>6</sup>" src="/a.png">.',
+      "In code: `10<sup>6</sup>`, `` `10<sup>6</sup>` ``, and `multi\n10<sup>6</sup>\nline`.",
+      "<!-- 10<sup>6</sup> -->",
+      "```html",
+      "10<sup>6</sup>",
+      "```",
+      "    10<sup>6</sup>",
+    ].join("\n");
+    const expected = [
+      "Cache holds 10⁶ entries and H₂O.",
+      "Signed: 10⁻³, 10⁻³, 10⁺², 10⁶, x₁₂.",
+      'Unchanged: 10<sup>&amp;minus;3</sup>, 10<sup>&MINUS;3</sup>, note<sup>[2](#n2)</sup>, note<sup><a href="#n2">2</a></sup>, Q<sup>th</sup>, 10<sup>6</sub>, 10<sup/>6</sup>, 10\\<sup>6</sup>.',
+      "In link and table: [10⁶ rows](https://example.com) and | 10⁶ |.",
+      'In attributes: <a title="10<sup>6</sup>" href="https://example.com">10⁶</a> and <img alt="10<sup>6</sup>" src="/a.png">.',
+      "In code: `10<sup>6</sup>`, `` `10<sup>6</sup>` ``, and `multi\n10<sup>6</sup>\nline`.",
+      "<!-- 10<sup>6</sup> -->",
+      "```html",
+      "10<sup>6</sup>",
+      "```",
+      "    10<sup>6</sup>",
+    ].join("\n");
+    expect(markdownWithHtmlScriptNumbers(markdown)).toBe(expected);
+    for (const nativeAutolinks of [true, false]) {
+      expect(preparedMarkdown("10<sup>6</sup> and H<sub>2</sub>O", nativeAutolinks)).toBe(
+        "10⁶ and H₂O",
+      );
+    }
+  });
 });
 
 describe("markdownWithNativeAutolinks", () => {
@@ -374,6 +412,15 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "numeric superscripts, subscripts, and an HTML comment": [
+      "Cache holds 10<sup>6</sup> entries and H<sub>2</sub>O.",
+      "Timeout is 10<sup>&minus;3</sup> s and [10<sup>6</sup> rows](https://example.com).",
+      "See `10<sup>6</sup>`, note<sup>[2](#n2)</sup>, and <!-- 10<sup>6</sup> -->.",
+    ].join("\n\n"),
+    "an HTML comment an earlier block leaves open": [
+      "Note <!-- open comment",
+      "10<sup>6</sup> stays literal --> and 10<sup>6</sup> converts.",
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -384,7 +431,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );

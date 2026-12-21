@@ -1,4 +1,5 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -69,6 +70,23 @@ function cached<T>(compute: (markdown: string) => T) {
     }
     return value;
   };
+}
+
+function closingBacktickRun(text: string, afterOpen: number, ticks: number): number {
+  const delim = "`".repeat(ticks);
+  let searchFrom = afterOpen;
+  while (searchFrom < text.length) {
+    const candidate = text.indexOf(delim, searchFrom);
+    if (candidate < 0) return -1;
+    if (
+      (candidate === afterOpen || text[candidate - 1] !== "`") &&
+      text[candidate + ticks] !== "`"
+    ) {
+      return candidate;
+    }
+    searchFrom = candidate + 1;
+  }
+  return -1;
 }
 
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
@@ -156,20 +174,7 @@ function multilineFileLinks(
     }
     let ticks = 1;
     while (tickStart + ticks < markdown.length && markdown[tickStart + ticks] === "`") ticks += 1;
-    const delim = "`".repeat(ticks);
-    let searchFrom = tickStart + ticks;
-    let close = -1;
-    while (searchFrom < markdown.length) {
-      const candidate = markdown.indexOf(delim, searchFrom);
-      if (candidate < 0) break;
-      const beforeOk = candidate === tickStart + ticks || markdown[candidate - 1] !== "`";
-      const afterOk = markdown[candidate + ticks] !== "`";
-      if (beforeOk && afterOk) {
-        close = candidate;
-        break;
-      }
-      searchFrom = candidate + 1;
-    }
+    const close = closingBacktickRun(markdown, tickStart + ticks, ticks);
     if (close < 0) {
       closed = false;
       pos = tickStart + ticks;
@@ -332,6 +337,10 @@ const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_OPEN = /<img\b/iy;
+const HTML_TAG_OPEN = /<\/?[a-z][a-z0-9-]*(?=[\s/>])/iy;
+const HTML_SCRIPT_OPEN = /^<(sup|sub)(?=[\s/>])/i;
+const HTML_SCRIPT_CLOSE = /<\/(sup|sub)[ \t]*>/iy;
+const HTML_SCRIPT_MAYBE = /<su[bp][\s/>]/i;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 /** `indent` is the content column of the list item a fence opened in. */
@@ -406,21 +415,38 @@ function decodeHtmlAttr(value: string): string {
   );
 }
 
+const SCRIPT_SIGN_ENTITIES: Readonly<Record<string, string>> = { minus: "\u2212", plus: "+" };
+
+// Single pass: `&amp;minus;` decodes to literal `&minus;`, which stays unconverted.
+function decodeScriptText(value: string): string {
+  return value.replace(
+    /&(?:(minus|plus)|#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
+    (entity, sign: string | undefined) =>
+      sign === undefined
+        ? decodeHtmlAttr(entity)
+        : Object.hasOwn(SCRIPT_SIGN_ENTITIES, sign)
+          ? SCRIPT_SIGN_ENTITIES[sign]!
+          : entity,
+  );
+}
+
 /**
- * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
+ * The HTML tag starting at `start`, through the `>` that closes it. A quoted attribute value
  * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
  */
-function htmlImgTagAt(text: string, start: number): string | null {
-  HTML_IMG_OPEN.lastIndex = start;
-  if (!HTML_IMG_OPEN.test(text)) return null;
+function htmlTagAt(text: string, start: number, open: RegExp = HTML_TAG_OPEN): string | null {
+  open.lastIndex = start;
+  if (!open.test(text)) return null;
   let quote: string | null = null;
   let afterEquals = false;
-  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
+  for (let index = open.lastIndex; index < text.length; index += 1) {
     const ch = text[index]!;
     if (quote !== null) {
       if (ch === quote) quote = null;
     } else if (ch === ">") {
       return text.slice(start, index + 1);
+    } else if (ch === "<") {
+      return null;
     } else if ((ch === '"' || ch === "'") && afterEquals) {
       quote = ch;
     } else if (ch !== " " && ch !== "\t") {
@@ -428,6 +454,10 @@ function htmlImgTagAt(text: string, start: number): string | null {
     }
   }
   return null;
+}
+
+function htmlImgTagAt(text: string, start: number): string | null {
+  return htmlTagAt(text, start, HTML_IMG_OPEN);
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -1011,6 +1041,97 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
+function scriptPairAt(
+  line: string,
+  openEnd: number,
+  tag: string,
+): { readonly text: string; readonly end: number } | null {
+  const open = HTML_SCRIPT_OPEN.exec(tag);
+  if (open === null || /\/\s*>$/.test(tag)) return null;
+  const closeStart = line.indexOf("<", openEnd);
+  if (closeStart < openEnd) return null;
+  HTML_SCRIPT_CLOSE.lastIndex = closeStart;
+  const close = HTML_SCRIPT_CLOSE.exec(line);
+  if (close === null || close[1]!.toLowerCase() !== open[1]!.toLowerCase()) return null;
+  const text = scriptNumber(open[1]!, decodeScriptText(line.slice(openEnd, closeStart)));
+  return text === null ? null : { text, end: closeStart + close[0].length };
+}
+
+function htmlScriptNumbers(markdown: string): {
+  readonly markdown: string;
+  readonly closed: boolean;
+} {
+  if (!HTML_SCRIPT_MAYBE.test(markdown)) {
+    return { markdown, closed: !/<!--(?![\s\S]*-->)/.test(markdown) };
+  }
+  const scan = mediaScanSource(markdown);
+  let out = "";
+  let cursor = 0;
+  let inComment = false;
+  visitMarkdownLines(scan, (line, start, code) => {
+    if (code) return;
+    let pos = 0;
+    if (inComment) {
+      const commentEnd = line.indexOf("-->");
+      if (commentEnd < 0) return;
+      inComment = false;
+      pos = commentEnd + 3;
+    }
+    if (pos === 0 && !HTML_SCRIPT_MAYBE.test(line) && !line.includes("<!--")) return;
+    const source = scan === markdown ? line : markdown.slice(start, start + line.length);
+    let lineOut = "";
+    let lineCursor = 0;
+    while (pos < line.length) {
+      const ch = line[pos]!;
+      if (ch === "`" && !isEscapedAt(line, pos)) {
+        let ticks = 1;
+        while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
+        const close = closingBacktickRun(line, pos + ticks, ticks);
+        pos = close >= 0 ? close + ticks : pos + ticks;
+        continue;
+      }
+      if (ch === "<" && !isEscapedAt(line, pos)) {
+        if (line.startsWith("<!--", pos)) {
+          const commentEnd = line.indexOf("-->", pos + 2);
+          if (commentEnd < 0) {
+            inComment = true;
+            break;
+          }
+          pos = commentEnd + 3;
+          continue;
+        }
+        const tag = htmlTagAt(line, pos);
+        if (tag !== null) {
+          const openEnd = pos + tag.length;
+          const pair = scriptPairAt(line, openEnd, tag);
+          if (pair !== null) {
+            lineOut += source.slice(lineCursor, pos) + pair.text;
+            lineCursor = pair.end;
+            pos = pair.end;
+            continue;
+          }
+          pos = openEnd;
+          continue;
+        }
+      }
+      pos += 1;
+    }
+    if (lineCursor > 0) {
+      out += markdown.slice(cursor, start) + lineOut + source.slice(lineCursor);
+      cursor = start + line.length;
+    }
+  });
+  return {
+    markdown: cursor === 0 ? markdown : out + markdown.slice(cursor),
+    closed: !inComment,
+  };
+}
+
+/** Numeric `<sup>`/`<sub>` pairs outside code as Unicode script digits, matching apps/mobile. */
+export const markdownWithHtmlScriptNumbers = cached(
+  (markdown: string): string => htmlScriptNumbers(markdown).markdown,
+);
+
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
@@ -1023,7 +1144,7 @@ function wholePreparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
@@ -1032,8 +1153,14 @@ function wholePreparedMarkdown(
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string) => {
+    const scripted = htmlScriptNumbers(block);
+    const linked = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
+      fileLink,
+    );
+    return { markdown: linked.markdown, closed: scripted.closed && linked.closed };
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
