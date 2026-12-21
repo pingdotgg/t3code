@@ -461,6 +461,7 @@ function launchdManager(input: {
     ],
     // Stopping the agent from inside it kills the caller before bootstrap runs.
     // `kickstart -k` replaces the loaded agent atomically inside launchd without unloading it.
+    // It keeps the loaded definition, so a rewritten plist (e.g. PATH) applies at the next load.
     handoff: {
       prepare: [enable],
       restart: [
