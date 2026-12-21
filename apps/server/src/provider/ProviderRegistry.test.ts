@@ -1,3 +1,4 @@
+import { usageRoutes } from "@t3tools/provider-core/server/usageLimits";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -3636,7 +3637,9 @@ it.layer(
         });
         yield* fileSystem.writeFileString(
           path.join(configDir, "settings.json"),
-          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } }),
+          JSON.stringify({
+            env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317/tenant-a" },
+          }),
         );
         const stateDir = yield* fileSystem.makeTempDirectoryScoped();
         yield* fileSystem.makeDirectory(path.join(stateDir, ".claude"));
@@ -3662,6 +3665,11 @@ it.layer(
         );
         // A persisted launch failure must not inherit the CLI subscription's weekly limit.
         assert.isUndefined(status.usageLimits);
+        assert.strictEqual(
+          usageRoutes.get(status.auth),
+          "https://hub.example.ts.net:8317/tenant-a",
+        );
+        assert.isFalse(JSON.stringify(status).includes("tenant-a"));
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");

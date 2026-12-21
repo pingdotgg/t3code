@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
+import { usageRoutes } from "./usageLimits.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
@@ -652,12 +653,22 @@ describe("makeManagedServerProvider", () => {
             windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 }],
           },
         };
-        const gateway = (endpoint: string): ServerProvider => ({
-          ...refreshedSnapshot,
-          driver: native.driver,
-          instanceId: native.instanceId,
-          auth: { status: "authenticated", type: "customEndpoint", endpoint },
-        });
+        const gateway = (path: string, user: string): ServerProvider => {
+          const auth: ServerProvider["auth"] = {
+            status: "authenticated",
+            type: "customEndpoint",
+            endpoint: "https://proxy.example",
+            email: user + "@example.com",
+            workspaceId: user,
+          };
+          usageRoutes.set(auth, "https://proxy.example/" + path);
+          return {
+            ...refreshedSnapshot,
+            driver: native.driver,
+            instanceId: native.instanceId,
+            auth,
+          };
+        };
         const route = yield* Ref.make(native);
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
@@ -670,14 +681,28 @@ describe("makeManagedServerProvider", () => {
           refreshInterval: "1 hour",
         });
         yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
-        yield* Ref.set(route, gateway("https://one.example"));
+        yield* Ref.set(route, gateway("tenant-a", "alice"));
         assert.isUndefined((yield* provider.refresh).usageLimits);
         const windows = [
           { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
         ] as const;
         yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
+        yield* Ref.set(route, gateway("tenant-a", "carol"));
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
-        yield* Ref.set(route, gateway("https://two.example"));
+        yield* Ref.set(route, {
+          ...refreshedSnapshot,
+          driver: native.driver,
+          instanceId: native.instanceId,
+          status: "warning",
+          auth: { status: "unknown" },
+        });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        yield* Ref.set(route, gateway("tenant-a", "bob"));
+        yield* provider.refreshUsage!();
+        const changedLogin = yield* provider.getSnapshot;
+        assert.deepStrictEqual(changedLogin.usageLimits?.windows, windows);
+        assert.strictEqual(changedLogin.auth.workspaceId, "bob");
+        yield* Ref.set(route, gateway("tenant-b", "bob"));
         assert.isUndefined((yield* provider.refresh).usageLimits);
         yield* Ref.set(route, native);
         yield* provider.refreshUsage!();

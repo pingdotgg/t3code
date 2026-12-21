@@ -8,6 +8,9 @@ import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+// A gateway path may identify a tenant. Keep it off the serialized provider snapshot.
+export const usageRoutes = new WeakMap<ServerProvider["auth"], string>();
+
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
   weekly: 1,
