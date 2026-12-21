@@ -341,11 +341,31 @@ describe("extractTerminalLinks", () => {
     "opens the spaced absolute script of the Perl diagnostic %j at its line",
     (line, path, text) => {
       const start = line.indexOf(path);
-      expect(extractTerminalLinks(line)).toEqual([
-        { kind: "path", text, start, end: start + path.length },
-      ]);
+      expect(extractTerminalLinks(line)[0]).toMatchObject({
+        kind: "path",
+        text,
+        start,
+        end: start + path.length,
+      });
     },
   );
+
+  it("prefers a Perl script under a spaced working folder to the folder's own path", () => {
+    const line = "boom at /work/My Project/My Scripts/t.pl line 3.";
+    expect(extractTerminalLinks(line, "/work/My Project")[0]).toMatchObject({
+      text: "/work/My Project/My Scripts/t.pl:3",
+      start: 8,
+      end: 40,
+    });
+  });
+
+  it("keeps the path a Perl message names as a fallback for a spaced script", () => {
+    const line = "look at /etc/hosts then open app.pl line 3.";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      text: "/etc/hosts then open app.pl:3",
+      inner: [{ kind: "path", text: "/etc/hosts", start: 8, end: 18 }],
+    });
+  });
 
   it("ends an absolute path a Perl message names before the script's ` at `", () => {
     const line = "nothing listening at /var/run/app.sock at t.pl line 3.";
