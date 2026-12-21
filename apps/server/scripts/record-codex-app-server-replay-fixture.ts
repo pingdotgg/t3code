@@ -1,6 +1,9 @@
 import * as NodeOS from "node:os";
 
-import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
+import {
+  CODEX_BACKGROUND_COMPACTION_CONFIG,
+  CODEX_THREAD_CONFIG,
+} from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
@@ -1221,7 +1224,12 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
     const beforeApprovalResponse = () =>
       approvalGate ? Deferred.await(approvalGate) : Effect.void;
     const model = scenarioModel(scenario);
-    const threadRuntimeParams = { cwd: process.cwd(), model, config: CODEX_THREAD_CONFIG };
+    const threadRuntimeParams = {
+      cwd: process.cwd(),
+      model,
+      // What T3 Code sends to a Codex from 0.163.0 on.
+      config: { ...CODEX_THREAD_CONFIG, ...CODEX_BACKGROUND_COMPACTION_CONFIG },
+    };
     const turnIdsByThread = new Map<string, Array<string>>();
     const runningCommandProcessIds = new Map<string, Map<string, string>>();
 

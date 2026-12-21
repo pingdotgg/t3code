@@ -582,7 +582,7 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
+      // Labs flag, read live. Codex only checks that no policy locks it off.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
