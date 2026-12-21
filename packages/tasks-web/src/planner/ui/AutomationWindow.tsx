@@ -31,7 +31,7 @@ import {
 import { Switch } from "../../../../../apps/web/src/components/ui/switch.tsx";
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
 import { Toggle } from "../../../../../apps/web/src/components/ui/toggle.tsx";
-import { formatRelativeTimeLabel } from "../../../../../apps/web/src/timestampFormat.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { TaskPageLoader, type TaskPageLoadState } from "../../state/taskPageLoader.ts";
 import {
   WEEKDAYS,
@@ -194,6 +194,7 @@ function ScheduleEditor(props: {
  */
 function AutomationTasks(props: { readonly automationId: string }) {
   const gt = useGT();
+  const m = useMessages();
   const { store, windows } = usePlanner();
   const [state, setState] = useState<TaskPageLoadState | null>(null);
   const loader = useRef<TaskPageLoader | null>(null);
@@ -252,7 +253,7 @@ function AutomationTasks(props: { readonly automationId: string }) {
                   : task.status}
               </TablePill>
               <span className="shrink-0 text-xs text-muted-foreground">
-                {formatRelativeTimeLabel(task.createdAt)}
+                {formatRelativeTimeLabel(task.createdAt, m)}
               </span>
             </button>
           ))}

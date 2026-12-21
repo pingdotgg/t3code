@@ -4,7 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 
-import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { taskRunPresentation } from "./taskRunPresentation.ts";
 import { useOmittedThreadShell } from "./useOmittedThreadShell.ts";
@@ -48,7 +48,7 @@ export function TaskThreadLink(props: TaskThreadLinkProps) {
     thread?.hasPendingApprovals ?? false,
   );
   const timestamp = props.timestamp ?? thread?.updatedAt ?? thread?.createdAt;
-  const timeLabel = timestamp ? formatRelativeTimeLabel(timestamp) : null;
+  const timeLabel = timestamp ? formatRelativeTimeLabel(timestamp, m) : null;
   const label = props.label ?? (thread?.title || props.title);
 
   return (

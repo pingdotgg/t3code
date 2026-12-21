@@ -3,7 +3,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
   MessageId,
   type OrchestrationV2Run,
   type RunId,
@@ -34,6 +33,7 @@ import {
   isRestartNoteSource,
   neverStarted,
   restartCancelledBackgroundWorkNote,
+  restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -42,53 +42,6 @@ const CONTINUE_PROMPT =
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
-
-function restartContinuationBlockReason(
-  projection: Pick<
-    ProjectionRuntimeRecoveryState,
-    "thread" | "runtimeRequests" | "providerTurns" | "turnItems"
-  >,
-  source: OrchestrationV2Run,
-  now: DateTime.Utc,
-  settled: boolean,
-) {
-  const { thread } = projection;
-  if (thread.archivedAt !== null) return "archived";
-  if (thread.deletedAt !== null) return "deleted";
-  if (thread.settledOverride === "settled") return "settled";
-  if (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
-    return "snoozed";
-  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-  if (
-    !settled &&
-    turn !== undefined &&
-    (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
-  )
-    return "provider-turn-ended";
-  const waitingRequest = projection.runtimeRequests.some(
-    (request) =>
-      request.kind !== "dynamic_tool_call" &&
-      request.kind !== "auth_refresh" &&
-      request.responseCapability.type !== "message" &&
-      (request.status === "pending" ||
-        ((request.status === "expired" || request.status === "cancelled") &&
-          request.responseCapability.type === "not_resumable" &&
-          turn !== undefined &&
-          turn.id === request.providerTurnId)),
-  );
-  if (waitingRequest) return "runtime-request";
-  const waitingSecret = projection.turnItems.some(
-    (item) =>
-      item.type === "secret_request" &&
-      item.runId === source.id &&
-      (item.secretStatus === "pending" ||
-        (item.secretStatus === "cancelled" &&
-          item.completedAt !== null &&
-          source.completedAt !== null &&
-          DateTime.Equivalence(item.completedAt, source.completedAt))),
-  );
-  if (waitingSecret) return "secret-request";
-}
 
 export function restartContinuationBlocked(
   ...args: Parameters<typeof restartContinuationBlockReason>

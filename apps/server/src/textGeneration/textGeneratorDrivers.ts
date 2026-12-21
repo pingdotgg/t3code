@@ -130,7 +130,7 @@ const withTimeout =
 const sortModels = (models: Iterable<TextGeneratorModel>) =>
   [...models].sort((left, right) => left.id.localeCompare(right.id));
 
-const readModel = (entry: { readonly id: string; readonly name?: string | undefined }) => {
+const readModel = (entry: { readonly id: string; readonly name?: string | null | undefined }) => {
   const id = entry.id.trim();
   return id ? { id, name: entry.name?.trim() || id } : undefined;
 };
@@ -144,7 +144,9 @@ const ChatCompletion = Schema.Struct({
   ),
 });
 const OpenAIModelList = Schema.Struct({
-  data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
+  data: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
+  ),
 });
 
 const openAICompatible: TextGeneratorDriver = {
@@ -186,12 +188,15 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const AnthropicMessage = Schema.Struct({
   stop_reason: Schema.optional(Schema.NullOr(Schema.String)),
   content: Schema.Array(
-    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.NullOr(Schema.String)) }),
   ),
 });
 const AnthropicModelPage = Schema.Struct({
   data: Schema.Array(
-    Schema.Struct({ id: Schema.String, display_name: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      display_name: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   ),
   has_more: Schema.optional(Schema.Boolean),
   last_id: Schema.optional(Schema.NullOr(Schema.String)),

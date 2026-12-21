@@ -15,6 +15,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ServerProduct, composeExperimentalServerFeatures } from "../product/ServerProduct.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -67,7 +68,8 @@ const serverLayer = McpHttpServer.layerMcpTransport(
       Layer.mock(ProjectService.ProjectService)({}),
       Layer.mock(GitManager.GitManager)({}),
       Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
-      Layer.mock(PullRequestService.PullRequestService)({}),
+      Layer.mock(PullRequestService.PullRequestService)({ pollsChecks: () => false }),
+      Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({}),
       Layer.mock(Orchestrator.OrchestratorV2)({}),
       Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({

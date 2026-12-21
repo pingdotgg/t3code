@@ -429,8 +429,8 @@ export const BRANDING_REGISTRY: ReadonlyArray<BrandingRegistryEntry> = [
   { path: "scripts/lib/public-config.ts", requires: ["applyCueEnvAliases("] },
   // Links that send users to a repository: stars, issues and help must reach ours.
   {
-    path: "apps/web/src/components/GitHubStarPrompt.tsx",
-    requires: ['REPOSITORY = "ImLukeF/cue"'],
+    path: "packages/client-runtime/src/githubStarPrompt.ts",
+    requires: ['GITHUB_STAR_PROMPT_REPOSITORY = "ImLukeF/cue"'],
     forbids: ["pingdotgg/t3code"],
   },
   {

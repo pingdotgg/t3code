@@ -42,6 +42,7 @@ import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
   pinnedRuntimePaths,
+  PinnedRuntimePreflightBlockedError,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
@@ -110,6 +111,8 @@ export const cueLocalBuildUnavailableReason = Effect.fn(
 
   return `Cue ${input.targetVersion} is not published yet and is not building on this machine. If you just deployed, wait a few minutes for the GitHub server release workflow to finish, then try again.`;
 });
+
+const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -388,6 +391,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
+    // A refused runtime is deleted, so staging it again would download it every hour.
+    let refused: string | undefined;
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if (yield* Ref.get(installing)) return;
       const targetVersion = yield* mirror === undefined
@@ -395,10 +400,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         : resolveMirrorVersion(mirror, channel);
       if (
         !isExactServiceVersion(targetVersion) ||
+        targetVersion === refused ||
         compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0
       )
         return;
-      yield* update({ targetVersion, stageOnly: true });
+      yield* update({ targetVersion, stageOnly: true }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (isPreflightBlocked(error.cause)) refused = targetVersion;
+          }),
+        ),
+      );
       staged = targetVersion;
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });
       // A long-running nightly service can see many releases between restarts.

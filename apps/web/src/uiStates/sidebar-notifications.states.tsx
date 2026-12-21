@@ -469,19 +469,19 @@ const EVERYTHING_STATES: ReadonlyArray<UiState> = [
 const RUN_STATES: ReadonlyArray<UiState> = [
   bell("Update all running: one card with upstream's capsule", {
     providers: PROVIDERS,
-    run: runOn("providers"),
+    run: runOn("updating"),
   }),
   bell("Update all waiting to restart: Later", {
     update: DOWNLOADED,
     run: runOn("countdown", { restartInMs: 30_000 }),
   }),
   bell("Update all with a failure: Dismiss", {
-    run: runOn("servers", { failure: "Claude: npm exited with code 1." }),
+    run: runOn("updating", { failure: "Claude: npm exited with code 1." }),
   }),
   bell("Update all running beside an alert", {
     providers: PROVIDERS,
     notices: [WARNING],
-    run: runOn("providers"),
+    run: runOn("updating"),
   }),
 ];
 

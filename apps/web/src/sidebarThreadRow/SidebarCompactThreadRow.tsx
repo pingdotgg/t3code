@@ -36,7 +36,7 @@ import {
   SIDEBAR_LIST_ROW_SPACING,
 } from "../sidebarMetrics/sidebarMetrics";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-import { relativeTimeElapsedMs } from "../timestampFormat";
+import { relativeTimeElapsedMs } from "@t3tools/client-runtime/relative-time";
 import type { SidebarThreadSummary } from "../types";
 import { useUiStateStore } from "../uiStateStore";
 import {

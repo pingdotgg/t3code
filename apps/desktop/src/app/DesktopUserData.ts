@@ -42,11 +42,15 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   function* (input: {
     readonly appDataDirectory: string;
     readonly appVersion: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     // Cue keeps the V1 profile folders, so an auto-updated V1 install
     // keeps its Chromium state (sign-ins, safeStorage keys, browser profiles).
     const localBuild = resolveCueLocalBuildIdentity(input.appVersion);

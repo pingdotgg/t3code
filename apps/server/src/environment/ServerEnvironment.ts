@@ -317,6 +317,7 @@ export const make = Effect.gen(function* () {
       serverBrowser: true,
       ...hiddenProductCapabilities((yield* ServerProduct).flags),
       peerLinks: true,
+      threadHandoffBlocked: true,
       threadGroups: true,
       mcpModeLimitHeader: true,
       linkFence: true,

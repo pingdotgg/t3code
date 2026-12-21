@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
@@ -102,4 +102,28 @@ describe("sidebar toggle shortcut", () => {
       document.documentElement.style.fontSize = previousFontSize;
     }
   });
+});
+
+// regression: #19079
+it("disables macOS window dragging in native fullscreen and restores it on exit", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  let setFullscreen: (fullscreen: boolean) => void;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWindowFullscreenState: () => true,
+    onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => {
+      setFullscreen = listener;
+      return () => {};
+    },
+    onMenuAction: () => () => {},
+  });
+  await using screen = await render(
+    <AppSidebarLayout>
+      <header className="drag-region" />
+    </AppSidebarLayout>,
+  );
+  const titlebar = screen.getByRole("banner").element();
+  const region = () => getComputedStyle(titlebar).getPropertyValue("-webkit-app-region");
+  expect(region()).not.toBe("drag");
+  await act(() => setFullscreen(false));
+  expect(region()).toBe("drag");
 });

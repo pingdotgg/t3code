@@ -647,6 +647,7 @@ describe("DesktopShellEnvironment", () => {
             assert.equal(env.PATH, "/usr/bin");
             // The user's shell may still opt out of telemetry, so discovery has not settled.
             assert.isFalse(yield* service.discoveryFinished);
+            assert.isFalse(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             // The Linux probe checks the D-Bus socket on the real filesystem, which the clock does not await.
             const published = yield* service.updates.pipe(
               Stream.filter((snapshot) => snapshot.environment.PATH === "/fish/bin:/usr/bin"),
@@ -656,7 +657,7 @@ describe("DesktopShellEnvironment", () => {
 
             fishReady = true;
             yield* TestClock.adjust("30 seconds");
-            assert.isTrue(Option.isSome(yield* Fiber.join(published)));
+            assert.isTrue(Option.getOrThrow(yield* Fiber.join(published)).discovered);
             assert.equal(env.PATH, "/fish/bin:/usr/bin");
             return true;
           }),
@@ -675,6 +676,7 @@ describe("DesktopShellEnvironment", () => {
         use: (service) =>
           Effect.gen(function* () {
             assert.isTrue(yield* service.awaitDiscovery);
+            assert.isTrue(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             yield* TestClock.adjust("5 minutes");
             return true;
           }),

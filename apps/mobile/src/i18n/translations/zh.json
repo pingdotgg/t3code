@@ -234,10 +234,6 @@
   "4254e3d054697333": ["下次重置 ", ["time"]],
   "d476966d0432c477": ["重置 ", ["time"]],
   "d4111b58decfa721": "重置时间不可用",
-  "32d24641fdb16692": "连接其他机器人",
-  "bf7f94911a927c62": ["连接 ", ["bot"]],
-  "f5ccb1b5c018dcf4": "请先连接一个环境。",
-  "4a924157a6591780": "登录 Cue Connect",
   "7f259835c8818a22": "输入 URL",
   "f2c28d57ce1b0bae": "画中画不可用",
   "3e2baa73d40b4fe6": "无法打开此地址",
@@ -428,6 +424,7 @@
   "434e56cd74e98446": "暂停",
   "da538f16f19de0d3": "加载中…",
   "c8f628c10dd40f1c": "播放",
+  "55d6547d5a55c878": "无法播放此音频。请重试，或保存后在其他应用中打开。",
   "8d035762fcba998e": "表格仅显示前 100 行和 30 列。其余内容请查看“源码”。",
   "a7723be8b02333ac": "此文件无法预览",
   "f21cba54359bc29e": "无法渲染文件。",
@@ -438,12 +435,12 @@
   "e415d3fa370ee1ca": "在浏览器中打开",
   "67e986f069cdaa44": "在 Safari 中打开",
   "6a46665bf291e113": "分享",
+  "e7f5f1c91048079e": "请在浏览器中打开，或分享到其他应用。",
   "aaa8d2ef5b9ce1ab": "保存视频",
   "e5d6452f7cc33d19": "保存图片",
   "803b8be95bc84f86": ["已保存到", ["folder"]],
   "adf5b34fa8c2558e": "无法保存视频",
   "5d9ec13a4496fad2": "无法保存图片",
-  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
   "02a856cd05be1a3a": "分享",
   "a2abf7c762846f68": "图片",
   "0b303b3ba7026e1f": "文件",
@@ -615,18 +612,8 @@
   "20de429f218cecde": [["name"], " 负载过高"],
   "cc68f10e6c5a1150": "系统释放内存时智能体会反复等待，因此可能停止响应。停止占用最多的智能体可以帮助其余智能体。",
   "86bfd4007360f1b2": "磁盘满后智能体会失败。请删除不再需要的工作树。",
-  "c303b795dd3f7de9": [
-    ["free"],
-    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
-  ],
   "a2ef71d438eccb33": "部分任务正在等待空闲的 CPU。",
   "17fa2f20e4ca5c3f": "部分任务正在等待磁盘读取或写入完成。",
-  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
-  "d2060de662ae94a6": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Cue’s memory total."
-  ],
   "8331636ba4228be0": [["agent"], "（共享）"],
   "c1063e828b48acfd": "无法强制停止智能体",
   "64fc680292b5ee66": "强制停止智能体？",
@@ -644,6 +631,7 @@
   "70989c70aca57392": "未发送",
   "52bae2226f9ab016": "删除",
   "f2c2d92538d121a6": "失败",
+  "0f5b427987aa98b9": "草稿",
   "886e14ffa9ebceea": "重新连接后发送",
   "a71dbfe78544267d": ["删除 ", ["title"]],
   "f633934087f0e639": "已置顶",
@@ -665,6 +653,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], "（", ["count"], "）"],
   "d5b0e09ba936e07b": "工作中",
+  "7a5fe3b80532692e": "稍后提醒我处理此分组",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -675,6 +664,10 @@
     ]
   ],
   "9b51a3499fc09585": "自定义…",
+  "41a56c46e2dd681d": "取消置顶分组",
+  "4da8560a17b4d404": "置顶分组",
+  "11808094777900f8": "重新打开分组",
+  "6e8a03b314b28718": "完成分组",
   "9f6b439458af058c": "正在连接",
   "6709f3d2bb833134": "正在重新连接",
   "7ca97056e5a14fad": "离线",
@@ -776,11 +769,6 @@
   "97be0bc26acbaf9b": "无法移动会话",
   "81e765a9d8205e0d": "此环境的服务器不支持对这些会话重新排序。请更新服务器以调整顺序。",
   "a43197fc01c3931b": "无法移动该会话。",
-  "2c48d0c6ee3cc9ec": "现在",
-  "be0b1613de92e6ea": [["count"], " 分钟"],
-  "2623428ac6566efa": [["count"], " 小时"],
-  "0494da6b334ce1dc": [["count"], " 天"],
-  "740d0e527a516259": [["count"], " 周"],
   "b4ccae094c938f64": "已搞定的会话",
   "a8fc51f0b2663813": "设为稍后处理的会话",
   "01d4c303ea0528cd": "已取消置顶的会话",
@@ -808,8 +796,6 @@
   "49e9fd60a80f16b4": ["issue 状态，", ["state"]],
   "10970e64555d9978": "issue 状态",
   "dba9c00ab2c89e1a": "未知作者",
-  "1f2a1a01291a134d": [["time"], "前关闭"],
-  "e6b4b5bdcd6e1fdd": [["time"], "前打开"],
   "da726a0e478a93bd": "编辑",
   "c250e7baa84197cf": "添加标签",
   "f44329dc97a47c84": "无",
@@ -883,6 +869,7 @@
   "0e3278a840d97202": "线程行",
   "03bc8a7318d5c286": "管理环境",
   "c1d65ff684515b18": "定时任务",
+  "66029954dc3532cb": "MCP 服务器",
   "6c6f3fe0e66aed59": "用量",
   "3ef2f40a87c9dfca": "已归档会话",
   "2ea232f9a98b7594": "切换检查器",
@@ -1257,7 +1244,6 @@
     " 吗？"
   ],
   "f1a92226021b1db2": "私有",
-  "635cf59a04929016": [["time"], "前更新"],
   "d87f14c8d9a1e099": "概览",
   "bbb056dfb2f5537f": "构件",
   "1fbb9b3b758e0d32": "导览",
@@ -2342,14 +2328,16 @@
   "0c642bfe7530bfda": "当你要求时，会先看到一份简短报告，经你批准后再发送。",
   "7649181bd2173f19": "自动",
   "1c3550ca6f3e631a": "智能体还会主动报告自己遇到的 T3 Code 问题。",
+  "81db114dcfa23e26": "智能体反馈",
+  "84629ebbe25ce4a5": ["智能体反馈 · ", ["label"]],
   "7f4410b72f4ab572": ["测试版：", ["feature"]],
   "eaa192350a5a77de": "快速创建工作树",
   "852caba091be79ab": "在 Mac 上，从缓存在 T3 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "bfe8496c33b2169d": "后台压缩",
+  "889c35cc22f62748": "MCP 网关",
+  "4674823505f89562": "智能体通过 T3 Code 访问 HTTP MCP 服务器，由 T3 Code 登录，并且不把登录信息放进智能体的配置。在别处登录过的服务器需要在这里重新登录。已打开的会话会在其智能体重启后切换。",
   "6bcab932555ed08c": "报告会发送给 T3 团队。你要求的报告会先以卡片形式展示给你，并附上最近几轮的概要。在卡片中打开“包含对话”即可加入报告所涉及轮次的消息正文。",
   "e16a9dad2a2b646f": "连接一个环境以试用其测试版功能。",
-  "115808deb6cce3ae": "测试版：智能体反馈",
-  "0679c5c182b11ff5": ["测试版：智能体反馈 · ", ["label"]],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "55e1dbf06069a49a": "标签顺序",
   "2d1af586539c9b77": "已隐藏",
@@ -2523,6 +2511,7 @@
   "ee3624f690dee81b": "立即运行",
   "fd18f42dccbb6610": "删除任务？",
   "323911d52a848a99": "新建定时任务",
+  "6c58d7f5133ae3a8": "从示例开始",
   "151c342d587d346a": "此任务已不存在。",
   "acd51e3666266cfb": "选择模型",
   "a24d19fb446705f6": "没有可用的模型",
@@ -2689,6 +2678,8 @@
   "8a0d63098b57730b": "默认工作区",
   "87116d3aa4641da2": "默认权限",
   "6e01051c277edcf0": "流式响应",
+  "ab8c13ed56c1c28b": "建议下一条提示词",
+  "8c876bf61f962449": "对于支持的提供方，每轮回复完成后在空输入框中预测下一条消息。网页和桌面端按 Tab 使用，移动端按空格使用。每次预测都会在你的套餐上产生一次额外的缓存请求。已打开的会话可能需要重启才能应用更改。",
   "080216bcb7953282": "预览浏览器",
   "cc274ca68179cb42": "智能体浏览器访问",
   "f10b70ce3d236ea6": "允许智能体使用应用内预览浏览器。",
@@ -2737,10 +2728,6 @@
   "9689e15f797be904": "配对",
   "e1bd85c4f298dc02": "添加环境",
   "b7fb5519c4fee282": "远程",
-  "03027d58fe8e299a": "机器人",
-  "ddf833746f2f2c60": "连接机器人",
-  "8a35af24764d42b4": "断开",
-  "e6cf73445db61cbd": "已连接的应用",
   "09c824c2dfe2fb8c": "通知",
   "5de16c52eebfced6": "推送",
   "5cd5f0f321150acb": "提醒",
@@ -2814,11 +2801,18 @@
   "732ee0e54c1a3a7a": "默认权限",
   "be92b27f88d00bca": "流式响应",
   "1bc077d73c9484de": "浏览器访问",
+  "df8a013dbb54d56e": "建议下一条提示词",
+  "a68b70b8c6e78dfc": "tab 补全",
+  "04e194d3cc7ae81e": "自动补全",
   "9ee8326c8132871d": "自动搞定",
   "e3e59889b55da4b1": "自动化",
   "d1b6ae22b856c2b1": "定时规则",
   "2a2660f4ff5ab85f": "周期",
   "ce60d0ef054940d7": "webhook",
+  "6d094f19f872ffda": "工具",
+  "ee8e6f38359d106a": "MCP 服务器",
+  "5eaae12d8b0208db": "网关",
+  "57f61620a52a9a16": "连接器",
   "6eefc4a4a2fea182": "代码",
   "ecba5df38e97ffdd": "项目",
   "820956969bef9b61": "项目",
@@ -2932,9 +2926,6 @@
   "ff4857d648aecb3d": "连接",
   "dfee3fb99d0ae924": "创建一个",
   "c692c133fd042255": "断开连接",
-  "d9a5bc0380fa7ccf": ["无法断开 ", ["bot"]],
-  "6d9fcd8bf2dca3f0": ["已连接 · ", ["time"]],
-  "82651cb8ff553463": ["活跃 · ", ["time"]],
   "08cbda46f4044edb": "未绑定",
   "15c195c21d74e854": [["project"], " 的 ", ["tracker"], " ", ["scope"]],
   "0aa4351f9b03a0f4": [
@@ -3025,6 +3016,12 @@
   "267814be0b7b15ce": "未安装模型 · 选择一个进行下载",
   "782933c101bfbfda": ["未安装模型 · 在 ", ["environment"], " 上使用 ", ["product"], " 添加"],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "无法卸载模型",
+  "dc6f407ba5e69d41": "模型内存",
+  "64b7380f4187297c": "语音识别引擎正忙。",
+  "0f9626425493a0bf": "未加载语音识别模型。",
+  "7a04546cd84a02fd": "下次转录时会重新加载模型。",
+  "4e571ddcd370f1fc": "立即卸载",
   "de8c535b20542f32": "移除",
   "c067130b3f0daf9d": ["忘记 ", ["title"]],
   "7fd64dbb5d3ef423": "云端提供方",
@@ -3335,6 +3332,7 @@
   "dd49d96a064a7fc3": "在回复中引用",
   "9291d0f6e8eeb956": "照片图库",
   "bff221736dc3a885": "选择文件",
+  "bb79a7ca8beeecaf": "添加密钥",
   "cfa7bb72203c70a8": "添加附件",
   "d6515e16e908a762": "拍照或录像",
   "a1aa5adb2216d8b8": ["来自 ", ["title"], " 的批准"],
@@ -3353,8 +3351,10 @@
   "d373676784a91203": "已关闭",
   "24b2406e0c651daa": "已合并",
   "4dd0ee6dfdf759be": "切换模型",
+  "d081e3732b61a373": "添加密钥或密码，不会显示在聊天中",
   "7622fc5f36567f48": "在新的侧聊中问一个旁支问题",
   "fc03ea4f0b8998b7": "与 /side 相同",
+  "18617c48ad63b6fb": "从最后一条回复分叉",
   "1569c234ac53787a": "以全新上下文重新开始",
   "a1959ad320a84f28": "命令",
   "3625049ca3119da9": "技能",
@@ -3731,6 +3731,15 @@
   "4cf9f622f256004d": "找不到工作区文件夹",
   "16b4c53c12aac779": "选择文件夹",
   "82bae19370780d87": "再次检查",
+  "0019e97b2f3494a0": "启用",
+  "10ebf59714ace649": "来自你的代理自身配置的服务器。请在网页版或桌面版中将其添加到 T3 Code。",
+  "9f91196ac3d30cab": "正在读取智能体的配置…",
+  "8deba54eb5e045d1": "无法读取智能体的配置",
+  "c0de756bfd28035a": "未找到 MCP 服务器",
+  "db6d9be9e4adf903": "Claude、Codex、Grok Build、Kiro、Antigravity 和 fx 的配置中都没有服务器。",
+  "5b58929ccaaf1135": "SSE 传输",
+  "e24849f4b9104688": "已添加",
+  "cef1b6a90a93731d": "不支持",
   "fcd156036dc2d6e9": "无法更改工作区。",
   "771498d98b72af60": "此对话将在空文件夹中继续，对话记录会保留在这里。",
   "c2998382ff71411f": "对话记录会随对话保留，文件仍留在原文件夹中。",
@@ -3763,6 +3772,7 @@
   "9993eae2878cea04": "正在压缩上下文",
   "c00fece8b9e39d92": "正在加载更早的活动…",
   "98445e1881643eb7": "加载更早的活动",
+  "f583165987358d39": "正在等待重试。",
   "d78f456d2f703d4b": [["date"], " 继续。"],
   "d9bd02973d2041d5": ["已于 ", ["date"], " 重置。"],
   "08dda9f2f412fd4b": [["date"], " 重置。"],
@@ -3773,6 +3783,7 @@
   "7d916906b652735a": "请求已复制。请将其发送给你的工作区管理员。",
   "f67e08a6379e5113": "你已达到工作区允许在其他应用中使用 ChatGPT 套餐的上限。复制一份申请，请工作区管理员提高用量限制。",
   "b152a7ea4ea18e5b": "在 ChatGPT 中查看你的用量设置。",
+  "248c22f54b1a8665": "已达到用量上限。正在等待重试。",
   "b67b773912cc66c3": ["已达到用量限制。", ["date"], " 继续。"],
   "848872c6a6fcce86": ["已达到用量限制。已于 ", ["date"], " 重置。"],
   "e071a7d8652e5d25": ["已达到用量限制。", ["date"], " 重置。"],
@@ -3818,6 +3829,17 @@
   "e83195b8efce45d6": "这段侧聊已不可用。",
   "9f2c6d51d49ab51c": "无法设置侧聊的权限模式。",
   "ca4a81232e0343af": "无法发送侧聊消息。",
+  "cc40fa7b1a0a2f5b": "私密保存此密钥？",
+  "2cb9e12025a5b275": "私密保存这些密钥？",
+  "be73d131bed13c80": [
+    ["names"],
+    " 看起来是 API 密钥。将其保存到私密文件后，聊天中只显示名称。智能体的命令可在 24 小时内读取它。"
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " 看起来是 API 密钥。将它们保存到私密文件后，聊天中只显示名称。智能体的命令可在 24 小时内读取它们。"
+  ],
+  "701a74d85479226f": "添加密钥",
   "f79e35cb72c72980": "加入队列",
   "106be1e8dc6f2be8": "引导当前执行",
   "c09ec4b564598a2f": "重新开始",
@@ -3859,55 +3881,6 @@
   "c7450e8d6a3fcc4a": ["占令牌的", ["share"]],
   "d818fe0e2e529c56": "API 估算",
   "caba8b8c1ca63a47": [["tokens"], " token"],
-  "b3f11f03195b5d6b": "每周",
-  "e55b6868eba798d4": "会话",
-  "9cdef6d684681d39": "每月",
-  "bc16681dd895f297": ["当前可用 ", ["ready"], "/", ["total"]],
-  "1d3c43da6f19c73b": "需要刷新",
-  "e3850871b1b234e2": "数据不完整",
-  "fc18083961f52b71": "部分模型可用",
-  "2b6ecc8373491465": ["已达到", ["limit"], "限额"],
-  "9977241166f6d901": "当前可用",
-  "8d5e528dbc9f8bd6": [["percent"], "% 已锁定"],
-  "6fbe3421e2527dd8": "重置时间未知",
-  "c869bd16674a6906": [["ready"], " 个可用 · ", ["blocked"], " 个受限"],
-  "c56ece1ac6850be6": ["已上报 ", ["current"], "/", ["accounts"]],
-  "ee67c737bd70c2ea": ["可用 ", ["ready"], "/", ["accounts"]],
-  "c89b3fb569acc63f": ["最新数据 ", ["current"], "/", ["accounts"]],
-  "d6139ba34dc6f626": [["percent"], "% 可用"],
-  "ccef55b7b4072319": ["按 ", ["plan"], " 套餐折算为 ", ["amount"], "/", ["capacity"], " 个账号"],
-  "de16fd676666f667": ["相当于单个账号全部额度的 ", ["amount"], " 倍"],
-  "306dd5e42c1a131d": "按套餐加权",
-  "3072c40642c7d8b0": ["最新 ", ["current"], "/", ["accounts"]],
-  "97c571f70aed6998": "上次上报",
-  "0f0acb687c7477c6": [["time"], "解锁"],
-  "5fa0a44d11531c75": "解锁时间未知",
-  "4bf6211e5871f29b": [["time"], "恢复"],
-  "6bbf019322d4310a": "上限 0 美元",
-  "bb6aa9672acc773d": "重置时间晚于平时",
-  "864a3c4e018e6a72": "余额低",
-  "ee52e0a89639448b": "消耗过快",
-  "5cbeab7bc06cd98b": "解锁",
-  "9119efe941b9fc8c": "已锁定",
-  "276acd81f29d4716": "已用时间",
-  "167d2f02c9a0f1d7": "剩余时间",
-  "bf936b6d699babfd": [["provider"], " · 时间表"],
-  "52e452daee895624": "时间表",
-  "1457610d73b621a6": "假设不再使用",
-  "b1f90e0f1b4b84fc": "额度池平均值",
-  "380fb413605f5c81": "查找账号",
-  "8f9fffc1bb483d73": [["count"], " 台设备"],
-  "194095a54a185d97": ["最新数据来自 ", ["machine"]],
-  "ccb97879b506c43f": "没有匹配的账号",
-  "e8a75e18a8125e39": ["显示全部 ", ["count"], " 个账号"],
-  "87d200a35fe8a47f": "隐藏邮箱",
-  "1c398ff47bd0c86e": "显示邮箱",
-  "77b53011404ee47b": "已用额度",
-  "4dfd4d0da31e7372": "剩余额度",
-  "b56f8aa608e67c48": "重置时间",
-  "ea9e126a6642207e": "倒计时",
-  "82a7e6d3551f8e04": "已计入",
-  "56391cb324474b10": "其他读数",
   "5994784ab1680709": "正在使用…",
   "490557ab1227b83b": "使用一次重置额度？",
   "29178d667d6088bb": "使用额度",
@@ -3985,7 +3958,6 @@
   "71c5c59d780cc21a": "语音转写失败。",
   "d5c3087874b4aaba": "无法发送回答",
   "a39bd5adbd093b60": "等你处理",
-  "d468c34ed4d4c170": [["time"], "前提问"],
   "b309ef79a47395cb": "用一句话说明理由。无论你选哪个回答，它都会一并附上。",
   "2aba4111ef8b63ea": [["choice"], " 需要提供理由。"],
   "c1b3a8d67bf48697": "先问问智能体",
@@ -4001,7 +3973,6 @@
   "c5b5baa12282ba8b": "需重新注册其工作流版本后才能继续。",
   "3c1a42111c032ddc": "正在等你手动继续。",
   "a5c7dbc7c3a4452d": "它会自动重试，你也可以立即继续。",
-  "9c37dfce9fdbb448": [["workflow"], " · ", ["time"], "前开始"],
   "cc1e7cb932c643db": "正在加载此运行的步骤…",
   "2f5a7fc2b59e90be": "正在加载运行…",
   "1560ba9b106abab6": "无法加载此运行",
@@ -4014,9 +3985,6 @@
   "6f9212ed860d178f": "完成",
   "8594db67359d5fac": ["已回答：", ["choice"]],
   "65ce18ed9e68a629": ["已回答：", ["choice"], "（", ["reason"], "）"],
-  "366e81c3514df129": ["由你，", ["time"]],
-  "71c95a5976a3f601": [["time"], "前回答"],
-  "2f09590a7f4f03e3": ["由 ", ["who"], "，", ["time"]],
   "cd29db2808e23bcb": ["已由 ", ["by"], " 撤回。"],
   "f6f26af74f5e9ec3": ["已由 ", ["by"], " 撤回：", ["reason"]],
   "5cf1711f75abaf49": "实时查看",
@@ -4314,55 +4282,6 @@
   "4cdb2df34a972b7a": "将此会话的最新轮次带入其来源",
   "2a91e070e09c10f2": "提交、分支、仓库",
   "0bd50ddaa62021e1": "提交、文件、分支",
-  "6241613a3f318352": "打开 Control UI，点 + 和 Plugins，然后选择 Add MCP server。",
-  "32d4f2bfe10b233d": "粘贴 URL，然后选择 Streamable HTTP 和 OAuth。",
-  "5788fa069068d1f3": "在 Settings → MCP 下为它选择 Sign in。",
-  "b1452506ac0b94fd": "在 ~/.hermes/config.yaml 的 mcp_servers 下添加 t3code，填写 URL 和 auth: oauth。",
-  "42134b796d771b20": "运行 hermes mcp login t3code。",
-  "6ab787ab74ebe25a": "在远程主机上，按提示把最终的 URL 粘贴回去。",
-  "012db8569358c819": "将这条消息发送给你的任意一个 Grok Bot。",
-  "28272d39ee590dff": "你的所有 Grok Bot 共享此连接。",
-  "486501baacfef344": "将这条消息发送给 Muse。",
-  "31326bbf608142a3": "在 OpenBot 中打开 Connections，再选 Add custom MCP，然后粘贴 URL。",
-  "1b5edbe56e62bc2c": "打开 poke.com/integrations/new。",
-  "e9c8f29623ca868e": "粘贴 URL 并添加集成。",
-  "bf3820a32b27b806": "在 Claude 中打开 Customize，然后打开 Connectors。",
-  "1c4f80ecded69e28": "选择 Add custom connector 并粘贴 URL。",
-  "da6544f1b2a5ff37": "免费套餐只能添加一个自定义连接器。",
-  "3e471b43f85cfdd0": "在网页上打开 chatgpt.com/plugins，然后点 + 并选择 Add custom MCP server。",
-  "70ede01e8b33908a": "粘贴 URL，选择 OAuth。",
-  "1584ac6104a32261": "将其创建为插件，然后安装。",
-  "bfc01d4f6a9097b3": "在 Gemini 中打开 Settings，然后打开 Connected apps。",
-  "928f963f58d98b21": "选择 Custom apps，再点 Add，然后粘贴 URL。",
-  "280589b428f52764": "在 Instinct 中打开 Settings，然后打开 MCP connections（如果你的账号有此选项）。",
-  "e6f1128f8a926ccc": "添加一个使用 OAuth 的远程 MCP 服务器。",
-  "fbe4817d2282af64": ["在 ", ["app"], " 中打开"],
-  "40c30cb1f107e528": ["复制 URL 并打开 ", ["app"]],
-  "aad799ddb3be5d22": "已复制 URL",
-  "066001599b487d19": ["复制消息并打开 ", ["app"]],
-  "f4b1dbf0f214c2f8": "已复制消息",
-  "dfe063c48b87bb86": ["在 ", ["app"], " 中添加 Cue。"],
-  "068855623d0560e0": ["将此 URL 粘贴到 ", ["app"], "。"],
-  "bb02681078a42e8e": ["将此消息发送给 ", ["app"], "。"],
-  "554b98a7e91a5d4a": ["请在运行 ", ["app"], " 的地方执行这些命令。"],
-  "7604d23159330576": "应用打开登录页面后，选择它可以执行的操作，并用你的 Cue Connect 账户批准。",
-  "cb42e776c3f3f4cc": [
-    ["app"],
-    " 打开登录页面后，选择它可以执行的操作，并用你的 Cue Connect 账户批准。"
-  ],
-  "bf3245fe9c2cd02c": "正在检查 Cue Connect…",
-  "ee97e49e929445aa": [
-    "机器人需要公共地址才能访问 ",
-    ["environment"],
-    "。Cue Connect 会提供一个。"
-  ],
-  "b86ac7b812ed1581": ["无法检查 ", ["environment"], " 上的 Cue Connect"],
-  "b86fcf2af2cfca98": [["environment"], " 的 Cue Connect 已离线"],
-  "bac852974e3d3810": ["为 ", ["environment"], " 启用 Cue Connect"],
-  "25820e41dd28d557": ["在 ", ["environment"], " 的 Cue 中打开“机器人”以启用。"],
-  "24d32cdf221d9414": ["从 ", ["environment"], " 连接"],
-  "5fec27d54e38a38c": ["在 ", ["environment"], " 的 Cue 中打开“机器人”以完成。"],
-  "22842968a1d29654": "可以开始工作",
   "ee478f4526b4ca8f": "会话",
   "e059497cb4d3306a": [["machine"], " 上的会话"],
   "921d084f1108785b": "机器",
@@ -4374,11 +4293,6 @@
   "ece7c59acc26a52f": "正在解析增量",
   "72ff7998c0bc5796": "正在检出文件",
   "f999afca00c8768e": "已停滞",
-  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
-  "e642f01c7ae55412": [
-    ["organization"],
-    " manages Cue updates. Only stable releases can be installed."
-  ],
   "78f24f0bffc911e5": [["organization"], " 将会话权限限制为需审批。"],
   "3d01047596ba4f86": [["organization"], " 将会话权限限制为自动接受编辑。"],
   "82c17aed007413e9": [["organization"], " 将会话权限限制为自动。"],
@@ -4388,18 +4302,10 @@
   "ee9ff58cbf4e181d": "此项目的 Claude 设置关闭了自动模式。",
   "4066a6fa46581d96": "Claude 的设置关闭了自动模式。",
   "38a44e5419e8155a": [["organization"], " 的策略不允许其他设备连接。"],
-  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
   "ce3cd163937e0408": [["organization"], " 的策略不允许使用 webhook 任务。"],
   "dd55ffa14363ed2b": [["organization"], " 的策略不允许导入浏览器 Cookie。"],
   "dd955cc248d3f3c2": [["organization"], " 的策略不允许在其他设备上打开此机器的本地服务器。"],
   "dd51c3de69b95eeb": [["organization"], " 的策略不允许使用项目的工作树布局命令。"],
-  "040ed362d27c9ea7": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "使用默认值",
   "9166fb07e13f1ba7": "在你回来后",
   "6df173423afc9e8e": "缓存过期前（测试版）",
@@ -4407,7 +4313,6 @@
   "173fdc5b4643db9d": "此机器尚未安装。",
   "844111bf06abda7b": "需要钥匙串访问权限才能读取 Cookie。",
   "5200d1e06ba2b6af": "钥匙串中没有加密密钥。请先在该浏览器中登录一次，再重试。",
-  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "请先退出浏览器，才能读取其 Cookie 数据库。",
   "a9c9b92f663fa340": "此平台不支持从这个浏览器导入。",
   "d8429a8868b599d8": "无法访问系统密钥环。请确认桌面密钥环正在运行且已解锁，然后重试。",
@@ -4744,6 +4649,14 @@
   "8e204ff0a93b163a": "不会出现在聊天中，而是存放在一个私密文件里，此智能体的命令可在 24 小时内读取",
   "a378af4be3c2c500": "不会出现在聊天中，而是存放在私密文件里，此智能体的命令可在 24 小时内读取",
   "a5d0450a81e31cfa": "粘贴凭据",
+  "2006d0a0a9f8ebcb": "名称",
+  "8952c7b5414527c2": "添加到消息",
+  "6ea1dcffff0db492": "此消息中已有同名的密钥。",
+  "f5a4f5ff72463432": "请使用字母、数字和下划线，并以字母或下划线开头。",
+  "045c9363e47784ef": "无法保存密钥，请重试。",
+  "3e18133e696d7e8c": "作为文本粘贴",
+  "f68ff0d3f701cb10": "私密保存",
+  "be8d454af1a073e6": "密钥已从草稿中移除。请重新粘贴以重试。",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
   "6e0ac92f285866e9": ["此服务器上不可用：", ["hint"]],
@@ -5532,26 +5445,6 @@
       "plural",
       {
         "other": ["尝试发送 ", ["count"], " 条消息"]
-      }
-    ]
-  ],
-  "209371b67b71a45f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Started a sign-in ", ["count"], " time"],
-        "other": ["Started a sign-in ", ["count"], " times"]
-      }
-    ]
-  ],
-  "2925966256eec475": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tried to start a sign-in ", ["count"], " time"],
-        "other": ["Tried to start a sign-in ", ["count"], " times"]
       }
     ]
   ],
@@ -6686,13 +6579,36 @@
   "b069ded57ef01684": "审阅新手引导文案",
   "01f591cca48d38b4": "将编辑器升级到新 API",
   "10205cfa484b5416": "找出在分屏视图中调整窗口大小时侧边栏跳动的原因",
+  "cbf47c59b0ae22c4": "已登录",
+  "a41f942a5d5544d7": "需要登录",
+  "c7b3ae5f93e6f973": "其他服务器",
+  "e68dd637d9cfef4e": "MCP 网关已关闭，因此无法在此登录。",
+  "ebdbdde697bb064d": "MCP 网关已关闭，因此智能体不会使用这些登录信息。",
+  "8fe865d8891b046f": "MCP 网关已关闭。在实验功能中开启后即可在此使用登录信息。",
+  "62f675cebd956a18": "已停用",
+  "a866c1f3275eeca9": "Turned off in settings. Cue still holds its sign-in.",
+  "0462bb0803bc46c8": "本地",
+  "095003f611e443e7": "Runs on this machine. Cue still holds its sign-in.",
+  "4fb23f60717d69d3": "明文 HTTP",
+  "99250f9101340b14": "Plain HTTP to another machine; Cue won't send it a sign-in. Cue still holds its sign-in.",
+  "eb18941d08cbd941": "无法访问",
+  "56f2dbd498ad43c7": "无法连接到它以检查是否需要登录。",
+  "6e26e63dc5feafca": "使用标头",
+  "2c61b7165fa9c4bb": "使用此处设置的标头。此项目中的每个智能体都会获取它。",
+  "f32721eb9465ffc3": "使用此处设置的标头。每个智能体都会获取它。",
+  "599789f783e8fee1": "无需登录",
+  "c81395b5770debd2": "无需登录。此项目中的每个智能体都会获取它。",
+  "9eac33b5dfe37339": "无需登录。每个智能体都会获取它。",
+  "df44fd2648fe2216": "在本机运行，由智能体自行启动。",
+  "d3e70094fd583a91": "Plain HTTP to another machine; Cue won't send it a sign-in.",
+  "87f474254f5564fe": "已在设置中关闭。",
+  "d6064ab3de2ceb9b": "忘记本次发送尝试吗？",
+  "95f6e6eb39eb739a": "尚未确认送达。原消息仍有可能送达。",
+  "5862b59a59f2ffb3": "草稿将保留在这里。如果忘记本次尝试，再次发送时将开启另一个侧边聊天。",
   "df4fdf30955a7955": "正在缓存过期前压缩…",
   "01072a167f10eb08": "正在压缩…",
   "cd7b04b6cf312a8e": "已在缓存过期前自动压缩",
   "29996e99c60908c9": "已在发送前压缩上下文",
-  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
-  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
-  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
   "50bf2c8a1914d74d": "已不再注册到此服务器",
   "ff740b9a85183f7a": "作为其他工作流的一部分运行",
   "3a22d6e521b377c5": "手动启动",
@@ -6736,7 +6652,6 @@
   ],
   "f2364cf2e915fb11": "无法创建 WebSocket 授权证明。",
   "fa218ed09d743bea": "你的云端登录已变化。请重新登录以授权环境。",
-  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
   "84d2e00915e85ac4": "无法创建环境授权证明。",
   "bb92b468263bf828": "无法加载环境授权密钥。",
   "10a08bee0ec77b65": "续期环境凭据超时。",
@@ -6745,32 +6660,17 @@
     ["host"],
     "。"
   ],
-  "513bf7365d7a7b03": [
-    "This client requires a newer server. Update Cue on ",
-    ["host"],
-    " to connect."
-  ],
   "061db4286660c980": "此设备离线",
-  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " 正在等待有人批准此设备"],
-  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
-  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
   "1264a8595d7f54c0": "此设备的时钟不准确",
-  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
   "9cb566bb725d2984": [["host"], " 的隧道仍在设置中"],
-  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], " 的隧道离线"],
-  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
-  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["无法解析 ", ["host"], " 的隧道地址"],
   "e10f24b8aaffb6cc": ["无法与 ", ["host"], " 的隧道建立安全连接"],
   "89afd6fd3f7e1da0": [["host"], " 的隧道拒绝了连接"],
   "b55a208cde6310e5": [["host"], " 未及时响应"],
   "0e7c41f9168ff3d4": "此设备无法准备连接",
-  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
-  "51b43f939d4ffd37": "This device can't reach Cue Connect",
   "8f820ec6dbabefd2": ["此设备无法访问 ", ["host"], " 的隧道"],
-  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
   "d8acbd125d2486c5": [
     "在已连接到 ",
     ["host"],
@@ -6779,50 +6679,17 @@
     " 的设备。"
   ],
   "da67210520c11ad7": ["在已连接到 ", ["host"], " 的设备上，打开“设置 > 共享与访问”，批准此设备。"],
-  "8b08906c2d7b1110": [
-    "Or run `cue auth connect-device approve ",
-    ["code"],
-    "` on ",
-    ["host"],
-    "."
-  ],
-  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
   "1bac9f2b328d0f1a": ["请在此设备和 ", ["host"], " 上开启自动日期与时间，然后重试。"],
-  "79707094de74b10e": [
-    "Open Cue on ",
-    ["host"],
-    ". Signed in to Cue Connect, it reconnects on its own."
-  ],
-  "8d0491b6cf5409c1": [
-    "If it still fails, open Settings > Sharing & access on ",
-    ["host"],
-    " and turn Cue Connect off and on."
-  ],
-  "98b4e342ab47340b": [
-    "This device's session on ",
-    ["host"],
-    " expired. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "e3f82d69d5f4af68": "如果仍然失败，请复制诊断信息并反馈。",
-  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " 上的 VPN 或 Tailscale 出口节点可能会阻止隧道连接（端口 7844）。请关闭它们或允许隧道连接。"
   ],
-  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["请确认 ", ["host"], " 未休眠且已联网。"],
-  "f8b9a652fb2c07c2": "Restart Cue on this device.",
   "a06bdd94d9a766d7": ["如果仍然失败，请从此设备移除 ", ["host"], "，然后重新添加。"],
-  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
   "e074b845dd506894": "请检查此设备的互联网连接。",
-  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
   "78e71c35396e1200": "此设备上的 VPN、防火墙或 DNS 过滤器可能会阻止隧道连接。",
   "1a91e028fcc66d25": "请尝试其他网络，或添加 Tailscale 地址等直连线路。",
-  "1f0da1463b817917": [
-    "This device's sign-in to ",
-    ["host"],
-    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "a13e24621d73dee1": [
     "此设备在 ",
     ["host"],
@@ -6830,10 +6697,8 @@
     ["host"],
     " 提供的新配对链接重新配对。"
   ],
-  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
   "908211dc25baaa25": "请重试。如果仍然失败，请复制诊断信息。",
   "febd60fc49e52e52": [["host"], " 的隧道"],
-  "385dfa28c2b0497a": ["Cue on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP 状态",
   "5097e97ca9105f0b": "尝试次数",
@@ -6847,42 +6712,21 @@
   "1a0b465bc6ae14a6": [["host"], " 在所有已保存的路由上均无响应。"],
   "f5ab5f07f6647836": ["连接配置 ", ["connectionId"], " 不可用。"],
   "1b71a62f4551088c": ["连接凭据 ", ["connectionId"], " 不可用。"],
-  "6e66025ef63b0d64": [
-    "This address now runs a different Cue install (",
-    ["actual"],
-    ", not ",
-    ["expected"],
-    "). Remove this connection and add it again."
-  ],
   "4ae4eca99dafb0dc": "此设备正在等待主机批准。",
-  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
   "306dc7a7b3d1ea18": [["host"], " 卡顿了 ", ["seconds"], " 秒"],
   "3fefb8cc98706b0e": ["其 CPU 过载（", ["cpuCount"], " 核负载 ", ["load"], "）。"],
-  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "配对信息无效。",
   "f0d1a3ad1f6a872f": ["该地址指向另一台机器 ", ["host"], "。请将其添加为独立环境。"],
-  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
   "9e0bfb0117e752dd": "环境 URL 无效。",
   "78b74c9039fcde9a": "只能编辑已保存的 bearer 环境。",
   "3aebd53b885b54da": "已保存的 bearer 凭据不可用。",
-  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
-  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
   "967e098b5f1cd486": "可用",
   "e5178e2feb17b236": "正在连接…",
   "fc6c336587b4276a": "正在等待主机批准",
-  "21d591df231d252f": [
-    "Cue can't reach this computer right now (",
-    ["reason"],
-    "). It keeps trying."
-  ],
   "41fc7348cf720a15": "正在重新连接…",
   "3f7a4f552eb9ee75": "已连接",
-  "e30216308218f01e": "Update needed",
-  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
-  "b80359d3d48ebe13": "Can't connect to this computer",
   "9dbe8b76006179c9": "连接失败",
   "d6cc08524015978e": "等待批准",
-  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
   "279a88b41264b2ee": "此客户端无法使用 pull request 路由偏好设置。",
   "6321741d2a855181": "此环境没有已保存的连接端点。",
   "d1e6755c9ba29266": ["该地址标识为已保存的 ", ["host"], "。请在该环境的设置中将其添加为路由。"],
@@ -6920,23 +6764,7 @@
   "4f334daae8d6f5fd": "此浏览器无法接收该设备的 WebRTC 画面。",
   "f1b60a28c714227b": "此浏览器无法解码 Android 画面（WebCodecs 不可用）。",
   "65dacd78e64ee408": "此浏览器无法解码该设备的画面（WebCodecs 不可用）。",
-  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "它可能负载过高、处于睡眠状态或已断网。",
-  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
-  "199f90c095a15ab6": [
-    ["lead"],
-    ". Pair this device again with full access in Settings, Connections."
-  ],
-  "f7f4d00376c94fa4": [
-    ["lead"],
-    ". Install them by running ",
-    ["command"],
-    " in Terminal, then try again."
-  ],
-  "b6e3bf60c237de59": [
-    ["lead"],
-    ". Try again, and if it keeps failing, check that your computer is connected."
-  ],
   "94bf1f38fc8b649e": [["host"], " 在 60 秒内未确认该消息。"],
   "43f8b64a91308514": "Git URL",
   "6e7f53f8debf9323": "URL",
@@ -6962,73 +6790,6 @@
   "bebb7714dd6b1312": "提示：请确认两台设备都已开启自动设置日期和时间，然后重试。",
   "a0d101eb315155fe": "提示：请重试。如果仍然失败，可能是时钟偏差导致的；请确认两台设备都已开启自动设置日期和时间。",
   "60cda93de4503e9b": "提示：请重试。如果问题持续出现，请复制追踪 ID。",
-  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
-  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
-  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
-  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "5bbae43a6af9953d": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute behind."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes behind."
-        ]
-      }
-    ]
-  ],
-  "37f5b1fbcb0b969f": [
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minute ahead."
-        ],
-        "other": [
-          "Relay rejected the environment link proof because the computer's clock is about ",
-          ["minutes"],
-          " minutes ahead."
-        ]
-      }
-    ]
-  ],
-  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
-  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
-  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
-  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
-  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
-  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
-  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
-  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
-  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
-  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
-  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
-  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
-  "3dcd67caa0bd9f69": [
-    "Cue Connect couldn't set up access for this computer right now (failed at ",
-    ["stage"],
-    "). Try again in a few minutes."
-  ],
-  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
-  "68fdc52a6e59f582": [
-    "Your account already has its maximum of ",
-    ["maxTunnels"],
-    " computers on Cue Connect. Remove one you don't use, then try again."
-  ],
-  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
-  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
-  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
-  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
   "2047a3b7ca77f365": "无法加载中继 DPoP 证明密钥。",
   "9516251633488486": "中继交换 DPoP 访问 token 超时。",
   "1860144bdea16f13": "中继列出环境超时。",
@@ -7079,15 +6840,6 @@
   "732a89aba392f0e2": "中继授予了意外的 DPoP 访问 token 权限范围。",
   "5f452876d6f22e93": "无法创建中继 token 的 DPoP 证明。",
   "5ccb5d6ac62fb4c4": "无法创建中继请求的 DPoP 证明。",
-  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
-  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
-  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
-  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
-  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
-  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
-  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
-  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
-  "de81eb3963a02ec7": "Could not load Cue Connect data.",
   "3d04fa76db44a4c8": ["此连接需要 ", ["scope"], " 权限。"],
   "849d98121b8e81c5": [["host"], " 未连接。"],
   "0521142bfed308ba": ["远程环境端点 ", ["url"], " 返回了未声明的状态 ", ["status"], "。"],
@@ -7116,7 +6868,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["“", ["name"], "”超出了 ", ["size"], " 的附件大小限制。"],
-  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "b4761d662bed1fc9": "无法从最后一条回复分叉。",
   "2cab5cc58b8bf952": "尚未检查设备工具版本。",
   "faf9a54c3da0cfa0": "设备中心",
   "dd60f32ec278b01d": "智能体工具",
@@ -7135,7 +6887,6 @@
   "805d4132c9755233": "尚未检查版本。请重新连接主机并检查版本。",
   "ee8f10f9673d9aa2": "有待处理的更新。所需工具将在下次使用时自动安装。主机需要网络访问；不会回退使用旧版安装。",
   "97ecf466ac79272d": "所需工具会在需要时自动安装。检查版本不会安装或启动任何内容。",
-  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "没有可用于授权环境请求的 DPoP 签名器。",
   "1cc3606699b32265": "无法创建环境请求授权证明。",
   "b99d23b1147d1483": "没有可用于此环境请求的中继授权服务。",
@@ -7366,8 +7117,6 @@
   "94e485621988ab44": ["路径：", ["path"]],
   "ff56417bdb195448": ["环境：", ["environment"]],
   "d4c2ae84e841347e": ["将移除 ", ["count"], " 个已分组的项目条目。"],
-  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
-  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
   "bebcd316dae945d9": "仅移除项目条目，磁盘上的文件会保留。",
   "35dbd4fa0d95b57e": "此项目组中的其他条目不受影响。",
   "0e54bead1984a4c7": "此操作无法撤销。",
@@ -7377,20 +7126,7 @@
   "bc5b3e98befaf0e5": ["环境 ", ["environmentId"], " 已离线。"],
   "a73d2c3ed489108b": ["环境 ", ["environmentId"], " 已被阻止。"],
   "c1600e511e771dce": ["环境 ", ["environmentId"], " 未连接。"],
-  "52339c679e919d92": [
-    "Could not confirm that the server resumed on Cue ",
-    ["version"],
-    ". Reconnect to check the update outcome."
-  ],
-  "f0e765df45f12561": [
-    "The Cue ",
-    ["version"],
-    " update ended before the server accepted the restart."
-  ],
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
-  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
-  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
   "271334d88b8554f9": "服务器更新失败。",
   "65a0c52354e19a48": [
     "此 ",
@@ -7432,7 +7168,6 @@
     "。"
   ],
   "bea831d808c58a30": "服务器更新失败：",
-  "eb0e4539e69e9083": "Cue tools",
   "4794fd5ae2302a97": ["始终允许 ", ["count"], " 项"],
   "7d58eea9b7b3617b": "无法同步环境数据。",
   "1f18ce565b54190e": [
@@ -7582,8 +7317,8 @@
   "dd07bcf545851ad4": "无法向 OpenAI 发送反馈",
   "b194c0c461e28712": ["已向 OpenAI 发送反馈。会话 ID：`", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["无法向 OpenAI 发送反馈。\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1分钟",
   "99176868269d7231": "更多",
+  "945d51eefb352167": "访客向此会话发送了一条消息。请先查看，再将会话设为稍后处理。",
   "9d8419ae066f8832": "重新排序",
   "912fa18b4e5bb780": "恢复会话",
   "1fd83569bffef27c": "现在处理",
@@ -7606,7 +7341,6 @@
   "86fd5e56fce46f08": "已配置的钩子",
   "983f531acc51c3c2": "为什么要问我这个？",
   "2f74dfe54d8347e3": "完全访问会跳过审批，但智能体自身设置里有一条“询问”规则匹配了这个操作，所以它仍会询问。删除或缩小这条规则即可不再提示。",
-  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8357,90 +8091,6 @@
       }
     ]
   ],
-  "b2ac3ece37dac7f9": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Created Cue threads",
-        "declined": "Declined to create Cue threads",
-        "failed": "Failed to create Cue threads",
-        "inProgress": "Creating Cue threads",
-        "other": "Creating Cue threads",
-        "stopped": "Stopped creating Cue threads"
-      }
-    ]
-  ],
-  "14b4e50519d1976c": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a Cue thread",
-        "declined": "Declined to start a Cue thread",
-        "failed": "Failed to start a Cue thread",
-        "inProgress": "Starting a Cue thread",
-        "other": "Starting a Cue thread",
-        "stopped": "Stopped starting a Cue thread"
-      }
-    ]
-  ],
-  "4f1839ffd0b63926": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Listed Cue threads",
-        "declined": "Declined to list Cue threads",
-        "failed": "Failed to list Cue threads",
-        "inProgress": "Listing Cue threads",
-        "other": "Listing Cue threads",
-        "stopped": "Stopped listing Cue threads"
-      }
-    ]
-  ],
-  "a19b2f9e7fe1ed08": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Read a Cue thread",
-        "declined": "Declined to read a Cue thread",
-        "failed": "Failed to read a Cue thread",
-        "inProgress": "Reading a Cue thread",
-        "other": "Reading a Cue thread",
-        "stopped": "Stopped reading a Cue thread"
-      }
-    ]
-  ],
-  "7314980cabed3622": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Sent to a Cue thread",
-        "declined": "Declined to send to a Cue thread",
-        "failed": "Failed to send to a Cue thread",
-        "inProgress": "Sending to a Cue thread",
-        "other": "Sending to a Cue thread",
-        "stopped": "Stopped sending to a Cue thread"
-      }
-    ]
-  ],
-  "180693c6b9f8a944": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Waited for a Cue thread",
-        "declined": "Declined to wait for a Cue thread",
-        "failed": "Failed to wait for a Cue thread",
-        "inProgress": "Waiting for a Cue thread",
-        "other": "Waiting for a Cue thread",
-        "stopped": "Stopped waiting for a Cue thread"
-      }
-    ]
-  ],
   "f4dc2a76137673b2": [
     [
       "status",
@@ -8466,20 +8116,6 @@
         "inProgress": "正在更新后台等待",
         "other": "正在更新后台等待",
         "stopped": "已停止更新后台等待"
-      }
-    ]
-  ],
-  "302e6adbf7a2595f": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Requested an interrupt of a Cue thread",
-        "declined": "Declined to interrupt a Cue thread",
-        "failed": "Failed to interrupt a Cue thread",
-        "inProgress": "Interrupting a Cue thread",
-        "other": "Interrupting a Cue thread",
-        "stopped": "Stopped interrupting a Cue thread"
       }
     ]
   ],
@@ -9127,20 +8763,6 @@
       }
     ]
   ],
-  "67ad99d955a275ef": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Updated Cue thread metadata",
-        "declined": "Declined to update Cue thread metadata",
-        "failed": "Failed to update Cue thread metadata",
-        "inProgress": "Updating Cue thread metadata",
-        "other": "Updating Cue thread metadata",
-        "stopped": "Stopped updating Cue thread metadata"
-      }
-    ]
-  ],
   "4324218013bcca9f": [
     [
       "status",
@@ -9320,20 +8942,6 @@
         "inProgress": "正在移除 MCP 服务器",
         "other": "正在移除 MCP 服务器",
         "stopped": "已停止移除 MCP 服务器"
-      }
-    ]
-  ],
-  "e20015d39b73d90a": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Started a sign-in",
-        "declined": "Declined to start a sign-in",
-        "failed": "Failed to start a sign-in",
-        "inProgress": "Starting a sign-in",
-        "other": "Starting a sign-in",
-        "stopped": "Stopped starting a sign-in"
       }
     ]
   ],
@@ -9536,7 +9144,6 @@
   "dd4c9171aa1932db": "上下文已移交",
   "93518930036bf744": "会话已分叉",
   "680804065f42e3a9": "会话已创建",
-  "93ccde4017dc0a2e": "Feedback for the Cue team",
   "804788512db53b4b": ["关联 ", ["target"]],
   "3731506899160dae": "工具调用",
   "91fd96002f12aebc": "计划已更新",
@@ -9599,9 +9206,7 @@
   "db5c97ba37b447fc": "查看中继",
   "ab1791be94df42b5": "查看托管中继的连接状态。",
   "c4753af3e09f2b90": "管理中继",
-  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
   "131302c65dab486f": "配置中继（管理员）",
-  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "连接此环境后即可查看当前连接的权限。",
   "e15223b5e89cdd51": "此环境未接受你的连接。请重新连接后重试。",
   "599f8a0035749616": "无法验证你的权限。正在自动重试。",
@@ -9616,6 +9221,48 @@
   "099eef32a2cf82a1": "图片模板",
   "26916b8f5cd2d44b": "邮件模板",
   "06b52c7c27f85367": "Slack 模板",
+  "1fa5fc7da32a345d": "Open VSX 返回了格式错误的主题详情。",
+  "c2e3c3c3b63ea680": "Open VSX 响应超时。",
+  "027f403ccd41459f": "Open VSX 搜索当前不可用。",
+  "4d61476f04edf4a9": "Open VSX 返回的响应过大。",
+  "2e694fc04d46f45a": "Open VSX 返回了无法读取的响应。",
+  "84f1da06fe6a969e": "Open VSX 返回了无法读取的搜索响应。",
+  "ec69f8d97868d1c4": "Open VSX 主题详情不可用。",
+  "6319cbefc79efd83": "Open VSX 返回的详情响应过大。",
+  "ebae9b409a1fa046": "Open VSX 返回的清单过大。",
+  "2d4b659296aa63ad": "扩展清单",
+  "f6984f01415c7949": "Open VSX 返回了无法读取的主题详情。",
+  "97bc0c1adce990b6": "Open VSX 主题详情当前不可用。",
+  "b1af34ecfb358375": [["description"], " 不是有效的 JSON。"],
+  "d7c1bbca6cd628f4": "主题路径不是安全的相对包路径。",
+  "ce1beeedeb1b46a6": "主题路径超出了扩展包范围。",
+  "9c16b6c4dda2ddbd": "该扩展包缺少 ZIP 目录。",
+  "8960d0b3fbb841c4": "该扩展包的 ZIP 目录无效。",
+  "037fb626ffb2a749": "该扩展包包含的文件过多。",
+  "71a445a24349db4f": "该扩展包包含不支持的 ZIP64 元数据。",
+  "470973131e369710": "该扩展包解压后超出安全导入上限。",
+  "d433b9cbdfdd059a": "该扩展包的压缩比不安全。",
+  "1c56b4b9364b22d4": ["扩展包中缺少 ", ["description"], "。"],
+  "95745db4630ee73f": [["description"], " 的大小元数据无法读取。"],
+  "9d8ceefbe758be27": [["description"], " 过大。"],
+  "331d927b0401fd43": "主题的包含层级过深。",
+  "a9fea5530c531a91": "主题的包含关系存在循环。",
+  "fecee82bdd64ccc9": "该扩展引用的主题文件过多。",
+  "91c6c1ad2a9d6a9c": "无法下载该 Open VSX 主题。",
+  "4af9ddcb8e34d86e": "该主题扩展过大，无法安全导入。",
+  "a70a730797ff0829": "Open VSX 扩展的清单无法读取。",
+  "1c63acc81dd47294": "Open VSX 扩展的清单过大。",
+  "7f5db54c4b687546": "该扩展不包含配色主题。",
+  "89d828d37f0323e9": "该扩展包含的配色主题过多，无法安全导入。",
+  "75c450c2fa57ab13": "Open VSX 主题的校验和无法读取。",
+  "0e3160abf579fbe3": "该 Open VSX 校验和响应无效。",
+  "d714ff16813afa89": "该 Open VSX 主题的校验和无效。",
+  "5567f39cde88160b": "该 Open VSX 主题未通过完整性检查。",
+  "4d514e1225a5edba": "无法打开该 Open VSX 扩展包。",
+  "fa5e7cd6b78fa81f": "该扩展包与所选的 Open VSX 主题不匹配。",
+  "db8f903a7fe7f4bc": "该扩展包与其声明的许可证不匹配。",
+  "1e04834c2ea257b5": "该扩展中有一个或多个配色主题无法安全导入。",
+  "c6b2ce032370ce8d": "该扩展没有可用的配色主题。",
   "a9fc75232c0c5868": [["ms"], " 毫秒"],
   "e52d745db2bfc09c": [["minutes"], " 分 ", ["seconds"], " 秒"],
   "69643c4709fff61e": [["hours"], " 小时 ", ["minutes"], " 分 ", ["seconds"], " 秒"],
@@ -9626,20 +9273,7 @@
   "b6696b946a92478c": [["name"], "（设置，标为已搞定时）"],
   "28876a1af0f91aaf": [["name"], "（设置）"],
   "88cabe9d3d76aa3c": [["name"], "（标为已搞定时）"],
-  "01decf9c9936c932": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Cue did not open it."
-  ],
-  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
-  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
-  "26add354dc325aee": "This link names a repository Cue cannot read.",
-  "2dfb972a1bbb9015": [
-    "After you stop, ",
-    ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
-  ],
   "3dddfb8a85fbfab9": [
     "停止后，",
     ["environment"],
@@ -9683,15 +9317,8 @@
   "40c8e225eed10ca7": "更新定时任务",
   "0e50139ae52e8574": "删除定时任务",
   "426e688beafeafb5": "请求凭据",
-  "33038caa1d280cc9": "Create Cue threads",
-  "0e6b3286a10adb81": "Start a Cue thread",
-  "98ebf2bffe54387f": "List Cue threads",
-  "b7d43b85c5c812c0": "Read a Cue thread",
-  "dea26174ad092fbe": "Send to a Cue thread",
-  "50b7706cbf7c432b": "Wait for a Cue thread",
   "6c0f36e93d8e8707": "停止工作流",
   "ad9eee7524568002": "更新后台等待",
-  "7487174bcc554edf": "Interrupt a Cue thread",
   "c2df5bdda884d8bc": "将会话移交给 Git 工作树",
   "d27ed5407327d529": "获取会话工作树状态",
   "fc504215ae399b8d": "获取预览浏览器状态",
@@ -9738,7 +9365,6 @@
   "b8f026420851a65e": "搜索会话内容",
   "5f92fd5ae0997594": "读取会话传输",
   "51dba0dc3fafe4af": "整理会话",
-  "7f0772f6cd623614": "Update Cue thread metadata",
   "bfe15d7f26aa7012": "列出工作区分支",
   "509b376752a0aaac": "列出预览标签页",
   "289a225a6b746ff3": "关闭预览标签页",
@@ -9766,6 +9392,23 @@
   "adc1435d48c7bf60": "渲染 HTML 页面",
   "badd5d18a9ce67c5": "发送消息",
   "0a88f7770070aeed": ["终端 ", ["number"]],
+  "ad2f325760285323": ["“", ["role"], "”的颜色必须是字面量 CSS 颜色，例如 oklch(0.62 0.2 280)。"],
+  "d5dfb268e502f3b3": "主题颜色必须是对象。",
+  "dd60a46ac888eaea": ["“", ["role"], "”不是受支持的主题颜色角色。"],
+  "8a864eb35972718e": "主题文件至少要添加一个颜色角色。",
+  "e2d0451ba6d5d4b9": ["主题的“", ["name"], "”必须是字面量 CSS 颜色。"],
+  "3dd8c94d9649c4fd": "主题文件必须包含 JSON 对象。",
+  "707881616f159f66": ["此主题文件使用了不受支持的版本，需要 ", ["version"], "。"],
+  "5b6419104919e4c6": "主题文件需要名称（最多 48 个字符）。",
+  "fca3d4d32e9d71cf": "主题文件需要指定外观：“light”或“dark”。",
+  "5333882d6c788a59": "主题文件需要 colors 对象。",
+  "0e8dde6012141c76": "主题 ID 只能包含小写字母、数字和连字符。",
+  "3d51a008799623ef": ["主题 ID “", ["id"], "”为保留名称。"],
+  "1b5616c4e07395de": "主题集合需要有效的 ID 和名称。",
+  "ba7d611583efec3f": ["主题 CSS 必须是不超过 ", ["max"], " 个字符的文本。"],
+  "2824b01c94cdc642": "主题变体必须是对象。",
+  "cae547f9f04e2b93": "主题变体只能命名为“light”或“dark”。",
+  "52655ea85f8fb5ab": ["主题变体不能重复基础外观“", ["appearance"], "”。"],
   "c6fd2848c9e031cd": ["许可证条目 ", ["number"], " 不是对象。"],
   "2b05c9878fcc5d2a": ["许可证条目 ", ["number"], " 的结构无效。"],
   "16cb762620e33d30": "开源许可证清单的格式不受支持。",
@@ -9789,6 +9432,8 @@
   "68a6002c522ab033": ["已读取文件，另有 ", ["count"], " 个"],
   "27b24e3e8eaada60": ["已读取 ", ["path"], "，另有 ", ["count"], " 个"],
   "1eda8f0046341481": ["已读取 ", ["path"]],
+  "15166c1be00d83be": "不可用",
+  "9934be8a15d616f3": [["amount"], "（部分）"],
   "730cbd27813906fc": [
     [
       "count",
@@ -9851,6 +9496,9 @@
   "83f1507db48c66df": "已到重置时间",
   "39adbae8d6cc5a6e": ["还需 ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "主题文件不是有效的 JSON。",
+  "891e0ec4c7b45484": "VS Code 主题",
+  "a7bcc4ed3e4e3383": "该 VS Code 主题没有“editor.background”颜色，无法据此生成配色。",
   "816a5b426cba009e": "归档",
   "16da8b4d8924a6a2": "聊天",
   "e16a5f04ad34bea6": "编辑定时任务",
@@ -9865,7 +9513,6 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "预览版",
   "72204cfcf2944f48": "实时编码环境的移动控制界面",
-  "6cf9139276fa6e69": "Cue, Threads",
   "fef8fba3d31d6e90": ["重试上传 ", ["name"]],
   "c487d01b5d9e8bf4": ["正在上传 ", ["name"], "，", ["percent"], "%"],
   "b7fc3c8b11777d62": ["打开 ", ["name"]],
@@ -9882,17 +9529,6 @@
   "88e62b27bfc8fb32": "草稿",
   "63e273eb1ff6ddca": "页面",
   "c9891dc3d7c338f5": "URL",
-  "1f2cb8dd96ddd135": "消息",
-  "d320dad5d4eedccf": "需要自有客户端 ID 的应用无法连接。",
-  "381072ded9878d44": "返回命令",
-  "8b94317e9609dcb6": "返回一键设置",
-  "57b9a55253f274f2": "用其他方式设置",
-  "5ab4ea47eb890f9a": "连接你已在使用的机器人。它们可以在 Cue 中创建任务、读取会话并开始工作。",
-  "b4be82e1eecc674d": "其他应用…",
-  "8ac38c4f56b63ccc": ["已连接 · ", ["count"]],
-  "39739ff3408efd41": "连接机器人",
-  "46709338bfe9042f": ["断开 ", ["bot"], "？"],
-  "8967d54e1f706ff6": "重新连接之前，它将无法访问 Cue。",
   "9ee0c5645942e818": "选区",
   "5e7ade367149c2f6": "已请求更改",
   "b2d4ffc7fcb9625e": "元素",
@@ -9988,6 +9624,8 @@
   "fd9d2ae3840573a0": "此设备无法保存和分享文件。",
   "5190febb53736f24": "无法打开分享面板。请重试。",
   "b90994319a7ac242": "此设备上没有应用可以显示此格式。请保存或分享后在其他地方打开。",
+  "624eea0e74492d5d": "此文件会在文件查看器中打开。",
+  "6d55f7af5d5b5d2c": "打开",
   "cca98c0d56cffc58": "无法打开文件。请检查连接后重试。",
   "4d258e6c91caf3af": "无法下载附件。请检查连接后重试。",
   "9767cd85f2cdc1fd": "无法准备要分享的附件。",
@@ -10083,6 +9721,7 @@
   "3326a14ee3ac5341": "添加到聊天",
   "3751256d2cd6d469": "复制完整路径",
   "a8d56811af708de0": "复制相对路径",
+  "0a669d9783403000": "打开差异",
   "e3c66e03f487e479": "复制 URL",
   "dc739255cb39d311": "在文件查看器中打开",
   "bfea4e1c08096661": "正在保存视频…",
@@ -10413,11 +10052,6 @@
   "f85063dff043ecce": ["地址 ", ["url"], "。显示浏览器控件"],
   "c2e9b932ea44799a": "退出画中画",
   "ae2afe28c1d8d481": "画中画",
-  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
-  "4db514af7469aa2b": [
-    ["environment"],
-    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
-  ],
   "ca6caf15eddf0fb3": "上传被拒绝。",
   "1e1462aa94650d01": "无法保存下载内容",
   "e0dba26c06830eb7": "选择文件",
@@ -10447,86 +10081,6 @@
       "t": "s"
     }
   },
-  "5d4a9a79493eb94c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs input"],
-        "other": [["count"], " need input"]
-      }
-    ]
-  ],
-  "8d20432f01f27297": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " finished"],
-        "other": [["count"], " finished"]
-      }
-    ]
-  ],
-  "b2ccf1ee740da201": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Catch up on ", ["count"], " thread"],
-        "other": ["Catch up on ", ["count"], " threads"]
-      }
-    ]
-  ],
-  "36353a18ae5d5658": "Catch Up",
-  "265b1d5b39d42bab": "Hold to reply by voice",
-  "50fbd8d1734a2f2a": "Transcribing…",
-  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
-  "8dbc70562d051090": "Hold mic to reply by voice…",
-  "138890e854c189fb": "An agent action is waiting for your approval.",
-  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
-  "aa6c896ce0a58426": "A proposed plan is ready to review.",
-  "72abc90861892273": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " turn item"],
-        "other": [["count"], " turn items"]
-      }
-    ],
-    " ready to review."
-  ],
-  "c8fb00dedf618f0c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " PR"],
-        "other": [["count"], " PRs"]
-      }
-    ]
-  ],
-  "c83302e59dd9c71f": "Settle",
-  "e01442a298fbed5f": "Snooze 1h",
-  "7b0aa21dde485b57": "Open",
-  "10117df64e752eff": "Snooze for 1 hour",
-  "133c5a72a231824f": "Settle →",
-  "71e35d48722c1a87": "Snooze 1h →",
-  "296e09febc300391": "← Open",
-  "cbfb138c21585e13": [["count"], " Left"],
-  "bcb8d0828081ba9a": "Undo last action",
-  "454d209b26c8d242": "← Swipe to open",
-  "76bd736f796d85c2": "Settling…",
-  "c66b21434ad4fb27": "Settle All",
-  "bfd518c73eb31b2f": "Snooze →",
-  "274d58df44f692d0": "All caught up",
-  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
-  "ab3eb29c2afd79f9": "Needs input",
-  "2d84f2abd5fe5225": "Plan ready",
-  "72dba8a6224b38cf": "Run failed",
-  "153dca26049e2574": "Finished",
-  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
-  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
   "303f9e0e53a6ce33": [["environment"], " 的操作"],
   "380ac33a4ff9f22e": "正在加载环境",
   "5db99c0d6e154509": "此设备上的连接在“设置”中管理。",
@@ -10558,44 +10112,6 @@
   "607d719bf7cd6933": ["启用 ", ["environment"]],
   "a35685d9ad9de747": "正在加载关联的云环境。",
   "91ca3ba7b2f9d6b6": "没有其他关联的云环境。",
-  "c77fa7d2781e5942": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on that computer."
-  ],
-  "7ee85c2476567277": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on that computer."
-  ],
-  "7f6e6bff4bf1d3f8": [
-    ["device"],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove it in Settings → Access in Cue on each computer."
-  ],
-  "f23ee2a705d5d9f4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
-      }
-    ],
-    " connected through ",
-    ["product"],
-    ". If this was not you, remove them in Settings → Access in Cue on each computer."
-  ],
   "30da3cd3e5597bc9": "可以尝试",
   "561f8e3097bf9636": ["折叠 ", ["environment"], " 的详情"],
   "e3bd74271920fc48": ["展开 ", ["environment"], " 的详情"],
@@ -10606,11 +10122,6 @@
   "ce40c21be0818962": "复制追踪 ID",
   "c084c4ddc415080e": ["复制追踪 ID ", ["traceId"]],
   "5cfe84c84ebab779": ["连接到 ", ["environment"]],
-  "9dd0c5cd62bcf532": [
-    "Create a pairing code on ",
-    ["environment"],
-    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
-  ],
   "7faad0b047fe4aa9": "扫描二维码",
   "5aecefdf7630f733": "轻点以扫描",
   "230a7de3117292db": "或使用托管中继",
@@ -10714,15 +10225,8 @@
   "7464b878a45eda77": "启动崩溃记录仅在商店版和 TestFlight 版本中保留。",
   "b769ecfb64585798": "崩溃报告",
   "dc7bb245682702c3": "发送崩溃报告",
-  "398e3a567f39b00e": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
   "93eb8ae0bf209025": "正在读取崩溃日志…",
   "4429ccae147b2b2f": "将报告粘贴到 GitHub issue 中。报告包含应用版本、JavaScript 错误消息和组件堆栈。错误消息可能会引用应用中的值，分享前请先通读。",
-  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
-  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
   "1dd993097b000338": "无法显示差异",
   "9f5803fbf9c4c9f2": "请尝试重新加载差异视图。",
   "6303d25312581389": "重试差异",
@@ -10813,7 +10317,6 @@
   "52df2c66071357de": "按项目筛选会话",
   "e0b74d6b4e32d3af": "重置会话筛选",
   "f046283284b14165": "打开环境设置",
-  "e4f7d891e17d163b": "Studios",
   "c9490daa2b447b64": "丢弃草稿？",
   "002002033d8524aa": ["“", ["title"], "”将被移除。"],
   "1abf6226cbbaa6cb": "放弃",
@@ -10833,20 +10336,6 @@
   "c8d9ad531533cb32": [["status"], " 的 PR ", ["number"], "，", ["title"]],
   "ef739f0494c3851b": ["打开会话 ", ["title"]],
   "ccb1bd8c7385aa66": "正在加载 issue",
-  "dd9fcfe87ea82d44": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "前关闭"
-  ],
-  "a2660cb34c30e67d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "前打开"
-  ],
   "115e0df4e8da2704": "受理人",
   "7dd58ad67a6de5ba": "无",
   "325276a3fe4e9d12": "已关联 PR",
@@ -10863,7 +10352,6 @@
   "6fe4f3dc8564a2e4": "正在加载更多 issue",
   "916ef61df1b2381a": "重试加载更多 issue",
   "ceb3277ddbff1866": "加载更多 issue",
-  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
   "c0a2d58ea50122a3": "跟踪器拒绝了操作。",
   "f101ed3586e8039c": "关闭命令面板",
   "fc080539514cc277": "搜索命令、项目和会话",
@@ -10887,14 +10375,6 @@
   "3b89afbe41e33667": "文件夹路径",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
   "a648ff3ea5ccb1f3": "无法复制",
-  "93669c27085bcbad": "请改用“用其他方式设置”。",
-  "98d972592024c01a": "无法打开链接",
-  "a25aa3b0fd78e5ae": ["复制 ", ["label"]],
-  "075d29f5f2849178": "需要自有客户端 ID 的应用无法连接。",
-  "94ad4b47c8e759a2": ["断开 ", ["bot"]],
-  "264894c7011ceaa9": [["bot"], "，已连接"],
-  "9f173dd3bf5eab4e": "连接你已在使用的机器人。它们可以在 Cue 中创建任务、读取会话并开始工作。",
-  "9ab120f8b76fb4ed": "连接机器人",
   "3446540566683f55": "提及用户",
   "1e69f6a7c7aabdb9": "正在搜索用户…",
   "ed3ad83cd5f9a146": "无法在托管平台上搜索用户",
@@ -11139,14 +10619,6 @@
   ],
   "14ef7f4326f2df8f": "重试加载其余文件",
   "129a5cce3c991555": "没有与这些筛选条件匹配的活动。",
-  "eee7d2e73ea2c1eb": [
-    "更新于 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "前"
-  ],
   "624da266e73f125b": "选择一个当前行，然后从其菜单中选择“将草稿移到此行”。",
   "8731a3896978fa9f": "分支已更改。添加行评论前请重新加载。",
   "099f09dc56979b98": "正在加载更多文件…",
@@ -11518,7 +10990,6 @@
     "。"
   ],
   "b10ae6065e6c2f3f": "此平台不可用",
-  "66672334127b6072": "Cue Account",
   "2c4a1f91841daf05": "同一会话，同一对话",
   "f6073c3a3b8a7b7a": "同一会话，全新上下文",
   "767c5d67fe1a1da5": [["label"], "，", ["value"]],
@@ -11567,10 +11038,23 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "从示例开始",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "使用上方的筛选选择一个已连接的环境。",
+  "44b60fcd0e8fdf12": "此连接无权更改所选环境上的设置。",
+  "a9a28873cfcc18bd": "这些服务器适用于整个环境。选择“所有项目”即可更改。",
+  "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "ed16b7112186fcee": "在你的智能体中找到",
+  "8459848bb2b3b3ec": "正在检查你的 MCP 服务器…",
+  "01d3bf21b276a7dc": "无法检查你的 MCP 服务器",
+  "ab2634e4754978dc": "没有 MCP 服务器",
+  "474caea13d8fc842": "此环境尚未配置 MCP 服务器。",
+  "68175de4e6df4d1d": ["移除 ", ["server"], "？"],
+  "b29ec552c308203a": "如果没有其他配置使用此登录，T3 Code 将退出登录。",
+  "4f168b63675a02e1": "智能体不再从 T3 Code 获取它。",
   "5debd2174f396089": "所选项目工作副本使用的值不同",
   "2e07ac73a545eb58": "所选环境使用的值不同",
+  "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "3c65f5fcf5915911": "各不相同",
   "373a91e6afc23b7b": [
     "部分设置由 ",
@@ -11589,6 +11073,10 @@
   "c47dc3908b63dd1e": "换行至两行",
   "e829707b333ba513": [["item"], " 显示方式"],
   "7eb7d22f232d5a47": ["隐藏", ["item"]],
+  "3945df5ce3096fc9": ["退出登录：", ["server"]],
+  "ca1bdac0c5379462": ["重新检查 ", ["server"]],
+  "2354a8fa6832f30f": ["在 T3 Code 中为智能体重新启用 ", ["server"]],
+  "961326a902d7b9df": ["从 T3 Code 中移除 ", ["server"]],
   "51193c00b6c7443c": "此环境",
   "8fad9df87dfc16db": "搜索模型或语言",
   "840f960ceb691cbb": "关闭转写模型",
@@ -11619,13 +11107,9 @@
   "1c86fec6cd534e04": ["将 ", ["item"], " 后移"],
   "7a9aecbb0df4bf6b": ["将", ["item"], "移到", ["line"]],
   "2c1b72057929c0eb": ["移除", ["item"]],
-  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-  "a66963f23cc365cc": "Agents send no feedback to the Cue team.",
-  "6ddb4ddafdd8bb1d": "Agents also report Cue problems they hit on their own.",
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动搞定默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话折叠到“工作中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",
-  "f3a202148cb7172e": "Reports go to the Cue team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["下载 ", ["model"], "？"],
   "99efdf5c165f63db": [["environment"], " 将下载 ", ["size"], " 并将其用作转写模型。"],
   "75aebd806f505fd2": "无法下载模型",
@@ -11759,6 +11243,7 @@
   ],
   "43c5fbd02c6f330a": "收起",
   "918cd5477d0c0e9b": "显示完整消息",
+  "8d152cc8a5489b5d": "值",
   "4be158f9c86c2b99": "没有匹配的提及。",
   "9202658afc17a39b": "未找到技能。",
   "4381c94345c4140e": "没有匹配的命令。",
@@ -11785,7 +11270,6 @@
   ],
   "cd33167e7c49cac0": "此操作需要已保存的会话。",
   "bd011a70a5d3a000": "无法拉取",
-  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
   "bddfc683c21e1362": "只有这些内容会从你的机器发送出去。轻点“发送”前，不会发送任何内容。",
   "bf19826f81484328": "包含对话",
   "ddb7e6f8ce99e657": "只有能在这台机器上运行智能体的人，才能发送或拒绝这份报告。",
@@ -12012,11 +11496,6 @@
   "f2114d3e53c54952": "不使用项目开始任务",
   "7299e21472c048ce": "没有匹配的项目",
   "d99c1065f27bc4be": "请尝试其他项目名称或工作区路径。",
-  "00305f5d8de99b40": "Listening…",
-  "07e85395daa6e772": "Tell it what to do instead",
-  "f03e8cc5b9869a42": "Finish dictation",
-  "667d1b302070dc92": "Dictate alternative instruction",
-  "3cefa1b3306c6a9d": "Decline and redirect",
   "3554fbab5a8480ce": "需要批准",
   "a5060e6a344b5097": "此请求的提供方进程已不可用。请中断或重新启动运行以继续。",
   "72eea7fa7943b0d7": "此连接无法响应批准请求。",
@@ -12121,7 +11600,6 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "a2195e7a986c1341": "待发送",
   "c2cd1abeed1da46d": "上下文压缩",
-  "35d5194fb2dff5e2": "Sent by Cue",
   "c37f986818531665": "编辑待发送消息",
   "de5331276861cb54": "复制消息",
   "afe99176d9110617": "从这条回复分叉",
@@ -12490,7 +11968,6 @@
   ],
   "1f8486f9b5a75976": "无法保存用量访问设置",
   "411d9136c9e0dae3": "显示智能体用量吗？",
-  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "你可以在网页版或桌面版的“设置”→“提供方”中为每个智能体更改此项。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "允许",
@@ -12552,15 +12029,7 @@
   "7b24d6356be51736": "开始听写",
   "6cd19936ba9f9f89": "重试听写",
   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
-  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], " 的理由"],
-  "5609160185fd6322": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "提问"
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -12569,45 +12038,6 @@
     "需要填写理由。"
   ],
   "9de4e24c9273b496": "此连接可以查看运行，但无法回答。",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    "开始"
-  ],
-  "4706e84535c91ec9": [
-    "你，",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "回答"
-  ],
-  "9697d26849df3c8d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "，",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "筛选 issue",
   "34bb3200495d37ad": "筛选 PR",
   "51e4c77f8ed218f0": [
@@ -12799,7 +12229,6 @@
   "c8b8bfa02ce2575d": "等待加入的机器",
   "9a4c4e1a10272353": ["自报：", ["platform"], " ", ["arch"], "，", ["product"], " ", ["version"]],
   "e126665a344fb619": ["来源：", ["observed"]],
-  "ae12614ead202764": ["请求于 ", ["time"]],
   "7edc09b5a4d33940": "仅当机器显示此代码时才添加。",
   "e302302d2510a1fc": "正在等待机器连接",
   "b62ac288a6997417": "此请求的密钥不匹配。请拒绝它。",
@@ -12810,8 +12239,6 @@
   "2bd26446508bc312": "此机器请求已不存在。",
   "c68e969fff89a16e": "此机器请求已被处理。",
   "6fc38d4f0413a5d5": "等待此地址的机器过多。",
-  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
-  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
   "ee5ae0984a30bebf": "加载机器请求超时。",
   "d9496b9763a7f3b3": "添加机器超时。",
   "54466884913fc9fd": "拒绝机器超时。",
@@ -12830,6 +12257,9 @@
   "2538540e3b2f58ed": "开启简洁侧边栏",
   "ccc1e5c173b087a2": "简洁侧边栏（按项目分组）",
   "016a8894ec3445da": "取消分组",
+  "dabce79473702a2b": "唤醒分组",
+  "eb14d290369ac632": "稍后提醒我处理此分组…",
+  "4c8a1ee83d5e3939": "无法将分组设为稍后处理",
   "0d3c18666db35887": ["分组「", ["name"], "」的操作"],
   "f5deed8066f7edd5": "移到分组",
   "56b266bf0bdd0a1c": "添加到分组",
@@ -12887,22 +12317,7 @@
   "d026e4c5624bd14c": ["置顶 ", ["title"]],
   "4b3c32488aeb6888": ["此设备在 ", ["host"], " 上的登录状态已过期"],
   "4f999b756625e3c9": ["此设备对 ", ["host"], " 的访问权限已被撤销"],
-  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
-  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
-  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
-  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
-  "768d94f828b55d77": "Cue Connect returned an error",
   "99764ff16fb386f2": ["此设备没有访问 ", ["host"], " 的权限"],
-  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
-  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
-  "3cd5bf4cb14bc349": [
-    "On ",
-    ["host"],
-    ", check Settings > Sharing & access or run `cue connect status`."
-  ],
-  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
-  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
-  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
   "296de0abdaad2844": [
     "此设备在 ",
     ["host"],
@@ -12924,7 +12339,6 @@
     ["host"],
     " 提供的新配对链接重新配对。"
   ],
-  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
   "16c7db717f07a9cc": [
     "请检查 ",
     ["host"],
@@ -12937,14 +12351,6 @@
     ["host"],
     " 之间的代理，或重新配对此设备。"
   ],
-  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
-  "c014bf3a1a1e227f": [
-    "On ",
-    ["host"],
-    ", open Settings > Sharing & access and turn Cue Connect on."
-  ],
-  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
-  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
   "be9c037310085460": [
     "此设备在 ",
     ["host"],
@@ -12952,24 +12358,137 @@
     ["host"],
     " 提供且包含所需权限的配对链接重新配对。"
   ],
-  "3aba20ef92e0dc1f": [
-    "Cue on ",
-    ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
-  ],
   "57b997ea239b01eb": "环境未收到此请求的凭据。",
   "4e35f20768655e8d": "环境的登录状态已过期。",
   "3db2fe8775c0c11c": "环境的登录状态已被撤销。",
-  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
-  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
-  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
-  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
-  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
   "dfed99393c514126": "此环境的登录状态已过期。请刷新页面或重新配对此设备。",
   "e86e515f1ecc08b7": "此环境的登录状态已被撤销。请重新配对此设备以恢复访问权限。",
-  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
   "efe351f7ec99eea8": "无法朗读此回复。",
   "15dd6ee655517763": "无法继续朗读。",
+  "e91952ce5869d80c": "刚刚",
+  "a97d902d2ae15d65": [["count"], " 分钟"],
+  "0cb3ef0a31d378bd": [["count"], " 小时"],
+  "1c5bbc27975de5fd": [["count"], " 天"],
+  "b14f3ea04823081f": "刚刚",
+  "e8218ab1e3f848fe": [["count"], " 分钟前"],
+  "2ca22ce96f00d9a1": [["count"], " 小时前"],
+  "fa500368c74b6c98": [["count"], " 天前"],
+  "72cd46bcad05b934": "前",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前打开"],
+        "minutes": [["count"], " 分钟前打开"],
+        "now": "刚刚打开",
+        "other": [["count"], " 天前打开"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前关闭"],
+        "minutes": [["count"], " 分钟前关闭"],
+        "now": "刚刚关闭",
+        "other": [["count"], " 天前关闭"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前更新"],
+        "minutes": [["count"], " 分钟前更新"],
+        "now": "刚刚更新",
+        "other": [["count"], " 天前更新"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "请求于 ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前提问"],
+        "minutes": [["count"], " 分钟前提问"],
+        "now": "刚刚提问",
+        "other": [["count"], " 天前提问"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前回答"],
+        "minutes": [["count"], " 分钟前回答"],
+        "now": "刚刚回答",
+        "other": [["count"], " 天前回答"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "由你，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "由 ",
+    ["who"],
+    "，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前开始"],
+        "minutes": [["count"], " 分钟前开始"],
+        "now": "刚刚开始",
+        "other": [["count"], " 天前开始"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "从这里朗读",
   "96596a9c1cf43dcc": "无法朗读",
   "728880184d08afe6": [["speed"], "×"],
@@ -13037,7 +12556,6 @@
   "06159fe223ae0433": "跳过代码块",
   "95be9183d2878d55": "停止试听",
   "92d17671e6a4dff8": "播放试听",
-  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
   "8ed56457c94b3078": "在所选环境上运行，朗读回复时文本不会离开该环境。",
   "635dac88b4f0e978": ["取消 ", ["name"], " 下载"],
   "f3df412f1662e110": ["已下载 ", ["percent"], "%"],
@@ -13252,12 +12770,9 @@
   "ee904ce2d9eb12e8": "无法加载此图片。",
   "9cbfb8fc9be6b579": ["正在监视拉取请求 ", ["references"]],
   "3706b4712aa54731": "请先连接到此环境，再进行直接配对。",
-  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
-  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
   "2f27f3ecb9bf8c15": ["环境无法签发配对码：", ["cause"]],
   "fdf05ae83a79abfe": "此环境已不再保存。",
   "515cd49a93147b17": "此设备无法签署配对请求。",
-  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
   "e0714695efb14842": "自动找到",
   "ef47854ab3206640": "正在配对…",
   "38d7dab5d4d934bd": "直接配对",
@@ -13311,6 +12826,15 @@
   "a49146194dd37d55": "等待当前轮次结束，然后开始新一轮。",
   "db00c929f2ff47c0": "引导或开始",
   "8f978068b714399f": "当前轮次可以接收新输入时进行引导；否则与“排队”相同，在会话空闲时开始新一轮。",
+  "e28153207f21dbf5": "每天 02:00",
+  "c7ad0565a997b609": "每晚检查依赖",
+  "a9578aef80c2bf95": "更新过时的依赖，测试通过后创建 PR。",
+  "e8026bc1ecebaeb9": "工作日 09:30",
+  "6e3e60deba762662": "分拣新 issue",
+  "4d9fd9a664938601": "为昨天以来新建的 issue 添加标签并总结。",
+  "3a213909e52af774": "每 6 小时",
+  "6cb54d08789d796f": "关注不稳定的测试",
+  "0b56144cfba079e9": "重新运行不稳定的测试套件，并报告失败两次的测试。",
   "ed38905fcb789a13": ["你在 ", ["targetName"], " 上的会话无法创建配对码。"],
   "1ea17acfdb86b419": "改用配对码",
   "0f383e3376d7de0b": ["正在检查 ", ["target"], " 的访问权限…"],
@@ -13319,8 +12843,6 @@
   "36f90da0385c22bf": ["正在连接到 ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "9a0dec0467a9d35e": ["无法连接到 ", ["target"], "。"],
-  "d192896b7368510b": [["target"], " is not online in Cue."],
-  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code.",
   "652e3e4292197762": "仅在会话需要你时",
   "c484a6192b725afd": "仅审批、提问和失败。已完成的轮次不再提醒。",
   "733b1f24386eec96": "无法更新通知",
@@ -13374,6 +12896,7 @@
   "025dcc42eb22e58a": "在你的最后一条消息处打开线程",
   "3b2d9ef9d4799c03": "打开线程",
   "a4b4399b75cd2179": "将你最后发送的消息显示在顶部、回复显示在其下方，而不是跳到末尾。",
+  "b7a6a8d6c37949f6": ["将 ", ["name"], " 移到另一台机器"],
   "d181b3bad4079daa": [
     [
       "count",
@@ -13537,5 +13060,707 @@
   "1200e62a6d540c14": [["hop"], " · 未检查"],
   "35191466396e93e0": ["现在 +", ["percent"], "%"],
   "eb1790e015a8b351": ["+", ["percent"], "% 即将重置"],
-  "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"]
+  "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"],
+  "69b9a667f6add019": [["source"], "中的引用"],
+  "32d24641fdb16692": "连接其他机器人",
+  "bf7f94911a927c62": ["连接 ", ["bot"]],
+  "f5ccb1b5c018dcf4": "请先连接一个环境。",
+  "4a924157a6591780": "登录 Cue Connect",
+  "5327c0ca81ab5584": "Allow Cue to add photos in Settings.",
+  "c303b795dd3f7de9": [
+    ["free"],
+    " left where Cue keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+  ],
+  "4fc5f23c0fc16231": "macOS can include local agents and their tools in Cue’s memory total.",
+  "d2060de662ae94a6": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Cue’s memory total."
+  ],
+  "03027d58fe8e299a": "机器人",
+  "ddf833746f2f2c60": "连接机器人",
+  "8a35af24764d42b4": "断开",
+  "e6cf73445db61cbd": "已连接的应用",
+  "d9a5bc0380fa7ccf": ["无法断开 ", ["bot"]],
+  "6d9fcd8bf2dca3f0": ["已连接 · ", ["time"]],
+  "82651cb8ff553463": ["活跃 · ", ["time"]],
+  "b3f11f03195b5d6b": "每周",
+  "e55b6868eba798d4": "会话",
+  "9cdef6d684681d39": "每月",
+  "bc16681dd895f297": ["当前可用 ", ["ready"], "/", ["total"]],
+  "1d3c43da6f19c73b": "需要刷新",
+  "e3850871b1b234e2": "数据不完整",
+  "fc18083961f52b71": "部分模型可用",
+  "2b6ecc8373491465": ["已达到", ["limit"], "限额"],
+  "9977241166f6d901": "当前可用",
+  "8d5e528dbc9f8bd6": [["percent"], "% 已锁定"],
+  "6fbe3421e2527dd8": "重置时间未知",
+  "c869bd16674a6906": [["ready"], " 个可用 · ", ["blocked"], " 个受限"],
+  "c56ece1ac6850be6": ["已上报 ", ["current"], "/", ["accounts"]],
+  "ee67c737bd70c2ea": ["可用 ", ["ready"], "/", ["accounts"]],
+  "c89b3fb569acc63f": ["最新数据 ", ["current"], "/", ["accounts"]],
+  "d6139ba34dc6f626": [["percent"], "% 可用"],
+  "ccef55b7b4072319": ["按 ", ["plan"], " 套餐折算为 ", ["amount"], "/", ["capacity"], " 个账号"],
+  "de16fd676666f667": ["相当于单个账号全部额度的 ", ["amount"], " 倍"],
+  "306dd5e42c1a131d": "按套餐加权",
+  "3072c40642c7d8b0": ["最新 ", ["current"], "/", ["accounts"]],
+  "97c571f70aed6998": "上次上报",
+  "0f0acb687c7477c6": [["time"], "解锁"],
+  "5fa0a44d11531c75": "解锁时间未知",
+  "4bf6211e5871f29b": [["time"], "恢复"],
+  "6bbf019322d4310a": "上限 0 美元",
+  "bb6aa9672acc773d": "重置时间晚于平时",
+  "864a3c4e018e6a72": "余额低",
+  "ee52e0a89639448b": "消耗过快",
+  "5cbeab7bc06cd98b": "解锁",
+  "9119efe941b9fc8c": "已锁定",
+  "276acd81f29d4716": "已用时间",
+  "167d2f02c9a0f1d7": "剩余时间",
+  "bf936b6d699babfd": [["provider"], " · 时间表"],
+  "52e452daee895624": "时间表",
+  "1457610d73b621a6": "假设不再使用",
+  "b1f90e0f1b4b84fc": "额度池平均值",
+  "380fb413605f5c81": "查找账号",
+  "8f9fffc1bb483d73": [["count"], " 台设备"],
+  "194095a54a185d97": ["最新数据来自 ", ["machine"]],
+  "ccb97879b506c43f": "没有匹配的账号",
+  "e8a75e18a8125e39": ["显示全部 ", ["count"], " 个账号"],
+  "87d200a35fe8a47f": "隐藏邮箱",
+  "1c398ff47bd0c86e": "显示邮箱",
+  "77b53011404ee47b": "已用额度",
+  "4dfd4d0da31e7372": "剩余额度",
+  "b56f8aa608e67c48": "重置时间",
+  "ea9e126a6642207e": "倒计时",
+  "82a7e6d3551f8e04": "已计入",
+  "56391cb324474b10": "其他读数",
+  "6241613a3f318352": "打开 Control UI，点 + 和 Plugins，然后选择 Add MCP server。",
+  "32d4f2bfe10b233d": "粘贴 URL，然后选择 Streamable HTTP 和 OAuth。",
+  "5788fa069068d1f3": "在 Settings → MCP 下为它选择 Sign in。",
+  "b1452506ac0b94fd": "在 ~/.hermes/config.yaml 的 mcp_servers 下添加 t3code，填写 URL 和 auth: oauth。",
+  "42134b796d771b20": "运行 hermes mcp login t3code。",
+  "6ab787ab74ebe25a": "在远程主机上，按提示把最终的 URL 粘贴回去。",
+  "012db8569358c819": "将这条消息发送给你的任意一个 Grok Bot。",
+  "28272d39ee590dff": "你的所有 Grok Bot 共享此连接。",
+  "486501baacfef344": "将这条消息发送给 Muse。",
+  "31326bbf608142a3": "在 OpenBot 中打开 Connections，再选 Add custom MCP，然后粘贴 URL。",
+  "1b5edbe56e62bc2c": "打开 poke.com/integrations/new。",
+  "e9c8f29623ca868e": "粘贴 URL 并添加集成。",
+  "bf3820a32b27b806": "在 Claude 中打开 Customize，然后打开 Connectors。",
+  "1c4f80ecded69e28": "选择 Add custom connector 并粘贴 URL。",
+  "da6544f1b2a5ff37": "免费套餐只能添加一个自定义连接器。",
+  "3e471b43f85cfdd0": "在网页上打开 chatgpt.com/plugins，然后点 + 并选择 Add custom MCP server。",
+  "70ede01e8b33908a": "粘贴 URL，选择 OAuth。",
+  "1584ac6104a32261": "将其创建为插件，然后安装。",
+  "bfc01d4f6a9097b3": "在 Gemini 中打开 Settings，然后打开 Connected apps。",
+  "928f963f58d98b21": "选择 Custom apps，再点 Add，然后粘贴 URL。",
+  "280589b428f52764": "在 Instinct 中打开 Settings，然后打开 MCP connections（如果你的账号有此选项）。",
+  "e6f1128f8a926ccc": "添加一个使用 OAuth 的远程 MCP 服务器。",
+  "fbe4817d2282af64": ["在 ", ["app"], " 中打开"],
+  "40c30cb1f107e528": ["复制 URL 并打开 ", ["app"]],
+  "aad799ddb3be5d22": "已复制 URL",
+  "066001599b487d19": ["复制消息并打开 ", ["app"]],
+  "f4b1dbf0f214c2f8": "已复制消息",
+  "dfe063c48b87bb86": ["在 ", ["app"], " 中添加 Cue。"],
+  "068855623d0560e0": ["将此 URL 粘贴到 ", ["app"], "。"],
+  "bb02681078a42e8e": ["将此消息发送给 ", ["app"], "。"],
+  "554b98a7e91a5d4a": ["请在运行 ", ["app"], " 的地方执行这些命令。"],
+  "7604d23159330576": "应用打开登录页面后，选择它可以执行的操作，并用你的 Cue Connect 账户批准。",
+  "cb42e776c3f3f4cc": [
+    ["app"],
+    " 打开登录页面后，选择它可以执行的操作，并用你的 Cue Connect 账户批准。"
+  ],
+  "bf3245fe9c2cd02c": "正在检查 Cue Connect…",
+  "ee97e49e929445aa": [
+    "机器人需要公共地址才能访问 ",
+    ["environment"],
+    "。Cue Connect 会提供一个。"
+  ],
+  "b86ac7b812ed1581": ["无法检查 ", ["environment"], " 上的 Cue Connect"],
+  "b86fcf2af2cfca98": [["environment"], " 的 Cue Connect 已离线"],
+  "bac852974e3d3810": ["为 ", ["environment"], " 启用 Cue Connect"],
+  "25820e41dd28d557": ["在 ", ["environment"], " 的 Cue 中打开“机器人”以启用。"],
+  "24d32cdf221d9414": ["从 ", ["environment"], " 连接"],
+  "5fec27d54e38a38c": ["在 ", ["environment"], " 的 Cue 中打开“机器人”以完成。"],
+  "22842968a1d29654": "可以开始工作",
+  "a7dd4210a93e95ea": [["organization"], " manages Cue updates."],
+  "e642f01c7ae55412": [
+    ["organization"],
+    " manages Cue updates. Only stable releases can be installed."
+  ],
+  "dd2587573a04906c": [["organization"], "'s policy does not allow Cue Connect."],
+  "040ed362d27c9ea7": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Cue starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
+  "673d68a90e8aea4c": "Give Cue Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "209371b67b71a45f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started a sign-in ", ["count"], " time"],
+        "other": ["Started a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2925966256eec475": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to start a sign-in ", ["count"], " time"],
+        "other": ["Tried to start a sign-in ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d27c92af361945ff": "Link this environment to Cue Connect for a public URL.",
+  "d0083e1d19061c38": "Only this computer can call this address. Link Cue Connect for a public URL.",
+  "1de7604979f14acf": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link Cue Connect for a public URL.",
+  "49b87afcd5b455a2": "Waiting for the Cue Connect sign-in to load.",
+  "513bf7365d7a7b03": [
+    "This client requires a newer server. Update Cue on ",
+    ["host"],
+    " to connect."
+  ],
+  "ed437c2fee98f33b": "This device is still loading its Cue Connect sign-in",
+  "402ba0ac9f7f386f": [["host"], " runs an older Cue"],
+  "1f13acc2fbc68ab3": [["host"], "'s clock is off"],
+  "296fd7802d6ac05d": [["host"], " needs to reconnect to Cue Connect"],
+  "b0255a394abf2cde": ["Cue Connect is not turned on for ", ["host"]],
+  "620bfe8282b009e5": ["Tunnel works, but Cue on ", ["host"], " did not answer"],
+  "8dd41fcc8d473b06": ["Cue on ", ["host"], " sent an unexpected answer"],
+  "8a5e752679f388fc": "Cue Connect did not accept this device's sign-in",
+  "51b43f939d4ffd37": "This device can't reach Cue Connect",
+  "2f6d7d4ca5f0d7b0": ["Cue Connect could not reach ", ["host"], "'s tunnel"],
+  "8b08906c2d7b1110": [
+    "Or run `cue auth connect-device approve ",
+    ["code"],
+    "` on ",
+    ["host"],
+    "."
+  ],
+  "80fa9e325c931024": ["Update Cue on ", ["host"], "."],
+  "79707094de74b10e": [
+    "Open Cue on ",
+    ["host"],
+    ". Signed in to Cue Connect, it reconnects on its own."
+  ],
+  "8d0491b6cf5409c1": [
+    "If it still fails, open Settings > Sharing & access on ",
+    ["host"],
+    " and turn Cue Connect off and on."
+  ],
+  "98b4e342ab47340b": [
+    "This device's session on ",
+    ["host"],
+    " expired. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "98ba0610e8199a89": ["Make sure ", ["host"], " is awake and Cue is running on it."],
+  "d98ce95c8fe9d759": ["Open or restart Cue on ", ["host"], "."],
+  "f8b9a652fb2c07c2": "Restart Cue on this device.",
+  "af4e07d8ea7ba6fc": "Sign out of Cue Connect and sign in again.",
+  "e561aa3c0cabdae2": "A VPN, firewall, or ad blocker on this device can block Cue Connect.",
+  "1f0da1463b817917": [
+    "This device's sign-in to ",
+    ["host"],
+    " does not grant the required access. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "739a0ac4876090fc": ["Make sure Cue is running on ", ["host"], "."],
+  "385dfa28c2b0497a": ["Cue on ", ["host"]],
+  "6e66025ef63b0d64": [
+    "This address now runs a different Cue install (",
+    ["actual"],
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
+  ],
+  "6f5d5ac76c07f9ca": "it had a problem checking this device's access. Try again in a moment",
+  "33953cb814167041": ["Cue on ", ["host"], " was too busy to answer."],
+  "6cdcf85f543a9194": "Only an address Cue Connect found can be paired directly.",
+  "f86d1f5452de9ff4": ["Update Cue on ", ["host"], " manually; it cannot update itself."],
+  "4f5d906c8aa247f8": [["host"], " did not come back on a compatible Cue version."],
+  "21d591df231d252f": [
+    "Cue can't reach this computer right now (",
+    ["reason"],
+    "). It keeps trying."
+  ],
+  "e30216308218f01e": "Update needed",
+  "d387faadb8d2766e": ["Can't connect to this computer: ", ["reason"], "."],
+  "b80359d3d48ebe13": "Can't connect to this computer",
+  "563855bef3ea56a4": "Can't reach this computer. Reconnecting...",
+  "cdba71577fd80853": "Your DNS or firewall may be blocking Cue Connect. Try another network, such as a different Wi-Fi or mobile data.",
+  "57b57c6ee42c0ad1": [["lead"], ". Reconnect, then try again."],
+  "199f90c095a15ab6": [
+    ["lead"],
+    ". Pair this device again with full access in Settings, Connections."
+  ],
+  "f7f4d00376c94fa4": [
+    ["lead"],
+    ". Install them by running ",
+    ["command"],
+    " in Terminal, then try again."
+  ],
+  "b6e3bf60c237de59": [
+    ["lead"],
+    ". Try again, and if it keeps failing, check that your computer is connected."
+  ],
+  "255244c8b3465fd5": "Sync the date and time in system settings, then try again.",
+  "96bb47d91575ab9c": "That computer needs to reconnect to Cue Connect. On that computer, turn Cue Connect off and on in Settings, Sharing & access.",
+  "b7710a2acc140be4": "Cue Connect rejected that computer's link because its clock is probably wrong.",
+  "dac9822323ccc169": "Cue Connect had a problem on our side. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "5bbae43a6af9953d": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute behind."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes behind."
+        ]
+      }
+    ]
+  ],
+  "37f5b1fbcb0b969f": [
+    [
+      "minutes",
+      "plural",
+      {
+        "one": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minute ahead."
+        ],
+        "other": [
+          "Relay rejected the environment link proof because the computer's clock is about ",
+          ["minutes"],
+          " minutes ahead."
+        ]
+      }
+    ]
+  ],
+  "541c10baa077780a": "Your Cue Connect sign-in is no longer valid. Sign in again, then reconnect.",
+  "752502d0539892b3": "Cue Connect didn't accept this device's sign-in.",
+  "1d1371d264eac0ea": "Cue Connect didn't accept this request. Sign in again, then reconnect.",
+  "afc4bc762931ec2f": "Cue Connect couldn't confirm that computer's link. Turn Cue Connect off and on again on that computer.",
+  "065cf2f1ab82c502": "That computer isn't linked to Cue Connect anymore. On that computer, open Settings, Connections and turn Cue Connect on again.",
+  "206356c221c7acae": "That computer's Cue Connect access is still being set up. Try again in a minute.",
+  "96b7ae65c4e7f684": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Cue Connect on.",
+  "1470152adcb9a1d1": "Cue Connect didn't allow a connection to that computer. Check that you're signed in to the same account on both devices.",
+  "80ee38a62c159ce0": "Cue Connect rejected that computer's answer because its clock is probably wrong.",
+  "daba4538e8fcac2e": "Cue Connect couldn't reach that computer. Make sure it's on, awake and running Cue, then try again.",
+  "3c668a7061a0c6ed": "That computer didn't answer in time. Make sure it's on, awake and running Cue, then try again.",
+  "45185ca9a2cf3370": "Cue Connect couldn't link this computer. Try again in a few minutes.",
+  "3dcd67caa0bd9f69": [
+    "Cue Connect couldn't set up access for this computer right now (failed at ",
+    ["stage"],
+    "). Try again in a few minutes."
+  ],
+  "5a017a09632c4527": "Cue Connect couldn't set up access for this computer right now. Try again in a few minutes.",
+  "68fdc52a6e59f582": [
+    "Your account already has its maximum of ",
+    ["maxTunnels"],
+    " computers on Cue Connect. Remove one you don't use, then try again."
+  ],
+  "bc09407e5f6e8013": "Cue Connect rejected this computer's activity updates because its clock is probably wrong.",
+  "b6806c646de3d493": "Cue Connect rejected this computer's activity updates. Turn Cue Connect off and on again.",
+  "e8928d2c46a8ebc1": "Cue Connect is limiting agent activity updates from this environment.",
+  "735b7f21f04f7f3d": "Notifications for this device are registered to another Cue Connect account. Sign in with that account, or remove this device there.",
+  "5f0c01fe29140879": "Could not obtain the Cue Connect session token.",
+  "e252b8756df55e53": "Timed out obtaining the Cue Connect session token.",
+  "3f03f04d2e45dee1": "The Cue Connect session token is unavailable.",
+  "efd0e9cdb86a06af": "Sign in to Cue Connect before deregistering an environment.",
+  "dc875e99d54ec23c": "Sign in to Cue Connect before linking T3 Chat.",
+  "681f809bb22530de": "Sign in to Cue Connect before unlinking T3 Chat.",
+  "da0638de945b9964": "Sign in to Cue Connect before adding or rejecting a machine.",
+  "04b67cc9e0fa1695": "Sign in to Cue Connect before loading relay data.",
+  "de81eb3963a02ec7": "Could not load Cue Connect data.",
+  "ae1bf61180b3b2f6": "Could not reach that environment through Cue Connect with this account.",
+  "7caca3a3c6227e28": "This environment's Cue server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "a41f42f66fcdb982": "Those threads and any archived threads are deleted from Cue. Provider sessions are kept.",
+  "2dbf441140f80574": "Any archived threads are deleted from Cue. Provider sessions are kept.",
+  "52339c679e919d92": [
+    "Could not confirm that the server resumed on Cue ",
+    ["version"],
+    ". Reconnect to check the update outcome."
+  ],
+  "f0e765df45f12561": [
+    "The Cue ",
+    ["version"],
+    " update ended before the server accepted the restart."
+  ],
+  "20f5226e2fe7858e": ["The Cue ", ["version"], " update committed."],
+  "309ba1a2b54e718a": ["The Cue ", ["version"], " update rolled-back."],
+  "22237b5f88a422c4": ["The Cue ", ["version"], " update failed."],
+  "eb0e4539e69e9083": "Cue tools",
+  "6fc2919396bc4821": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cue can't turn these off, so check the request and approve it if it's what you expect.",
+  "b2ac3ece37dac7f9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Created Cue threads",
+        "declined": "Declined to create Cue threads",
+        "failed": "Failed to create Cue threads",
+        "inProgress": "Creating Cue threads",
+        "other": "Creating Cue threads",
+        "stopped": "Stopped creating Cue threads"
+      }
+    ]
+  ],
+  "14b4e50519d1976c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a Cue thread",
+        "declined": "Declined to start a Cue thread",
+        "failed": "Failed to start a Cue thread",
+        "inProgress": "Starting a Cue thread",
+        "other": "Starting a Cue thread",
+        "stopped": "Stopped starting a Cue thread"
+      }
+    ]
+  ],
+  "4f1839ffd0b63926": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed Cue threads",
+        "declined": "Declined to list Cue threads",
+        "failed": "Failed to list Cue threads",
+        "inProgress": "Listing Cue threads",
+        "other": "Listing Cue threads",
+        "stopped": "Stopped listing Cue threads"
+      }
+    ]
+  ],
+  "a19b2f9e7fe1ed08": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Cue thread",
+        "declined": "Declined to read a Cue thread",
+        "failed": "Failed to read a Cue thread",
+        "inProgress": "Reading a Cue thread",
+        "other": "Reading a Cue thread",
+        "stopped": "Stopped reading a Cue thread"
+      }
+    ]
+  ],
+  "7314980cabed3622": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent to a Cue thread",
+        "declined": "Declined to send to a Cue thread",
+        "failed": "Failed to send to a Cue thread",
+        "inProgress": "Sending to a Cue thread",
+        "other": "Sending to a Cue thread",
+        "stopped": "Stopped sending to a Cue thread"
+      }
+    ]
+  ],
+  "180693c6b9f8a944": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for a Cue thread",
+        "declined": "Declined to wait for a Cue thread",
+        "failed": "Failed to wait for a Cue thread",
+        "inProgress": "Waiting for a Cue thread",
+        "other": "Waiting for a Cue thread",
+        "stopped": "Stopped waiting for a Cue thread"
+      }
+    ]
+  ],
+  "302e6adbf7a2595f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Requested an interrupt of a Cue thread",
+        "declined": "Declined to interrupt a Cue thread",
+        "failed": "Failed to interrupt a Cue thread",
+        "inProgress": "Interrupting a Cue thread",
+        "other": "Interrupting a Cue thread",
+        "stopped": "Stopped interrupting a Cue thread"
+      }
+    ]
+  ],
+  "67ad99d955a275ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Updated Cue thread metadata",
+        "declined": "Declined to update Cue thread metadata",
+        "failed": "Failed to update Cue thread metadata",
+        "inProgress": "Updating Cue thread metadata",
+        "other": "Updating Cue thread metadata",
+        "stopped": "Stopped updating Cue thread metadata"
+      }
+    ]
+  ],
+  "e20015d39b73d90a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Started a sign-in",
+        "declined": "Declined to start a sign-in",
+        "failed": "Failed to start a sign-in",
+        "inProgress": "Starting a sign-in",
+        "other": "Starting a sign-in",
+        "stopped": "Stopped starting a sign-in"
+      }
+    ]
+  ],
+  "93ccde4017dc0a2e": "Feedback for the Cue team",
+  "921643d2fe84bb5c": "Update relay preferences or unlink Cue Connect.",
+  "21f59f467d04d894": "Set up or replace Cue Connect, including its trusted pairing credential issuer.",
+  "01decf9c9936c932": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Cue did not open it."
+  ],
+  "f166802db5e7d8ae": "This prompt had only hidden characters, so it may be malicious. Cue did not open it.",
+  "8c00bcd9a0578e39": "This link names a pull request Cue cannot read.",
+  "26add354dc325aee": "This link names a repository Cue cannot read.",
+  "2dfb972a1bbb9015": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. Cue requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "33038caa1d280cc9": "Create Cue threads",
+  "0e6b3286a10adb81": "Start a Cue thread",
+  "98ebf2bffe54387f": "List Cue threads",
+  "b7d43b85c5c812c0": "Read a Cue thread",
+  "dea26174ad092fbe": "Send to a Cue thread",
+  "50b7706cbf7c432b": "Wait for a Cue thread",
+  "7487174bcc554edf": "Interrupt a Cue thread",
+  "7f0772f6cd623614": "Update Cue thread metadata",
+  "6cf9139276fa6e69": "Cue, Threads",
+  "1f2cb8dd96ddd135": "消息",
+  "d320dad5d4eedccf": "需要自有客户端 ID 的应用无法连接。",
+  "381072ded9878d44": "返回命令",
+  "8b94317e9609dcb6": "返回一键设置",
+  "57b9a55253f274f2": "用其他方式设置",
+  "5ab4ea47eb890f9a": "连接你已在使用的机器人。它们可以在 Cue 中创建任务、读取会话并开始工作。",
+  "b4be82e1eecc674d": "其他应用…",
+  "8ac38c4f56b63ccc": ["已连接 · ", ["count"]],
+  "39739ff3408efd41": "连接机器人",
+  "46709338bfe9042f": ["断开 ", ["bot"], "？"],
+  "8967d54e1f706ff6": "重新连接之前，它将无法访问 Cue。",
+  "09c9218991fedc4b": ["Update Cue on ", ["environment"]],
+  "4db514af7469aa2b": [
+    ["environment"],
+    " runs a version of Cue that can't open its localhost pages on this device. Update it there, then try again."
+  ],
+  "5d4a9a79493eb94c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs input"],
+        "other": [["count"], " need input"]
+      }
+    ]
+  ],
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finished"],
+        "other": [["count"], " finished"]
+      }
+    ]
+  ],
+  "b2ccf1ee740da201": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Catch up on ", ["count"], " thread"],
+        "other": ["Catch up on ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "36353a18ae5d5658": "Catch Up",
+  "265b1d5b39d42bab": "Hold to reply by voice",
+  "50fbd8d1734a2f2a": "Transcribing…",
+  "0ee9898bb22a92b9": "Hold mic to steer by voice…",
+  "8dbc70562d051090": "Hold mic to reply by voice…",
+  "138890e854c189fb": "An agent action is waiting for your approval.",
+  "4e114bc9210a8d7a": "The agent asked a question and is paused waiting for your reply.",
+  "aa6c896ce0a58426": "A proposed plan is ready to review.",
+  "72abc90861892273": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn item"],
+        "other": [["count"], " turn items"]
+      }
+    ],
+    " ready to review."
+  ],
+  "c8fb00dedf618f0c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " PR"],
+        "other": [["count"], " PRs"]
+      }
+    ]
+  ],
+  "c83302e59dd9c71f": "Settle",
+  "e01442a298fbed5f": "Snooze 1h",
+  "7b0aa21dde485b57": "Open",
+  "10117df64e752eff": "Snooze for 1 hour",
+  "133c5a72a231824f": "Settle →",
+  "71e35d48722c1a87": "Snooze 1h →",
+  "296e09febc300391": "← Open",
+  "cbfb138c21585e13": [["count"], " Left"],
+  "bcb8d0828081ba9a": "Undo last action",
+  "454d209b26c8d242": "← Swipe to open",
+  "76bd736f796d85c2": "Settling…",
+  "c66b21434ad4fb27": "Settle All",
+  "bfd518c73eb31b2f": "Snooze →",
+  "274d58df44f692d0": "All caught up",
+  "5ad95edd9af00fc5": "Every approval, question, and finished run has been reviewed.",
+  "ab3eb29c2afd79f9": "Needs input",
+  "2d84f2abd5fe5225": "Plan ready",
+  "72dba8a6224b38cf": "Run failed",
+  "153dca26049e2574": "Finished",
+  "49fa2721ea6ed9c7": ["Sign in to your Cue account to set up ", ["product"], "."],
+  "23e00a94ea54ffc1": "Helps the Cue team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Cue > Diagnostics.",
+  "c77fa7d2781e5942": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on that computer."
+  ],
+  "7ee85c2476567277": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on that computer."
+  ],
+  "7f6e6bff4bf1d3f8": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in Cue on each computer."
+  ],
+  "f23ee2a705d5d9f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in Cue on each computer."
+  ],
+  "9dd0c5cd62bcf532": [
+    "Create a pairing code on ",
+    ["environment"],
+    ", in its Settings → Sharing & access or with `cue auth pairing create`, and enter it here."
+  ],
+  "398e3a567f39b00e": [
+    "When the app connects to a computer through ",
+    ["product"],
+    ", it sends the Cue team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+  ],
+  "064fb0880732a147": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Cue team. Each launch also sends startup timings. Reports carry a random ID for this install.",
+  "f4d6d5ea6126b307": "Turning this off also stops the connection traces the app sends to diagnose Cue Connect.",
+  "e4f7d891e17d163b": "Studios",
+  "340f97b2283c3fbf": "Update the environment's Cue server to browse issues.",
+  "93669c27085bcbad": "请改用“用其他方式设置”。",
+  "98d972592024c01a": "无法打开链接",
+  "a25aa3b0fd78e5ae": ["复制 ", ["label"]],
+  "075d29f5f2849178": "需要自有客户端 ID 的应用无法连接。",
+  "94ad4b47c8e759a2": ["断开 ", ["bot"]],
+  "264894c7011ceaa9": [["bot"], "，已连接"],
+  "9f173dd3bf5eab4e": "连接你已在使用的机器人。它们可以在 Cue 中创建任务、读取会话并开始工作。",
+  "9ab120f8b76fb4ed": "连接机器人",
+  "66672334127b6072": "Cue Account",
+  "509bdb1349daa9c8": "On a Mac, clone new worktrees from a checkout cached in the Cue home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "6b7d9d00a72b2fb2": "Send this report to the Cue team?",
+  "00305f5d8de99b40": "Listening…",
+  "07e85395daa6e772": "Tell it what to do instead",
+  "f03e8cc5b9869a42": "Finish dictation",
+  "667d1b302070dc92": "Dictate alternative instruction",
+  "3cefa1b3306c6a9d": "Decline and redirect",
+  "35d5194fb2dff5e2": "Sent by Cue",
+  "abd5f68be5fb80e9": "Cue reads these from each agent, system-wide. Pick which agents to allow.",
+  "12343336ba410e0e": "Update Cue to transcribe on an environment.",
+  "b4e9e60487d7d127": "Cue Connect took too long to answer. Try again in a few minutes, and if it keeps failing, copy the trace ID and contact us.",
+  "4d301298eb18a4d8": "Offline for a while, so its Cue Connect tunnel was removed. Start Cue on that computer and update it to the latest version to reconnect.",
+  "e5ea631edbf438ab": ["Cue on ", ["host"], " did not receive this device's sign-in"],
+  "a76bac1429ead20f": "Cue Connect rejected this device's sign-in proof",
+  "62879551f8875e30": ["Cue on ", ["host"], " rejected this device's sign-in proof"],
+  "de7df8207d23f4db": [["host"], " is not linked to your Cue Connect account"],
+  "768d94f828b55d77": "Cue Connect returned an error",
+  "c28cb0cfcc018cb7": ["Cue on ", ["host"], " did not accept this device"],
+  "651ce9788ec34a19": ["Cue on ", ["host"], " did not answer"],
+  "3cd5bf4cb14bc349": [
+    "On ",
+    ["host"],
+    ", check Settings > Sharing & access or run `cue connect status`."
+  ],
+  "edc3f8658fe1c1d9": "Connect this device to the internet. Cue reconnects on its own.",
+  "d3b1c9baceb25ff6": "Wait a moment. Cue retries on its own.",
+  "c64f77ca1be31a39": "If it keeps waiting, reload or restart Cue on this device.",
+  "f5c645ccc86ab201": "Retry. If it keeps failing, sign out of Cue Connect and sign in again.",
+  "bb84a3dacbad17a7": "Check that this device is signed in to the same Cue Connect account as the host.",
+  "c014bf3a1a1e227f": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and turn Cue Connect on."
+  ],
+  "9decedcf35fe0897": "Wait a minute. Cue retries on its own.",
+  "c32b83048ad6fc45": "Wait a few minutes. Cue retries on its own.",
+  "3aba20ef92e0dc1f": [
+    "Cue on ",
+    ["host"],
+    " did not accept this device's sign-in. Retry, or sign out of Cue Connect and sign in again."
+  ],
+  "23744c5a2a003e3d": "That computer didn't accept this device's sign-in.",
+  "017b6ca44f6379f3": "this device's access to it was removed or has expired. Pair this device again in Settings, Connections",
+  "3e2008f4ae35461c": "this device can only view it. Pair it again with full access in Settings, Connections",
+  "a5e719ed5d2fcc91": "it refused this device's sign-in. Pair this device again in Settings, Connections",
+  "80236d9b12901b7e": "nothing is answering at that address. Check the address, and that Cue is running there",
+  "c9a21d055918bee5": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Cue.",
+  "de1282767130b6b4": "This is Cue. Your agent’s response is ready to read aloud.",
+  "d09d6a778ac87bd9": "Connect to this environment through Cue Connect before pairing directly.",
+  "a99c9b94f1ace281": "Update Cue on this environment to pair directly.",
+  "b30ddb7b2560883c": "You signed out of Cue Connect while pairing.",
+  "d192896b7368510b": [["target"], " is not online in Cue."],
+  "d4e25d06f69002f4": "Start Cue there, then reconnect to link without a pairing code."
 }

@@ -33,7 +33,10 @@ import type { useComposerProviderModel } from "./useComposerProviderModel";
 import type { ReactNode } from "react";
 import { toTelemetryProvider } from "@t3tools/contracts";
 import { useRecordClientEvent } from "../../hooks/useRecordClientEvent";
-import { CueComposerFooter } from "../../composerFooter/CueComposerFooter";
+import {
+  CueComposerFooter,
+  type CueComposerFooterAttach,
+} from "../../composerFooter/CueComposerFooter";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
 /**
@@ -97,7 +100,7 @@ export function ComposerControlsBar(props: {
   providerSetupTarget?: ProviderDriverKind | undefined;
   /** Cue: render the whole footer in V1's layout around these controls. */
   cueFooter?: {
-    readonly attach: { input: ReactNode; open: () => void } | null;
+    readonly attach: CueComposerFooterAttach | null;
     readonly primaryActions: ReactNode;
     readonly className?: string | undefined;
   };

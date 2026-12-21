@@ -242,7 +242,7 @@ describe("hasFailedUpdate", () => {
     failure: null,
     providerFailure: null,
   });
-  const run = (phase: "servers" | "countdown", ...results: Array<"done" | "failed" | null>) => ({
+  const run = (phase: "updating" | "countdown", ...results: Array<"done" | "failed" | null>) => ({
     localVersion: null,
     phase,
     restartAt: null,
@@ -257,10 +257,10 @@ describe("hasFailedUpdate", () => {
     ],
     // Update everything stands in for the other cards: failed only once every machine answered.
     [
-      { app: { ...app, kind: "failed" }, providerStatuses: [], run: run("servers", "done", null) },
+      { app: { ...app, kind: "failed" }, providerStatuses: [], run: run("updating", "done", null) },
       false,
     ],
-    [{ app: null, providerStatuses: [], run: run("servers", "done", "failed") }, true],
+    [{ app: null, providerStatuses: [], run: run("updating", "done", "failed") }, true],
     [{ app: null, providerStatuses: [], run: run("countdown", "failed") }, false],
   ] as const)("%j", (input, failed) => {
     expect(hasFailedUpdate(input)).toBe(failed);

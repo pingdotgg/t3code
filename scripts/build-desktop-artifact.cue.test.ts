@@ -37,7 +37,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Cue)", (it) => {
         undefined,
         undefined,
       );
-      assert.match(String(mac.afterPack), /[\\/]scripts[\\/]prepare-server-compile-cache\.cjs$/);
+      assert.match(String(mac.afterPack), /[\\/]scripts[\\/]macos-after-pack\.ts$/);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),

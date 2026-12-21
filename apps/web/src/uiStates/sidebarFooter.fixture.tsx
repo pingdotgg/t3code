@@ -106,7 +106,7 @@ const UPDATING_CLAUDE: ServerProvider = {
 
 const RUN: UpdateEverythingRun = {
   localVersion: null,
-  phase: "providers",
+  phase: "updating",
   restartAt: null,
   machines: [
     {

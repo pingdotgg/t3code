@@ -326,7 +326,9 @@ export function describeUpdateRun(
   }
   if (run.machines.some((machine) => machine.result === null)) {
     return running(
-      run.phase === "providers" ? gt`Updating provider CLIs first.` : gt`Updating servers.`,
+      run.machines.some((machine) => machine.updatesProviders && machine.result === null)
+        ? gt`Updating provider CLIs and servers.`
+        : gt`Updating servers.`,
     );
   }
   return running(run.localVersion === null ? gt`Finishing up.` : gt`Downloading the app update.`);

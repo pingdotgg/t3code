@@ -890,7 +890,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
 
     assert.deepStrictEqual(pulled, ["/clean"]);
     assert.deepStrictEqual(forwarded.sort(), ["/feature-held:main", "/feature:main"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    // Roots are checked concurrently, so the read order is not fixed.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
     // Each root left alone keeps its reason; one that pulled drops the reason it had.
     assert.deepStrictEqual([...skips].sort(), [
       ["/ahead", "local-commits"],
