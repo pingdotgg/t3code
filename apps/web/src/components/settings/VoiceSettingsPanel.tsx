@@ -1,3 +1,4 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -10,6 +11,7 @@ import {
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
@@ -125,8 +127,12 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
-import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
+import {
+  ModelBenchmarks,
+  orderSpeechLanguages,
+  useSpeechModelSizeFormatter,
+} from "./SpeechModelComparison";
+import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
@@ -148,7 +154,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const OFF = "off";
 const UNSET = "unset";
 const DEVICE = "device";
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
     label: msg({ context: "dictation shortcut mode" })`Auto`,
@@ -207,6 +212,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 }
 
 function ModelCard(props: ModelCardProps) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
@@ -290,7 +296,7 @@ function ModelCard(props: ModelCardProps) {
                   ]
                 : model.benchmark
                   ? []
-                  : [languageLabel(model.languages[0] ?? "", locale)]),
+                  : [speechLanguageLabel(model.languages[0] ?? "", locale)]),
               formatSize(model.size),
             ]}
           />
@@ -788,6 +794,9 @@ function useVoiceModels(prepared: PreparedConnection | null) {
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
               : String(error),
+          ...(speechModelDownloadErrorDetail(error) !== undefined
+            ? { data: { fullDescription: true } }
+            : {}),
         });
     }
     if (current === epoch.current) {
@@ -1002,6 +1011,7 @@ function SpeechModelSummaryRow({
   language: string;
   catalog: VoiceModels;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
@@ -1149,6 +1159,7 @@ function SpeechModelBrowser(props: {
     models,
     {
       search,
+      locale,
       languages: selectedLanguages,
       downloadedOnly,
       sort,
@@ -1190,7 +1201,7 @@ function SpeechModelBrowser(props: {
         sortLabels={sortLabels}
         sortMenuLabel={(value) =>
           value === "accuracy"
-            ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
+            ? gt`Most accurate in ${{ language: speechLanguageLabel(accuracyLanguage, locale) }}`
             : sortLabels[value]
         }
         onSort={setSort}

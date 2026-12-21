@@ -2116,6 +2116,23 @@ describe("environment query lifecycle", () => {
     }),
   );
 
+  it.effect("does not refetch when the live socket answers a resume probe", () =>
+    Effect.gen(function* () {
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.sync(() => (executions += 1)));
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+
+      yield* SubscriptionRef.set(
+        harness.supervisorState,
+        queryConnectionState({ confirmedResumes: 1 }),
+      );
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe(1);
+      expect(executions).toBe(1);
+    }),
+  );
+
   it.effect("retains the last successful value while reconnecting", () =>
     Effect.gen(function* () {
       const refreshStarted = Latch.makeUnsafe();
