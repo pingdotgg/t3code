@@ -19,7 +19,12 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  sameThreadGroup,
+  ThreadSettleBlocker,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -298,12 +303,24 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
     commandId: CommandId,
     commandType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    settleBlocker: Schema.optional(ThreadSettleBlocker),
   },
 ) {
   override get message(): string {
     return `Failed to dispatch orchestration command ${this.commandType} (${this.commandId}).`;
   }
 }
+
+// English for agents and logs. Clients translate `settleBlocker` with the same text
+// (packages/client-runtime), so it must stay true on surfaces without a Stop button.
+const SETTLE_BLOCKER_MESSAGES: Record<ThreadSettleBlocker, string> = {
+  pending_request: "This thread is waiting on an approval or question. Answer it before settling.",
+  running: "This thread is still running. Stop it before settling.",
+  queued_message:
+    "This thread has a queued message. Send it or remove it from the queue before settling.",
+  background_work:
+    "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, or snooze the thread instead.",
+};
 
 export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<OrchestratorThreadAlreadyExistsError>()(
   "OrchestratorThreadAlreadyExistsError",
@@ -5650,20 +5667,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runs: projection.runs,
           }),
         );
-      const blocker = blockingRequestExists
-        ? "is waiting on an approval or question. Answer it before settling."
+      const blocker: ThreadSettleBlocker | null = blockingRequestExists
+        ? "pending_request"
         : runningRunExists
-          ? "is still running. Stop it before settling."
+          ? "running"
           : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
+            ? "queued_message"
             : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+              ? "background_work"
               : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} ${blocker}`,
+          cause: SETTLE_BLOCKER_MESSAGES[blocker],
+          settleBlocker: blocker,
         });
       }
 

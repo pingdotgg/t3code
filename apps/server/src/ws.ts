@@ -3247,6 +3247,10 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
+                      ...(cause._tag === "OrchestratorDispatchError" &&
+                      cause.settleBlocker !== undefined
+                        ? { settleBlocker: cause.settleBlocker }
+                        : {}),
                       cause,
                     });
                   }),

@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -48,6 +49,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import {
   confirmSideChatTurn,
   forkSideChat,
@@ -55,6 +57,7 @@ import {
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
+  settleThread,
   startThreadTurn,
   stopThreadSession,
 } from "./commands.ts";
@@ -87,13 +90,16 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
+  readonly refuse?: (command: OrchestrationV2Command) => OrchestrationV2DispatchCommandError;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
-      Effect.sync(() => {
-        input.commands.push(command);
-        return { sequence: input.commands.length };
-      }),
+      input.refuse === undefined
+        ? Effect.sync(() => {
+            input.commands.push(command);
+            return { sequence: input.commands.length };
+          })
+        : Effect.fail(input.refuse(command)),
     [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
       requestInput: OrchestrationV2GetThreadProjectionInput,
     ) =>
@@ -177,6 +183,31 @@ describe("V2 environment commands", () => {
         { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
         { type: "queue.resume", commandId: "resume-queue", threadId },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("a refused settle explains its blocker without a Stop instruction", () =>
+    Effect.gen(function* () {
+      const supervisor = yield* makeSupervisor({
+        commands: [],
+        projects: [],
+        refuse: (command) =>
+          new OrchestrationV2DispatchCommandError({
+            commandId: command.commandId,
+            commandType: command.type,
+            message: "Server English",
+            settleBlocker: "background_work",
+          }),
+      });
+      const error = yield* Effect.flip(
+        settleThread({ threadId: ThreadId.make("thread-1") }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        ),
+      );
+
+      const shown = errorDisplayMessage(error);
+      expect(shown).toContain("snooze the thread");
+      expect(shown).not.toContain("Stop");
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

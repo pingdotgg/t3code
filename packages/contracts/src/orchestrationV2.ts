@@ -4959,6 +4959,15 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
+/** Why the server refused `thread.settle`, so clients can explain it in the user's language. */
+export const ThreadSettleBlocker = Schema.Literals([
+  "pending_request",
+  "running",
+  "queued_message",
+  "background_work",
+]);
+export type ThreadSettleBlocker = typeof ThreadSettleBlocker.Type;
+
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
   {
@@ -4966,6 +4975,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     message: Schema.String,
     detail: Schema.optional(Schema.String),
+    settleBlocker: Schema.optional(ThreadSettleBlocker),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

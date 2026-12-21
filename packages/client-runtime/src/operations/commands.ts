@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { translatableMessage, withI18nMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
@@ -29,6 +29,7 @@ import {
   type RuntimeRequestId,
   type ThreadGroup,
   type ThreadId,
+  type ThreadSettleBlocker,
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type UploadChatAttachment,
@@ -681,10 +682,29 @@ export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(
   return yield* simpleThreadCommand("thread.unarchive", input);
 });
 
+const SETTLE_BLOCKER_MESSAGES: Record<ThreadSettleBlocker, string> = {
+  pending_request: msg(
+    "This thread is waiting on an approval or question. Answer it before settling.",
+  ),
+  running: msg("This thread is still running. Stop it before settling."),
+  queued_message: msg(
+    "This thread has a queued message. Send it or remove it from the queue before settling.",
+  ),
+  background_work: msg(
+    "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, or snooze the thread instead.",
+  ),
+};
+
 export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (
   input: SettleThreadInput,
 ) {
-  return yield* simpleThreadCommand("thread.settle", input);
+  return yield* simpleThreadCommand("thread.settle", input).pipe(
+    Effect.mapError((error) =>
+      error._tag === "OrchestrationV2DispatchCommandError" && error.settleBlocker !== undefined
+        ? withI18nMessage(error, SETTLE_BLOCKER_MESSAGES[error.settleBlocker])
+        : error,
+    ),
+  );
 });
 
 export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
