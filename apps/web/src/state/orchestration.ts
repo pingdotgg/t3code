@@ -4,9 +4,12 @@ import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runti
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell } from "./shell";
+import { environmentThreadDetails } from "./threads";
 
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  threadStructure: environmentThreadDetails.quietThreadAtom,
+  threadSequence: environmentThreadDetails.sequenceAtom,
 });
 
 export const threadTitlesRead = createEnvironmentRpcCommand(connectionAtomRuntime, {

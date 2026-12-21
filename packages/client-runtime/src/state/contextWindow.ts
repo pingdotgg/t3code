@@ -61,6 +61,101 @@ export function keptProviderTurns(
 }
 
 /**
+ * Key that moves when a live event can change active-session turn or compaction counts,
+ * staying stable when older history pages load behind the current window.
+ */
+export function threadContextStatsRevision(
+  projection:
+    | Pick<ThreadStructure, "thread" | "runs" | "attempts" | "providerTurns" | "visibleTurnItems">
+    | null
+    | undefined,
+): string {
+  if (projection == null) return "";
+  const activeProviderThreadId = projection.thread.activeProviderThreadId;
+  if (activeProviderThreadId === null) return "none";
+  const rolledBackRunIds = new Set<string>();
+  let maxRolledBackRunOrdinal = -1;
+  for (const run of projection.runs) {
+    if (run.status === "rolled_back") {
+      rolledBackRunIds.add(run.id);
+      if (run.ordinal > maxRolledBackRunOrdinal) maxRolledBackRunOrdinal = run.ordinal;
+    }
+  }
+  let latestTurnOrdinal = -1;
+  let latestTurnId = "";
+  for (const turn of keptProviderTurns(projection)) {
+    if (turn.providerThreadId !== activeProviderThreadId || turn.promptDropped === true) continue;
+    if (
+      turn.ordinal > latestTurnOrdinal ||
+      (turn.ordinal === latestTurnOrdinal && turn.id > latestTurnId)
+    ) {
+      latestTurnOrdinal = turn.ordinal;
+      latestTurnId = turn.id;
+    }
+  }
+  let latestCompactionOrdinal = -1;
+  let latestCompactionId = "";
+  for (const { item } of projection.visibleTurnItems) {
+    if (
+      item.type !== "compaction" ||
+      item.status !== "completed" ||
+      item.providerThreadId !== activeProviderThreadId ||
+      (item.runId !== null && rolledBackRunIds.has(item.runId))
+    ) {
+      continue;
+    }
+    if (
+      item.ordinal > latestCompactionOrdinal ||
+      (item.ordinal === latestCompactionOrdinal && item.id > latestCompactionId)
+    ) {
+      latestCompactionOrdinal = item.ordinal;
+      latestCompactionId = item.id;
+    }
+  }
+  return `${activeProviderThreadId}|${latestTurnOrdinal}:${latestTurnId}|${latestCompactionOrdinal}:${latestCompactionId}|${rolledBackRunIds.size}:${maxRolledBackRunOrdinal}`;
+}
+
+/**
+ * Ignores revision changes that happen without the thread's live event sequence advancing
+ * (older history pages prepending compactions into a window that initially held none).
+ */
+export function createThreadContextStatsRefreshTracker() {
+  let initialized = false;
+  let lastProjection: Parameters<typeof threadContextStatsRevision>[0] = null;
+  let lastSequence: number | undefined;
+  let lastRaw = "";
+  let generation = 0;
+  return (
+    sequence: number | undefined,
+    projection: Parameters<typeof threadContextStatsRevision>[0],
+  ): number => {
+    if (projection == null) return generation;
+    if (initialized && projection === lastProjection) {
+      lastSequence = sequence;
+      return generation;
+    }
+    const raw = threadContextStatsRevision(projection);
+    lastProjection = projection;
+    if (!initialized) {
+      initialized = true;
+      lastSequence = sequence;
+      lastRaw = raw;
+      return generation;
+    }
+    if (sequence !== undefined && sequence === lastSequence) {
+      lastRaw = raw;
+      return generation;
+    }
+    lastSequence = sequence;
+    if (raw !== lastRaw) {
+      lastRaw = raw;
+      generation += 1;
+    }
+    return generation;
+  };
+}
+
+/**
  * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
  * the previous provider's report behind. Without an active provider thread, every turn is a candidate.
  */

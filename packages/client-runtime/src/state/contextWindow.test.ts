@@ -3,7 +3,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
+  TurnItemId,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -14,7 +17,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import {
+  compactBeforeSendTokens,
+  createThreadContextStatsRefreshTracker,
+  threadContextStatsRevision,
+} from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -202,5 +209,158 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("threadContextStatsRevision", () => {
+  const activePt = ProviderThreadId.make("pt-active");
+  const otherPt = ProviderThreadId.make("pt-other");
+  const run10 = RunId.make("run-10");
+  const run11 = RunId.make("run-11");
+  const attempt10 = RunAttemptId.make("attempt-10");
+  const attempt11 = RunAttemptId.make("attempt-11");
+  const turn = (ordinal: number, runAttemptId: RunAttemptId | null, promptDropped?: true) => ({
+    id: ProviderTurnId.make(`turn-${ordinal}`),
+    providerThreadId: activePt,
+    runAttemptId,
+    ordinal,
+    ...(promptDropped ? { promptDropped: true } : {}),
+  });
+  const compact = (ordinal: number, runId: RunId | null, status: "completed" | "running") => ({
+    item: {
+      id: TurnItemId.make(`compact-${ordinal}`),
+      type: "compaction",
+      providerThreadId: activePt,
+      runId,
+      ordinal,
+      status,
+    },
+  });
+  const rev = (input: {
+    activeProviderThreadId?: ProviderThreadId | null;
+    runs?: ReadonlyArray<{ id: RunId; ordinal: number; status: "completed" | "rolled_back" }>;
+    attempts?: ReadonlyArray<{ id: RunAttemptId; runId: RunId }>;
+    providerTurns?: ReadonlyArray<ReturnType<typeof turn>>;
+    visibleTurnItems?: ReadonlyArray<ReturnType<typeof compact>>;
+  }) =>
+    threadContextStatsRevision({
+      thread: { activeProviderThreadId: input.activeProviderThreadId ?? activePt },
+      runs: input.runs ?? [{ id: run10, ordinal: 10, status: "completed" }],
+      attempts: input.attempts ?? [{ id: attempt10, runId: run10 }],
+      providerTurns: input.providerTurns ?? [turn(10, attempt10)],
+      visibleTurnItems: input.visibleTurnItems ?? [compact(100, run10, "completed")],
+    } as unknown as ThreadStructure);
+
+  it("moves on live turns, compactions, dropped prompts, rollbacks, and switches while ignoring older history", () => {
+    const base = rev({});
+    expect(
+      rev({
+        runs: [
+          { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+          { id: run10, ordinal: 10, status: "completed" },
+        ],
+        providerTurns: [turn(1, null), turn(10, attempt10)],
+        visibleTurnItems: [compact(10, null, "completed"), compact(100, run10, "completed")],
+      }),
+    ).toBe(base);
+    expect(
+      rev({
+        visibleTurnItems: [compact(100, run10, "completed"), compact(110, run10, "running")],
+      }),
+    ).toBe(base);
+    expect(
+      rev({
+        visibleTurnItems: [compact(100, run10, "completed"), compact(110, run10, "completed")],
+      }),
+    ).not.toBe(base);
+
+    const nextTurn = rev({
+      runs: [
+        { id: run10, ordinal: 10, status: "completed" },
+        { id: run11, ordinal: 11, status: "completed" },
+      ],
+      attempts: [
+        { id: attempt10, runId: run10 },
+        { id: attempt11, runId: run11 },
+      ],
+      providerTurns: [turn(10, attempt10), turn(11, attempt11)],
+    });
+    expect(nextTurn).not.toBe(base);
+    expect(
+      rev({
+        runs: [
+          { id: run10, ordinal: 10, status: "completed" },
+          { id: run11, ordinal: 11, status: "completed" },
+        ],
+        attempts: [
+          { id: attempt10, runId: run10 },
+          { id: attempt11, runId: run11 },
+        ],
+        providerTurns: [turn(10, attempt10), turn(11, attempt11, true)],
+      }),
+    ).toBe(base);
+    expect(
+      rev({
+        runs: [
+          { id: run10, ordinal: 10, status: "completed" },
+          { id: run11, ordinal: 11, status: "rolled_back" },
+        ],
+        attempts: [
+          { id: attempt10, runId: run10 },
+          { id: attempt11, runId: run11 },
+        ],
+        providerTurns: [turn(10, attempt10), turn(11, attempt11)],
+      }),
+    ).not.toBe(nextTurn);
+
+    // Sequential downward rollbacks move even when latest kept turn is already outside the window.
+    const rolled11 = rev({
+      runs: [
+        { id: run10, ordinal: 10, status: "completed" },
+        { id: run11, ordinal: 11, status: "rolled_back" },
+      ],
+      attempts: [{ id: attempt11, runId: run11 }],
+      providerTurns: [turn(11, attempt11)],
+    });
+    const rolled10And11 = rev({
+      runs: [
+        { id: run10, ordinal: 10, status: "rolled_back" },
+        { id: run11, ordinal: 11, status: "rolled_back" },
+      ],
+      attempts: [{ id: attempt11, runId: run11 }],
+      providerTurns: [turn(11, attempt11)],
+    });
+    expect(rolled10And11).not.toBe(rolled11);
+    expect(rev({ activeProviderThreadId: otherPt })).not.toBe(base);
+  });
+
+  it("ignores older compactions paged into a window that initially had none", () => {
+    const track = createThreadContextStatsRefreshTracker();
+    const initial = {
+      thread: { activeProviderThreadId: activePt },
+      runs: [{ id: run10, ordinal: 10, status: "completed" }],
+      attempts: [{ id: attempt10, runId: run10 }],
+      providerTurns: [turn(10, attempt10)],
+      visibleTurnItems: [],
+    } as unknown as ThreadStructure;
+    const pagedOlderCompaction = {
+      ...initial,
+      visibleTurnItems: [compact(5, null, "completed")],
+    } as unknown as ThreadStructure;
+    const liveCompaction = {
+      ...pagedOlderCompaction,
+      visibleTurnItems: [compact(5, null, "completed"), compact(110, run10, "completed")],
+    } as unknown as ThreadStructure;
+
+    // Cold open before snapshot hydration (null -> first snapshot) must not bump twice.
+    const g0 = track(0, null);
+    expect(track(100, initial)).toBe(g0);
+    // Streaming text delta advances sequence with the same projection reference.
+    expect(track(101, initial)).toBe(g0);
+    // Older history page arriving at that same sequence suppresses refetch.
+    expect(track(101, pagedOlderCompaction)).toBe(g0);
+    expect(track(102, pagedOlderCompaction)).toBe(g0);
+    expect(track(103, liveCompaction)).toBe(g0 + 1);
+    expect(track(104, null)).toBe(g0 + 1);
   });
 });

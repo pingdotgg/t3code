@@ -5,6 +5,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type ThreadId,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
@@ -28,6 +29,8 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQueryData } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -345,23 +348,56 @@ function UsageAccessRow({
   );
 }
 
-/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
-  const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
+function ContextStatRow({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <div className="col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5">
+      <span className="max-w-28 truncate text-muted-foreground">{label}</span>
+      <span className="col-span-2 text-end font-medium whitespace-nowrap tabular-nums text-muted-foreground">
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/** The thread's context window and active-session depth. The bar fills as context is used; the tick marks auto-compaction. */
+export function ThreadDetailsContext({
+  usage,
+  environmentId,
+  threadId,
+  isServerThread,
+}: {
+  readonly usage: ContextWindowSnapshot | null;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly isServerThread: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const stats = useEnvironmentQueryData(
+    isServerThread
+      ? orchestrationEnvironment.threadContextStats({ environmentId, input: { threadId } })
+      : null,
+  );
+  const turnCount = stats?.turnCount ?? 0;
+  const compactionCount = stats?.compactionCount ?? 0;
+  if (usage === null && turnCount === 0 && compactionCount === 0) return null;
+
+  const maxTokens =
+    usage !== null && usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
-    maxTokens !== null && usage.usedPercentage !== null
+    usage !== null && maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
-  const threshold = usage.autoCompactThreshold ?? null;
-  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
+  const threshold = usage?.autoCompactThreshold ?? null;
+  const inputTokens = usage?.inputTokens ?? null;
+  const cachedInputTokens = usage?.cachedInputTokens ?? null;
+  const outputTokens = usage?.outputTokens ?? null;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const gt = useGT();
-  const m = useMessages();
-  const locale = useFormattingLocale();
-  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  const usedTokens = usage !== null ? formatContextWindowTokens(usage.usedTokens, locale) : null;
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -370,50 +406,64 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        <UsageRow
-          label={gt({ context: "context window row label" })`Context`}
-          fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
-          muted
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
-              : usedTokens
-          }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt`Context: ${{ used }}% used`
-                  : gt`Context: ${{ usedTokens }} tokens used`}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
+        {usage !== null && usedTokens !== null ? (
+          <UsageRow
+            label={gt({ context: "context window row label" })`Context`}
+            fill={used}
+            tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
+            tick={tick}
+            muted
+            value={
+              maxTokens !== null
+                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
+                : usedTokens
+            }
+            ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+            tooltip={
+              <>
+                <span className="text-foreground">
+                  {used !== null
+                    ? gt`Context: ${{ used }}% used`
+                    : gt`Context: ${{ usedTokens }} tokens used`}
                 </span>
-              ) : null}
-              {inputTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {cachedInputTokens !== null && cachedInputTokens > 0
-                    ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
-                    : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
-                </span>
-              ) : null}
-              {outputTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m, locale)}
-                </span>
-              ) : null}
-            </>
-          }
-        />
+                {maxTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
+                  </span>
+                ) : null}
+                {inputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {cachedInputTokens !== null && cachedInputTokens > 0
+                      ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                      : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {outputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {threshold !== null && threshold > 0 ? (
+                  <span className="text-muted-foreground">
+                    {formatContextWindowCompactionMessage(threshold, m, locale)}
+                  </span>
+                ) : null}
+              </>
+            }
+          />
+        ) : null}
+        {turnCount > 0 ? (
+          <ContextStatRow
+            label={gt({ context: "thread details turns row label" })`Turns`}
+            value={turnCount.toLocaleString(locale)}
+          />
+        ) : null}
+        {compactionCount > 0 ? (
+          <ContextStatRow
+            label={gt({ context: "thread details compactions row label" })`Compactions`}
+            value={compactionCount.toLocaleString(locale)}
+          />
+        ) : null}
       </div>
     </ThreadDetailsSection>
   );

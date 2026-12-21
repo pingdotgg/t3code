@@ -4457,6 +4457,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
+  getThreadContextStats: "orchestration.getThreadContextStats",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
@@ -4609,6 +4610,19 @@ export const OrchestrationV2GetThreadProjectionInput = Schema.Struct({
 });
 export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
+
+export const OrchestrationV2GetThreadContextStatsInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2GetThreadContextStatsInput =
+  typeof OrchestrationV2GetThreadContextStatsInput.Type;
+
+export const OrchestrationV2ThreadContextStats = Schema.Struct({
+  providerThreadId: Schema.NullOr(ProviderThreadId),
+  turnCount: NonNegativeInt,
+  compactionCount: NonNegativeInt,
+});
+export type OrchestrationV2ThreadContextStats = typeof OrchestrationV2ThreadContextStats.Type;
 
 export const OrchestrationV2SubscribeShellInput = Schema.Struct({
   afterSequence: Schema.optionalKey(NonNegativeInt),
@@ -5306,6 +5320,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadLinkMetadata: {
     input: OrchestrationV2GetThreadTitlesInput,
     output: Schema.Record(ThreadId, OrchestrationV2ThreadLinkMetadata),
+  },
+  getThreadContextStats: {
+    input: OrchestrationV2GetThreadContextStatsInput,
+    output: OrchestrationV2ThreadContextStats,
   },
   getWorktreeThreadIds: {
     input: OrchestrationV2GetWorktreeThreadIdsInput,

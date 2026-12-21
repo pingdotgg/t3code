@@ -3,6 +3,7 @@ import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
+  type ScopedThreadRef,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationGetTurnDiffResult,
@@ -46,6 +47,8 @@ import {
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { createThreadContextStatsRefreshTracker } from "./contextWindow.ts";
+import type { EnvironmentThreadStructure } from "./models.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 
@@ -118,6 +121,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     readonly shellState?: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
+    /** Refreshes `threadContextStats` when live turns, compactions, or rollbacks change on the open thread. */
+    readonly threadStructure?: (
+      ref: ScopedThreadRef,
+    ) => Atom.Atom<EnvironmentThreadStructure | null>;
+    readonly threadSequence?: (ref: ScopedThreadRef) => Atom.Atom<number>;
     /** Runs on each turn-range and full-thread diff the server answers. */
     readonly onCheckpointDiffAnswer?: QueryAnswerHandler<
       { readonly ignoreWhitespace?: boolean },
@@ -130,6 +138,8 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       ? {}
       : { onAnswer: options.onCheckpointDiffAnswer };
   const shellState = options.shellState;
+  const threadStructure = options.threadStructure;
+  const threadSequence = options.threadSequence;
   const liveTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
@@ -177,6 +187,25 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
       refreshTrigger: refreshThreadLookup,
       execute: lookUpThreads,
+    }),
+    threadContextStats: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-context-stats",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadContextStats,
+      staleTimeMs: 0,
+      idleTtlMs: 30_000,
+      refreshTrigger: ({ environmentId, input }) => {
+        if (threadStructure === undefined) return undefined;
+        const ref = { environmentId, threadId: input.threadId };
+        const structure = threadStructure(ref);
+        const sequence = threadSequence?.(ref);
+        const nextGeneration = createThreadContextStatsRefreshTracker();
+        return Atom.make((get) =>
+          nextGeneration(
+            sequence === undefined ? undefined : get(sequence),
+            get(structure)?.projection ?? null,
+          ),
+        );
+      },
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
       label: "environment-data:orchestration:thread-transcript",

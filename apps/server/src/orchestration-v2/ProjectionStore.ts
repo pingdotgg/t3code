@@ -18,6 +18,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
+  OrchestrationV2ThreadContextStats,
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -65,7 +66,6 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   GuestShareId,
-  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
 } from "@t3tools/contracts";
@@ -103,6 +103,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  ProviderThreadId,
 } from "@t3tools/contracts";
 import {
   createOrchestrationV2TurnItemVisibility,
@@ -997,6 +998,9 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
+  readonly getThreadContextStats: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationV2ThreadContextStats, ProjectionStoreV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
@@ -13995,6 +13999,64 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     }, Effect.mapError(shellSnapshotReadError));
 
+    const getThreadContextStats = Effect.fn("ProjectionStore.getThreadContextStats")(
+      function* (threadId: ThreadId) {
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [thread] = yield* sql<{
+              readonly active_provider_thread_id: string | null;
+            }>`
+              SELECT active_provider_thread_id
+              FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${threadId} AND deleted_at IS NULL
+              LIMIT 1
+            `;
+            const activeProviderThreadId = thread?.active_provider_thread_id ?? null;
+            if (activeProviderThreadId === null) {
+              return {
+                providerThreadId: null,
+                turnCount: 0,
+                compactionCount: 0,
+              } satisfies OrchestrationV2ThreadContextStats;
+            }
+            const [[turnRow], [compactionRow]] = yield* Effect.all([
+              sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM orchestration_v2_projection_provider_turns AS pt
+                LEFT JOIN orchestration_v2_projection_run_attempts AS ra
+                  ON ra.attempt_id = pt.run_attempt_id
+                LEFT JOIN orchestration_v2_projection_runs AS r
+                  ON r.run_id = ra.run_id
+                WHERE pt.thread_id = ${threadId}
+                  AND pt.provider_thread_id = ${activeProviderThreadId}
+                  AND COALESCE(json_extract(pt.payload_json, '$.promptDropped'), 0) <> 1
+                  AND (r.status IS NULL OR r.status <> 'rolled_back')
+              `,
+              sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM orchestration_v2_projection_turn_items AS ti
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                LEFT JOIN orchestration_v2_projection_runs AS r
+                  ON r.run_id = ti.run_id
+                WHERE ti.thread_id = ${threadId}
+                  AND ti.type = 'compaction'
+                  AND ti.status = 'completed'
+                  AND ti.provider_thread_id = ${activeProviderThreadId}
+                  AND (r.status IS NULL OR r.status <> 'rolled_back')
+              `,
+            ]);
+            return {
+              providerThreadId: ProviderThreadId.make(activeProviderThreadId),
+              turnCount: turnRow?.count ?? 0,
+              compactionCount: compactionRow?.count ?? 0,
+            } satisfies OrchestrationV2ThreadContextStats;
+          }),
+        );
+      },
+      (effect, threadId) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
     const getThreadTitles = Effect.fn("ProjectionStore.getThreadTitles")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -14180,6 +14242,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
+      getThreadContextStats: readOnReader(getThreadContextStats),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),

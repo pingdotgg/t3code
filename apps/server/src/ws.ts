@@ -3725,6 +3725,17 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadContextStats]: (input) =>
+            threadManagement.getThreadContextStats(input.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetThreadProjectionError({
+                    threadId: input.threadId,
+                    message: "Failed to load thread context stats",
+                    cause,
+                  }),
+              ),
+            ),
           [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input) =>
             threadManagement.getThreadTitles(input.threadIds).pipe(
               Effect.mapError(

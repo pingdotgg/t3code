@@ -17898,4 +17898,154 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isAtMost(fullSteps, trimmedSteps * 1.25);
       }),
   );
+
+  it.effect(
+    "counts kept active-session turns and completed compactions in getThreadContextStats",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:context-stats");
+        const oldPt = ProviderThreadId.make("provider-thread:old");
+        const activePt = ProviderThreadId.make("provider-thread:active");
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const now = DateTime.makeUnsafe("2026-12-21T00:00:00.000Z");
+        const empty = { providerThreadId: null, turnCount: 0, compactionCount: 0 };
+
+        assert.deepEqual(yield* store.getThreadContextStats(threadId), empty);
+        yield* store.apply(threadCreatedEvent("event:stats:thread", makeThread(threadId, now)));
+        assert.deepEqual(yield* store.getThreadContextStats(threadId), empty);
+
+        for (const [id, pt] of [
+          ["event:stats:pt-old", oldPt],
+          ["event:stats:pt-active", activePt],
+        ] as const) {
+          yield* store.apply(providerThreadUpdatedEvent(id, makeProviderThread(threadId, pt, now)));
+        }
+
+        const addTurn = (
+          ordinal: number,
+          pt: ProviderThreadId,
+          opts: { run?: "completed" | "rolled_back" | null; promptDropped?: true } = {},
+        ) =>
+          Effect.gen(function* () {
+            const runId = opts.run === null ? null : RunId.make(`run:stats:${ordinal}`);
+            const attemptId = runId === null ? null : RunAttemptId.make(`attempt:stats:${ordinal}`);
+            const nodeId = NodeId.make(`node:stats:${ordinal}`);
+            const turnId = ProviderTurnId.make(`turn:stats:${ordinal}`);
+            if (runId !== null && attemptId !== null) {
+              const status = opts.run ?? "completed";
+              yield* store.apply(
+                runEvent(
+                  `event:stats:run:${ordinal}`,
+                  "run.created",
+                  makeRun(threadId, runId, now, { ordinal, providerThreadId: pt, status }),
+                ),
+              );
+              yield* store.apply({
+                id: EventId.make(`event:stats:attempt:${ordinal}`),
+                type: "run-attempt.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: {
+                  id: attemptId,
+                  runId,
+                  attemptOrdinal: 1,
+                  rootNodeId: nodeId,
+                  providerInstanceId,
+                  providerThreadId: pt,
+                  providerTurnId: turnId,
+                  reason: "initial",
+                  status: status === "rolled_back" ? "cancelled" : "completed",
+                  startedAt: now,
+                  completedAt: now,
+                },
+              });
+            }
+            yield* store.apply({
+              id: EventId.make(`event:stats:turn:${ordinal}`),
+              type: "provider-turn.updated",
+              threadId,
+              ...(runId === null ? {} : { runId }),
+              nodeId,
+              driver,
+              occurredAt: now,
+              payload: {
+                id: turnId,
+                providerThreadId: pt,
+                nodeId,
+                runAttemptId: attemptId,
+                nativeTurnRef: null,
+                ordinal,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+                ...(opts.promptDropped ? { promptDropped: true } : {}),
+              },
+            });
+            return { runId, nodeId, turnId };
+          });
+
+        const addCompaction = (
+          ordinal: number,
+          pt: ProviderThreadId,
+          runId: RunId | null,
+          status: "completed" | "running" | "failed",
+        ) =>
+          store.apply({
+            id: EventId.make(`event:stats:item:${ordinal}`),
+            type: "turn-item.updated",
+            threadId,
+            ...(runId === null ? {} : { runId }),
+            driver,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`item:stats:${ordinal}`),
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: pt,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              type: "compaction",
+              driver,
+              status,
+              title: "Context compacted",
+              startedAt: now,
+              completedAt: status === "completed" ? now : null,
+              updatedAt: now,
+            },
+          });
+
+        const oldRun = yield* addTurn(1, oldPt);
+        const keptRun = yield* addTurn(2, activePt);
+        yield* addTurn(3, activePt, { promptDropped: true });
+        const rolledBackRun = yield* addTurn(4, activePt, { run: "rolled_back" });
+        yield* addTurn(5, activePt, { run: null });
+
+        yield* addCompaction(1, oldPt, oldRun.runId, "completed");
+        yield* addCompaction(2, activePt, keptRun.runId, "completed");
+        yield* addCompaction(3, activePt, null, "completed");
+        yield* addCompaction(4, activePt, keptRun.runId, "running");
+        yield* addCompaction(5, activePt, keptRun.runId, "failed");
+        yield* addCompaction(6, activePt, rolledBackRun.runId, "completed");
+
+        assert.deepEqual(yield* store.getThreadContextStats(threadId), {
+          providerThreadId: activePt,
+          turnCount: 2,
+          compactionCount: 2,
+        });
+
+        yield* store.apply({
+          id: EventId.make("event:stats:deleted"),
+          type: "thread.deleted",
+          threadId,
+          occurredAt: now,
+          payload: makeThread(threadId, now, { activeProviderThreadId: activePt, deletedAt: now }),
+        });
+        assert.deepEqual(yield* store.getThreadContextStats(threadId), empty);
+      }),
+  );
 });
