@@ -11263,7 +11263,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Stop can close the SDK stream after Claude absorbed the steer into the
           // conversation but before its result echoes the uuid. Resume keeps that input.
-          if (input.status === "interrupted" && input.context.pendingSteers.size > 0) {
+          if (requested.status === "interrupted" && input.context.pendingSteers.size > 0) {
             const recorded = yield* recordedSteersAtStop(input.context.nativeThreadId);
             for (const uuid of recorded) {
               const steer = input.context.pendingSteers.get(uuid);

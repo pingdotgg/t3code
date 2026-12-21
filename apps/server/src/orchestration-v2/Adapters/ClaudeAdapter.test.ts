@@ -4043,6 +4043,63 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["closed", "live"] as const)(
+    "confirms an absorbed steer when a retry-budget stop fails the turn (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const environment = yield* savedClaudeHome(NATIVE_SESSION);
+        const interruptSent = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          environment,
+          query: {
+            closeEndsStream: mode === "closed",
+            onInterrupt: () => Deferred.succeed(interruptSent, undefined).pipe(Effect.asVoid),
+          },
+        });
+        const turn = yield* h.startTurn("Review the change");
+        const recorded = MessageId.make("recorded");
+        const queued = MessageId.make("queued");
+        yield* h.steerTurn(turn, "Include the tests", { messageId: recorded });
+        yield* h.steerTurn(turn, "Check the docs", { messageId: queued });
+        const fs = yield* FileSystem.FileSystem;
+        const receipt = encodeJsonString({
+          type: "queue-operation",
+          operation: "remove",
+          commandUuid: h.claude.promptUuid(1),
+          deliveryId: "delivery-1",
+          reason: "absorbed_mid_turn",
+        });
+        yield* fs.writeFileString(
+          NodePath.join(
+            environment.CLAUDE_CONFIG_DIR,
+            "projects",
+            "-workspace",
+            `${NATIVE_SESSION}.jsonl`,
+          ),
+          `${receipt}\n`,
+        );
+        yield* h.claude.emit(F.apiRetry({ attempt: 1, errorStatus: 503, error: "server_error" }));
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "error" && e.turnItem.status === "running",
+        );
+        yield* TestClock.adjust("10 minutes");
+        yield* Deferred.await(interruptSent);
+        if (mode === "live") {
+          yield* h.claude.emit(F.result({ result: "" }));
+        }
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.code, "api_error_503");
+        const statuses = new Map(
+          h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        );
+        assert.equal(statuses.get(recorded), "completed");
+        assert.equal(statuses.get(queued), mode === "live" ? "cancelled" : "pending");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15708, #54965 Stop must warn about an unread steer, and foreground commands move to background when unread
   it.effect.each([
     {
