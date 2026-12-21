@@ -577,13 +577,13 @@ const make = Effect.gen(function* () {
         if (bytesExceeded || stat.type !== "File") return empty;
         return { ...empty, bytes: reclaimableFileBytes(stat) };
       });
-      // Repository inspections stop at the first keep reason, so they take eight paths at a time.
-      const window = inspectRepositories ? 8 : 128;
+      // Inspections that look for nested repositories stop at the first one, so they take eight paths at a time.
+      const batchSize = inspectRepositories ? 8 : 128;
       while (pending.length > 0) {
-        const targets = pending.splice(-window);
+        const targets = pending.splice(-batchSize);
         const inspected: Array<Effect.Success<ReturnType<typeof inspect>>> = [];
         const queue = targets.entries();
-        // A few workers share the window, so one slow path does not idle the rest or fork per path.
+        // A few workers share the batch, so one slow path does not idle the rest or fork per path.
         const worker = Effect.gen(function* () {
           for (const [index, target] of queue) inspected[index] = yield* inspect(target);
         });
@@ -596,12 +596,7 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return yield* incomplete("symlinked_directory");
-          // Files and empty directories list no names, so they hold no Git markers.
-          if (
-            inspectRepositories &&
-            result.names.length > 0 &&
-            isNestedRepository(result.target, result.names)
-          ) {
+          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
