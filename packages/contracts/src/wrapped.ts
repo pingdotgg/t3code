@@ -247,7 +247,7 @@ export type WrappedSummary = typeof WrappedSummary.Type;
 
 export class WrappedReadError extends Schema.TaggedError<WrappedReadError>()("WrappedReadError", {
   stage: Schema.Literals(["validation", "sqlite", "usage"]),
-  cause: Schema.optional(Schema.Defect()),
+  cause: Schema.Defect(),
 }) {
   override get message(): string {
     return `Failed to compute Wrapped summary (${this.stage}).`;

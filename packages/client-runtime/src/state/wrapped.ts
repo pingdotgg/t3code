@@ -30,6 +30,24 @@ export interface EnvironmentWrappedStatus {
   readonly summary: WrappedSummary | null;
 }
 
+/** Deduplicate environments by normalized label, preferring ready > connected > offline. */
+export function deduplicateWrappedEnvironments<
+  T extends Pick<EnvironmentWrappedStatus, "label" | "isConnected" | "summary">,
+>(environments: readonly T[]): readonly T[] {
+  const rank = (env: T) => (env.summary !== null ? 3 : env.isConnected ? 2 : 1);
+  const byLabel = new Map<string, T>();
+  for (const env of environments) {
+    const key = env.label.trim().toLowerCase();
+    const existing = byLabel.get(key);
+    if (!existing || rank(env) > rank(existing)) {
+      byLabel.set(key, env);
+    }
+  }
+  return Array.from(byLabel.values()).sort(
+    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
+  );
+}
+
 export const wrappedUsageIntro = msg(
   "Allow usage access to see your top models, token counts and estimated costs in Wrapped. Skip to see only the stats already available.",
 );

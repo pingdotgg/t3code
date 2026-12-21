@@ -6,7 +6,11 @@ import {
   usagePromptKey,
 } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
-import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
+import {
+  deduplicateWrappedEnvironments,
+  wrappedUsageIntro,
+  type WrappedPlayback,
+} from "@t3tools/client-runtime/state/wrapped";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   buildWrappedStoryModel,
@@ -1166,18 +1170,7 @@ export function WrappedScreen() {
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
-  const seenLabels = new Map<string, (typeof live.environments)[number]>();
-  for (const machine of live.environments) {
-    const key = machine.label.trim().toLowerCase();
-    const existing = seenLabels.get(key);
-    const rank = (e: typeof machine) => (e.summary !== null ? 3 : e.isConnected ? 2 : 1);
-    if (!existing || rank(machine) > rank(existing)) {
-      seenLabels.set(key, machine);
-    }
-  }
-  const machines = Array.from(seenLabels.values()).sort(
-    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
-  );
+  const machines = deduplicateWrappedEnvironments(live.environments);
   const [started, setStarted] = useState(false);
 
   const connected = machines.filter((machine) => machine.isConnected);

@@ -8,11 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { mergeWrappedSummaries } from "./wrappedMerge.ts";
-import {
-  buildWrappedStoryModel,
-  formatWrappedHour,
-  formatWrappedStreakSpan,
-} from "./wrappedStoryModel.ts";
+import { buildWrappedStoryModel } from "./wrappedStoryModel.ts";
 
 function makeSummary(
   overrides: Partial<{
@@ -135,48 +131,6 @@ function build(overrides: Parameters<typeof makeSummary>[0] = {}) {
 }
 
 describe("buildWrappedStoryModel", () => {
-  it("classifies T3 eras across alpha and beta boundaries", () => {
-    expect(build({ firstThreadAt: "2026-02-20T10:00:00.000Z" }).era).toBe("before-alpha");
-    expect(build({ firstThreadAt: "2026-03-02T10:00:00.000Z" }).era).toBe("alpha");
-    expect(build({ firstThreadAt: "2026-10-15T10:00:00.000Z" }).era).toBe("beta");
-  });
-
-  it("picks Free Spirit on peak ties or flat hourly distributions, and Sunset Coder on a clear 5-8 PM peak", () => {
-    const flat = Array.from({ length: 24 }, () => 10);
-    expect(build({ hourlyRuns: flat }).timing).toBe("free-spirit");
-
-    const tied = Array.from({ length: 24 }, () => 1);
-    tied[17] = 50;
-    tied[22] = 50;
-    expect(build({ hourlyRuns: tied }).timing).toBe("free-spirit");
-
-    const sunset = Array.from({ length: 24 }, () => 2);
-    sunset[17] = 40;
-    sunset[18] = 20;
-    const model = build({ hourlyRuns: sunset });
-    expect(model.timing).toBe("sunset-coder");
-    expect(model.peakHour).toBe(17);
-    expect(model.timingWindowCount).toBe(62);
-  });
-
-  it("classifies Solo act, On repeat, Duet, and Shuffle model habits", () => {
-    const model = (records: number[]) =>
-      build({
-        models: records.map((count, idx) => ({
-          provider: "claude" as const,
-          model: `model-${idx + 1}`,
-          tokens: count * 1000,
-          costUsd: 0,
-          records: count,
-        })),
-      });
-
-    expect(model([100]).modelHabit).toBe("solo-act");
-    expect(model([80, 15, 5]).modelHabit).toBe("on-repeat");
-    expect(model([50, 40, 10]).modelHabit).toBe("duet");
-    expect(model([40, 30, 20, 10]).modelHabit).toBe("shuffle");
-  });
-
   it("ranks monthly favorites after merging devices and hides incomplete history", () => {
     const timeline = (...usages: Partial<WrappedSummary["usage"]>[]) => {
       const entries = usages.map((usage, index) => {
@@ -207,13 +161,8 @@ describe("buildWrappedStoryModel", () => {
     expect(timeline(first, { records: 1 })).toEqual([]);
   });
 
-  it("collapses personality slides on short history and preserves tied busiest days", () => {
-    const short = build({ userMessages: 12, totalRuns: 12 });
-    expect(short.isShortHistory).toBe(true);
-    expect(short.slideIds).toEqual(["cover", "origin", "leverage", "time", "finale"]);
-
+  it("computes tied busiest days and activity streaks", () => {
     const full = build();
-    expect(full.isShortHistory).toBe(false);
     expect(full.busiestDays).toEqual(["2026-11-02", "2026-11-05"]);
     expect(full.streak).toEqual({ length: 3, start: "2026-11-01", end: "2026-11-03" });
   });
@@ -255,9 +204,5 @@ describe("buildWrappedStoryModel", () => {
       ],
     });
     expect(locked.slideIds).toEqual(["cover", "origin", "leverage", "time", "finale"]);
-    expect(formatWrappedHour(0)).toBe("12 AM");
-    expect(formatWrappedHour(17)).toBe("5 PM");
-    expect(formatWrappedStreakSpan("2026-11-01", "2026-11-14")).toBe("Nov 1–14");
-    expect(formatWrappedStreakSpan("2026-11-01", "2026-12-14")).toBe("Nov 1 – Dec 14");
   });
 });

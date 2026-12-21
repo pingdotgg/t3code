@@ -1,5 +1,9 @@
 import { useNavigation } from "@react-navigation/native";
-import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
+import {
+  deduplicateWrappedEnvironments,
+  wrappedUsageIntro,
+  type WrappedPlayback,
+} from "@t3tools/client-runtime/state/wrapped";
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
@@ -78,27 +82,6 @@ async function sharePngDataUrl(dataUrl: string, filename: string): Promise<void>
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(targetUri, { mimeType: "image/png" });
   }
-}
-
-function deduplicateMachines<
-  T extends {
-    readonly label: string;
-    readonly isConnected: boolean;
-    readonly summary: unknown;
-  },
->(machines: readonly T[]): readonly T[] {
-  const rank = (m: T) => (m.summary !== null ? 3 : m.isConnected ? 2 : 1);
-  const byLabel = new Map<string, T>();
-  for (const machine of machines) {
-    const key = machine.label.trim().toLowerCase();
-    const existing = byLabel.get(key);
-    if (!existing || rank(machine) > rank(existing)) {
-      byLabel.set(key, machine);
-    }
-  }
-  return Array.from(byLabel.values()).sort(
-    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
-  );
 }
 
 function WrappedLoadedRunner({
@@ -480,7 +463,7 @@ export function WrappedRouteScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
-  const machines = deduplicateMachines(live.environments);
+  const machines = deduplicateWrappedEnvironments(live.environments);
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const [started, setStarted] = useState(false);
   const [statusBarDark, setStatusBarDark] = useState(appearance === "dark");

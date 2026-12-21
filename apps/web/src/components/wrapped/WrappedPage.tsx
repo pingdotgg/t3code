@@ -5,7 +5,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
+import {
+  deduplicateWrappedEnvironments,
+  wrappedUsageIntro,
+  type WrappedPlayback,
+} from "@t3tools/client-runtime/state/wrapped";
 import { buildWrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT, useMessages } from "gt-react";
@@ -121,12 +125,9 @@ function GraphicWrappedShell({
   return (
     <div
       className={cn(
-        "absolute inset-0 flex h-full w-full flex-col justify-between overflow-hidden",
+        "absolute inset-0 flex h-full w-full flex-col justify-between overflow-hidden font-sans",
         isLight ? "bg-[#F3F0E8] text-[#0E1015]" : "dark bg-[#0B0D12] text-[#F4EFE6]",
       )}
-      style={{
-        fontFamily: '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,sans-serif',
-      }}
     >
       <div
         aria-hidden="true"
@@ -180,12 +181,6 @@ function GraphicWrappedShell({
   );
 }
 
-function deviceRank(env: EnvironmentWrappedStatus): number {
-  if (env.summary !== null) return 3;
-  if (env.isConnected) return 2;
-  return 1;
-}
-
 function deduplicateDevices(
   environments: readonly EnvironmentWrappedStatus[],
   discoveredRelayEnvironments: readonly RelayClientEnvironmentRecord[],
@@ -193,27 +188,21 @@ function deduplicateDevices(
   readonly environments: readonly EnvironmentWrappedStatus[];
   readonly discovered: readonly RelayClientEnvironmentRecord[];
 } {
-  const byLabel = new Map<string, EnvironmentWrappedStatus>();
-  for (const env of environments) {
-    const key = env.label.trim().toLowerCase();
-    const existing = byLabel.get(key);
-    if (!existing || deviceRank(env) > deviceRank(existing)) {
-      byLabel.set(key, env);
-    }
-  }
-  const seenRelay = new Set<string>();
+  const uniqueEnvironments = deduplicateWrappedEnvironments(environments);
+  const seenLabels = new Set(uniqueEnvironments.map((env) => env.label.trim().toLowerCase()));
   const discovered: RelayClientEnvironmentRecord[] = [];
   for (const env of discoveredRelayEnvironments) {
     const key = env.label.trim().toLowerCase();
-    if (byLabel.has(key) || seenRelay.has(key)) continue;
-    seenRelay.add(key);
+    if (seenLabels.has(key)) continue;
+    seenLabels.add(key);
     discovered.push(env);
   }
-  const byLength = (a: { readonly label: string }, b: { readonly label: string }) =>
-    a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label);
+  discovered.sort(
+    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
+  );
   return {
-    environments: Array.from(byLabel.values()).toSorted(byLength),
-    discovered: discovered.toSorted(byLength),
+    environments: uniqueEnvironments,
+    discovered,
   };
 }
 
@@ -265,35 +254,22 @@ function DiscoveredRelayDevice({
   env,
   appearance,
   isConnecting,
-  className,
   onConnect,
 }: {
   readonly env: RelayClientEnvironmentRecord;
   readonly appearance: WrappedAppearance;
   readonly isConnecting: boolean;
-  readonly className: string;
   readonly onConnect: (env: RelayClientEnvironmentRecord) => void;
 }) {
   const isLight = appearance === "light";
   return (
-    <button
-      type="button"
-      disabled={isConnecting}
-      onClick={() => onConnect(env)}
-      className={cn(
-        "cursor-pointer leading-none font-medium tracking-[-0.015em] transition-colors disabled:cursor-default disabled:opacity-50",
-        isLight
-          ? "text-[#0E1015]/60 hover:text-[#0E1015]"
-          : "text-[#F4EFE6]/60 hover:text-[#F4EFE6]",
-        className,
-      )}
-    >
+    <Button variant="ghost" size="sm" disabled={isConnecting} onClick={() => onConnect(env)}>
       {env.label}
       <span className={isLight ? "text-[#4F46E5]" : "text-[#818CF8]"}>
         {" · "}
         {isConnecting ? <T>Connecting…</T> : <T>Connect via T3 Connect</T>}
       </span>
-    </button>
+    </Button>
   );
 }
 
@@ -414,7 +390,6 @@ function WrappedLaunchScreen({
                 env={env}
                 appearance={appearance}
                 isConnecting={connectingRelayIds.has(env.environmentId)}
-                className="text-[clamp(14px,1.2vw,18px)]"
                 onConnect={onConnectRelay}
               />
             ))}
@@ -471,7 +446,6 @@ function WrappedLaunchScreen({
                 env={env}
                 appearance={appearance}
                 isConnecting={connectingRelayIds.has(env.environmentId)}
-                className="text-sm"
                 onConnect={onConnectRelay}
               />
             ))}
