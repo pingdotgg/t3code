@@ -117,27 +117,39 @@ test(
     await t3.open(reading);
     await screen.getByText("fixture turn complete", { exact: false }).waitFor();
 
-    const pause = (ms: number) =>
-      browser.evaluate(
-        (duration) => document.body.animate([], { duration }).finished.then(() => null),
-        ms,
-      );
     const open = async (name: string) => {
       await browser.keyboard.press("Control+p");
       await screen.getByPlaceholder("Search files…").fill(name);
       await screen.getByRole("option", name, { exact: false }).tap();
     };
-    const wheel = async (selector: string, distance: number) => {
-      const point = await browser.evaluate((target) => {
+    const centerOf = (selector: string) =>
+      browser.evaluate((target) => {
         const shown = [...document.querySelectorAll(target)].find(
           (element) => !element.closest("[inert]"),
         );
-        const box = shown!.getBoundingClientRect();
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const box = shown?.getBoundingClientRect();
+        return box && box.height > 0
+          ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+          : null;
       }, selector);
+    const wheel = async (selector: string, distance: number) => {
+      await expect.poll(() => centerOf(selector), { timeout: 30_000 }).not.toBeNull();
+      const point = (await centerOf(selector))!;
       await browser.mouse.move(point.x, point.y);
       await browser.mouse.wheel(0, distance);
-      await pause(700);
+    };
+    // Waits until the viewer has left `start` and holds still between two reads.
+    const settledAwayFrom = async (start: string, read: () => Promise<string>) => {
+      let last: string | undefined;
+      await expect
+        .poll(async () => {
+          const now = await read();
+          const settled = now !== start && now === last;
+          last = now;
+          return settled;
+        })
+        .toBe(true);
+      return last!;
     };
     // Recently shown documents stay mounted in an inert layer, so look only at the shown one.
     const pageInView = () =>
@@ -164,8 +176,6 @@ test(
         return `${page?.querySelector("h1")?.textContent} ${page?.documentElement.style.zoom} ${Math.round(page?.defaultView?.scrollY ?? 0)}`;
       });
 
-    const before: Record<string, string> = {};
-    const after: Record<string, string> = {};
     const leaveAndReturn = async (
       name: string,
       read: () => Promise<string>,
@@ -173,20 +183,17 @@ test(
     ) => {
       const start = await read();
       await move();
-      before[name] = await read();
-      expect(before[name]).not.toBe(start);
+      const before = await settledAwayFrom(start, read);
       await app.screenshot(`${name}-before-switching`);
       await screen.getByRole("button", "Other work,", { exact: false }).press("Enter");
       await screen.getByRole("button", "Thread actions for Other work").waitFor();
-      await pause(800);
       await screen.getByRole("button", "Reading,", { exact: false }).press("Enter");
       await screen.getByRole("button", "Thread actions for Reading").waitFor();
-      for (let tries = 0; tries < 16; tries += 1) {
-        await pause(500);
-        after[name] = await read();
-        if (after[name] === before[name]) break;
+      try {
+        await expect.poll(read, { timeout: 15_000 }).toBe(before);
+      } finally {
+        await app.screenshot(`${name}-after-returning`);
       }
-      await app.screenshot(`${name}-after-returning`);
     };
 
     await open("report.docx");
@@ -205,7 +212,6 @@ test(
       await screen.getByRole("tab", "Forecast").tap();
       await screen.getByRole("grid", "Forecast").tap();
       await browser.keyboard.press("Control+ArrowDown");
-      await pause(700);
     });
 
     await open("guide.epub");
@@ -214,11 +220,10 @@ test(
     await leaveAndReturn("epub", chapterInView, async () => {
       await next.tap();
       await next.tap();
+      await expect.poll(chapterInView).toMatch(/^Chapter 3:/);
       await screen.getByRole("button", "Increase reading size").tap();
-      await pause(700);
+      await expect.poll(chapterInView).not.toMatch(/ 1 \d+$/);
       await wheel('iframe[title^="guide.epub"]', 900);
     });
-
-    expect(after).toEqual(before);
   },
 );
