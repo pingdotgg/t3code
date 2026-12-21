@@ -156,8 +156,9 @@ it("saves the original image and copies the decoded preview", async () => {
 });
 
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardGif = vi.fn().mockResolvedValue(undefined);
   const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardGif, writeClipboardPng } });
   const { copyImage } = useMediaActions({
     kind: "image",
     name: "image.png",
@@ -166,8 +167,9 @@ it("copies through the desktop main process, which works while the window is unf
 
   await copyImage();
 
-  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(state.blob).toHaveBeenCalledWith("https://host.test/image.png");
   expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(writeClipboardGif).not.toHaveBeenCalled();
   expect(state.clipboard).not.toHaveBeenCalled();
 });
 

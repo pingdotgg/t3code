@@ -152,7 +152,7 @@ async function writeGifClipboard(
     readonly gif: Buffer;
     readonly png: Buffer;
     readonly platform: NodeJS.Platform;
-    readonly fileName?: string;
+    readonly fileName?: string | undefined;
   },
   copy: number,
 ): Promise<void> {
@@ -182,15 +182,18 @@ async function writeGifClipboard(
   }
 }
 
-export async function copyPngToClipboard(png: Uint8Array): Promise<void> {
-  const copy = ++latestCopy;
-  await enqueueClipboardWrite(copy, () =>
+function writePngClipboard(png: Uint8Array, copy: number): Promise<void> {
+  return enqueueClipboardWrite(copy, () =>
     Electron.clipboard.write([
       new Electron.ClipboardItem({
         "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
       }),
     ]),
   );
+}
+
+export function copyPngToClipboard(png: Uint8Array): Promise<void> {
+  return writePngClipboard(png, ++latestCopy);
 }
 
 export async function copySourceGif(input: {
@@ -200,17 +203,7 @@ export async function copySourceGif(input: {
   readonly fileName?: string;
 }): Promise<void> {
   const copy = ++latestCopy;
-  if (!isGif(input.gif)) {
-    await enqueueClipboardWrite(copy, () =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(input.png)], { type: "image/png" }),
-        }),
-      ]),
-    );
-    return;
-  }
-  await writeGifClipboard(input, copy);
+  await (isGif(input.gif) ? writeGifClipboard(input, copy) : writePngClipboard(input.png, copy));
 }
 
 async function readSourceImage(
@@ -294,6 +287,10 @@ export async function copyContextMenuImage(
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
+  const isCurrent = () => !contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy;
+  const copyGif = (gif: Buffer, png: Buffer) =>
+    writeGifClipboard({ gif, png, platform, fileName: fileNameFromUrl(params.srcURL) }, copy);
+
   if (frame === contents.mainFrame) {
     // Copy the rendered bitmap immediately so PNG/JPEG and slow or offline sources never stall.
     await enqueueClipboardWrite(copy, async () => {
@@ -301,50 +298,21 @@ export async function copyContextMenuImage(
         contents.copyImageAt(params.x, params.y);
       }
     });
-    const gifBytes = await readSourceImage(params.srcURL, { gifOnly: true }).catch(() => null);
-    if (
-      gifBytes !== null &&
-      hasSafeGifDimensions(gifBytes) &&
-      !contents.isDestroyed() &&
-      !frame.isDestroyed() &&
-      copy === latestCopy
-    ) {
-      const png = await decodeImageToPng(contents, gifBytes).catch(() => null);
-      if (png !== null && !contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy) {
-        const fileName = fileNameFromUrl(params.srcURL);
-        await writeGifClipboard(
-          {
-            gif: gifBytes,
-            png,
-            platform,
-            ...(fileName === undefined ? {} : { fileName }),
-          },
-          copy,
-        );
-      }
-    }
+    // copyImageAt flattens a GIF to one frame, so replace it once the source proves to be a GIF.
+    const gif = await readSourceImage(params.srcURL, { gifOnly: true }).catch(() => null);
+    if (gif === null || !hasSafeGifDimensions(gif) || !isCurrent()) return;
+    const png = await decodeImageToPng(contents, gif).catch(() => null);
+    if (png !== null && isCurrent()) await copyGif(gif, png);
     return;
   }
 
   const bytes = await readSourceImage(params.srcURL);
   if (bytes === null) throw new Error("Image response has no body");
   if (isGif(bytes)) {
-    if (!hasSafeGifDimensions(bytes)) {
-      throw new Error("Image dimensions exceed the size limit");
-    }
-    if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
+    if (!hasSafeGifDimensions(bytes)) throw new Error("Image dimensions exceed the size limit");
+    if (!isCurrent()) return;
     const png = await decodeImageToPng(contents, bytes);
-    if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-    const fileName = fileNameFromUrl(params.srcURL);
-    await writeGifClipboard(
-      {
-        gif: bytes,
-        png,
-        platform,
-        ...(fileName === undefined ? {} : { fileName }),
-      },
-      copy,
-    );
+    if (isCurrent()) await copyGif(bytes, png);
     return;
   }
 
@@ -362,11 +330,5 @@ export async function copyContextMenuImage(
   const png = image.isEmpty() ? await decodeImageToPng(contents, bytes) : image.toPNG();
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await enqueueClipboardWrite(copy, () =>
-    Electron.clipboard.write([
-      new Electron.ClipboardItem({
-        "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-      }),
-    ]),
-  );
+  await writePngClipboard(png, copy);
 }

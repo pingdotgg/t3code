@@ -1255,7 +1255,7 @@ export interface DesktopBridge {
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
   /** Writes a GIF with its original bytes and a PNG fallback from the main process so animation survives paste. */
-  writeClipboardGif?: (input: DesktopClipboardGif) => Promise<void>;
+  writeClipboardGif: (input: DesktopClipboardGif) => Promise<void>;
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;

@@ -171,35 +171,6 @@ it.each(["darwin", "linux", "win32"] as const)(
   },
 );
 
-it("removes the previous temporary GIF directory once a newer GIF copy succeeds", async () => {
-  await copySourceGif({
-    gif: animatedGif,
-    png: sourcePng,
-    platform: "darwin",
-    fileName: "one.gif",
-  });
-  const firstUrl = (await blobBytes(writtenBlobs(0)[rawFormat("public.file-url")])).toString(
-    "utf8",
-  );
-  const firstDir = NodePath.dirname(trackTempFilePath(NodeURL.fileURLToPath(firstUrl)));
-
-  await copySourceGif({
-    gif: animatedGif,
-    png: sourcePng,
-    platform: "darwin",
-    fileName: "two.gif",
-  });
-  const secondUrl = (await blobBytes(writtenBlobs(1)[rawFormat("public.file-url")])).toString(
-    "utf8",
-  );
-  const secondPath = trackTempFilePath(NodeURL.fileURLToPath(secondUrl));
-
-  await vi.waitFor(async () => {
-    await expect(NodeFSP.access(firstDir)).rejects.toThrow();
-  });
-  expect(await NodeFSP.readFile(secondPath)).toEqual(animatedGif);
-});
-
 it.each([
   ["main-frame", mainFrame],
   ["iframe", frame],

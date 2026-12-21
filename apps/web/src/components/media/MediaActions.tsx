@@ -111,25 +111,18 @@ export function useMediaActions(source: MediaActionSource) {
     assertCanReadMedia();
     const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
     if (desktop) {
-      const src = source.copyImageSrc ?? (await actionUrl());
-      if (desktop.writeClipboardGif) {
-        const blob = await readMediaBlob(src);
-        const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-        if (imageMimeTypeFromBytes(head) === "image/gif") {
-          const [gifBuffer, png] = await Promise.all([blob.arrayBuffer(), mediaBlobToPng(blob)]);
-          await desktop.writeClipboardGif({
-            gif: new Uint8Array(gifBuffer),
-            png: new Uint8Array(await png.arrayBuffer()),
-            fileName: mediaFileName(source),
-          });
-          return;
-        }
-        const png = await mediaBlobToPng(blob);
-        await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
-        return;
+      const blob = await readMediaBlob(source.copyImageSrc ?? (await actionUrl()));
+      const png = new Uint8Array(await (await mediaBlobToPng(blob)).arrayBuffer());
+      const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+      if (imageMimeTypeFromBytes(head) === "image/gif") {
+        await desktop.writeClipboardGif({
+          gif: new Uint8Array(await blob.arrayBuffer()),
+          png,
+          fileName: mediaFileName(source),
+        });
+      } else {
+        await desktop.writeClipboardPng(png);
       }
-      const png = await readMediaPng(src);
-      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
       return;
     }
     if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
