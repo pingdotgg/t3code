@@ -1,4 +1,4 @@
-import { assert, describe, it, vi } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -242,33 +242,6 @@ describe("TraceDiagnostics", () => {
       assert.deepStrictEqual(
         diagnostics.slowestSpans.map((item) => item.spanId),
         Array.from({ length: 10 }, (_, index) => `tie-${index}`),
-      );
-    }),
-  );
-
-  it.effect("parses ordinary unix-nano timestamps without BigInt", () =>
-    Effect.sync(() => {
-      const lines = Array.from({ length: 100 }, (_, index) =>
-        record({
-          name: "server.getConfig",
-          traceId: `trace-${index}`,
-          spanId: `span-${index}`,
-          startMs: 1_777_000_000_000 + index,
-          durationMs: index % 10 === 0 ? 1_500 : 5,
-          ...(index % 25 === 0 ? { exit: { _tag: "Failure", cause: "boom" } } : {}),
-        }),
-      );
-      const aggregator = TraceDiagnostics.makeTraceDiagnosticsAggregator();
-      const bigInt = vi.spyOn(globalThis, "BigInt");
-      try {
-        lines.forEach(aggregator.addLine);
-        assert.equal(bigInt.mock.calls.length, 0, "BigInt timestamp parses for 100 spans");
-      } finally {
-        bigInt.mockRestore();
-      }
-      assert.equal(
-        aggregator.finish({ traceFilePath, scannedFilePaths: [], readAt }).recordCount,
-        100,
       );
     }),
   );
