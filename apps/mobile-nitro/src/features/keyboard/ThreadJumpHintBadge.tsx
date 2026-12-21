@@ -2,16 +2,19 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useTheme } from "../../ui/theme.ts";
 
-/** Floats over a row's trailing edge, so it fits every row layout without moving its contents. */
+/** Covers the row's top trailing corner, where the time sits, without moving the row's contents. */
 export function ThreadJumpHintBadge(props: { readonly label: string }) {
   const theme = useTheme();
   return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{ position: "absolute", top: 0, bottom: 0, right: 12, justifyContent: "center" }}
-    >
+    <View isUserInteractionEnabled={false} layout={{ position: "absolute", top: 8, right: 12 }}>
       <View
-        layout={{ paddingHorizontal: 6, paddingVertical: 2, borderWidth: 1 }}
+        layout={{
+          minWidth: 36,
+          alignItems: "center",
+          paddingHorizontal: 6,
+          paddingVertical: 2,
+          borderWidth: 1,
+        }}
         style={{
           background: theme.secondaryFill,
           borderColor: theme.borderSubtle,

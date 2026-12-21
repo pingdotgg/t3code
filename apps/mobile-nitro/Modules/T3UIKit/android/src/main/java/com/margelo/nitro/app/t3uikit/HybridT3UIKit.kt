@@ -1639,8 +1639,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
     private fun trackJumpModifier(event: KeyEvent) {
       val modifierKey = event.keyCode in JUMP_MODIFIER_KEYS
-      val modifierAlone =
-        (event.isCtrlPressed != event.isMetaPressed) && !event.isShiftPressed && !event.isAltPressed
+      // A modifier's own press may not carry its meta state yet.
+      val ctrl = event.isCtrlPressed ||
+        event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+      val meta = event.isMetaPressed ||
+        event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT
+      val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
       when {
         event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
           if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
