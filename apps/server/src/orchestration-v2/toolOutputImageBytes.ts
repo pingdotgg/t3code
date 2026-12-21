@@ -7,8 +7,11 @@ import {
   toolOutputImageBlocks,
 } from "@t3tools/shared/toolOutput";
 
-const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const;
+import { parseBase64DataUrl } from "../imageMime.ts";
+
+const IMAGE_MIME_KEYS = ["mime", "mimeType", "mime_type", "media_type", "type"] as const;
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
+const IMAGE_URL_KEYS = new Set(["url", "uri"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
 const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
@@ -28,12 +31,32 @@ function isImageBody(record: UnknownRecord, key: string | undefined): boolean {
   return (
     record.type === undefined ||
     record.type === "base64" ||
+    record.type === "file" ||
     (typeof record.type === "string" && record.type.toLowerCase().startsWith("image/"))
   );
 }
 
 function isBase64Body(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
+}
+
+function imageBodyBase64(entryKey: string, value: unknown): string | undefined {
+  if (IMAGE_BODY_KEYS.has(entryKey)) {
+    return isBase64Body(value) ? value : undefined;
+  }
+  if (
+    !IMAGE_URL_KEYS.has(entryKey) ||
+    typeof value !== "string" ||
+    value.length < MIN_BODY_LENGTH
+  ) {
+    return undefined;
+  }
+  const parsed = parseBase64DataUrl(value);
+  return parsed !== null &&
+    parsed.mimeType.startsWith("image/") &&
+    parsed.base64.length >= MIN_BODY_LENGTH
+    ? parsed.base64
+    : undefined;
 }
 
 function base64DecodedLength(encoded: string): number {
@@ -94,10 +117,11 @@ function strip(
   for (const entryKey in record) {
     if (!Object.hasOwn(record, entryKey)) continue;
     const entry = record[entryKey];
-    if (imageBody && IMAGE_BODY_KEYS.has(entryKey) && isBase64Body(entry)) {
+    const body = imageBody ? imageBodyBase64(entryKey, entry) : undefined;
+    if (body !== undefined) {
       next ??= { ...record };
       delete next[entryKey];
-      removedBody = entry;
+      removedBody = body;
       continue;
     }
     const stripped = strip(entry, entryKey, context, depth + 1);
