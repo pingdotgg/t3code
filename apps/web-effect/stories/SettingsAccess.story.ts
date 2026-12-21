@@ -31,6 +31,8 @@ it.effect(
       yield* play.click(HtmlLocator.role("option", { name: "Custom" }));
       yield* play.expect(hint).toExist();
       yield* play.type(HtmlLocator.label("Custom search URL"), "https://example.com/?q=%s");
+      // The hint follows the saved URL, not the one being typed.
+      yield* play.expect(hint).toExist();
       yield* play.keydown(HtmlLocator.label("Custom search URL"), "Enter");
       yield* play.expect(hint).toHaveCount(0);
     }).pipe(Effect.provide(settingsApp("/settings/browser"))),
