@@ -393,7 +393,11 @@ function remarkNormalizeLinksAndTagInlineCode() {
         };
       }
       const childInsideLink = insideLink || node.type === "link" || node.type === "linkReference";
-      node.children?.forEach((child) => visit(child, childInsideLink));
+      if (node.children) {
+        for (const child of node.children) {
+          if (child.type !== "text") visit(child, childInsideLink);
+        }
+      }
     };
 
     visit(tree, false);
