@@ -44,9 +44,17 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./project-entry-path": {
+      "types": "./src/projectEntryPath.ts",
+      "default": "./src/projectEntryPath.ts"
+    },
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./relative-time": {
+      "types": "./src/relativeTime.ts",
+      "default": "./src/relativeTime.ts"
     },
     "./weekday-label": {
       "types": "./src/weekdayLabel.ts",
@@ -80,6 +88,10 @@
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
     },
+    "./tools-settings": {
+      "types": "./src/toolsSettings.ts",
+      "default": "./src/toolsSettings.ts"
+    },
     "./workflows": {
       "types": "./src/workflows.ts",
       "default": "./src/workflows.ts"
@@ -91,6 +103,10 @@
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
+    },
+    "./speech-model-search": {
+      "types": "./src/speechModelSearch.ts",
+      "default": "./src/speechModelSearch.ts"
     },
     "./upload-progress": {
       "types": "./src/uploadProgress.ts",
@@ -192,9 +208,17 @@
       "types": "./src/scheduledTaskSendMode.ts",
       "default": "./src/scheduledTaskSendMode.ts"
     },
+    "./scheduled-task-templates": {
+      "types": "./src/scheduledTaskTemplates.ts",
+      "default": "./src/scheduledTaskTemplates.ts"
+    },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
       "default": "./src/scheduledTaskTimeZone.ts"
+    },
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
     },
     "./scheduled-task-worktree": {
       "types": "./src/scheduledTaskWorktree.ts",
@@ -324,6 +348,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./time-order": {
+      "types": "./src/timeOrder.ts",
+      "default": "./src/timeOrder.ts"
+    },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
@@ -432,6 +460,10 @@
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
     },
+    "./state/scratch-project-title": {
+      "types": "./src/state/scratchProjectTitle.ts",
+      "default": "./src/state/scratchProjectTitle.ts"
+    },
     "./state/relay": {
       "types": "./src/state/relayDiscovery.ts",
       "default": "./src/state/relayDiscovery.ts"
@@ -528,6 +560,10 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./icon-search": {
+      "types": "./src/iconSearch.ts",
+      "default": "./src/iconSearch.ts"
+    },
     "./thread-group-editor": {
       "types": "./src/threadGroupEditor.ts",
       "default": "./src/threadGroupEditor.ts"
@@ -623,6 +659,10 @@
     "./state/thread-search": {
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"
+    },
+    "./state/thread-alert-kinds": {
+      "types": "./src/state/threadAlertKinds.ts",
+      "default": "./src/state/threadAlertKinds.ts"
     },
     "./state/thread-visits": {
       "types": "./src/state/threadVisits.ts",
@@ -784,6 +824,10 @@
       "types": "./src/pullRequestChecks.ts",
       "default": "./src/pullRequestChecks.ts"
     },
+    "./pull-request-actions": {
+      "types": "./src/pullRequestActions.ts",
+      "default": "./src/pullRequestActions.ts"
+    },
     "./pull-request-editing": {
       "types": "./src/pullRequestEditing.ts",
       "default": "./src/pullRequestEditing.ts"
@@ -827,6 +871,10 @@
     "./pull-request-reviewers": {
       "types": "./src/pullRequestReviewers.ts",
       "default": "./src/pullRequestReviewers.ts"
+    },
+    "./checkout-branch": {
+      "types": "./src/checkoutBranch.ts",
+      "default": "./src/checkoutBranch.ts"
     },
     "./issue-links": {
       "types": "./src/issueLinks.ts",

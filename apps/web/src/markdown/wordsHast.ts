@@ -868,12 +868,14 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
+    // A path in prose holds no escapes: `%20` in it is part of the file's name.
+    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
-        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
-        : link(path, path),
+        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
+        : link(href, path),
     );
     offset = index + path.length;
   }
@@ -1253,6 +1255,8 @@ function mathWrapper(svg: Element): Element {
     tagName: "span",
     properties: {
       ...source,
+      // An inherited rtl direction misplaces and clips the SVG's glyphs.
+      dir: "ltr",
       ...(display
         ? {
             className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
@@ -1262,8 +1266,6 @@ function mathWrapper(svg: Element): Element {
         : {
             // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
             className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
-            // An inherited rtl direction misplaces and clips the SVG's glyphs.
-            dir: "ltr",
             dataMarkdownMath: "inline",
             dataMarkdownCopy: `\\(${tex}\\)`,
           }),

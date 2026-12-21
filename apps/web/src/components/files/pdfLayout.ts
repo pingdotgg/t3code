@@ -109,7 +109,7 @@ function foldPdfFindCharacters(text: string) {
     .replace(/i\u0307/g, "i")
     .normalize("NFC")
     .replace(/ς/g, "σ")
-    .replace(/\u2010/g, "-")
+    .replace(/[\u2010\u2011]/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"')
     .replace(/¼/g, "1/4")
@@ -250,7 +250,7 @@ export function pdfFindIncludes(text: string, query: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
-    .replace(/(\S-)\n/gu, "$1")
+    .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ")
     .includes(needle);
 }

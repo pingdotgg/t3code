@@ -31,6 +31,8 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
     [4],
     [11],
   ]);
+  expect(findThreadSearchOccurrences("Sure, I’ll check", "i'll")).toEqual([6]);
+  expect(findThreadSearchOccurrences("call fn(x) and fn+x", "fn(")).toEqual([5]);
 });
 
 it("matches a leading query space against a whole whitespace run in linear time", () => {

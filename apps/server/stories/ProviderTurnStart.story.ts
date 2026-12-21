@@ -39,6 +39,26 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-moved-" });
+      const thread = Thread.ref("missing-workspace");
+      yield* story(
+        Story.when(Thread.create(thread, { worktreePath: `${cwd}/removed` })),
+        Story.when(Thread.send(thread, "Original request")),
+        Story.runs(thread, ["failed"]),
+
+        Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
+        Story.when(Thread.continue(thread)),
+        Story.call(Provider.startTurn, { threadId: thread, text: /Original request$/, cwd }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.runs(thread, ["failed", "running"]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("gives actionable guidance when native resume needs a new message", () => {
     const thread = Thread.ref("resume-unsupported");
     return Story.make({ name: "resume-unsupported" })(

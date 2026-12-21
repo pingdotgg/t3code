@@ -188,7 +188,12 @@ it("drops a photo picked or shared again under a new cache path and name", async
   });
   removeCacheFiles.mockClear();
 
-  await pickDraftAttachments({ key: "repick-draft", environmentId, source: "media" });
+  await pickDraftAttachments({
+    key: "repick-draft",
+    environmentId,
+    source: "media",
+    readExistingCount: () => 0,
+  });
   await addSharedAttachmentFiles({
     key: "repick-draft",
     environmentId,
