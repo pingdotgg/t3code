@@ -120,6 +120,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -14886,7 +14887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   };
 
   // Steers parked while the workspace was prepared join the run before its first prompt, so the
-  // provider turn starts with them. Anything that needs its own turn stays parked as before.
+  // provider turn starts with them. Anything that may need its own turn stays parked as before.
   const foldParkedSteers = Effect.fn("Orchestrator.foldParkedSteers")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.release" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -14931,6 +14932,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message.notification !== undefined ||
         isSlashCommand(message) ||
         parseGoalCommand(message) !== null ||
+        // A provider may give a skill invocation its own turn; only the parked path can ask it.
+        !message.text.matchAll(SKILL_MENTION_PATTERN).next().done ||
         queuedRun.freshContext === true ||
         queuedRun.outputSchema !== undefined ||
         !modelSelectionsEqual(queuedRun.modelSelection, state.run.modelSelection)

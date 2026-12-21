@@ -191,53 +191,70 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  // Sends "first" to a run that waits for its workspace, steers it, then releases the run.
+  const steerDuringPreparation = (t1: ReturnType<typeof Thread.ref>, steer: string) => {
+    const sendAfterPreparation: CommandBuilder = {
+      _tag: "CommandBuilder",
+      label: 'send "first" after workspace preparation',
+      threadId: t1,
+      build: (ctx, threadId) =>
+        Effect.succeed({
+          type: "message.dispatch",
+          commandId: ctx.nextCommandId("send"),
+          threadId,
+          messageId: ctx.nextMessageId("send"),
+          text: "first",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        }),
+    };
+    const releasePreparedRun: CommandBuilder = {
+      _tag: "CommandBuilder",
+      label: "workspace ready",
+      threadId: t1,
+      build: (ctx, threadId) =>
+        projectionOf(ctx.orchestrator, threadId).pipe(
+          Effect.map(({ runs }) => ({
+            type: "prepared-run.release" as const,
+            commandId: ctx.nextCommandId("release"),
+            threadId,
+            runId: runs.find((run) => run.status === "preparing")!.id,
+          })),
+        ),
+    };
+    return [
+      Story.when(Thread.create(t1)),
+      Story.when(sendAfterPreparation),
+      Story.runs(t1, ["preparing"]),
+      Story.when(Thread.steer(t1, steer)),
+      Story.when(releasePreparedRun),
+    ];
+  };
+
   it.effect(
     "[#62409] a steer sent during workspace preparation is part of the first prompt",
     () => {
       const t1 = Thread.ref("steer-during-preparation");
-      const sendAfterPreparation: CommandBuilder = {
-        _tag: "CommandBuilder",
-        label: 'send "first" after workspace preparation',
-        threadId: t1,
-        build: (ctx, threadId) =>
-          Effect.succeed({
-            type: "message.dispatch",
-            commandId: ctx.nextCommandId("send"),
-            threadId,
-            messageId: ctx.nextMessageId("send"),
-            text: "first",
-            attachments: [],
-            dispatchMode: { type: "defer_start" },
-            createdBy: "user",
-            creationSource: "web",
-          }),
-      };
-      const releasePreparedRun: CommandBuilder = {
-        _tag: "CommandBuilder",
-        label: "workspace ready",
-        threadId: t1,
-        build: (ctx, threadId) =>
-          projectionOf(ctx.orchestrator, threadId).pipe(
-            Effect.map(({ runs }) => ({
-              type: "prepared-run.release" as const,
-              commandId: ctx.nextCommandId("release"),
-              threadId,
-              runId: runs.find((run) => run.status === "preparing")!.id,
-            })),
-          ),
-      };
       return story(
-        Story.when(Thread.create(t1)),
-        Story.when(sendAfterPreparation),
-        Story.runs(t1, ["preparing"]),
-        Story.when(Thread.steer(t1, "correction")),
-        Story.when(releasePreparedRun),
+        ...steerDuringPreparation(t1, "correction"),
         Story.turnStarts(t1, /first[\s\S]*correction/),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "cancelled"]),
       );
     },
   );
+
+  it.effect("a skill steer sent during workspace preparation waits for the running turn", () => {
+    const t1 = Thread.ref("skill-steer-during-preparation");
+    return story(
+      ...steerDuringPreparation(t1, "$implement the fixes"),
+      Story.turnStarts(t1, "first"),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "$implement the fixes" }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
 
   it.effect(
     "queues a steering message until turn completion when the provider declines steering",
