@@ -313,6 +313,8 @@ export class GitHubRequestPolicy extends Context.Service<
     readonly credentialScope: (host: string, repository: string) => Effect.Effect<string>;
     /** Whether a background read would go out now, past both quota reserves and any pause. */
     readonly admitsRead: (host: string, repository: string) => Effect.Effect<boolean>;
+    /** The earlier end of GitHub's two hours for the credential with this fingerprint. */
+    readonly nextReset: GitHubQuota.GitHubQuota["Service"]["nextReset"];
   }
 >()("@t3tools/source-control-github/server/GitHubRequestPolicy") {}
 
@@ -628,6 +630,7 @@ export const make = Effect.gen(function* () {
     withRepositoryAccount,
     credentialScope,
     admitsRead,
+    nextReset: quota.nextReset,
   });
 });
 

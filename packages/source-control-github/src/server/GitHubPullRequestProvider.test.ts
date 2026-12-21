@@ -24,6 +24,7 @@ const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullReque
 const mockApi = (
   api: Parameters<typeof mockGitHubPullRequestApi>[0],
   account = () => "fingerprint",
+  nextReset = Effect.succeed(Number.POSITIVE_INFINITY),
 ) =>
   Layer.merge(
     mockGitHubPullRequestApi(api),
@@ -31,6 +32,7 @@ const mockApi = (
       withRepositoryAccount: (_input, effect) => effect,
       credential: () =>
         Effect.sync(() => ({ token: Redacted.make("token"), fingerprint: account() })),
+      nextReset: () => nextReset,
     }),
   );
 
@@ -578,7 +580,14 @@ describe("held reads", () => {
   ) => {
     const seenAt = new Map<string, number>();
     const count = { detail: 0, requests: 0 };
-    const state = { title: "Pull request 7", account: "own", refusesApp: false, hasRuns: true };
+    const state = {
+      title: "Pull request 7",
+      account: "own",
+      refusesApp: false,
+      hasRuns: true,
+      pointsEndAt: Number.POSITIVE_INFINITY,
+    };
+    const restEndsAt = (now: number) => (Math.floor(now / hour) + 1) * hour;
     const ask = (path: string) =>
       Effect.gen(function* () {
         yield* Effect.yieldNow;
@@ -599,7 +608,7 @@ describe("held reads", () => {
           changedAt: seenAt.get(path)!,
           charged,
           complete: path !== checkRuns || checkRunsAre === "readable",
-          hourEndsAt: (Math.floor(now / hour) + 1) * hour,
+          hourEndsAt: restEndsAt(now),
         };
       });
     return {
@@ -636,6 +645,7 @@ describe("held reads", () => {
             ),
         },
         () => state.account,
+        Effect.map(Clock.currentTimeMillis, (now) => Math.min(restEndsAt(now), state.pointsEndAt)),
       ),
     };
   };
@@ -684,10 +694,18 @@ describe("held reads", () => {
         expect(next.map(({ requests }) => requests)).toEqual([1, 0, 0, 0]);
       }
 
+      // The server keeps a detail for a minute. So 45 seconds before GitHub's hour for points ends,
+      // and not the one for REST, a view reads in full. An agent right after the end finds that
+      // read, and pays nothing in the new hour.
+      host.state.pointsEndAt = (yield* Clock.currentTimeMillis) + 105_000;
+      expect(yield* poll(host, read)).toMatchObject({ detail: 1, requests: 0 });
+      host.state.pointsEndAt = Number.POSITIVE_INFINITY;
+      expect(yield* poll(host, read)).toMatchObject({ detail: 0, requests: 0 });
+
       // What was saved does not pay right before the end of GitHub's hour, when a question could
       // still wait until then, and not in the next one. Only the full read asks for its list.
       const untilTheEnd = (hour - (yield* Clock.currentTimeMillis)) / 1000;
-      for (const seconds of [untilTheEnd - 20, 60 * 60]) {
+      for (const seconds of [untilTheEnd - 20, 30 * 60]) {
         for (const path of paths) yield* host.change(path);
         expect(yield* poll(host, read, seconds)).toMatchObject({ detail: 1, requests: 1 });
       }

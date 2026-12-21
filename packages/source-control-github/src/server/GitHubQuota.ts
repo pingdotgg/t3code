@@ -8,6 +8,8 @@ import * as Ref from "effect/Ref";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 const RESERVE_RATIO = 0.1;
+/** GitHub's windows last an hour. A later end is none, whatever this server's clock says. */
+const MAX_WINDOW_MS = 2 * 60 * 60_000;
 
 type GitHubQuotaResource = string;
 
@@ -51,11 +53,17 @@ export class GitHubQuota extends Context.Service<
       host: string,
       headers: Readonly<Record<string, string | undefined>>,
     ) => Effect.Effect<GitHubQuotaResource | undefined>;
+    /**
+     * When the next of GitHub's hours ends for a credential. REST and points have one each, which
+     * end apart, and every answer names its own. In the past while one of them is unknown.
+     */
+    readonly nextReset: (host: string, scope: string) => Effect.Effect<number>;
   }
 >()("@t3tools/source-control-github/server/GitHubQuota") {}
 
 const make = Effect.gen(function* () {
   const lowBalances = yield* Ref.make<ReadonlyMap<string, ReadonlyArray<QuotaSnapshot>>>(new Map());
+  const resets = new Map<string, ReadonlyArray<number>>();
   const keyOf = (host: string, resource: string, scope: string) =>
     `${host.trim().toLowerCase()}\0${resource}\0${scope}`;
 
@@ -85,8 +93,11 @@ const make = Effect.gen(function* () {
       const quota = quotaFromHeaders(headers);
       if (quota === null) return;
       const now = yield* Clock.currentTimeMillis;
-      if (quota.resetAtMs <= now) return;
       const key = keyOf(host, quota.resource, yield* SourceControlRateLimit.CredentialScope);
+      // The last end stays until GitHub names a later one, also when this server's clock is ahead.
+      const others = (resets.get(key) ?? []).filter((at) => at > now && at !== quota.resetAtMs);
+      if (quota.resetAtMs < now + MAX_WINDOW_MS) resets.set(key, [...others, quota.resetAtMs]);
+      if (quota.resetAtMs <= now) return;
       const low = quota.remaining < quota.limit * RESERVE_RATIO;
       yield* Ref.update(lowBalances, (current) => {
         if (!low && !current.has(key)) return current;
@@ -109,7 +120,14 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return GitHubQuota.of({ admit, observe });
+  const nextReset: GitHubQuota["Service"]["nextReset"] = (host, scope) =>
+    Effect.sync(() =>
+      Math.min(
+        ...["core", "graphql"].flatMap((resource) => resets.get(keyOf(host, resource, scope)) ?? 0),
+      ),
+    );
+
+  return GitHubQuota.of({ admit, observe, nextReset });
 });
 
 export const layer = Layer.effect(GitHubQuota, make);

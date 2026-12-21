@@ -37,6 +37,13 @@ describe("GitHubQuota", () => {
       const interactive = quota.admit("github.com", "graphql", { allowReserve: true });
       yield* quota.observe("github.com", healthy);
       yield* quota.observe("github.com", headers(400));
+      const nextReset = quota.nextReset("github.com", "");
+      const { "x-ratelimit-reset": _, ...unnamed } = headers(4000, "core");
+      yield* quota.observe("github.com", unnamed);
+      yield* quota.observe("github.com", headers(4000, "core", RESET + 86_400_000));
+      assert.strictEqual(yield* nextReset, 0, "no answer has named the end of REST's hour");
+      yield* quota.observe("github.com", headers(4000, "core", later));
+      assert.strictEqual(yield* nextReset, RESET);
       assert.strictEqual((yield* Effect.flip(background)).retryAt, RESET);
       yield* quota.observe("github.com", healthy);
       yield* quota.observe("github.com", headers(1000));
@@ -50,6 +57,12 @@ describe("GitHubQuota", () => {
       yield* TestClock.setTime(RESET);
       yield* interactive;
       assert.strictEqual((yield* Effect.flip(background)).retryAt, later);
+      yield* quota.observe("github.com", headers(0));
+      assert.strictEqual(yield* nextReset, RESET, "GitHub still names it, so its clock is behind");
+      yield* quota.observe("github.com", healthy);
+      assert.strictEqual(yield* nextReset, later);
+      yield* quota.observe("github.com", headers(4000, "graphql", later + 86_400_000));
+      assert.strictEqual(yield* nextReset, later);
       yield* TestClock.setTime(later);
       yield* background;
     }).pipe(Effect.provide(GitHubQuota.layer)),

@@ -1,7 +1,11 @@
-import type { ProviderRepositoryRef } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  DETAIL_CACHE_TTL,
+  type ProviderRepositoryRef,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 
@@ -32,6 +36,8 @@ interface Question {
 }
 
 interface PullRequestReads {
+  /** The account that they carry, by its fingerprint. */
+  readonly account: string;
   last: { readonly startedAt: number; readonly value: unknown } | undefined;
   /** About the last read. None when it can change without a trace in the answers. */
   questions: ReadonlyArray<Question>;
@@ -58,10 +64,11 @@ const SILENT_MS = 30 * 60_000;
 /** Enough to ask everything at once. */
 const MAX_BUDGET = 6;
 /**
- * How long before the end of GitHub's hour nothing is paid any more: a question can wait for a
- * free connection, and this server's clock can be behind.
+ * How long before the end of GitHub's hour nothing is asked, so all reads are full. While the
+ * server keeps a held detail, any other read needs a full one beside it, which the next hour would
+ * pay. The rest is for a question that waits for a free connection, and a clock that is behind.
  */
-const RESET_MARGIN_MS = 30_000;
+const RESET_MARGIN_MS = Duration.toMillis(DETAIL_CACHE_TTL) + 30_000;
 /** For all logins together. GitHub allows each 900 requests a minute, and free ones count. */
 const MAX_ASKED_PER_MINUTE = 300;
 
@@ -75,8 +82,9 @@ export const make = Effect.gen(function* () {
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
   const pullRequests = yield* Cache.make({
     capacity: 64,
-    lookup: (_key: string) =>
+    lookup: (key: string) =>
       Effect.sync((): PullRequestReads => ({
+        account: key.slice(0, key.indexOf("\0")),
         last: undefined,
         questions: [],
         answers: new Map(),
@@ -171,22 +179,28 @@ export const make = Effect.gen(function* () {
    * answer can have changed, so it asks only as much at once as it can pay for, and stops when it
    * had to pay. It asks nothing when the minute has no room for the rest.
    */
-  const ask = Effect.fn("GitHubHeldReads.ask")(function* (reads: PullRequestReads, since: number) {
+  const ask = Effect.fn("GitHubHeldReads.ask")(function* (
+    host: string,
+    reads: PullRequestReads,
+    since: number,
+  ) {
     const changedAt = ({ path }: Question) =>
       reads.answers.get(path)?.changedAt ?? Number.MAX_SAFE_INTEGER;
     const due = reads.questions
       .filter(({ path }) => (reads.answers.get(path)?.askedAt ?? 0) < since)
       .toSorted((a, b) => changedAt(b) - changedAt(a));
     while (due.length > 0) {
+      const resetAt = yield* policy.nextReset(host, reads.account);
       const now = yield* Clock.currentTimeMillis;
-      if (now >= reads.budgetEndsAt - RESET_MARGIN_MS) reads.budget = 0;
+      if (now >= reads.budgetEndsAt) reads.budget = 0;
       if (Math.floor(now / 60_000) !== minute) {
         minute = Math.floor(now / 60_000);
         askedInMinute = 0;
       }
       const { budget } = reads;
       const hasRoom = askedInMinute + due.length <= MAX_ASKED_PER_MINUTE;
-      if (budget === 0 || now < reads.silentUntil || !hasRoom) return;
+      const resetsSoon = now >= resetAt - RESET_MARGIN_MS;
+      if (budget === 0 || now < reads.silentUntil || resetsSoon || !hasRoom) return;
       const batch = due.splice(0, budget);
       askedInMinute += batch.length;
       yield* Effect.forEach(batch, (question) => answer(reads, question), {
@@ -221,7 +235,7 @@ export const make = Effect.gen(function* () {
           last.startedAt >= known.changedAt + SETTLE_MS
         );
       });
-    const asked = reads.asking.withPermit(ask(reads, since));
+    const asked = reads.asking.withPermit(ask(input.host, reads, since));
     const waits = isCurrent(0);
     if (waits) yield* asked;
     const held = waits && isCurrent(since);

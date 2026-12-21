@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -271,6 +272,9 @@ export interface ProviderChangeRequestStat {
   readonly additions: number;
   readonly deletions: number;
 }
+
+/** How long the server keeps the detail of an open change request, also one that is `held`. */
+export const DETAIL_CACHE_TTL = Duration.seconds(60);
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   /** The time of the last read, when the provider gives it again. Only for a `ViewPoll`. */
