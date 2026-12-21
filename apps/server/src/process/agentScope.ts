@@ -217,6 +217,20 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // uresourced <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
+  // on units with ManagedOOMPreference=avoid; skip the preference when uresourced is loaded.
+  const canAvoidOomd = Effect.fn("agentScope.canAvoidOomd")(function* (systemctl: string) {
+    const shown = yield* run(systemctl, [
+      "--system",
+      "show",
+      "uresourced.service",
+      "--property=LoadState",
+    ]);
+    if (shown._tag === "None" || shown.value.code !== 0) return false;
+    const loadState = parseKeyValues(shown.value.stdout).get("LoadState");
+    return loadState === "not-found" || loadState === "masked";
+  });
+
   const systemd = yield* Effect.cached(
     Effect.gen(function* () {
       const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
@@ -248,21 +262,8 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
-      // uresourced <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
-      // on units with ManagedOOMPreference=avoid; skip the preference when uresourced is loaded.
-      const uresourced = yield* run(systemctl, [
-        "--user",
-        "show",
-        "uresourced.service",
-        "--property=LoadState",
-      ]);
-      const uresourcedLoadState =
-        uresourced._tag === "Some" && uresourced.value.code === 0
-          ? parseKeyValues(uresourced.value.stdout).get("LoadState")
-          : undefined;
       const supportsManagedOomPreference =
-        uresourcedLoadState !== undefined &&
-        uresourcedLoadState !== "loaded" &&
+        (yield* canAvoidOomd(systemctl)) &&
         (yield* probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]));
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
@@ -572,6 +573,10 @@ export const make = Effect.gen(function* () {
       const owned = threadId !== undefined && !continuing;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
+      const avoidOomd =
+        shared === true &&
+        scope.supportsManagedOomPreference &&
+        (yield* canAvoidOomd(scope.systemctl));
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
@@ -584,9 +589,7 @@ export const make = Effect.gen(function* () {
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
             : []),
-          ...(shared === true && scope.supportsManagedOomPreference
-            ? ["--property=ManagedOOMPreference=avoid"]
-            : []),
+          ...(avoidOomd ? ["--property=ManagedOOMPreference=avoid"] : []),
           ...(owned ? [] : ["--collect"]),
         ],
       };
