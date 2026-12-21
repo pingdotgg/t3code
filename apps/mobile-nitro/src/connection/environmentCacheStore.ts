@@ -273,6 +273,8 @@ export function makeNitroEnvironmentCacheStore(options: {
   const { getBackend, waitUntilIdle, waitForLaunch, onClearEnvironment } = options;
   const threadSaveDelayMs = options.threadSaveDelayMs ?? 1200;
   const yieldToIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilIdle));
+  // A native write can finish after its JS caller is interrupted. Queue removals behind it.
+  const cacheIO = Semaphore.makeUnsafe(1).withPermits(1);
 
   const readFile = (path: string, operation: Operation) =>
     Effect.tryPromise({
@@ -283,7 +285,7 @@ export function makeNitroEnvironmentCacheStore(options: {
     Effect.tryPromise({
       try: () => getBackend().writeCacheFile(path, contents),
       catch: persistenceError(operation),
-    });
+    }).pipe(Effect.uninterruptible, cacheIO);
   const removeFile = (path: string, operation: Operation) =>
     Effect.tryPromise({
       try: () => getBackend().removeCacheFiles(path),
@@ -312,8 +314,6 @@ export function makeNitroEnvironmentCacheStore(options: {
       },
       catch: persistenceError("save-thread"),
     });
-  // A native write can finish after its JS caller is interrupted. Queue removals behind it.
-  const threadIO = Semaphore.makeUnsafe(1).withPermits(1);
 
   const encodeShell = makeStoredShellSnapshotEncoder({
     rowsPerChunk: 8,
@@ -375,7 +375,7 @@ export function makeNitroEnvironmentCacheStore(options: {
         ),
         removeFile(path, "load-thread").pipe(Effect.uninterruptible),
       );
-    }, threadIO),
+    }, cacheIO),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
@@ -395,7 +395,7 @@ export function makeNitroEnvironmentCacheStore(options: {
             return Option.isNone(encoded)
               ? removeFile(path, "save-thread")
               : writeThread(path, encoded.value);
-          }).pipe(Effect.uninterruptible, threadIO);
+          }).pipe(Effect.uninterruptible, cacheIO);
         }),
       );
     }),
@@ -415,14 +415,14 @@ export function makeNitroEnvironmentCacheStore(options: {
             return false;
           yield* writeThread(path, encoded.value).pipe(Effect.uninterruptible);
           return true;
-        }).pipe(threadIO);
+        }).pipe(cacheIO);
       },
     ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return removeFile(cachePaths.thread(environmentId, threadId), "remove-thread").pipe(
         Effect.uninterruptible,
-        threadIO,
+        cacheIO,
       );
     }),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
@@ -462,7 +462,7 @@ export function makeNitroEnvironmentCacheStore(options: {
       if (onClearEnvironment) yield* Effect.promise(() => onClearEnvironment(environmentId));
       yield* removeFile(cachePaths.environment(environmentId), "clear-environment").pipe(
         Effect.uninterruptible,
-        threadIO,
+        cacheIO,
       );
     }),
   });
