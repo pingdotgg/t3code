@@ -79,7 +79,7 @@ function listenForLinks() {
 }
 
 function reportHeight() {
-  let lastHeight;
+  let lastReport;
   function measure() {
     const root = document.documentElement;
     const height = Math.ceil(
@@ -87,8 +87,10 @@ function reportHeight() {
         ? root.scrollHeight
         : root.getBoundingClientRect().height,
     );
-    if (height === lastHeight) return;
-    lastHeight = height;
+    // A host that ignored reports at another frame size needs the height again once the frame is resized.
+    const report = `${height} ${root.clientWidth}x${root.clientHeight}`;
+    if (report === lastReport) return;
+    lastReport = report;
     window.parent.postMessage(
       { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height } },
       "*",

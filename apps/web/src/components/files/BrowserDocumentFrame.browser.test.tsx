@@ -85,6 +85,8 @@ describe("HtmlRenderDocument", () => {
           parent.postMessage("Preview handled Escape", "*");
         });
       </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
+    // The timeline keeps one pinned row, so the last report decides whether this row stays mounted.
+    const fullscreenChanges = vi.fn();
     await using screen = await render(
       // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
       <StrictMode>
@@ -92,6 +94,7 @@ describe("HtmlRenderDocument", () => {
           environmentId={EnvironmentId.make("local")}
           htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
           threadRef={undefined}
+          onFullscreenChange={fullscreenChanges}
         />
       </StrictMode>,
     );
@@ -109,6 +112,7 @@ describe("HtmlRenderDocument", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(closeImage).not.toBeInTheDocument();
     await expect.element(fullScreen).toBeVisible();
+    expect(fullscreenChanges).toHaveBeenLastCalledWith(true);
     await page.getByRole("button", { name: "Zoom in" }).click();
     await frame.getByRole("textbox", { name: "Note" }).fill("Full screen note");
     await vi.waitFor(() =>
@@ -121,11 +125,34 @@ describe("HtmlRenderDocument", () => {
     await expect.element(fullScreen).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(fullScreen).not.toBeInTheDocument();
+    expect(fullscreenChanges).toHaveBeenLastCalledWith(false);
     await frame.getByRole("checkbox").click();
     await vi.waitFor(() =>
       expect(reported).toHaveBeenLastCalledWith({ checked: false, note: "Full screen note" }),
     );
     expect(reported.mock.calls.filter(([data]) => data === "Preview loaded")).toHaveLength(1);
+  });
+
+  it("fits the inline row to content the page grew in full screen", async () => {
+    asset.html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0">
+      <div id="content" style="width:200px;height:400px"></div>
+      <button onclick="content.style.height = '3000px'">Grow</button>
+    </body></html>`);
+    await using screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("local")}
+        htmlRender={{ attachmentId: "grown", title: "Grown", height: 300 }}
+        threadRef={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Grown");
+    await vi.waitFor(() => expect(frame.element().clientHeight).toBeGreaterThan(400));
+
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await page.frameLocator(frame).getByRole("button", { name: "Grow" }).click();
+    await page.getByRole("button", { name: "Close" }).click();
+
+    await vi.waitFor(() => expect(frame.element().clientHeight).toBeGreaterThan(3000));
   });
 
   it("reports the page's first height and ignores messages from other windows", async () => {
