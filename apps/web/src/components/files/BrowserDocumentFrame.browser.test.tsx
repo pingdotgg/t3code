@@ -43,9 +43,11 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
-  it("reports the page's first height and ignores messages from other windows", async () => {
+  it("reports a fractional page height rounded up and ignores messages from other windows", async () => {
     using pageUrl = (() => {
-      const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;
+      const page = injectHtmlRenderBootstrap(
+        '<!doctype html><html style="height:600.4px"><body></body></html>',
+      );
       const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
@@ -54,7 +56,7 @@ describe("HtmlRenderDocument", () => {
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
 
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(321));
+    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(601));
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>
