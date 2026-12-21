@@ -1,4 +1,4 @@
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { currentLocale } from "../../i18n/messages.ts";
@@ -117,4 +117,23 @@ export function formatScheduledRelative(iso: string | null, nowMs: number, m: M)
   const hours = Math.round(minutes / 60);
   if (hours < 24) return m(msg`in ${{ hours }}h`);
   return m(msg`in ${{ days: Math.round(hours / 24) }}d`);
+}
+
+export function formatSamplingStatus(intervalMs: number, m: M): string {
+  // The server reports 0 while the native monitor is idle and samples only on request.
+  if (intervalMs <= 0) return m(msg("Sampling on demand"));
+  if (intervalMs < 1_000) {
+    return m(msg`Sampling every ${{ ms: formatFixed(Math.round(intervalMs), 0) }} ms`);
+  }
+  const seconds = intervalMs / 1_000;
+  const duration = seconds.toLocaleString(currentLocale(), { maximumFractionDigits: 1 });
+  return m(
+    msg`${plural(
+      { count: seconds },
+      {
+        one: part`Sampling every ${{ seconds: duration }} second`,
+        other: part`Sampling every ${{ seconds: duration }} seconds`,
+      },
+    )}`,
+  );
 }
