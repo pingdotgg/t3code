@@ -9,19 +9,19 @@ import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDebouncedValue } from "../../state/queries";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getMessages, mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -500,11 +500,11 @@ function CleanupSection() {
           ? gt`${plural(
               { count: report.counts.failed },
               {
-                one: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, nowMs, messages) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} item couldn't be removed.`,
-                other: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, nowMs, messages) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} items couldn't be removed.`,
+                one: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} item couldn't be removed.`,
+                other: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} items couldn't be removed.`,
               },
             )}`
-          : gt`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, nowMs, messages) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered.`
+          : gt`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered.`
         : query?.failed
           ? gt`Could not load the last run.`
           : query?.loading
@@ -534,7 +534,7 @@ function CleanupSection() {
             toastManager.add({
               type: "error",
               title: gt`Could not run cleanup on ${{ label: environment.label }}`,
-              description: String(squashAtomCommandFailure(result)),
+              description: atomCommandFailureMessage(result, await getMessages()),
             });
           }
         }),

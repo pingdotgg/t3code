@@ -8,6 +8,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One row of mutually exclusive filter chips. */
@@ -200,8 +201,10 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
-  const sides = useSafeArea("bottom", "left", "right");
+  const sides = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const input = useRef<TextInputRef>(null);
+  const draftRef = useRef("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,6 +221,8 @@ export function CommentComposer(props: {
         setError(failure);
         return;
       }
+      if (draftRef.current !== body) return;
+      draftRef.current = "";
       setDraft("");
       input.current?.setText("");
       input.current?.blur();
@@ -230,7 +235,7 @@ export function CommentComposer(props: {
         position: "absolute",
         left: sides.left + 12,
         right: sides.right + 12,
-        bottom: (props.bottomInset ?? sides.bottom) + 8,
+        bottom: (props.bottomInset ?? bottomInset) + 8,
         gap: 6,
       }}
     >
@@ -271,7 +276,10 @@ export function CommentComposer(props: {
           multiline
           defaultValue={draft}
           placeholder={props.placeholder}
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={(change) => {
+            draftRef.current = change.text;
+            setDraft(change.text);
+          }}
           layout={{
             flex: 1,
             height: undefined,

@@ -16,6 +16,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
+  antigravityAuthMethodId,
   antigravityPermissionDisposition,
   antigravityProfileMcpPollSchedule,
   antigravityServesT3Code,
@@ -70,6 +71,28 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("antigravityAuthMethodId", () => {
+  const advertising = (...ids: ReadonlyArray<string>) =>
+    ({
+      protocolVersion: 1,
+      authMethods: ids.map((id) => ({ id, name: id })),
+    }) satisfies EffectAcpSchema.InitializeResponse;
+
+  it("signs Gemini Enterprise in through Google once the runtime drops oauth-business", () => {
+    const current = advertising("oauth-personal", "gemini-api-key", "agent-platform");
+    expect(antigravityAuthMethodId("oauth-business", current)).toBe("oauth-personal");
+    expect(antigravityAuthMethodId("agent-platform", current)).toBe("agent-platform");
+  });
+
+  it("keeps oauth-business on runtimes that still advertise it", () => {
+    const legacy = advertising("oauth-personal", "oauth-business", "gemini-api-key");
+    expect(antigravityAuthMethodId("oauth-business", legacy)).toBe("oauth-business");
+    expect(antigravityAuthMethodId("oauth-business", { protocolVersion: 1 })).toBe(
+      "oauth-business",
+    );
   });
 });
 
@@ -538,6 +561,45 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       });
 
       expect(prompt).toEqual([{ type: "text", text: "Read this file." }]);
+    }),
+  );
+
+  // agy 1.6.0 rejects session/prompt with -32602 "total inline media exceeds 30MB limit" above
+  // 31,457,280 decoded bytes, and T3 Code then shows only "Provider turn failed."
+  it.effect("never sends agy more than its 30 MiB of inline media in one prompt", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const imageBytes = 8 * 1024 * 1024;
+      const images = [1, 2, 3, 4].map((index) => ({
+        ...imageAttachment,
+        id: `thread-00000000-0000-4000-8000-00000000010${index}`,
+        name: `shot${index}.png`,
+        sizeBytes: imageBytes,
+      }));
+      for (const image of images) {
+        const upload = yield* fixture.write(image, "");
+        yield* fixture.fs.truncate(upload.filePath, imageBytes);
+      }
+
+      const result = yield* buildAntigravityPrompt({
+        input: "How many images did I attach?",
+        attachments: images,
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true, audio: true, embeddedContext: true },
+      }).pipe(Effect.result);
+
+      if (result._tag === "Failure") {
+        expect(result.failure.message).toContain("30 MiB");
+        return;
+      }
+      const inlineBytes = result.success.reduce(
+        (total, block) =>
+          block.type === "image" || block.type === "audio"
+            ? total + Buffer.from(block.data, "base64").length
+            : total,
+        0,
+      );
+      expect(inlineBytes).toBeLessThanOrEqual(30 * 1024 * 1024);
     }),
   );
 
