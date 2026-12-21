@@ -322,14 +322,29 @@ function isGrepFilterWord(word: string): boolean {
   return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
-function buildCaseInsensitiveRegexQuery(query: string): string {
+function insertRegexFlags(query: string, flags: string): string {
   const words = [...query.matchAll(/\S+/g)];
   // fff greps a lone `src/` or `/src` folder word as text.
   const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
+  // Keep leading file filters intact so fff still parses them as filters.
   const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
   if (!searchWord) return query;
-  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+  const flag = isGrepFilterWord(`${flags}${searchWord[0]}`) ? String.raw`\x00{0}${flags}` : flags;
   return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
+}
+
+// fff's Rust regex sees the `\r` of a CRLF line too; its `R` flag makes `^`, `$` and `.` treat
+// CRLF as one line ending. Git's PCRE2 similarly needs `(*ANYCRLF)` before the pattern.
+const GIT_GREP_CRLF_REGEX_PREFIX = "(*ANYCRLF)(?m)";
+
+function withGitGrepCrlfRegex(query: string): string {
+  // PCRE2 only accepts start-of-pattern options at the start. A query that sets its own keeps it.
+  return query.startsWith("(*") ? query : `${GIT_GREP_CRLF_REGEX_PREFIX}${query}`;
+}
+
+// Keep internal CRLF flags out of the regex error shown to the user.
+function stripInternalRegexFlags(error: string): string {
+  return error.replaceAll("(?Ri)", "(?i)").replaceAll("(?R)", "");
 }
 
 const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
@@ -398,7 +413,7 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (input.useRegex) {
     const query = preserveRegexWhitespace(input.query);
     return {
-      searchQuery: input.caseSensitive ? query : buildCaseInsensitiveRegexQuery(query),
+      searchQuery: insertRegexFlags(query, input.caseSensitive ? "(?R)" : "(?Ri)"),
       regexMode: true,
     };
   }
@@ -1939,17 +1954,20 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       onlyMatching: false,
       wholeWord: prefilterWholeWord,
     };
+    // Git hands a CRLF line to PCRE2 with its trailing `\r`, so `$` needs CRLF line endings.
+    const gitRegexPattern = input.useRegex ? withGitGrepCrlfRegex(input.query) : input.query;
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
     let result = yield* runGitGrep(
-      foldedLiteral ?? input.query,
+      foldedLiteral ?? gitRegexPattern,
       { ...options, regexMode: regexMode || foldedLiteral !== undefined },
       passes.value,
     );
     if (regexMode && Option.isSome(result) && result.value.exitCode === 128) {
       if (/USE_LIBPCRE|Perl-compatible/i.test(result.value.stderr)) return Option.none();
       // fff searches an invalid pattern as a literal and reports why.
-      regexFallbackError = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
+      const firstErrorLine = result.value.stderr.trim().split("\n")[0] || "Invalid regex";
+      regexFallbackError = firstErrorLine.replace(GIT_GREP_CRLF_REGEX_PREFIX, "");
       regexMode = false;
       result = yield* runGitGrep(input.query, { ...options, regexMode }, passes.value);
     }
@@ -1980,7 +1998,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       }
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
       const ranges = yield* runGitGrep(
-        input.query,
+        regexMode && input.useRegex ? gitRegexPattern : input.query,
         { ...options, regexMode, onlyMatching: true },
         rangePasses,
       );
@@ -2702,12 +2720,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         }),
       );
       // fff searches an invalid pattern as a literal, which would keep our flags or escapes.
+      const fallbackError = result.regexFallbackError;
       retryPage =
         regexMode &&
         (!input.caseSensitive || searchQuery !== searchInput.query) &&
-        result.regexFallbackError !== undefined;
-      if (retryPage) {
-        regexFallbackError = result.regexFallbackError;
+        fallbackError !== undefined;
+      if (retryPage && fallbackError !== undefined) {
+        regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
         continue;
       }
@@ -2849,7 +2868,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         });
       }
       nextCursor = result.nextCursor;
-      regexFallbackError ??= result.regexFallbackError;
+      if (result.regexFallbackError !== undefined) {
+        regexFallbackError ??= stripInternalRegexFlags(result.regexFallbackError);
+      }
     } while (
       retryPage ||
       (matches.length < input.limit && nextCursor !== null && performance.now() < deadline)

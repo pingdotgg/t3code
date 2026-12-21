@@ -238,6 +238,34 @@ it.live("answers content searches with git grep while a slow content index build
     expect(
       (yield* search({ query: "\\r", useRegex: true })).matches.map((match) => match.matchRanges),
     ).toEqual([[]]);
+    // Git gives PCRE2 the CRLF line with its trailing `\r`, so `$` must treat CRLF as the line end.
+    expect(
+      (yield* search({ query: "1;$", useRegex: true })).matches.map((match) => ({
+        path: match.path,
+        lineNumber: match.lineNumber,
+        lineContent: match.lineContent,
+        matchRanges: match.matchRanges,
+      })),
+    ).toEqual([
+      {
+        path: "src/a.ts",
+        lineNumber: 1,
+        lineContent: "const Needle = 1;",
+        matchRanges: [{ start: 15, end: 17 }],
+      },
+    ]);
+    expect(
+      (yield* search({
+        query: "^const Needle = 1;$",
+        caseSensitive: true,
+        useRegex: true,
+      })).matches.map((match) => match.lineNumber),
+    ).toEqual([1]);
+    expect(
+      (yield* search({ query: "^none$", useRegex: true })).matches.map((match) => match.lineNumber),
+    ).toEqual([3]);
+    // Without CRLF mode `.` takes in the hidden `\r`, unlike an LF line.
+    expect((yield* search({ query: "1;.$", useRegex: true })).matches).toEqual([]);
     expect(
       (yield* search({ query: "[a-z]e", useRegex: true })).matches.map(
         (match) => match.matchRanges,
@@ -257,6 +285,7 @@ it.live("answers content searches with git grep while a slow content index build
     const invalid = yield* search({ query: "a.b(", useRegex: true });
     expect(invalid.matches).toEqual([]);
     expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(*ANYCRLF)");
     expect(yield* search({ limit: 1 })).toMatchObject({ truncated: true });
     expect(grep).not.toHaveBeenCalled();
 
@@ -539,6 +568,82 @@ it.live.each([
         )
         .toSorted(),
     ).toEqual(expected);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("matches CRLF line anchors with the ready content index", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-crlf-regex-" });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src/crlf.ts"),
+      "const Needle = 1;\r\nneedles(a.b);\r\nnone\r\nlast Needle\r\n",
+    );
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "src/lf.ts"),
+      "const Needle = 1;\nneedles(a.b);\nnone\nlast Needle\n",
+    );
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (input: Partial<Parameters<typeof searchIndex.searchContents>[0]>) =>
+      searchIndex.searchContents({
+        query: "1;$",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: true,
+        ...input,
+      });
+    const summary = (result: {
+      readonly matches: ReadonlyArray<{
+        readonly path: string;
+        readonly lineNumber: number;
+        readonly lineContent: string;
+        readonly matchRanges: ReadonlyArray<{ readonly start: number; readonly end: number }>;
+      }>;
+    }) =>
+      result.matches
+        .map(
+          (match) =>
+            `${match.path}:${match.lineNumber}:${match.lineContent}:${JSON.stringify(match.matchRanges)}`,
+        )
+        .toSorted();
+
+    expect(summary(yield* search({}))).toEqual([
+      'src/crlf.ts:1:const Needle = 1;:[{"start":15,"end":17}]',
+      'src/lf.ts:1:const Needle = 1;:[{"start":15,"end":17}]',
+    ]);
+    expect(summary(yield* search({ query: "^last Needle$", caseSensitive: true }))).toEqual([
+      'src/crlf.ts:4:last Needle:[{"start":0,"end":11}]',
+      'src/lf.ts:4:last Needle:[{"start":0,"end":11}]',
+    ]);
+    expect(summary(yield* search({ query: "^none$", caseSensitive: true }))).toEqual([
+      'src/crlf.ts:3:none:[{"start":0,"end":4}]',
+      'src/lf.ts:3:none:[{"start":0,"end":4}]',
+    ]);
+    expect(summary(yield* search({ query: "needle$" }))).toEqual([
+      'src/crlf.ts:4:last Needle:[{"start":5,"end":11}]',
+      'src/lf.ts:4:last Needle:[{"start":5,"end":11}]',
+    ]);
+    // A file filter stays a filter when the CRLF flag is added to the regex word after it.
+    expect(summary(yield* search({ query: "src/ 1;$", caseSensitive: true }))).toEqual([
+      'src/crlf.ts:1:const Needle = 1;:[{"start":15,"end":17}]',
+      'src/lf.ts:1:const Needle = 1;:[{"start":15,"end":17}]',
+    ]);
+    expect(
+      summary(yield* search({ query: "Needle$", caseSensitive: true, wholeWord: true })),
+    ).toEqual([
+      'src/crlf.ts:4:last Needle:[{"start":5,"end":11}]',
+      'src/lf.ts:4:last Needle:[{"start":5,"end":11}]',
+    ]);
+    // `.` must not take in the hidden `\r` of a CRLF line.
+    expect(summary(yield* search({ query: "1;.$" }))).toEqual([]);
+    const invalid = yield* search({ query: "a.b(" });
+    expect(invalid.matches).toEqual([]);
+    expect(invalid.regexFallbackError).toBeDefined();
+    expect(invalid.regexFallbackError).not.toContain("(?R");
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
