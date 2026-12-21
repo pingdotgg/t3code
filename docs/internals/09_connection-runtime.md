@@ -103,10 +103,13 @@ active connections stay manageable without extending the credential's lifetime.
   finish if it already chose a different address. A brief offline report can cancel
   a good upgrade, so cancellation alone must not delay the next check.
 - Every switch needs evidence that the old socket was live. Start a probe at the switch
-  if none is running. If it fails or misses its deadline, refresh reads made before the
-  switch. A later switch can finish first, so track which socket served each read.
-  Retry pending or failed reads on the new socket. This can repeat a read on a slow
-  live connection, but waiting for the probe would stall newly opened views on a dead one.
+  if none is running. If it fails, times out or is interrupted before confirmation, refresh
+  reads made before the switch. A later switch can finish first, so track which socket
+  served each read.
+- Retry a pending read on the new socket immediately when the view is empty. Waiting for
+  a dead socket would delay the first result. If the view already shows data, let its
+  refresh finish on the old socket to avoid duplicate requests. Retry on transport loss
+  even if the failure arrived before the new socket was published.
 - After the probe succeeds, keep the old socket only to deliver outstanding replies,
   including the last frame of a long command. A later close does not invalidate reads.
   For hosts with T3 Connect, an account change must also cancel pending replacements

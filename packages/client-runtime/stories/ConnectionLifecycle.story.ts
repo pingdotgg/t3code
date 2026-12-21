@@ -435,6 +435,21 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       ),
     );
 
+    it.effect("refreshes unconfirmed tunnel reads when sign-out leaves LAN connected", () =>
+      run(
+        ...moving,
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        ...onLan,
+        Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 1, 2: 2 } }),
+        Auth.setCloudState("signed-out"),
+        Story.Network.wakeup("credentials-changed"),
+        Story.settle(),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+        Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 2, 2: 2 } }),
+        Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
+    );
+
     it.effect("cancels a tunnel opening with the previous account while on LAN", () =>
       run(
         ...moving,

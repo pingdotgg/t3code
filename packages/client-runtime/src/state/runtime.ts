@@ -56,7 +56,7 @@ const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 // A read lost with the socket will run again as soon as the new session is published.
 const pendingOnceSessionReplaced =
-  (session: RpcSession.RpcSession) =>
+  (session: RpcSession.RpcSession, onLost: () => void) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.catchCauseIf(
@@ -65,15 +65,17 @@ const pendingOnceSessionReplaced =
           cause.reasons.some(
             (reason) => reason._tag === "Fail" && isEnvironmentRpcUnavailable(reason.error),
           ),
-        (cause) =>
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+        (cause) => {
+          onLost();
+          return EnvironmentSupervisor.EnvironmentSupervisor.pipe(
             Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.session)),
             Effect.flatMap((current) =>
               Option.isSome(current) && current.value === session && !RpcSession.isRetiring(session)
                 ? Effect.failCause(cause)
                 : Effect.never,
             ),
-          ),
+          );
+        },
       ),
     );
 
@@ -862,29 +864,31 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                   if (query.position < first) get.refreshSelf();
                 });
               }
-              // Only an answered read may ignore a live move. A transport failure
-              // can arrive before the replacement is published.
-              let stop: (() => void) | undefined = get.registry.subscribe(transport, (result) => {
-                const next = AsyncResult.getOrElse(result, () => null);
+              const previous = Option.flatMap(
+                get.self<AsyncResult.AsyncResult<A, unknown>>(),
+                AsyncResult.value,
+              );
+              const retryIfMoved = () => {
+                const next = readConnection();
                 if (next?.[0].phase !== "connected" || Option.isNone(next[1])) return;
                 const current = next[1].value;
                 if (current !== session.value && RpcSession.querySession(current).id === key) {
                   get.refreshSelf();
                 }
-              });
-              get.addFinalizer(() => stop?.());
+              };
+              // An empty view needs the first available answer. A refresh can finish on
+              // the old socket unless its read fails, before or after the switch.
+              let stop = Option.isNone(previous)
+                ? get.registry.subscribe(transport, retryIfMoved)
+                : undefined;
+              if (stop) get.addFinalizer(() => stop?.());
               return runInEnvironment(
                 target.environmentId,
-                options
-                  .execute(
-                    target.input,
-                    emit,
-                    Option.flatMap(
-                      get.self<AsyncResult.AsyncResult<A, unknown>>(),
-                      AsyncResult.value,
-                    ),
-                  )
-                  .pipe(pendingOnceSessionReplaced(session.value)),
+                options.execute(target.input, emit, previous).pipe(
+                  pendingOnceSessionReplaced(session.value, () => {
+                    if (!stop) get.subscribe(transport, retryIfMoved, { immediate: true });
+                  }),
+                ),
               ).pipe(
                 Effect.map((value) => {
                   stop?.();
