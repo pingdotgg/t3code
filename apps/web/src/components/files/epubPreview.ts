@@ -517,11 +517,21 @@ function supportsCondition(condition: string): { supports?: string; media: strin
   return { media: condition };
 }
 
-function localPath(archive: JSZip, base: string, href: string) {
-  const path = archivePath(base, href.trim());
+function archiveEntryPath(archive: JSZip, base: string, href: string) {
+  const path = archivePath(base, href);
   if (path && archive.file(path)) return path;
-  const literal = archivePath(base, href.trim().replaceAll("%", "%25"));
+  const literal = archivePath(base, href.replaceAll("%", "%25"));
   return literal && archive.file(literal) ? literal : null;
+}
+
+function localPath(archive: JSZip, base: string, href: string) {
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  // Surrounding spaces can belong to the ZIP entry name itself.
+  return (
+    archiveEntryPath(archive, base, trimmed) ??
+    (trimmed === href ? null : archiveEntryPath(archive, base, href))
+  );
 }
 
 function dimensions(width: number, height: number) {
@@ -663,13 +673,14 @@ export async function openEpub(archive: JSZip) {
       if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
     }
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
-    const [path, fragment] = href.trim().split(/#(.*)/s);
-    const samePage = !path || path.startsWith("?");
-    const target = samePage ? base : localPath(archive, base, path);
+    const [rawPath = "", rawFragment] = href.split(/#(.*)/s);
+    const trimmedPath = rawPath.trim();
+    const samePage = !trimmedPath || trimmedPath.startsWith("?");
+    const target = samePage ? base : localPath(archive, base, rawPath);
     const index =
       samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
     if (index === undefined) return;
-    let anchor = fragment;
+    let anchor = rawFragment?.trimEnd();
     if (anchor) {
       try {
         anchor = decodeURIComponent(anchor);
@@ -1122,9 +1133,10 @@ export async function openEpub(archive: JSZip) {
       }
       const formTag = namespace === undefined && formTags.has(tag);
       if (tag === "object" && namespace === undefined) {
-        const data = (node.attrs.data ?? "").trim();
+        const rawData = node.attrs.data ?? "";
+        const data = rawData.trim();
         const embedded = /^data:/i.test(data);
-        const target = embedded ? null : localPath(archive, base, data);
+        const target = embedded ? null : localPath(archive, base, rawData);
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageType = !type || imageTypes.has(type);
@@ -1181,11 +1193,12 @@ export async function openEpub(archive: JSZip) {
       const imageControl = formTag && tag === "input" && node.attrs.type?.toLowerCase() === "image";
       const svgImage = namespace === "svg" && tag === "image";
       if (tag === "img" || imageControl || svgImage) {
-        const source = (node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "").trim();
+        const rawSource = node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "";
+        const source = rawSource.trim();
         const embedded = /^data:/i.test(source);
         const src = embedded
           ? embeddedAsset(source, "raster")
-          : await resource(localPath(archive, base, source));
+          : await resource(localPath(archive, base, rawSource));
         if (!src && !imageControl)
           return tag === "img" ? bounded(escape(node.attrs.alt ?? "")) : "";
         const fragment = embedded ? "" : urlFragment(source);
@@ -1199,11 +1212,12 @@ export async function openEpub(archive: JSZip) {
         if (href?.startsWith("#")) props += attr("href", href);
       }
       if (namespace === undefined && (tag === "video" || tag === "audio" || tag === "source")) {
-        const href = (node.attrs.src ?? "").trim();
+        const rawHref = node.attrs.src ?? "";
+        const href = rawHref.trim();
         const embedded = /^data:/i.test(href);
         const src = embedded
           ? embeddedAsset(href, "media")
-          : await resource(localPath(archive, base, href));
+          : await resource(localPath(archive, base, rawHref));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));
         if (tag !== "source") props += " controls" + attr("preload", node.attrs.preload);
@@ -1211,11 +1225,12 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = (node.attrs.poster ?? "").trim();
+          const rawPosterHref = node.attrs.poster ?? "";
+          const posterHref = rawPosterHref.trim();
           const posterEmbedded = /^data:/i.test(posterHref);
           const poster = posterEmbedded
             ? embeddedAsset(posterHref, "raster")
-            : await resource(localPath(archive, base, posterHref));
+            : await resource(localPath(archive, base, rawPosterHref));
           if (poster)
             props += attr("poster", poster + (posterEmbedded ? "" : urlFragment(posterHref)));
         }
