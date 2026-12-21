@@ -22,6 +22,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -47,6 +48,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -530,12 +532,27 @@ function QueueAttachmentThumbnails(props: {
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const images = props.attachments.filter((attachment) => attachment.mimeType.startsWith("image/"));
+  const recordings = props.attachments.filter(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  );
   const gallery = images.map((attachment) => queueImagePreview(props.environmentId, attachment));
   const shown = images.slice(0, THUMBNAIL_LIMIT);
-  const overflow = props.attachments.length - shown.length;
+  const overflow = props.attachments.length - shown.length - recordings.length;
   if (props.attachments.length === 0) return null;
   return (
     <View className="shrink-0 flex-row items-center gap-1">
+      {recordings.map((attachment) => (
+        <ThreadInlineFilePreview
+          key={attachment.id}
+          draft
+          source={{
+            kind: "document",
+            environmentId: props.environmentId,
+            resource: queueAttachmentResource(attachment),
+          }}
+          voiceDuration={voiceMessageDuration(attachment)}
+        />
+      ))}
       {shown.map((attachment) => (
         <QueueAttachmentThumbnail
           key={attachment.id}

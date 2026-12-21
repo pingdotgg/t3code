@@ -134,7 +134,7 @@ function RemoveButton(props: { readonly onPress: () => void }) {
 const VOICE_BLUE = "#087AFF";
 const VOICE_HEIGHT = 48;
 
-export function VoiceMessage(props: { readonly duration: number }) {
+export function VoiceMessage(props: { readonly duration: number; readonly playing?: boolean }) {
   return (
     <View
       layout={{
@@ -152,7 +152,7 @@ export function VoiceMessage(props: { readonly duration: number }) {
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: ON_OVERLAY, cornerRadius: 16 }}
       >
-        <Icon name="play.fill" size={16} color={VOICE_BLUE} />
+        <Icon name={props.playing ? "pause.fill" : "play.fill"} size={16} color={VOICE_BLUE} />
       </View>
       <View layout={{ flexDirection: "row" }}>
         <Icon name="waveform" size={22} color={ON_OVERLAY} />

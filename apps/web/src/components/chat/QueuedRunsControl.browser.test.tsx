@@ -244,6 +244,21 @@ it("lets a queued voice recording be played before it is sent", async () => {
             sizeBytes: 64_044,
           },
         ],
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "file",
+              contextId: "file_attachment-voice",
+              label: "Voice",
+              attachmentId: "attachment-voice",
+              name: "Voice.wav",
+              mimeType: "audio/wav",
+              sizeBytes: 64_044,
+            },
+          ],
+        },
         stopBlocksPromotion: false,
       },
     ],
@@ -253,4 +268,5 @@ it("lets a queued voice recording be played before it is sent", async () => {
   const row = page.getByRole("listitem", { name: "Queued message 1 of 1, not sent" });
   await expect.element(row).toBeVisible();
   await expect.element(row.getByRole("button", { name: "Play recording" })).toBeVisible();
+  expect(row.element().querySelector("p")).toBeNull();
 });

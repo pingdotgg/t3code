@@ -27,7 +27,10 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
@@ -49,7 +52,15 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentLabel } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import {
+  isFileAttachment,
+  isImageAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type ChatMessage,
+} from "../../types";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -183,6 +194,10 @@ export function QueuedRunsControl({
           ...(previewUrl ? { previewUrl } : {}),
         };
       }),
+      voiceRecordings: attachments
+        .filter(isFileAttachment)
+        .filter((file) => voiceMessageDuration(file) !== null),
+      context,
       pending: false,
     })),
     ...optimisticQueued.map((message) => ({
@@ -197,6 +212,8 @@ export function QueuedRunsControl({
       editable: true,
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
+      voiceRecordings: [] as ReadonlyArray<ChatFileAttachment>,
+      context: undefined,
       pending: true,
     })),
   ];
@@ -335,7 +352,10 @@ export function QueuedRunsControl({
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
-                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                  replaceComposerContextReferences(
+                    withoutVoiceReferences(item.text, item.context, item.voiceRecordings),
+                    (reference) => reference.label,
+                  ),
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
@@ -357,6 +377,7 @@ export function QueuedRunsControl({
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
+                voiceRecordings={item.voiceRecordings}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
@@ -591,6 +612,7 @@ function QueuedMessage(props: {
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
+  readonly voiceRecordings: ReadonlyArray<ChatFileAttachment>;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -707,6 +729,21 @@ function QueuedMessage(props: {
                 ))}
               </span>
             ) : null}
+            {props.voiceRecordings.map((file) => (
+              <InlineAudioPreview
+                key={file.id}
+                name={file.name}
+                voiceDuration={voiceMessageDuration(file)}
+                environmentId={props.environmentId}
+                resource={{
+                  _tag: "attachment",
+                  attachmentId: file.id,
+                  fileName: file.name,
+                  mimeType: file.mimeType,
+                  disposition: "inline",
+                }}
+              />
+            ))}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
             {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
           </div>

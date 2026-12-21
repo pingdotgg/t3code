@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   type EnvironmentId,
   type RunId,
   type ScheduledTaskId,
@@ -25,6 +26,7 @@ import {
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -33,6 +35,8 @@ import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground } from "../../lib/screenState.ts";
+import { useAssetUrl } from "../../state/assets.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
@@ -53,6 +57,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { createAudioPlayer, type AudioPlayerStatus } from "../../ui/AudioPlayer.ts";
+import { VoiceMessage } from "./AttachmentStrip.tsx";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -295,6 +301,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {attachments.map((attachment) =>
+                    voiceMessageDuration(attachment) === null ? null : (
+                      <QueuedVoiceMessage
+                        key={attachment.id}
+                        environmentId={target.environmentId}
+                        attachment={attachment}
+                      />
+                    ),
+                  )}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
@@ -382,6 +397,82 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         );
       })}
     </ScrollPage>
+  );
+}
+
+/** Plays a queued recording in place; its own press target, so a tap never opens the editor. */
+function QueuedVoiceMessage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: ChatAttachment;
+}) {
+  const { attachment } = props;
+  // The URL is minted, and the audio loaded, on the first tap rather than for every queued row.
+  const [requested, setRequested] = useState(false);
+  const [status, setStatus] = useState<AudioPlayerStatus | null>(null);
+  const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const playWhenLoaded = useRef(false);
+  const foreground = useAppForeground();
+  const url = useAssetUrl(
+    requested ? props.environmentId : null,
+    requested
+      ? {
+          _tag: "attachment",
+          attachmentId: attachment.id,
+          fileName: attachment.name,
+          mimeType: attachment.mimeType,
+          disposition: "inline",
+        }
+      : null,
+  );
+
+  useEffect(() => {
+    if (!url) return;
+    const player = createAudioPlayer();
+    playerRef.current = player;
+    player.setOnStatus((next) => {
+      setStatus(next);
+      // Android ignores play() until the file has loaded.
+      if (next.isLoaded && playWhenLoaded.current) {
+        playWhenLoaded.current = false;
+        player.play();
+      }
+    });
+    player.load(url);
+    return () => {
+      player.setOnStatus(undefined);
+      player.pause();
+      player.release();
+      if (playerRef.current === player) playerRef.current = null;
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!foreground) playerRef.current?.pause();
+  }, [foreground]);
+
+  const duration = voiceMessageDuration(attachment);
+  if (duration === null) return null;
+  return (
+    <Pressable
+      layout={{ alignSelf: "flex-start" }}
+      onPress={() => {
+        const player = playerRef.current;
+        if (!player || !status?.isLoaded) {
+          playWhenLoaded.current = true;
+          setRequested(true);
+          return;
+        }
+        if (status.playing) {
+          player.pause();
+          return;
+        }
+        if (status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration))
+          player.seek(0);
+        player.play();
+      }}
+    >
+      <VoiceMessage duration={duration} playing={status?.playing === true} />
+    </Pressable>
   );
 }
 
