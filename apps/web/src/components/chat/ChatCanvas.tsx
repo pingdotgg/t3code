@@ -18,6 +18,7 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
@@ -98,6 +99,7 @@ export function ChatCanvas({
   composerOverlayElement: HTMLElement | null;
   detailsCardTopInset?: number;
 }) {
+  const view = useOwnerWindow();
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
@@ -268,9 +270,9 @@ export function ChatCanvas({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the lane after the card's first paint; React renders an update made in a frame callback after that frame paints
   useEffect(() => {
     if (!holdingForCard) return;
-    const frame = requestAnimationFrame(() => setCardPaintedRevision(toggleRevision));
-    return () => cancelAnimationFrame(frame);
-  }, [holdingForCard, toggleRevision]);
+    const frame = view.requestAnimationFrame(() => setCardPaintedRevision(toggleRevision));
+    return () => view.cancelAnimationFrame(frame);
+  }, [view, holdingForCard, toggleRevision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window once the lane's transitions end; one a resize retargeted mid-glide must finish first or later targets snap
   useEffect(() => {
     if (!gliding) return;
@@ -281,12 +283,12 @@ export function ChatCanvas({
       if (running.length === 0) setSettledRevision(toggleRevision);
       else void Promise.allSettled(running.map((transition) => transition.finished)).then(settle);
     };
-    const timer = window.setTimeout(settle, LANE_GLIDE_MIN_MS);
+    const timer = view.setTimeout(settle, LANE_GLIDE_MIN_MS);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      view.clearTimeout(timer);
     };
-  }, [gliding, toggleRevision]);
+  }, [view, gliding, toggleRevision]);
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
   // A floating preview over the lower half of the chat covers the timeline's last rows.
