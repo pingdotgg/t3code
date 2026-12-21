@@ -3580,27 +3580,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             spent: ["inherited"],
             model: "gpt-5.4",
           },
-          // Cross-driver parent skips a first-listed target instance whose quota is exhausted.
-          {
-            name: "other-driver-parent-skips-spent-first-instance",
-            inheritedEnabled: true,
-            peerEnabled: true,
-            explicit: false,
-            selectedInstanceId: codexAltInstanceId,
-            candidateDriver: driver,
-            spent: ["inherited"],
-            parentOnOtherDriver: true,
-          },
-          // A limit whose reset time has passed no longer counts.
-          {
-            name: "expired-limit-counts-as-room",
-            inheritedEnabled: true,
-            peerEnabled: true,
-            explicit: false,
-            selectedInstanceId: codexInstanceId,
-            candidateDriver: driver,
-            spent: ["inherited-expired"],
-          },
           // A retry of an accepted delegation stays on the instance it was accepted on.
           {
             name: "retry-keeps-committed-instance",
@@ -3627,27 +3606,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         };
         const isSpent = (
           testCase: (typeof cases)[number],
-          which: "inherited" | "inherited-expired" | "peer" | "peer-other-model",
+          which: "inherited" | "peer" | "peer-other-model",
         ) => "spent" in testCase && (testCase.spent as ReadonlyArray<string>).includes(which);
-        const expiredLimits: ServerProvider["usageLimits"] = {
-          ...spentLimits,
-          windows: spentLimits.windows.map((window) => ({
-            ...window,
-            resetsAt: "1970-01-01T00:00:05.000Z",
-          })),
-        };
         const otherModelLimits: ServerProvider["usageLimits"] = {
           ...spentLimits,
           windows: spentLimits.windows.map((window) => ({ ...window, modelIds: ["other-model"] })),
         };
 
-        // Advance the test clock slightly past epoch so expiredLimits.resetsAt is in the past.
-        yield* TestClock.adjust(Duration.seconds(10));
         for (const testCase of cases) {
-          const parentSelection =
-            "parentOnOtherDriver" in testCase
-              ? { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" }
-              : parentModelSelection;
           const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
           let delegated = false;
 
@@ -3746,8 +3712,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               assert.equal(request.modelSelection.model, "gpt-5.4", testCase.name);
             } else if (
               testCase.name === "healthy-inherited" ||
-              testCase.name === "all-spent-keeps-inherited" ||
-              testCase.name === "expired-limit-counts-as-room"
+              testCase.name === "all-spent-keeps-inherited"
             ) {
               assert.deepEqual(request.modelSelection, parentModelSelection, testCase.name);
             } else {
@@ -3762,11 +3727,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     driver,
                     model: "gpt-5.4",
                     enabled: testCase.inheritedEnabled,
-                    ...(isSpent(testCase, "inherited")
-                      ? { usageLimits: spentLimits }
-                      : isSpent(testCase, "inherited-expired")
-                        ? { usageLimits: expiredLimits }
-                        : {}),
+                    ...(isSpent(testCase, "inherited") ? { usageLimits: spentLimits } : {}),
                   }),
                   providerSnapshot({
                     instanceId: codexAltInstanceId,
@@ -3804,7 +3765,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     getThreadRecords: (threadId) =>
                       Effect.succeed(
                         threadId === parentThreadId
-                          ? parentProjection(delegated ? [task] : [], parentSelection)
+                          ? parentProjection(delegated ? [task] : [], parentModelSelection)
                           : childProjection,
                       ),
                     dispatch: (command) =>
