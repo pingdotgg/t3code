@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
@@ -85,10 +86,10 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = input.query.trim().toLocaleLowerCase();
+  const query = foldSearchText(input.query.trim());
   const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
-    value?.toLocaleLowerCase().includes(query) ?? false;
+    value != null && foldSearchText(value).includes(query);
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
   const groups: ArchivedGroup[] = [];
   for (const entry of input.snapshots) {
