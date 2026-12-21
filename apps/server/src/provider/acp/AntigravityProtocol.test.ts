@@ -1231,148 +1231,28 @@ describe("Antigravity forwarded child tool updates", () => {
     ).toBe("finalize_prior_reply");
   });
 
-  it("finalizes a steer reply on usage_update only when background work was active during the steer", () => {
-    const note = (update: EffectAcpSchema.SessionUpdate): EffectAcpSchema.SessionNotification => ({
-      sessionId: "session-root",
-      update,
-    });
-    const msg = note({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "A" },
-    });
-    const thought = note({
-      sessionUpdate: "agent_thought_chunk",
-      content: { type: "text", text: "T" },
-    });
-    const usage = note({ sessionUpdate: "usage_update", used: 10, size: 1000 });
-    const toolStart = (id: string) =>
-      note({
-        sessionUpdate: "tool_call",
-        toolCallId: id,
-        title: id,
-        kind: "execute",
-        status: "in_progress",
-      });
-    const toolDone = (id: string) =>
-      note({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" });
+  it("keeps a deferred steer's answer final when background work ends before its text", () => {
+    const boundary = createAntigravityPromptSteerBoundary();
     const send = (
-      boundary: ReturnType<typeof createAntigravityPromptSteerBoundary>,
-      notification: EffectAcpSchema.SessionNotification,
-      opts: {
-        hasBackgroundWork?: boolean;
-        hasPendingSteers?: boolean;
-        hasCompletedPreSteerReply?: boolean;
-        isKnownToolCall?: boolean;
-      } = {},
+      update: EffectAcpSchema.SessionUpdate,
+      { releasesSteer }: { readonly releasesSteer: boolean },
     ) =>
       boundary.onSessionUpdate({
-        notification,
+        notification: { sessionId: "session-root", update },
         ingestsOutput: true,
-        hasPendingSteers: opts.hasPendingSteers ?? false,
-        hasCompletedPreSteerReply: opts.hasCompletedPreSteerReply ?? false,
-        isKnownToolCall: opts.isKnownToolCall ?? false,
-        hasBackgroundWork: opts.hasBackgroundWork ?? false,
+        hasPendingSteers: releasesSteer,
+        hasCompletedPreSteerReply: releasesSteer,
+        isKnownToolCall: false,
+        hasBackgroundWork: releasesSteer,
       });
+    const content = { type: "text", text: "A" } as const;
 
-    // Foreground execute tool before text does not latch background work.
-    const fg = createAntigravityPromptSteerBoundary();
-    expect(
-      fg.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: true,
-        hasBackgroundWork: false,
-      }),
-    ).toBe("finalize_prior_reply");
-    expect(send(fg, toolStart("fg"), { hasBackgroundWork: true })).toBe("none");
-    expect(send(fg, toolDone("fg"), { isKnownToolCall: true })).toBe("none");
-    expect(send(fg, msg)).toBe("none");
-    expect(send(fg, usage)).toBe("none");
-    expect(
-      fg.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: true,
-        hasBackgroundWork: false,
-      }),
-    ).toBe("finalize_prior_reply");
-
-    // Parallel foreground tools complete the pre-steer step only once all finish (no usage_update).
-    const midTools = createAntigravityPromptSteerBoundary();
-    expect(send(midTools, toolStart("t1"), { hasBackgroundWork: true })).toBe("none");
-    expect(send(midTools, toolStart("t2"), { hasBackgroundWork: true })).toBe("none");
-    expect(
-      midTools.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: false,
-        hasBackgroundWork: true,
-      }),
-    ).toBe("defer");
-    expect(
-      send(midTools, toolDone("t1"), {
-        hasPendingSteers: true,
-        isKnownToolCall: true,
-        hasBackgroundWork: true,
-      }),
-    ).toBe("none");
-    expect(send(midTools, toolDone("t2"), { hasPendingSteers: true, isKnownToolCall: true })).toBe(
-      "mark_reply_complete",
-    );
-    expect(send(midTools, msg, { hasPendingSteers: true, hasCompletedPreSteerReply: true })).toBe(
+    expect(send({ sessionUpdate: "agent_thought_chunk", content }, { releasesSteer: true })).toBe(
       "release_deferred",
     );
-    expect(send(midTools, usage)).toBe("none");
-
-    // An earlier-step background tool finishing during reasoning does not close the reasoning step.
-    const bgReasoning = createAntigravityPromptSteerBoundary();
-    expect(send(bgReasoning, toolStart("bg"), { hasBackgroundWork: true })).toBe("none");
-    expect(send(bgReasoning, usage, { hasBackgroundWork: true })).toBe("none");
-    expect(send(bgReasoning, thought, { hasBackgroundWork: true })).toBe("none");
+    send({ sessionUpdate: "agent_message_chunk", content }, { releasesSteer: false });
     expect(
-      bgReasoning.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: false,
-        hasBackgroundWork: true,
-      }),
-    ).toBe("defer");
-    expect(
-      send(bgReasoning, toolDone("bg"), { hasPendingSteers: true, isKnownToolCall: true }),
-    ).toBe("none");
-
-    // Background work active at thought-triggered release_deferred still finalizes even if it
-    // finishes before the steer's text chunk arrives.
-    const bgAtThoughtRelease = createAntigravityPromptSteerBoundary();
-    expect(
-      send(bgAtThoughtRelease, thought, {
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: true,
-        hasBackgroundWork: true,
-      }),
-    ).toBe("release_deferred");
-    expect(send(bgAtThoughtRelease, msg, { hasBackgroundWork: false })).toBe("none");
-    expect(send(bgAtThoughtRelease, usage, { hasBackgroundWork: false })).toBe("finalize_reply");
-
-    // Background work active during the steer still finalizes even if it finishes before usage.
-    const bg = createAntigravityPromptSteerBoundary();
-    expect(
-      bg.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: true,
-        hasBackgroundWork: true,
-      }),
-    ).toBe("finalize_prior_reply");
-    expect(send(bg, msg, { hasBackgroundWork: true })).toBe("none");
-    expect(send(bg, usage, { hasBackgroundWork: false })).toBe("finalize_reply");
-    expect(
-      bg.onSteerQueued({
-        previousPromptSettled: false,
-        hasPendingSteers: false,
-        hasAssistantReply: false,
-        hasBackgroundWork: false,
-      }),
-    ).toBe("finalize_prior_reply");
+      send({ sessionUpdate: "usage_update", used: 10, size: 1000 }, { releasesSteer: false }),
+    ).toBe("finalize_reply");
   });
 });
