@@ -265,6 +265,8 @@ export const make = Effect.gen(function* () {
     path.resolve(candidate) === candidate &&
     !isNetworkPath(candidate) &&
     !candidate.includes("\uFFFD");
+  // Git for Windows writes `C:/...` links.
+  const fromGitPath = (link: string) => (path.sep === "\\" ? link.replaceAll("/", "\\") : link);
   // Git's default layout: `.git` is the main admin directory or a file naming
   // `<main>/.git/worktrees/<id>` whose `commondir` is `../..`. Anything else is left to Git.
   const readWorktreeAdmin = async (realCwd: string) => {
@@ -276,8 +278,10 @@ export const make = Effect.gen(function* () {
         : undefined;
     }
     const gitFile = await readSmallFile(dotGit, GIT_LINK_READ_LIMIT);
-    const adminDir = gitFile?.match(/^gitdir: ([^\0\n]+)\n?$/)?.[1];
-    if (adminDir === undefined || !isCanonical(adminDir)) return undefined;
+    const link = gitFile?.match(/^gitdir: ([^\0\n]+)\n?$/)?.[1];
+    if (link === undefined) return undefined;
+    const adminDir = fromGitPath(link);
+    if (!isCanonical(adminDir)) return undefined;
     const commonDir = path.dirname(path.dirname(adminDir));
     if (
       path.basename(path.dirname(adminDir)) !== "worktrees" ||
@@ -361,7 +365,8 @@ export const make = Effect.gen(function* () {
           readLayout(cwd, async () => {
             const adminDir = path.join(worktreesDir, id.name);
             const link = await readSmallFile(path.join(adminDir, "gitdir"), GIT_LINK_READ_LIMIT);
-            const root = link?.match(/^([^\0\n]+)\/\.git\n?$/)?.[1];
+            const match = link?.match(/^([^\0\n]+)\/\.git\n?$/)?.[1];
+            const root = match === undefined ? undefined : fromGitPath(match);
             if (root === undefined || !isCanonical(root)) return undefined;
             if (id.name === admin.selfId && root !== realCwd) return undefined;
             const nested = nestedWorktreeRoot(realCwd, root);
@@ -442,7 +447,7 @@ export const make = Effect.gen(function* () {
   const findNestedWorktreeRoots = Effect.fn("WorkspaceEntries.findNestedWorktreeRoots")(function* (
     cwd: string,
   ) {
-    if (!(yield* HostProcess.isWindows) && !pendingLayoutReads.has(cwd)) {
+    if (!pendingLayoutReads.has(cwd)) {
       const layout = yield* readNestedWorktreeRoots(cwd);
       if (layout !== undefined) return layout;
     }

@@ -553,9 +553,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             Effect.map((result) => result.entries),
             Effect.provide(workspaceEntriesLayer),
           );
-        const isWindows = yield* HostProcess.isWindows;
         const cwd = yield* makeTempDir({ git: true });
-        // Windows and relative registration links always ask Git.
+        // Relative registration links always ask Git.
         yield* git(cwd, ["config", "worktree.useRelativePaths", "false"]);
         yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
         yield* git(cwd, ["add", "."]);
@@ -567,7 +566,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
         yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
         expect(yield* search(cwd)).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
-        expect(listedIn).toEqual(isWindows ? [cwd] : []);
+        expect(listedIn).toEqual([]);
 
         // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
         const inner = (yield* Path.Path).join(cwd, "sub");
@@ -576,7 +575,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", "sub/wt"]);
         yield* writeTextFile(inner, "wt/src/only.ts");
         expect(yield* search(inner)).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
-        expect(listedIn).toEqual(isWindows ? [cwd, inner] : [inner]);
+        expect(listedIn).toEqual([inner]);
       }),
     );
 
@@ -632,10 +631,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(listings, "redundant git worktree listings").toBe(0);
         yield* writeTextFile(cwd, ".worktrees/Z/src/new.ts");
         yield* writeTextFile(cwd, ".worktrees/alpha/src/new.ts");
-        expect(yield* search(cwd, "src/new.ts")).toEqual([
-          ".worktrees/Z/src/new.ts",
-          ".worktrees/alpha/src/new.ts",
-        ]);
+        // Git's order depends on core.ignorecase.
+        const gitOrder = (yield* git(cwd, ["worktree", "list", "--porcelain"]))
+          .split("\n")
+          .filter((line) => line.startsWith(`worktree ${cwd}/.worktrees/`))
+          .map((line) => `${path.relative(cwd, line.slice("worktree ".length))}/src/new.ts`);
+        expect(gitOrder).toHaveLength(2);
+        expect(yield* search(cwd, "src/new.ts")).toEqual(gitOrder);
         expect(listings).toBe(1);
 
         // A checkout added or moved inside either workspace is found on the next search.
