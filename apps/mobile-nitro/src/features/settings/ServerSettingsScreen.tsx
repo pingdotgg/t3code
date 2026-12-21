@@ -46,6 +46,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
+import { BranchPickerScreen } from "../newChat/NewChatBranchScreen.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -82,6 +83,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "defaultWorktreeBaseBranch",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -441,12 +443,32 @@ function BranchNamingSettings(props: {
 
 export function ServerSettingsScreen() {
   const { page } = useRoute().params as SettingsRoutes["ServerSettings"];
+  return <ServerSettingsDetail page={page} />;
+}
+
+export function WorktreeBranchScreen() {
+  return <ServerSettingsDetail page="worktrees" pickBranch />;
+}
+
+function ServerSettingsDetail({
+  page,
+  pickBranch,
+}: {
+  readonly page: ServerSettingsPage;
+  readonly pickBranch?: boolean;
+}) {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsScopeFilter();
+  const {
+    selectedTargets,
+    scopeConfigPending,
+    projectGroups,
+    selectedProjectKey,
+    selectableProjectGroups,
+    selectProject,
+  } = useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectSelected = selectedProjectKey !== null;
   const projectMembers = projectSelected
@@ -505,6 +527,8 @@ export function ServerSettingsScreen() {
         if (failed?._tag === "Failure") {
           const cause = squashAtomCommandFailure(failed);
           setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
+        } else if (pickBranch && navigation.isFocused()) {
+          navigation.goBack();
         }
       })
       .finally(() => {
@@ -556,6 +580,31 @@ export function ServerSettingsScreen() {
     />
   );
 
+  if (pickBranch && !projectSelected) {
+    return (
+      <View layout={{ flex: 1 }}>
+        <NavigationBar itemStyle="standard" title={{ text: m(msg("Choose project")) }} />
+        <SettingsPage lazy>
+          {selectableProjectGroups.length === 0 ? (
+            <Note>{m(msg("Select a project with a checkout on a connected environment."))}</Note>
+          ) : (
+            <GroupedSection>
+              {selectableProjectGroups.map((candidate) => (
+                <GroupedRow
+                  key={candidate.key}
+                  icon="folder"
+                  title={candidate.label}
+                  chevron
+                  onPress={() => selectProject(candidate.key)}
+                />
+              ))}
+            </GroupedSection>
+          )}
+        </SettingsPage>
+      </View>
+    );
+  }
+
   if (reference === null) {
     return (
       <View layout={{ flex: 1 }}>
@@ -585,6 +634,52 @@ export function ServerSettingsScreen() {
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
+
+  if (pickBranch && selectedProject) {
+    const project =
+      projectMembers?.find(
+        (candidate) =>
+          candidate.environmentId === reference.environment.environmentId &&
+          candidate.id === reference.projectId,
+      ) ?? null;
+    const disabled = disabledFor("defaultWorktreeBaseBranch");
+    const choose = (branch: string | null) => {
+      if (!disabled) write({ defaultWorktreeBaseBranch: branch });
+    };
+    return (
+      <BranchPickerScreen
+        key={targetsKey}
+        title={selectedProject.label}
+        project={project}
+        selected={uniform("defaultWorktreeBaseBranch")}
+        disabled={disabled}
+        onSelect={(branch) => choose(branch.name)}
+      >
+        <View key="automatic" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+          <GroupedSection>
+            <ChoiceRow
+              title={m(msg("Automatic"))}
+              description={
+                managed("defaultWorktreeBaseBranch") ??
+                m(
+                  msg(
+                    "Use the repository’s default branch, or the current branch if no default is available.",
+                  ),
+                )
+              }
+              selected={
+                !isMixed("defaultWorktreeBaseBranch") &&
+                reference.settings.defaultWorktreeBaseBranch === null
+              }
+              disabled={disabled}
+              onPress={() => choose(null)}
+            />
+          </GroupedSection>
+          {error === null ? null : <Note tone="danger">{error}</Note>}
+        </View>
+      </BranchPickerScreen>
+    );
+  }
 
   const managedOrganizations = [
     ...new Set(
@@ -924,6 +1019,20 @@ export function ServerSettingsScreen() {
         {page === "worktrees" ? (
           <>
             <GroupedSection title={m(msg("New worktrees"))}>
+              <GroupedRow
+                title={m(msg("Default base branch"))}
+                subtitle={
+                  !projectSelected
+                    ? m(msg("Choose a project to set its starting branch for new worktrees."))
+                    : (managed("defaultWorktreeBaseBranch") ??
+                      (isMixed("defaultWorktreeBaseBranch")
+                        ? m(msg("Mixed"))
+                        : (reference.settings.defaultWorktreeBaseBranch ?? m(msg("Automatic")))))
+                }
+                disabled={projectSelected && disabledFor("defaultWorktreeBaseBranch")}
+                chevron
+                onPress={() => navigation.push("WorktreeBranch")}
+              />
               {toggle(
                 "newWorktreesStartFromOrigin",
                 m(msg("Start from remote")),

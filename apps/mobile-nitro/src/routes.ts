@@ -340,6 +340,7 @@ export type SettingsRoutes = {
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  WorktreeBranch: undefined;
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

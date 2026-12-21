@@ -133,6 +133,7 @@ import {
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
+import { SettingsWorktreeBranchRouteScreen } from "./features/settings/SettingsWorktreeBranchRouteScreen";
 import {
   ScheduledTaskModelPickerRouteScreen,
   ScheduledTaskBranchPickerRouteScreen,
@@ -191,6 +192,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
+  SettingsWorktreeBranch: msg("Default base branch"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
@@ -299,6 +301,10 @@ const SETTINGS_SCREENS = {
   SettingsWorktrees: createNativeStackScreen({
     screen: SettingsWorktreesRouteScreen,
     linking: "settings/worktrees",
+    options: settingsPage(),
+  }),
+  SettingsWorktreeBranch: createNativeStackScreen({
+    screen: SettingsWorktreeBranchRouteScreen,
     options: settingsPage(),
   }),
   SettingsLabs: createNativeStackScreen({
