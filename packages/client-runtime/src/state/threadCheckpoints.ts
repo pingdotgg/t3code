@@ -11,8 +11,9 @@ import * as DateTime from "effect/DateTime";
 
 import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
 import {
-  repositoryCheckpointScopeIds,
   deriveTurnRepositoryChanges,
+  isRelativePathInsideFolder,
+  repositoryCheckpointScopeIds,
   repositoryFilePath,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
@@ -134,7 +135,7 @@ export function deriveThreadCheckpointSummaries(
 export function findLatestTurnChangingFile<
   Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
     readonly repositories?: ReadonlyArray<
-      Pick<TurnRepositoryChanges, "relativePath" | "files" | "filesTotal">
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
     >;
   },
 >(
@@ -145,12 +146,16 @@ export function findLatestTurnChangingFile<
   const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
+    // Links resolve in the thread's folder, so a repository outside it neither matches nor hides one.
+    const repositories = (summary.repositories ?? []).filter(
+      (repository): repository is typeof repository & { readonly relativePath: string } =>
+        repository.relativePath !== undefined &&
+        isRelativePathInsideFolder(repository.relativePath, repository.cwd),
+    );
     const paths = new Set([
       ...summary.files.map((file) => file.path),
-      ...(summary.repositories ?? []).flatMap(({ relativePath, files }) =>
-        relativePath === undefined || relativePath.startsWith("../")
-          ? []
-          : files.map((file) => repositoryFilePath(relativePath, file.path)),
+      ...repositories.flatMap(({ relativePath, files }) =>
+        files.map((file) => repositoryFilePath(relativePath, file.path)),
       ),
     ]);
     const found: ReadonlyArray<string> = paths.has(linkPath)
@@ -161,7 +166,7 @@ export function findLatestTurnChangingFile<
     // A turn that lists only some of its files can hide another file with the same name.
     const truncated =
       summary.filesTotal !== undefined ||
-      summary.repositories?.some((repository) => repository.filesTotal !== undefined);
+      repositories.some((repository) => repository.filesTotal !== undefined);
     const [path] = found;
     if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
       return { summary, path };
