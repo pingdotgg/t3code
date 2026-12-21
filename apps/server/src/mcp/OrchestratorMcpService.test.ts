@@ -3479,6 +3479,57 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               model: "gpt-5.4",
               options: [],
             });
+            // The project's default comes before the global one.
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: { [codexInstanceId]: { enabled: true } },
+                  defaultModelSelection: { instanceId: altInstanceId, model: "gpt-5.5" },
+                },
+              },
+            });
+            const onProject = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Start on the project default." }],
+              clientRequestId: "project-default",
+            });
+            const onProjectThread = yield* orchestrator.getThreadProjection(
+              onProject.threads[0]!.threadId,
+            );
+            assert.deepEqual(onProjectThread.thread.modelSelection, {
+              instanceId: altInstanceId,
+              model: "gpt-5.5",
+              options: [],
+            });
+            // A project default this thread could not start on falls through to the global one, not the caller's.
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: { [codexInstanceId]: { enabled: true } },
+                  defaultModelSelection: {
+                    instanceId: altInstanceId,
+                    model: "gpt-5.5",
+                    options: [{ id: "reasoningEffort", value: "low" }],
+                  },
+                },
+              },
+            });
+            const pastProject = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Skip the stale project default." }],
+              clientRequestId: "project-default-fallback",
+            });
+            const pastProjectThread = yield* orchestrator.getThreadProjection(
+              pastProject.threads[0]!.threadId,
+            );
+            assert.deepEqual(pastProjectThread.thread.modelSelection, {
+              instanceId: codexInstanceId,
+              model: "gpt-5.4",
+              options: [],
+            });
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: { providerInstances: { [codexInstanceId]: { enabled: true } } },
+              },
+            });
             // Naming an instance keeps the caller's selection there; only a call with no target takes the default.
             const named = yield* service.createThreads(scope, {
               threads: [{ target: { providerInstanceId: codexInstanceId }, prompt: "Stay put." }],
