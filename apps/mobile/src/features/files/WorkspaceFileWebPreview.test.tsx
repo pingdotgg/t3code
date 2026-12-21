@@ -4,7 +4,20 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 type ShouldStartLoad = (request: { url: string; isTopFrame?: boolean }) => boolean;
 
-const webView = vi.hoisted(() => ({ shouldStartLoad: null as ShouldStartLoad | null }));
+type WebViewProps = {
+  readonly onShouldStartLoadWithRequest: ShouldStartLoad;
+  readonly onError: (event: { nativeEvent: { description: string } }) => void;
+  readonly renderError: (
+    domain: string | undefined,
+    code: number,
+    description: string,
+  ) => ReactNode;
+};
+
+const webView = vi.hoisted(() => ({
+  shouldStartLoad: null as ShouldStartLoad | null,
+  props: null as WebViewProps | null,
+}));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("react-native", () => {
@@ -17,8 +30,9 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("react-native-webview", () => ({
-  WebView: (props: { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
+  WebView: (props: WebViewProps) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;
+    webView.props = props;
     return null;
   },
 }));
@@ -59,4 +73,25 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
   expect(openURL).not.toHaveBeenCalled();
+});
+
+it("shows its own load error instead of the native transport description", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  });
+  act(() => root.render(<WorkspaceFileWebPreview uri="http://192.168.1.20:3773/report.html" />));
+  const description = "net::ERR_CONNECTION_RESET";
+  act(() => webView.props!.onError({ nativeEvent: { description } }));
+
+  expect(container.textContent).toContain("The file could not be rendered.");
+  expect(container.textContent).not.toContain(description);
+  const errorView = document.createElement("div");
+  const errorRoot = createRoot(errorView);
+  act(() => errorRoot.render(webView.props!.renderError(undefined, -6, description)));
+  expect(errorView.textContent).toBe("");
+  act(() => errorRoot.unmount());
 });

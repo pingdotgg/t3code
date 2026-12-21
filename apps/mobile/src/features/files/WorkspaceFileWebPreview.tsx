@@ -100,10 +100,12 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           onLoadEnd={() => {
             setLoadProgress(0);
           }}
-          onError={(event) => {
+          onError={() => {
             setLoadProgress(0);
-            setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
+            setLoadError(gt`The file could not be rendered.`);
           }}
+          // The native description is untranslated transport text; the default error view prints it.
+          renderError={() => <View className="absolute inset-0 bg-card" />}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">
               <AppActivityIndicator />

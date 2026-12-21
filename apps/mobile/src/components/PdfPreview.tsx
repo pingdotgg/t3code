@@ -25,9 +25,9 @@ export function PdfPreview(props: PdfPreviewProps) {
         decelerationRate={webViewDecelerationRate}
         contentInsetAdjustmentBehavior="never"
         startInLoadingState
-        onError={(event) =>
-          setError(event.nativeEvent.description || gt`The PDF could not be loaded.`)
-        }
+        // The native description is untranslated transport text; the default error view prints it too.
+        onError={() => setError(gt`The PDF could not be loaded.`)}
+        renderError={() => <View />}
         onHttpError={(event) =>
           setError(gt`The server returned HTTP ${{ statusCode: event.nativeEvent.statusCode }}.`)
         }
