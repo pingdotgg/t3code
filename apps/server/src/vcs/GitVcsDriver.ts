@@ -773,11 +773,17 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 /**
  * Whether Git's trace proves that every writeout of a command worked. After a failed one Git tries
  * fsync, and that succeeds, because Linux reports a lost write only once per open file. The trace counts
- * these fsyncs (2.36 also a 0) before its last event, and stops early when Git cannot write it.
+ * these fsyncs (2.36 also a 0) before its last record, so it has to hold one whole run that succeeded:
+ * a failed or repeated one can leave objects that the next one does not write again.
  */
 const provesWriteouts = (trace: string) =>
-  /^\{"event":"version","sid":"([^"]+)"[^]*\n\{"event":"atexit","sid":"\1"/.test(trace) &&
-  !/hardware-flush","(?:value|count)":"?[1-9]/.test(trace);
+  !/hardware-flush","(?:value|count)":"?[1-9]|.\{"event":/.test(trace) &&
+  /^\{"event":"version","sid":"([^"]+)"[^]*\n\{"event":"atexit","sid":"\1".*"code":0\}\n$/.test(
+    trace,
+  );
+
+/** The disk may have lost a write of this capture; capture again with a flush per object. */
+class UnprovenWriteouts extends Schema.TaggedError<UnprovenWriteouts>()("UnprovenWriteouts", {}) {}
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
@@ -1245,8 +1251,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
-  // Cleared by the first capture that cannot prove its writeouts; from then on each object is flushed.
-  let trustWriteouts = hostPlatform === "linux";
+  // The common directories where a capture could not prove its writeouts; each object is flushed there.
+  const unprovenRepositories = new Set<string>();
 
   // Whether one fsync also keeps every file written out before it through a crash. It does where it
   // commits the whole filesystem's journal: XFS, and ext4 with one. btrfs, ZFS and F2FS keep only the
@@ -1553,7 +1559,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       input: CaptureInput,
     ) => Effect.Effect<
       VcsDriver.VcsCheckpointRange | null,
-      VcsError | CheckpointCaptureIndex.StaleCaptureIndex
+      VcsError | CheckpointCaptureIndex.StaleCaptureIndex | UnprovenWriteouts
     >;
   } = {
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
@@ -1614,7 +1620,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Writes blobs and trees out without a flush each: commit-tree's own fsync then covers them,
       // before anything is published. A preparation has no commit, so it flushes each blob.
       const writeoutOnly =
-        trustWriteouts && !preparing && (yield* fsyncCoversFilesystem(privateObjects));
+        hostPlatform === "linux" &&
+        !preparing &&
+        !unprovenRepositories.has(gitCommonDir) &&
+        (yield* fsyncCoversFilesystem(privateObjects));
       const durableObjects = writeoutOnly
         ? [...durableWrite, "-c", "core.fsyncMethod=writeout-only"]
         : durableWrite;
@@ -2281,7 +2290,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       prepareObjectsIn: gitCommonDir,
                     })
                     .pipe(
-                      Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
+                      Effect.catchTags({
+                        StaleCaptureIndex: (error) => Effect.die(error),
+                        UnprovenWriteouts: (error) => Effect.die(error),
+                      }),
                       Effect.asVoid,
                     ),
                 );
@@ -2572,9 +2584,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           fileSystem.readFileString(trace).pipe(Effect.orElseSucceed(() => "")),
         );
         if (!written.every(provesWriteouts)) {
-          trustWriteouts = false;
+          unprovenRepositories.add(gitCommonDir);
           yield* Effect.logWarning("cannot prove checkpoint writes, retrying", { cwd: input.cwd });
-          return yield* capture.once(input);
+          return yield* new UnprovenWriteouts();
         }
 
         const message = `t3 checkpoint ref=${input.checkpointRef}${
@@ -2679,13 +2691,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }, Effect.scoped),
   };
 
+  const captureProven = (input: CaptureInput) =>
+    capture.once(input).pipe(
+      Effect.catchTags({ UnprovenWriteouts: () => capture.once(input) }),
+      // With a flush per object there is nothing to prove.
+      Effect.catchTags({ UnprovenWriteouts: (error) => Effect.die(error) }),
+    );
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
-      capture.once(input).pipe(
+      captureProven(input).pipe(
         Effect.catchTags({
-          StaleCaptureIndex: () => capture.once({ ...input, rebuildIndex: true }),
+          StaleCaptureIndex: () => captureProven({ ...input, rebuildIndex: true }),
         }),
         // Without a kept index nothing can be stale.
         Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
