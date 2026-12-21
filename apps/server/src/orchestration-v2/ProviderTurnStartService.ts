@@ -3664,6 +3664,89 @@ export const layer: Layer.Layer<
       },
     );
 
+    const formatQuotaRejectionMessage = (rejection: DelegateLaunches.LaunchQuotaRejection) => {
+      const scope =
+        rejection.scope === "model"
+          ? rejection.windowLabel && rejection.model
+            ? `for model ${rejection.model} (${rejection.windowLabel})`
+            : rejection.model
+              ? `for model ${rejection.model}`
+              : rejection.windowLabel
+                ? `(${rejection.windowLabel})`
+                : ""
+          : "";
+      const subject = scope ? `Usage limit reached ${scope}` : "Provider usage limit reached";
+      return `${subject}. Resets at ${rejection.resetAt}.`;
+    };
+
+    const settleStartingRunFailure = Effect.fn("ProviderTurnStartService.settleStartingRunFailure")(
+      function* (input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly attemptId: RunAttemptId;
+        readonly rootNodeId: NodeId;
+        readonly signal: string;
+        readonly title: string;
+        readonly failure: ReturnType<typeof makeProviderFailure>;
+      }) {
+        const projection = yield* projectionStore.getTurnStartContext(input.threadId, input.runId);
+        const run = projection.runs.find((candidate) => candidate.id === input.runId);
+        if (
+          run === undefined ||
+          run.status !== "starting" ||
+          run.activeAttemptId !== input.attemptId ||
+          run.rootNodeId !== input.rootNodeId
+        )
+          return;
+        const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+        const attempt = projection.attempts.find(
+          (candidate) => candidate.id === run.activeAttemptId,
+        );
+        if (rootNode === undefined || attempt === undefined) {
+          return yield* new ProviderTurnStartRunStateMissingError({ runId: input.runId });
+        }
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: input.signal,
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: run.providerThreadId,
+          item: {
+            type: "error",
+            title: input.title,
+            failure: input.failure,
+          },
+        });
+      },
+    );
+
+    const failQuotaExhaustedBeforeStart = (
+      threadId: ThreadId,
+      runId: RunId,
+      attemptId: RunAttemptId,
+      rootNodeId: NodeId,
+      rejection: DelegateLaunches.LaunchQuotaRejection,
+    ) =>
+      settleStartingRunFailure({
+        threadId,
+        runId,
+        attemptId,
+        rootNodeId,
+        signal: "usage-limit-exhausted",
+        title: "Usage limit reached",
+        failure: makeProviderFailure({
+          class: "usage_limit",
+          code: "usage_limit_exhausted",
+          message: formatQuotaRejectionMessage(rejection),
+          retryable: false,
+          resetAt: rejection.resetAt,
+        }),
+      });
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -3677,6 +3760,9 @@ export const layer: Layer.Layer<
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
+          let admittedRun:
+            | { readonly attemptId: RunAttemptId; readonly rootNodeId: NodeId }
+            | undefined;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
@@ -3691,10 +3777,12 @@ export const layer: Layer.Layer<
             if (
               run?.status === "starting" &&
               run.activeAttemptId !== null &&
+              run.rootNodeId !== null &&
               messages.some(
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              admittedRun = { attemptId: run.activeAttemptId, rootNodeId: run.rootNodeId };
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -3703,6 +3791,16 @@ export const layer: Layer.Layer<
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
+              if (admission.decision._tag === "quota_exhausted") {
+                yield* failQuotaExhaustedBeforeStart(
+                  input.threadId,
+                  input.runId,
+                  admittedRun.attemptId,
+                  admittedRun.rootNodeId,
+                  admission.decision,
+                );
+                return;
+              }
             }
           }
           const admissionValid = admission?.valid;
@@ -3746,8 +3844,18 @@ export const layer: Layer.Layer<
             (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
-              if (!admission) return;
-              yield* admission.retry;
+              if (!admission || !admittedRun) return;
+              const decision = yield* admission.retry;
+              if (decision._tag === "quota_exhausted") {
+                yield* failQuotaExhaustedBeforeStart(
+                  input.threadId,
+                  input.runId,
+                  admittedRun.attemptId,
+                  admittedRun.rootNodeId,
+                  decision,
+                );
+                return;
+              }
             } else if (providerTurn.retryCheckout !== undefined) {
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but
@@ -3804,37 +3912,14 @@ export const layer: Layer.Layer<
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
         function* ({ threadId, runId, attemptId, rootNodeId, message }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-          const run = projection.runs.find((candidate) => candidate.id === runId);
-          if (
-            run === undefined ||
-            run.status !== "starting" ||
-            run.activeAttemptId !== attemptId ||
-            run.rootNodeId !== rootNodeId
-          )
-            return;
-          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-          const attempt = projection.attempts.find(
-            (candidate) => candidate.id === run.activeAttemptId,
-          );
-          if (rootNode === undefined || attempt === undefined) {
-            return yield* new ProviderTurnStartRunStateMissingError({ runId });
-          }
-          yield* writeBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
+          yield* settleStartingRunFailure({
+            threadId,
+            runId,
+            attemptId,
+            rootNodeId,
             signal: "provider-turn-start-failure",
-            status: "failed",
-            now: yield* DateTime.now,
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
-              title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
-            },
+            title: "Turn failed to start",
+            failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
           });
         },
         (effect, { runId }) =>

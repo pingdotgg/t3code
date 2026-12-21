@@ -3010,15 +3010,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const usageLimitNow = options?.userStarted === true ? undefined : yield* DateTime.now;
+      const usageLimitBlocked = usageLimitHoldsQueue(
+        projection,
+        queuedRun.providerInstanceId,
+        usageLimitNow,
+      );
       // A limited provider would fail and consume every waiting message.
-      if (
-        usageLimitHoldsQueue(
-          projection,
-          queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
-        )
-      ) {
-        return;
+      if (usageLimitBlocked) {
+        // On a delegated thread without automatic limit recovery, leaving agent-queued follow-ups
+        // unheld makes subagentProjection treat them as active work and strands the parent.
+        // Fall through to the queue-hold write below so follow-ups stay queued (`queueHeld: true`)
+        // while the failed delegated task can finalize and deliver its result.
+        const holdDelegatedQueue =
+          isDelegatedAppThread(projection.thread) &&
+          !settings.autoResumeLimitedThreads &&
+          projection.thread.limitRecovery?.autoResume !== true;
+        if (!holdDelegatedQueue) return;
       }
       // Waits without a hold: lowering the thread's mode starts the queue again.
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
@@ -3041,7 +3050,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun.startedAt === null &&
         failedRun.workspacePreparation?.type === "worktree" &&
         projection.thread.worktreePath === null;
-      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
       const instanceDisabled = instanceDisabledForProject(
         settings,
         projection.thread.projectId,
@@ -3051,7 +3059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      if (worktreeMissing || instanceDisabled || providerFailed) {
+      if (worktreeMissing || instanceDisabled || providerFailed || usageLimitBlocked) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
           failedRun !== null &&
@@ -3059,7 +3067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? scheduledRunTaskId(failedRun, projection.turnItems)
             : undefined;
         const unheld =
-          worktreeMissing || instanceDisabled
+          worktreeMissing || instanceDisabled || usageLimitBlocked
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
                 const message = projection.messages.find(
@@ -3077,7 +3085,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
           projection.runs
-            .filter((run) => run.status === "queued" && !unheld.includes(run))
+            .filter(
+              (run) => run.status === "queued" && run.queueHeld !== true && !unheld.includes(run),
+            )
             .map((run) => ({
               type: "run.updated" as const,
               threadId,

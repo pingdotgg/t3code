@@ -144,7 +144,8 @@ it.effect(
         (parent, index) =>
           Effect.gen(function* () {
             const attempt = RunAttemptId.make(String(index));
-            const { valid } = yield* launches.acquire(instance, parent, attempt, slot);
+            const { decision, valid } = yield* launches.acquire(instance, parent, attempt, slot);
+            assert.equal(decision._tag, "granted");
             assert.isTrue(yield* valid);
             started.push(index);
             if (index === 0) yield* Deferred.await(first);
@@ -182,6 +183,244 @@ it.effect(
     }).pipe(
       Effect.provide(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
+it.effect(
+  "DelegateLaunches rejects confirmed quota exhaustion immediately when autoResumeLimitedThreads is false while allowing unrelated models",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const instance = ProviderInstanceId.make("claudeAgent");
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 6 }));
+      const slot = { capacity: 2, release: Effect.void };
+
+      // Running retries are provisional pacing only: even with class=usage_limit + resetAt,
+      // they must not poison unrelated models with a durable account-wide refusal.
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("running-retry"),
+          providerThreadId,
+          startedAt: now,
+          status: "running",
+          updatedAt: now,
+          retry: { attempt: 1, maxAttempts: 5, retryDelayMs: 1_000 },
+          failure: {
+            class: "usage_limit",
+            code: "api_error_429",
+            message: "Claude usage limit reached.",
+            retryable: true,
+            resetAt,
+          },
+        },
+        { timedRetries: new Map(), model: "claude-fable-5-2" },
+      );
+      yield* TestClock.adjust("1 second");
+      const afterRunningRetry = yield* launches
+        .acquire(
+          instance,
+          threadId,
+          RunAttemptId.make("opus-after-running"),
+          slot,
+          "claude-opus-5-5",
+        )
+        .pipe(
+          Effect.flatMap((admission) =>
+            admission.valid.pipe(
+              Effect.tap(() => launches.finish(RunAttemptId.make("opus-after-running"), true)),
+              Effect.as(admission.decision),
+            ),
+          ),
+          Effect.scoped,
+        );
+      assert.equal(afterRunningRetry._tag, "granted");
+      yield* TestClock.adjust("2 seconds");
+
+      // Multiple applicable model holds report the latest reset deadline, not the first matching entry.
+      const opusShortReset = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      const opusLongReset = DateTime.formatIso(DateTime.add(now, { hours: 8 }));
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("opus-direct-1h"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          updatedAt: now,
+          failure: {
+            class: "usage_limit",
+            code: "api_error_429",
+            message: "Direct Opus limit.",
+            retryable: false,
+            resetAt: opusShortReset,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: "claude-opus-5-5",
+          modelCooldown: { model: "claude-opus-5-5", resetAt: opusShortReset },
+        },
+      );
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("opus-window-8h"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          updatedAt: now,
+          failure: {
+            class: "usage_limit",
+            code: "api_error_429",
+            message: "Weekly Opus limit.",
+            retryable: false,
+            resetAt: opusLongReset,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: "claude-opus-5-5",
+          modelCooldown: {
+            model: "claude-opus-5-5",
+            resetAt: opusLongReset,
+            windowId: "seven_day_opus",
+          },
+        },
+      );
+      const latestOpusRejection = yield* launches
+        .acquire(instance, threadId, RunAttemptId.make("opus-latest"), slot, "claude-opus-5-5")
+        .pipe(Effect.scoped);
+      assert.deepEqual(latestOpusRejection.decision, {
+        _tag: "quota_exhausted",
+        scope: "model",
+        resetAt: opusLongReset,
+        model: "claude-opus-5-5",
+        windowLabel: "seven_day_opus",
+      });
+
+      // Model-scoped exhaustion blocks only the exhausted model when autoResumeLimitedThreads is false.
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("model-limit"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          updatedAt: now,
+          failure: {
+            class: "usage_limit",
+            code: "api_error_429",
+            message: "Claude usage limit reached.",
+            retryable: false,
+            resetAt,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: "claude-fable-5-2",
+          modelCooldown: { model: "claude-fable-5-2", resetAt },
+        },
+      );
+
+      assert.deepEqual(yield* launches.quotaBlocks, []);
+
+      const blockedModel = yield* launches
+        .acquire(instance, threadId, RunAttemptId.make("fable-1"), slot, "claude-fable-5-2")
+        .pipe(Effect.scoped);
+      assert.deepEqual(blockedModel.decision, {
+        _tag: "quota_exhausted",
+        scope: "model",
+        resetAt,
+        model: "claude-fable-5-2",
+        windowLabel: undefined,
+      });
+
+      const unrelatedModel = yield* launches
+        .acquire(instance, threadId, RunAttemptId.make("sonnet-1"), slot, "claude-sonnet-5-5")
+        .pipe(
+          Effect.flatMap((admission) =>
+            admission.valid.pipe(
+              Effect.tap(() => launches.finish(RunAttemptId.make("sonnet-1"), true)),
+              Effect.map((valid) => ({ decision: admission.decision, valid })),
+            ),
+          ),
+          Effect.scoped,
+        );
+      assert.deepEqual(unrelatedModel, { decision: { _tag: "granted" }, valid: true });
+      yield* TestClock.adjust("2 seconds");
+
+      // Mid-setup exhaustion: initially granted, account quota arrives before valid -> retry rejects immediately.
+      const midSetup = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const admission = yield* launches.acquire(
+            instance,
+            threadId,
+            RunAttemptId.make("sonnet-mid"),
+            slot,
+            "claude-sonnet-5-5",
+          );
+          assert.equal(admission.decision._tag, "granted");
+          yield* launches.observe(instance, {
+            id: TurnItemId.make("account-limit"),
+            providerThreadId,
+            startedAt: now,
+            status: "failed",
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              code: "api_error_429",
+              message: "Account usage limit reached.",
+              retryable: false,
+              resetAt,
+            },
+          });
+          assert.isFalse(yield* admission.valid);
+          return yield* admission.retry;
+        }),
+      );
+      assert.deepEqual(midSetup, {
+        _tag: "quota_exhausted",
+        scope: "account",
+        resetAt,
+        model: "claude-sonnet-5-5",
+        windowLabel: undefined,
+      });
+
+      // Enabling autoResumeLimitedThreads parks again, and turning it back off releases immediately.
+      yield* settings.updateSettings({ autoResumeLimitedThreads: true });
+      const parkedDone = yield* Deferred.make<DelegateLaunches.LaunchDecision>();
+      const parked = yield* launches
+        .acquire(instance, threadId, RunAttemptId.make("parked-1"), slot, "claude-sonnet-5-5")
+        .pipe(
+          Effect.flatMap((admission) => Deferred.succeed(parkedDone, admission.decision)),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* TestClock.adjust("5 seconds");
+      assert.isFalse(yield* Deferred.isDone(parkedDone));
+      yield* settings.updateSettings({ autoResumeLimitedThreads: false });
+      yield* Fiber.join(parked);
+      assert.deepEqual(yield* Deferred.await(parkedDone), {
+        _tag: "quota_exhausted",
+        scope: "account",
+        resetAt,
+        model: "claude-sonnet-5-5",
+        windowLabel: undefined,
+      });
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provideMerge(
+            Layer.merge(
+              ProviderInstanceRegistry.layerEmpty,
+              ServerSettings.layerTest({ autoResumeLimitedThreads: false }),
+            ),
+          ),
+        ),
       ),
     ),
 );
