@@ -457,6 +457,25 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .filter((name) => name.length > 0);
 }
 
+const BRANCH_REMOTE_OR_MERGE_CONFIG_KEY_PATTERN = /^branch\..+\.(?:remote|merge)$/;
+
+function isBranchRemoteOrMergeConfigKey(key: string): boolean {
+  return BRANCH_REMOTE_OR_MERGE_CONFIG_KEY_PATTERN.test(key);
+}
+
+function findBranchRemoteConfigValue(stdout: string, key: string): string | null {
+  let value: string | null = null;
+  for (const entry of stdout.split("\0")) {
+    if (entry.length === 0) continue;
+    const newlineIndex = entry.indexOf("\n");
+    const entryKey = newlineIndex === -1 ? entry : entry.slice(0, newlineIndex);
+    if (entryKey !== key) continue;
+    const trimmed = newlineIndex === -1 ? "" : trimAsciiWhitespace(entry.slice(newlineIndex + 1));
+    value = trimmed.length > 0 ? trimmed : null;
+  }
+  return value;
+}
+
 function findRefLine(raw: string, refName: string): string | null {
   if (raw.length === 0) return null;
   const prefix = `${refName}\u0000`;
@@ -2191,7 +2210,7 @@ export const make = Effect.gen(function* () {
   const prLookupGitStateByKey = new Map<string, RememberedPrLookupValue>();
   const inFlightPrLookupGitStateByKey = new Map<
     string,
-    Deferred.Deferred<Option.Option<string | null>>
+    Deferred.Deferred<Option.Option<RememberedPrLookupValue>>
   >();
   const storeRememberedPrLookupGitState = (
     entryKey: string,
@@ -2213,7 +2232,7 @@ export const make = Effect.gen(function* () {
     }
     prLookupGitStateByKey.set(entryKey, { readAtMs, value });
   };
-  const rememberPrLookupGitState = Effect.fn("GitManager.rememberPrLookupGitState", {
+  const rememberPrLookupGitStateEntry = Effect.fn("GitManager.rememberPrLookupGitState", {
     attributes: routineSpan,
   })(function* <E>(
     cwd: string,
@@ -2231,7 +2250,7 @@ export const make = Effect.gen(function* () {
         remembered !== undefined &&
         now - remembered.readAtMs < Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL)
       ) {
-        return remembered.value;
+        return remembered;
       }
       const epoch = prLookupEpoch(cwd);
       const memoized = getMemoized?.();
@@ -2240,7 +2259,7 @@ export const make = Effect.gen(function* () {
         (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
       if (useMemoized) {
         storeRememberedPrLookupGitState(entryKey, cwd, epoch, memoized.readAtMs, memoized.value);
-        return memoized.value;
+        return memoized;
       }
       if (!fresh) {
         const background = yield* GitVcsDriver.BackgroundGitWork;
@@ -2253,17 +2272,24 @@ export const make = Effect.gen(function* () {
             if (existingFlight !== undefined) {
               return {
                 _tag: "joined" as const,
-                value: yield* restore(Deferred.await(existingFlight)),
+                entry: yield* restore(Deferred.await(existingFlight)),
               };
             }
-            const flight = Deferred.makeUnsafe<Option.Option<string | null>>();
+            const flight = Deferred.makeUnsafe<Option.Option<RememberedPrLookupValue>>();
             inFlightPrLookupGitStateByKey.set(flightKey, flight);
-            let completedValue: Option.Option<string | null> = Option.none();
-            const value = yield* restore(withBackgroundPermit(read)).pipe(
+            let completedEntry: Option.Option<RememberedPrLookupValue> = Option.none();
+            const entry = yield* restore(withBackgroundPermit(read)).pipe(
+              Effect.map((loaded): RememberedPrLookupValue => ({ readAtMs: now, value: loaded })),
               Effect.tap((loaded) =>
                 Effect.sync(() => {
-                  completedValue = Option.some(loaded);
-                  storeRememberedPrLookupGitState(entryKey, cwd, epoch, now, loaded);
+                  completedEntry = Option.some(loaded);
+                  storeRememberedPrLookupGitState(
+                    entryKey,
+                    cwd,
+                    epoch,
+                    loaded.readAtMs,
+                    loaded.value,
+                  );
                 }),
               ),
               Effect.ensuring(
@@ -2271,26 +2297,37 @@ export const make = Effect.gen(function* () {
                   if (inFlightPrLookupGitStateByKey.get(flightKey) === flight) {
                     inFlightPrLookupGitStateByKey.delete(flightKey);
                   }
-                  return Deferred.succeed(flight, completedValue).pipe(Effect.asVoid);
+                  return Deferred.succeed(flight, completedEntry).pipe(Effect.asVoid);
                 }),
               ),
             );
-            return { _tag: "loaded" as const, value };
+            return { _tag: "loaded" as const, entry };
           }),
         );
         if (outcome._tag === "loaded") {
-          return outcome.value;
+          return outcome.entry;
         }
-        if (Option.isSome(outcome.value)) {
-          return outcome.value.value;
+        if (Option.isSome(outcome.entry)) {
+          return outcome.entry.value;
         }
         continue;
       }
       const value = yield* withBackgroundPermit(read);
-      storeRememberedPrLookupGitState(entryKey, cwd, epoch, now, value);
-      return value;
+      const loaded: RememberedPrLookupValue = { readAtMs: now, value };
+      storeRememberedPrLookupGitState(entryKey, cwd, epoch, loaded.readAtMs, loaded.value);
+      return loaded;
     }
   });
+  const rememberPrLookupGitState = <E>(
+    cwd: string,
+    key: string,
+    fresh: boolean,
+    read: Effect.Effect<string | null, E>,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
+  ) =>
+    rememberPrLookupGitStateEntry(cwd, key, fresh, read, getMemoized).pipe(
+      Effect.map((entry) => entry.value),
+    );
   const readAllLocalBranchRefs = (cwd: string) =>
     rememberPrLookupGitState(
       cwd,
@@ -2332,6 +2369,112 @@ export const make = Effect.gen(function* () {
                   .join("\n"),
           ),
         ),
+    );
+  const readAllBranchRemoteConfigs = (cwd: string) =>
+    gitCore
+      .execute({
+        operation: "GitManager.branchPullRequest.branchRemoteConfigs",
+        cwd,
+        args: ["config", "-z", "--get-regexp", "^branch\\..*\\.(remote|merge)$"],
+        allowNonZeroExit: true,
+        routine: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.exitCode > 1 || result.stdoutTruncated ? null : result.stdout,
+        ),
+      );
+  const invalidateDriftedBranchRemoteBatch = (
+    cwd: string,
+    key: string,
+    value: string | null,
+    readAtMs: number,
+  ) => {
+    const batchKey = `${cwd}\u0000branchRemoteConfigs`;
+    const cachedBatch = prLookupGitStateByKey.get(batchKey);
+    if (
+      cachedBatch !== undefined &&
+      cachedBatch.readAtMs <= readAtMs &&
+      cachedBatch.value !== null &&
+      findBranchRemoteConfigValue(cachedBatch.value, key) !== value
+    ) {
+      prLookupGitStateByKey.delete(batchKey);
+    }
+  };
+  // Shares the enclosing lookupBranchPullRequest / resolvePrLookupRepositoryIdentity span.
+  const readRememberedBranchRemoteConfigEntry = Effect.fnUntraced(function* (
+    cwd: string,
+    key: string,
+    fresh: boolean,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
+  ) {
+    const singleKey = `${cwd}\u0000config\u0000${key}`;
+    const batchKey = `${cwd}\u0000branchRemoteConfigs`;
+    const readSingle = () =>
+      rememberPrLookupGitStateEntry(
+        cwd,
+        `config\u0000${key}`,
+        fresh,
+        gitCore.readConfigValue(cwd, key),
+        getMemoized,
+      );
+    if (fresh) {
+      const freshEntry = yield* readSingle();
+      invalidateDriftedBranchRemoteBatch(cwd, key, freshEntry.value, freshEntry.readAtMs);
+      return freshEntry;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const ttlMs = Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL);
+    const cachedSingle = prLookupGitStateByKey.get(singleKey);
+    const validSingle =
+      cachedSingle !== undefined && now - cachedSingle.readAtMs < ttlMs ? cachedSingle : undefined;
+    const cachedBatch = prLookupGitStateByKey.get(batchKey);
+    const validBatch =
+      cachedBatch !== undefined && cachedBatch.value !== null && now - cachedBatch.readAtMs < ttlMs
+        ? { readAtMs: cachedBatch.readAtMs, value: cachedBatch.value }
+        : undefined;
+    const memoized = getMemoized?.();
+    if (
+      validSingle !== undefined &&
+      (validBatch === undefined || validSingle.readAtMs >= validBatch.readAtMs) &&
+      (memoized === undefined || validSingle.readAtMs >= memoized.readAtMs)
+    ) {
+      return validSingle;
+    }
+    if (
+      validBatch !== undefined &&
+      (memoized === undefined || validBatch.readAtMs >= memoized.readAtMs)
+    ) {
+      return {
+        readAtMs: validBatch.readAtMs,
+        value: findBranchRemoteConfigValue(validBatch.value, key),
+      } satisfies RememberedPrLookupValue;
+    }
+    if (memoized !== undefined) {
+      return yield* readSingle();
+    }
+    const allConfigs = yield* rememberPrLookupGitStateEntry(
+      cwd,
+      "branchRemoteConfigs",
+      false,
+      readAllBranchRemoteConfigs(cwd),
+    );
+    if (allConfigs.value === null) {
+      return yield* readSingle();
+    }
+    return {
+      readAtMs: allConfigs.readAtMs,
+      value: findBranchRemoteConfigValue(allConfigs.value, key),
+    } satisfies RememberedPrLookupValue;
+  });
+  const readRememberedBranchRemoteConfig = (
+    cwd: string,
+    key: string,
+    fresh: boolean,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
+  ) =>
+    readRememberedBranchRemoteConfigEntry(cwd, key, fresh, getMemoized).pipe(
+      Effect.map((entry) => entry.value),
     );
   const prLookupCacheKey = (
     cwd: string,
@@ -2752,18 +2895,44 @@ export const make = Effect.gen(function* () {
         const cached = shared.configValues.get(key);
         if (cached !== undefined) return Effect.succeed(cached.value);
       }
-      return Clock.currentTimeMillis.pipe(
-        Effect.flatMap((readAtMs) =>
-          gitCore.readConfigValue(cwd, key).pipe(
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.configValues.set(key, { readAtMs, value });
-                }
-              }),
-            ),
-          ),
+      const reuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+      const readEntry = reuseRemembered
+        ? isBranchRemoteOrMergeConfigKey(key)
+          ? readRememberedBranchRemoteConfigEntry(cwd, key, false)
+          : rememberPrLookupGitStateEntry(
+              cwd,
+              `config\u0000${key}`,
+              false,
+              gitCore.readConfigValue(cwd, key),
+            )
+        : Effect.zipWith(
+            Clock.currentTimeMillis,
+            gitCore.readConfigValue(cwd, key),
+            (readAtMs, value): RememberedPrLookupValue => ({ readAtMs, value }),
+          );
+      return readEntry.pipe(
+        Effect.tap((entry) =>
+          Effect.sync(() => {
+            if (!reuseRemembered) {
+              const singleKey = `${cwd}\u0000config\u0000${key}`;
+              const cachedSingle = prLookupGitStateByKey.get(singleKey);
+              if (
+                cachedSingle !== undefined &&
+                cachedSingle.readAtMs <= entry.readAtMs &&
+                cachedSingle.value !== entry.value
+              ) {
+                prLookupGitStateByKey.delete(singleKey);
+              }
+              if (isBranchRemoteOrMergeConfigKey(key)) {
+                invalidateDriftedBranchRemoteBatch(cwd, key, entry.value, entry.readAtMs);
+              }
+            }
+            if (isActivePrLookupGitReads(shared, cwd)) {
+              shared.configValues.set(key, entry);
+            }
+          }),
         ),
+        Effect.map((entry) => entry.value),
       );
     });
   const readLookupRemoteUrl = (cwd: string, remoteName: string) =>
@@ -2772,18 +2941,39 @@ export const make = Effect.gen(function* () {
         const cached = shared.remoteUrls.get(remoteName);
         if (cached !== undefined) return Effect.succeed(cached.value);
       }
-      return Clock.currentTimeMillis.pipe(
-        Effect.flatMap((readAtMs) =>
-          readRemoteUrl(cwd, remoteName).pipe(
-            Effect.tap((remoteUrl) =>
-              Effect.sync(() => {
-                if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.remoteUrls.set(remoteName, { readAtMs, value: remoteUrl });
-                }
-              }),
-            ),
-          ),
+      const reuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+      const readEntry = reuseRemembered
+        ? rememberPrLookupGitStateEntry(
+            cwd,
+            `remoteUrl\u0000${remoteName}`,
+            false,
+            readRemoteUrl(cwd, remoteName),
+          )
+        : Effect.zipWith(
+            Clock.currentTimeMillis,
+            readRemoteUrl(cwd, remoteName),
+            (readAtMs, value): RememberedPrLookupValue => ({ readAtMs, value }),
+          );
+      return readEntry.pipe(
+        Effect.tap((entry) =>
+          Effect.sync(() => {
+            if (!reuseRemembered) {
+              const urlKey = `${cwd}\u0000remoteUrl\u0000${remoteName}`;
+              const cachedUrl = prLookupGitStateByKey.get(urlKey);
+              if (
+                cachedUrl !== undefined &&
+                cachedUrl.readAtMs <= entry.readAtMs &&
+                cachedUrl.value !== entry.value
+              ) {
+                prLookupGitStateByKey.delete(urlKey);
+              }
+            }
+            if (isActivePrLookupGitReads(shared, cwd)) {
+              shared.remoteUrls.set(remoteName, entry);
+            }
+          }),
         ),
+        Effect.map((entry) => entry.value),
       );
     });
 
@@ -3363,7 +3553,7 @@ export const make = Effect.gen(function* () {
         `branch.${headContext.localBranch}.remote`,
       );
       if (configuredRemote !== null && configuredRemote !== ".") {
-        const configuredMerge = yield* gitCore.readConfigValue(
+        const configuredMerge = yield* readLookupConfigValue(
           cwd,
           `branch.${headContext.localBranch}.merge`,
         );
@@ -4829,13 +5019,17 @@ export const make = Effect.gen(function* () {
       isActivePrLookupGitReads(shared, cwd) && !shared.queriedProvider;
     const readConfig = (key: string) =>
       Effect.flatMap(prLookupGitReads, (shared) =>
-        rememberPrLookupGitState(
-          cwd,
-          `config\u0000${key}`,
-          fresh,
-          gitCore.readConfigValue(cwd, key),
-          () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
-        ),
+        isBranchRemoteOrMergeConfigKey(key)
+          ? readRememberedBranchRemoteConfig(cwd, key, fresh, () =>
+              canReuseMemo(shared) ? shared.configValues.get(key) : undefined,
+            )
+          : rememberPrLookupGitState(
+              cwd,
+              `config\u0000${key}`,
+              fresh,
+              gitCore.readConfigValue(cwd, key),
+              () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
+            ),
       ).pipe(Effect.orElseSucceed(() => null));
     const readRemoteUrlKey = (remoteName: string | null) =>
       remoteName === null

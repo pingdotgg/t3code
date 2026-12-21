@@ -67,7 +67,6 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
   serverGitConfigEnv,
@@ -90,28 +89,6 @@ import {
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-
-const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
-
-function filterPrivateCheckpointRefs(stdout: string): string {
-  if (!stdout.includes(CHECKPOINT_REFS_PREFIX_SLASH)) {
-    return stdout;
-  }
-  const hasTrailingNewline = stdout.endsWith("\n");
-  const lines = (hasTrailingNewline ? stdout.slice(0, -1) : stdout).split("\n");
-  const kept: Array<string> = [];
-  for (const line of lines) {
-    const spaceIndex = line.indexOf(" ");
-    if (spaceIndex !== -1 && line.slice(spaceIndex + 1).startsWith(CHECKPOINT_REFS_PREFIX_SLASH)) {
-      continue;
-    }
-    kept.push(line);
-  }
-  if (kept.length === 0) {
-    return "";
-  }
-  return hasTrailingNewline ? `${kept.join("\n")}\n` : kept.join("\n");
-}
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
@@ -3235,32 +3212,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readBranchPickerRefs = Effect.fn("GitVcsDriver.readBranchPickerRefs")(
     function* (cwd: string) {
       if (!(yield* fileSystem.exists(cwd))) return null;
-      const result = yield* executeGit(
-        "GitVcsDriver.readBranchPickerRefs",
-        cwd,
-        ["show-ref", "--head"],
-        {
-          allowNonZeroExit: true,
-          maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
-        },
+      const [refsResult, symbolicHead] = yield* Effect.all(
+        [
+          executeGit(
+            "GitVcsDriver.readBranchPickerRefs",
+            cwd,
+            [
+              "for-each-ref",
+              "--format=%(objectname) %(refname) %(symref)",
+              "refs/heads",
+              "refs/remotes",
+              "refs/tags",
+            ],
+            {
+              allowNonZeroExit: true,
+              maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
+            },
+          ),
+          executeGit(
+            "GitVcsDriver.readBranchPickerRefs",
+            cwd,
+            ["symbolic-ref", "--quiet", "HEAD"],
+            { allowNonZeroExit: true },
+          ),
+        ],
+        { concurrency: 2 },
       );
-      if (result.exitCode !== 0 || result.stdoutTruncated) return null;
-      const visibleRefs = filterPrivateCheckpointRefs(result.stdout);
-      const symbolicHead = yield* executeGit(
-        "GitVcsDriver.readBranchPickerRefs",
-        cwd,
-        ["symbolic-ref", "--quiet", "HEAD"],
-        { allowNonZeroExit: true },
-      );
+      if (refsResult.exitCode !== 0 || refsResult.stdoutTruncated) return null;
       // Exit 1 means detached HEAD; other failures require a full status read.
       if (symbolicHead.exitCode !== 0 && symbolicHead.exitCode !== 1) return null;
+      let detachedHeadOid = "";
+      if (symbolicHead.exitCode === 1) {
+        const detachedHead = yield* executeGit(
+          "GitVcsDriver.readBranchPickerRefs",
+          cwd,
+          ["rev-parse", "--verify", "--quiet", "HEAD"],
+          { allowNonZeroExit: true },
+        );
+        if (detachedHead.exitCode !== 0) return null;
+        detachedHeadOid = detachedHead.stdout;
+      } else if (refsResult.stdout.length === 0) {
+        return null;
+      }
       // Deepening a shallow clone changes ancestry without moving refs.
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const shallowPath = path.join(gitCommonDir, "shallow");
       const shallow = (yield* fileSystem.exists(shallowPath))
         ? yield* fileSystem.readFileString(shallowPath)
         : "";
-      return `${visibleRefs}\0${symbolicHead.stdout}\0${shallow}`;
+      return `${refsResult.stdout}\0${symbolicHead.stdout}\0${detachedHeadOid}\0${shallow}`;
     },
     Effect.orElseSucceed(() => null),
   );

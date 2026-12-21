@@ -2032,14 +2032,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "feature/concurrent-3",
           "feature/concurrent-4",
         ] as const;
+        const localBranches = ["feature/concurrent-local-1", "feature/concurrent-local-2"] as const;
         for (const branch of branches) {
           yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
         }
+        for (const branch of localBranches) {
+          yield* runGit(cwd, ["branch", branch, "HEAD"]);
+          yield* runGit(cwd, ["config", `branch.${branch}.remote`, "origin"]);
+          yield* runGit(cwd, ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
+        }
+        yield* runGit(cwd, ["update-ref", `refs/remotes/origin/${localBranches[0]}`, "HEAD"]);
+        yield* runGit(cwd, ["branch", "feature/concurrent-local-3", "HEAD"]);
+        yield* runGit(cwd, ["branch", "feature/concurrent-local-4", "HEAD"]);
+        yield* runGit(cwd, ["remote", "add", "fork", "git@github.com:fork-owner/repo.git"]);
 
+        const allBranches = [...branches, ...localBranches] as const;
         const { manager } = yield* makeManager({
           providerScenario: {
             prListByHeadSelector: Object.fromEntries(
-              branches.map((branch, index) => [
+              allBranches.map((branch, index) => [
                 branch,
                 [
                   {
@@ -2059,7 +2070,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
         const { tracer, spanCount } = makeRoutineSpanRecorder();
         const results = yield* Effect.forEach(
-          branches,
+          allBranches,
           (branch) => manager.branchPullRequest({ cwd, branch }),
           { concurrency: "unbounded" },
         ).pipe(
@@ -2067,10 +2078,72 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.withTracer(tracer),
         );
 
-        expect(results.map((pullRequest) => pullRequest?.number)).toEqual([401, 402, 403, 404]);
+        expect(results.map((pullRequest) => pullRequest?.number)).toEqual([
+          401, 402, 403, 404, 405, 406,
+        ]);
         expect(spanCount("GitManager.branchPullRequest.remotes")).toBe(1);
         expect(spanCount("GitManager.branchPullRequest.remoteTrackingRefs")).toBe(1);
         expect(spanCount("GitVcsDriver.resolveDefaultBranchName")).toBe(1);
+        expect(spanCount("GitManager.branchPullRequest.branchRemoteConfigs")).toBe(1);
+        expect(spanCount("GitManager.readRemoteUrl")).toBe(1);
+        expect(spanCount("GitVcsDriver.readConfigValue")).toBe(0);
+
+        // Changing branch.<name>.remote invalidates cached branchRemoteConfigs on freshGitState
+        // and invalidateStatus.
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd, branch: "feature/concurrent-local-3" })
+            .pipe(
+              Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+              Effect.withTracer(tracer),
+            ),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.branchRemoteConfigs")).toBe(1);
+        expect(spanCount("GitVcsDriver.readConfigValue")).toBe(0);
+
+        yield* runGit(cwd, ["config", "branch.feature/concurrent-local-3.remote", "fork"]);
+        yield* manager
+          .branchPullRequest({ cwd, branch: "feature/concurrent-local-3" }, { freshGitState: true })
+          .pipe(Effect.withTracer(tracer));
+        expect(spanCount("GitVcsDriver.readConfigValue")).toBe(3);
+
+        expect(
+          yield* manager
+            .branchPullRequest({ cwd, branch: "feature/concurrent-local-4" })
+            .pipe(
+              Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+              Effect.withTracer(tracer),
+            ),
+        ).toBeNull();
+        expect(spanCount("GitManager.branchPullRequest.branchRemoteConfigs")).toBe(2);
+
+        // Refreshing a branch whose remote config drifted invalidates branchRemoteConfigs in
+        // readLookupConfigValue even when resolvePrLookupRepositoryIdentity receives
+        // remoteNameOverride and skips reading branch.<name>.remote.
+        yield* runGit(cwd, ["config", "branch.feature/concurrent-local-3.remote", "origin"]);
+        yield* manager
+          .branchPullRequest(
+            { cwd, branch: "feature/concurrent-local-3" },
+            { refresh: true, freshGitState: true },
+          )
+          .pipe(Effect.withTracer(tracer));
+        yield* manager
+          .branchPullRequest({ cwd, branch: "feature/concurrent-local-4" }, { refresh: false })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.withTracer(tracer),
+          );
+        expect(spanCount("GitManager.branchPullRequest.branchRemoteConfigs")).toBe(3);
+
+        yield* runGit(cwd, ["config", "branch.feature/concurrent-local-4.remote", "fork"]);
+        yield* manager.invalidateStatus(cwd);
+        yield* manager
+          .branchPullRequest({ cwd, branch: "feature/concurrent-local-4" })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.withTracer(tracer),
+          );
+        expect(spanCount("GitManager.branchPullRequest.branchRemoteConfigs")).toBe(4);
       }),
   );
 
@@ -2227,6 +2300,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         });
 
         // Warm remotes, branchRef, and defaultBranch without populating remoteUrl\0origin.
+        yield* manager.localStatus({ cwd });
         const bgPrep = yield* manager
           .branchPullRequest({ cwd, branch: "feature/cached-bg" }, { confirmTerminal: false })
           .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
@@ -2246,6 +2320,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* Queue.takeN(started, foregroundBranches.length)).toSorted()).toEqual([
           ...foregroundBranches,
         ]);
+
+        // Expire the 5s localStatusGitReads handoff while keeping the 5m prLookupGitStateByKey
+        // entries warm, so bgLookup actually blocks on branchPrLookups for remoteUrl\0origin.
+        yield* TestClock.adjust("6 seconds");
 
         // bgLookup blocks on branchPrLookups as the background flight leader for remoteUrl\0origin
         // while fgFibers hold all four permits.
