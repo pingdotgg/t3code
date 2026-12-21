@@ -592,6 +592,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     textView.textContainer.lineFragmentPadding = 0
     // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
     textView.keyboardDismissMode = .none
+    if #available(iOS 17.0, *) {
+      // UIKit puts an inline prediction into the text storage before the user accepts it, and
+      // no public API tells it apart from typed text, so the draft would send it.
+      textView.inlinePredictionType = .no
+    }
     textView.alwaysBounceVertical = false
     textView.showsVerticalScrollIndicator = true
     textView.adjustsFontForContentSizeCategory = true

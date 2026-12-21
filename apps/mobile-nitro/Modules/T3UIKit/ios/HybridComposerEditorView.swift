@@ -531,6 +531,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     textView.showsVerticalScrollIndicator = true
     // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
     textView.keyboardDismissMode = .none
+    // UIKit puts an inline prediction into the text storage before the user accepts it, and no
+    // public API tells it apart from typed text, so the draft would send it.
+    textView.inlinePredictionType = .no
     if #available(iOS 26.0, *) {
       // UIKit can attach a nearby bar's scroll edge effect to this text view; its backdrop then
       // draws over the typed text while the caret stays visible.
