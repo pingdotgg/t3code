@@ -33,9 +33,13 @@ const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) 
 const OFFERS_NO_LINKS_ATOM = Atom.make(false).pipe(
   Atom.withLabel("mobile-peer-links:offered:none"),
 );
-const EMPTY_IDENTITIES_ATOM = Atom.make<
-  ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>
->([]).pipe(Atom.withLabel("mobile-peer-links:identities:empty"));
+type EnvironmentIdentities = ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}>;
+const EMPTY_IDENTITIES_ATOM = Atom.make<EnvironmentIdentities>([]).pipe(
+  Atom.withLabel("mobile-peer-links:identities:empty"),
+);
 const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pipe(
   Atom.withLabel("mobile-peer-links:connected:empty"),
 );
@@ -54,7 +58,6 @@ export function useLinkedEnvironments(
     environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
   );
   const queried = offered ? environmentId : null;
-  const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
@@ -80,13 +83,26 @@ export function useLinkedEnvironments(
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
-  const linkRows = links.data?.links;
+  const linkRows = offered ? links.data?.links : undefined;
+  // Select only the linked machines' local names, as a primitive, so unrelated catalog changes do not re-render callers.
+  const localNames = useAtomValue(
+    linkRows && linkRows.length > 0 ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM,
+    (identities) =>
+      JSON.stringify(
+        identities.filter((identity) =>
+          linkRows?.some((link) => link.environmentId === identity.environmentId),
+        ),
+      ),
+  );
   return useMemo(
     () =>
-      offered && linkRows && linkRows.length > 0
-        ? linkedEnvironmentNames({ links: linkRows, environments: identities })
+      linkRows && linkRows.length > 0
+        ? linkedEnvironmentNames({
+            links: linkRows,
+            environments: JSON.parse(localNames) as EnvironmentIdentities,
+          })
         : EMPTY_LINKED_ENVIRONMENTS,
-    [identities, linkRows, offered],
+    [linkRows, localNames],
   );
 }
 

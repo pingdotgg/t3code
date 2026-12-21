@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
+  linkedEnvironmentName,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
@@ -95,8 +96,11 @@ export function useLinkedEnvironmentLabel(
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [targetEnvironmentId]);
   }, [registry, queried, targetEnvironmentId]);
   if (!active) return undefined;
-  const entry = links.data?.links.findLast((link) => link.environmentId === targetEnvironmentId);
-  return entry === undefined ? undefined : (localLabel ?? entry.label);
+  return linkedEnvironmentName({
+    links: links.data?.links ?? [],
+    environmentId: targetEnvironmentId,
+    localLabel,
+  });
 }
 
 export function usePeerLinkHosts() {
