@@ -531,23 +531,115 @@ const startsLine = (node: Node) =>
     (node as Element).hasAttribute("data-language") ||
     (node as Element).classList.contains("chat-markdown-table-container"));
 
+const INLINE_RUN_MARKERS = new Map([
+  ["STRONG", "**"],
+  ["B", "**"],
+  ["EM", "*"],
+  ["I", "*"],
+  ["DEL", "~~"],
+  ["S", "~~"],
+]);
+
+function serializeInlineCode(content: string, inTableCell: boolean): string {
+  if (!content) return "";
+  if (inTableCell && content.includes("|")) {
+    // GFM consumes one backslash before a pipe in code. An odd literal run would
+    // make the escaped pipe a column break, so put just that pipe between spans.
+    const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
+    return protectVerbatim(
+      spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
+    );
+  }
+  return protectVerbatim(wrapInlineCode(content));
+}
+
+function isIgnorableChild(node: Node, inTableCell: boolean): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return !(node.textContent ?? "");
+  if (node.nodeType !== Node.ELEMENT_NODE) return true;
+  const element = node as Element;
+  if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE)) {
+    return true;
+  }
+  if (
+    element.hasAttribute("data-markdown-details") ||
+    element.getAttribute("data-markdown-copy") !== null
+  ) {
+    return false;
+  }
+  return (
+    isSkippedElement(element, inTableCell) ||
+    (element.tagName === "CODE" && !(element.textContent ?? ""))
+  );
+}
+
+function inlineRunMarker(node: Node): string | null {
+  if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  const element = node as Element;
+  if (
+    element.hasAttribute("data-markdown-details") ||
+    element.getAttribute("data-markdown-copy") !== null
+  ) {
+    return null;
+  }
+  if (element.tagName === "CODE") {
+    return isBlockCodeElement(element, element.textContent ?? "") ? null : "`";
+  }
+  return INLINE_RUN_MARKERS.get(element.tagName) ?? null;
+}
+
 function serializeChildren(node: Node, inTableCell = false, following = ""): string {
+  return serializeNodes(node.childNodes, inTableCell, following);
+}
+
+function serializeNodes(nodes: Iterable<Node>, inTableCell = false, following = ""): string {
+  const groups: Array<
+    { kind: "node"; node: Node } | { kind: "run"; marker: string; nodes: Element[] }
+  > = [];
+  for (const child of nodes) {
+    if (isIgnorableChild(child, inTableCell)) continue;
+    const marker = inlineRunMarker(child);
+    const previous = groups.at(-1);
+    if (marker && previous?.kind === "run" && previous.marker === marker) {
+      previous.nodes.push(child as Element);
+    } else if (marker) {
+      groups.push({ kind: "run", marker, nodes: [child as Element] });
+    } else {
+      groups.push({ kind: "node", node: child });
+    }
+  }
+
   // A bare URL can absorb the next link or emphasis marker. Serialize right to left
   // so Words sees the actual Markdown that follows, without reserializing siblings.
   const parts: string[] = [];
-  for (let i = node.childNodes.length - 1; i >= 0; i--) {
-    const child = node.childNodes[i]!;
-    const next = serializeNode(child, inTableCell, following);
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i]!;
+    const next =
+      group.kind === "node"
+        ? serializeNode(group.node, inTableCell, following)
+        : group.marker === "`"
+          ? serializeInlineCode(
+              group.nodes.map((element) => element.textContent ?? "").join(""),
+              inTableCell,
+            )
+          : wrapInlineMarker(
+              serializeNodes(
+                group.nodes.flatMap((element) => [...element.childNodes]),
+                inTableCell,
+              ),
+              group.marker,
+            );
     parts.push(next);
     if (!next) continue;
-    if (startsLine(child)) following = "";
+    if (group.kind === "node" && startsLine(group.node)) following = "";
     else following = /[ \t\r\n</]/.test(next) ? next : next + following;
   }
 
   let out = "";
-  for (const child of node.childNodes) {
+  for (const group of groups) {
     const next = parts.pop()!;
-    if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
+    if (next && out && !out.endsWith("\n") && group.kind === "node" && startsLine(group.node)) {
+      out += "\n\n";
+    }
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
       let backslashes = 0;
@@ -623,15 +715,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       if (isBlockCodeElement(element, content)) {
         return protectVerbatim(escapeTablePipes(content, inTableCell));
       }
-      if (inTableCell && content.includes("|")) {
-        // GFM consumes one backslash before a pipe in code. An odd literal run would
-        // make the escaped pipe a column break, so put just that pipe between spans.
-        const spans = content.split(/(?<=(?:^|[^\\])(?:\\\\)*\\)\|/);
-        return protectVerbatim(
-          spans.map((span) => span && wrapInlineCode(escapeTablePipes(span, true))).join("\\|"),
-        );
-      }
-      return protectVerbatim(wrapInlineCode(content));
+      return serializeInlineCode(content, inTableCell);
     }
     case "SUP":
     case "SUB": {
