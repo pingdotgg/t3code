@@ -17,13 +17,15 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
-const CHECKOUT_COMMAND = /^(?:gt\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
 // Forgejo and Gitea run on any hostname, possibly mounted below a path.
 const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+(?:\/[^/]+)+)\/commit\/([0-9a-f]+)\/?$/iu;
+// Forgejo reserves `-` as a repository name, and GitLab ends a project path with `/-/commit/`.
+const COMMIT_PATH =
+  /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
 
@@ -115,6 +117,8 @@ export const definition = defineSourceControl({
   },
   changeRequestActions: new Set([
     "merge",
+    "ready",
+    "draft",
     "close",
     "reopen",
     "update-branch",

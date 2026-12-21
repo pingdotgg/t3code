@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 import {
@@ -12,17 +15,32 @@ import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 
 import { configuredHostedAppUrl } from "../../hostedPairing";
-import { useThreadRefs, useThreadShell } from "../../state/entities";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
+import { useThreadRefs } from "../../state/entities";
+import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentThreadShells } from "../../state/threads";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title;
+const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.projectId;
+
+function useThreadLinkShellSummary(ref: ScopedThreadRef | null) {
+  const shellAtom =
+    ref === null ? NO_THREAD_SHELL : environmentThreadShells.quietThreadShellAtom(ref);
+  const title = useAtomValue(shellAtom, selectShellTitle);
+  const projectId = useAtomValue(shellAtom, selectShellProjectId);
+  return title === null ? null : { title, projectId };
+}
 
 /** `label` is the link's written text; an autolink has none. */
 export function MarkdownThreadLink(props: {
@@ -39,16 +57,14 @@ export function MarkdownThreadLink(props: {
   const panelRef = props.threadRef ?? null;
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
-  const written = useThreadShell(writtenRef);
-  const saved = useEnvironmentIdentities().some(
-    (environment) => environment.environmentId === writtenRef.environmentId,
-  );
-  const connected = useConnectedEnvironmentIds().includes(writtenRef.environmentId);
+  const written = useThreadLinkShellSummary(writtenRef);
+  const saved = useEnvironmentSaved(writtenRef.environmentId);
+  const connected = useEnvironmentConnected(writtenRef.environmentId);
   // A thread on a machine this client is not connected to still reads through the one that links to it.
-  const linkedLabel = useLinkedEnvironments(
+  const linkedLabel = useLinkedEnvironmentLabel(
     connected || writtenRef.environmentId === props.environmentId ? null : props.environmentId,
     writtenRef.environmentId,
-  ).get(writtenRef.environmentId);
+  );
   // A shell cached from an earlier connection does not make the thread open there now.
   const linked =
     resolveLinkedThreadOpen({
@@ -83,11 +99,11 @@ export function MarkdownThreadLink(props: {
         refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
       )
     : null;
-  const remote = useThreadShell(remoteRef);
+  const remote = useThreadLinkShellSummary(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
-    const title = knownTitle ?? gt("Thread on {label}", { label: linkedLabel });
+    const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
     return (
       <SharedTooltipTrigger
         render={
@@ -114,14 +130,14 @@ export function MarkdownThreadLink(props: {
                 )}
               />
             }
-            aria-label={gt("Thread, {title}", { title })}
+            aria-label={gt`Thread, ${{ title }}`}
             data-markdown-copy={formatHostedThreadLink(writtenRef, title, configuredHostedAppUrl())}
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
           </ContextChip>
         }
-        label={gt("Read the thread on {label}", { label: linkedLabel })}
+        label={gt`Read the thread on ${{ label: linkedLabel }}`}
       />
     );
   }
@@ -130,7 +146,7 @@ export function MarkdownThreadLink(props: {
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
   const ref = resolved?.ref ?? writtenRef;
-  const title = resolved?.metadata.title.trim() || props.label || gt("Thread");
+  const title = resolved?.metadata.title.trim() || props.label || gt`Thread`;
   return (
     <ThreadContextChip
       record={{ ...ref, title }}

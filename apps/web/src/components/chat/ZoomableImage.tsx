@@ -15,31 +15,36 @@ import {
   windowControlsOverlayHeight,
 } from "../../lib/windowControlsOverlay";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { AttachmentImage } from "../media/AttachmentImage";
+import { cancelDetachedImage } from "../media/cancelDetachedImage";
+import { isPressMove } from "~/lib/pressPointer";
 
 const MAX_ZOOM = 8;
 
 // Subtract the caption strip, matching dialog CSS's --native-titlebar-height.
-function readViewerSize() {
-  return { width: window.innerWidth, height: window.innerHeight - windowControlsOverlayHeight() };
+function readViewerSize(view: Window) {
+  return { width: view.innerWidth, height: view.innerHeight - windowControlsOverlayHeight(view) };
 }
 
-let viewerSize: ReturnType<typeof readViewerSize> | null = null;
+const viewerSizes = new WeakMap<Window, ReturnType<typeof readViewerSize>>();
 
 // Cached so an unchanged size keeps its identity: a new one resets the zoom.
-function getViewerSize() {
-  const next = readViewerSize();
-  if (next.width !== viewerSize?.width || next.height !== viewerSize.height) viewerSize = next;
-  return viewerSize;
+function getViewerSize(view: Window) {
+  const next = readViewerSize(view);
+  const viewerSize = viewerSizes.get(view);
+  if (next.width === viewerSize?.width && next.height === viewerSize.height) return viewerSize;
+  viewerSizes.set(view, next);
+  return next;
 }
 
-function subscribeViewerSize(onChange: () => void) {
-  window.addEventListener("resize", onChange);
+function subscribeViewerSize(view: Window, onChange: () => void) {
+  view.addEventListener("resize", onChange);
   // Fullscreen caption-strip changes may not emit resize.
-  const stopOverlayListener = onWindowControlsOverlayGeometryChange(onChange);
+  const stopOverlayListener = onWindowControlsOverlayGeometryChange(onChange, view);
   return () => {
-    window.removeEventListener("resize", onChange);
+    view.removeEventListener("resize", onChange);
     stopOverlayListener();
   };
 }
@@ -69,8 +74,13 @@ export function ZoomableImage({
 }) {
   const gt = useGT();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
-  const viewerSize = useSyncExternalStore(subscribeViewerSize, getViewerSize);
+  const view = useOwnerWindow();
+  const viewerSize = useSyncExternalStore(
+    (onChange) => subscribeViewerSize(view, onChange),
+    () => getViewerSize(view),
+  );
   const [zoomState, setZoom] = useState(1);
   const zoom = overlay ? 1 : zoomState;
   // A resized viewer refits the image.
@@ -81,6 +91,7 @@ export function ZoomableImage({
   }
   const dragRef = useRef<{
     pointerId: number;
+    pointerType: string;
     x: number;
     y: number;
     left: number;
@@ -88,7 +99,12 @@ export function ZoomableImage({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const maxHeight = Math.max(1, Math.min(viewerSize.height * 0.86, viewerSize.height - 160));
+  // In short windows, move the image down to make room for the toolbar without shrinking it as much.
+  const toolbarSpace = overlay && viewerSize.width < 768 ? 128 : 0;
+  const availableHeight = viewerSize.height - 160 - toolbarSpace;
+  const toolbarOffset = Math.min(toolbarSpace, Math.max(0, 100 - availableHeight));
+  const fittedHeight = Math.min(viewerSize.height * 0.86, availableHeight + toolbarOffset);
+  const maxHeight = Math.max(1, fittedHeight);
   // A vector scales without loss, and an SVG without width and height reports a tiny default size.
   const fit = Math.min(
     mimeType === "image/svg+xml" ? Infinity : 1,
@@ -152,6 +168,7 @@ export function ZoomableImage({
 
   const attachViewport = (viewport: HTMLDivElement) => {
     viewportRef.current = viewport;
+    setMounted(true);
     // Trackpad pinch arrives as a ctrlKey wheel; plain wheels pan through native overflow scrolling.
     // React's onWheel is passive and cannot stop the browser's own page zoom.
     const wheel = (event: WheelEvent) => {
@@ -173,14 +190,12 @@ export function ZoomableImage({
   };
 
   return (
-    <div className={cn("min-w-0", overlay && "relative")}>
+    <div className={cn("min-w-0", overlay && "relative")} style={{ marginTop: toolbarOffset }}>
       <div
         ref={attachViewport}
         role="region"
-        aria-label={gt("{name}, zoomable image", { name })}
-        aria-description={gt(
-          "Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.",
-        )}
+        aria-label={gt`${{ name }}, zoomable image`}
+        aria-description={gt`Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.`}
         tabIndex={0}
         className="max-w-[var(--media-width)] overflow-auto overscroll-contain rounded-lg bg-background shadow-2xl ring-1 ring-border/70 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
         style={{
@@ -223,6 +238,7 @@ export function ZoomableImage({
             return;
           dragRef.current = {
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             x: event.clientX,
             y: event.clientY,
             left: viewport.scrollLeft,
@@ -233,7 +249,7 @@ export function ZoomableImage({
         }}
         onPointerMove={(event) => {
           const drag = dragRef.current;
-          if (!drag || drag.pointerId !== event.pointerId) return;
+          if (!drag || !isPressMove(drag, event)) return;
           if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) {
             suppressClickRef.current = true;
           }
@@ -255,9 +271,11 @@ export function ZoomableImage({
         }}
       >
         <AttachmentImage
+          ref={cancelDetachedImage}
           name={name}
           mimeType={mimeType}
-          src={src}
+          // A discarded render never attaches the ref that cancels the download.
+          src={mounted ? src : undefined}
           alt={name}
           draggable={false}
           className="block max-w-none select-none"
@@ -274,7 +292,7 @@ export function ZoomableImage({
         />
       </div>
       <span className="sr-only" aria-live="polite">
-        {gt("{percent}% zoom", { percent: Math.round(zoom * 100) })}
+        {gt`${{ percent: Math.round(zoom * 100) }}% zoom`}
       </span>
       {overlay && naturalSize.width ? (
         <ZoomableImageNaturalSize value={naturalSize}>{overlay}</ZoomableImageNaturalSize>

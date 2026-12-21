@@ -10,7 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { installCli, isForegroundProcStat, isForegroundPs, offerCliInstall } from "./install.ts";
+import { installCli, offerCliInstall } from "./install.ts";
 
 const VERSION = packageJson.version;
 
@@ -132,6 +132,17 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* provide(installCli());
       assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
 
+      // install.sh can have written the script through a symlinked T3CODE_HOME.
+      yield* fs.makeDirectory(path.dirname(older));
+      yield* fs.writeFileString(older, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, ".t3"), alias);
+      yield* fs.writeFileString(
+        link,
+        posixLauncherScript(path.join(alias, "runtime/versions/0.0.1/t3")),
+      );
+      yield* provide(installCli());
+      assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+
       // An empty spot is created exclusively: a file that appears first is kept.
       yield* fs.remove(link);
       const racing = installCli().pipe(
@@ -177,6 +188,65 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
       // A PowerShell command for this window; the saved PATH is left to the user.
       assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
+      // A shim written through a junctioned T3 home is still ours.
+      const olderExe = path.join(runtimeDir, "versions/0.0.1/t3.exe");
+      yield* fs.writeFileString(olderExe, "");
+      const junction = path.join(root, "junction");
+      yield* fs.symlink(path.join(root, ".t3"), junction);
+      yield* fs.writeFileString(
+        shim,
+        `@echo off\r\n"${path.join(junction, "runtime/versions/0.0.1/t3.exe")}" %*`,
+      );
+      yield* windows(installCli());
+      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+      // A junction to binDir on PATH is still this install; another t3 still shadows it.
+      const binJunction = path.join(root, "bin-junction");
+      yield* fs.symlink(path.join(root, "bin"), binJunction);
+      const otherWinBin = path.join(root, "other-win-bin");
+      yield* fs.makeDirectory(otherWinBin);
+      yield* fs.writeFileString(path.join(otherWinBin, "t3.exe"), "");
+      const windowsOnPath = (PATH: string) =>
+        provide(installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")), { PATH });
+      const viaJunction = yield* windowsOnPath(`${binJunction};${otherWinBin}`);
+      assert.isTrue(viaJunction.onPath);
+      assert.isUndefined(viaJunction.shadowedBy);
+      const viaJunctionCased = yield* provide(
+        installCli().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (target) =>
+              target === path.join(binJunction, "t3.cmd")
+                ? fs.realPath(target).pipe(Effect.map((real) => real.toUpperCase()))
+                : fs.realPath(target),
+          }),
+        ),
+        { PATH: `${binJunction};${otherWinBin}` },
+      );
+      assert.isTrue(viaJunctionCased.onPath);
+      assert.isUndefined(viaJunctionCased.shadowedBy);
+      const shadowedWin = yield* windowsOnPath(`${otherWinBin};${binJunction}`);
+      assert.isFalse(shadowedWin.onPath);
+      assert.equal(shadowedWin.shadowedBy, path.join(otherWinBin, "t3.exe"));
+      // A higher-precedence t3.exe in binDir (direct or junctioned) still shadows t3.cmd.
+      const directBinDir = path.join(root, "bin");
+      const sameDirExe = path.join(directBinDir, "t3.exe");
+      yield* fs.writeFileString(sameDirExe, "");
+      for (const candidateDir of [binJunction, directBinDir]) {
+        const shadowedSameDir = yield* windowsOnPath(`${candidateDir};${otherWinBin}`);
+        assert.isFalse(shadowedSameDir.onPath);
+        assert.equal(shadowedSameDir.shadowedBy, path.join(candidateDir, "t3.exe"));
+        const cmdFirst = yield* provide(
+          installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")),
+          { PATH: `${candidateDir};${otherWinBin}`, PATHEXT: ".CMD;.EXE" },
+        );
+        assert.isTrue(cmdFirst.onPath);
+        assert.isUndefined(cmdFirst.shadowedBy);
+      }
+      yield* fs.remove(sameDirExe);
+      const directNoExe = yield* windowsOnPath(`${directBinDir};${otherWinBin}`);
+      assert.isTrue(directNoExe.onPath);
+      assert.isUndefined(directNoExe.shadowedBy);
       const unrunnable = yield* windows(
         installCli().pipe(
           Effect.provideService(
@@ -187,6 +257,85 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       ).pipe(Effect.flip);
       assert.include(unrunnable.message, "has % or non-ASCII characters");
     }),
+  );
+
+  it.effect(
+    "recognizes pruned and desktop launchers through a symlinked home, not traversals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, runtimeDir, executable, link, provide } = yield* setup;
+        const alias = path.join(root, "alias");
+        const binDir = path.dirname(link);
+        const pruned = path.join(alias, "runtime/versions/0.0.1/t3");
+        const desktop = path.join(alias, "bin/t3");
+        const outside = path.join(root, "outside");
+        yield* fs.symlink(path.join(root, ".t3"), alias);
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "bin"));
+        yield* fs.writeFileString(path.join(outside, "t3"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/t3"), "", { mode: 0o755 });
+        yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
+        yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/t3"), "", {
+          mode: 0o755,
+        });
+
+        const replaced = <E>(write: Effect.Effect<void, E>) =>
+          Effect.gen(function* () {
+            yield* fs.remove(link, { force: true });
+            yield* write;
+            yield* provide(installCli());
+            assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+          });
+        yield* replaced(fs.writeFileString(link, posixLauncherScript(pruned)));
+        yield* replaced(fs.symlink(path.relative(binDir, pruned), link));
+        yield* replaced(fs.symlink(desktop, link));
+        // install.sh writes `/cwd/./home/...` for a relative T3CODE_HOME.
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/t3`),
+          ),
+        );
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/t3`),
+          ),
+        );
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/t3`, link));
+
+        const rejected = [
+          // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
+          `${alias}/runtime/versions/evil/../0.0.1/t3`,
+          `${alias}/runtime/versions/evil/../${VERSION}/t3`,
+          `${alias}/runtime/versions/evil/../../../bin/t3`,
+          `${alias}/runtime/versions/missing/../0.0.1/t3`,
+          // On POSIX this is one literal filename in binDir, not a path up to the runtime.
+          "..\\.t3\\runtime\\versions\\0.0.1\\t3",
+          "../alias/runtime/versions/0.0.1\\t3",
+          // A backslash inside the version directory, followed by a real separator.
+          "../alias/runtime/versions/0.0.1\\tools/t3",
+          path.join(outside, "t3"),
+        ];
+        for (const bad of rejected) {
+          yield* fs.remove(link, { force: true });
+          yield* fs.symlink(bad, link);
+          const error = yield* provide(installCli()).pipe(Effect.flip);
+          assert.include(error.message, "Another t3 is already at", bad);
+        }
+
+        // A desktop launcher that is itself a link to a foreign binary is not ours.
+        yield* fs.makeDirectory(path.join(root, ".t3/bin"));
+        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/t3"));
+        yield* fs.remove(link);
+        yield* fs.symlink(desktop, link);
+        const hijacked = yield* provide(installCli()).pipe(Effect.flip);
+        assert.include(hijacked.message, "Another t3 is already at");
+      }),
   );
 
   it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
@@ -230,6 +379,7 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       yield* offer(false, { args: ["status", "--json"] });
       yield* offer(false, { args: ["up", "--yes"] });
       yield* offer(false, { args: ["status", "--json=true"] });
+      yield* offer(false, { args: ["auth", "session", "issue", "--token-only"] });
       const globalBin = path.join(root, "global-bin");
       yield* fs.makeDirectory(globalBin);
       yield* fs.writeFileString(path.join(globalBin, "t3"), "");
@@ -306,22 +456,6 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.isTrue(yield* Fiber.join(unanswered));
       assert.isTrue(yield* fs.exists(declined));
       assert.isFalse(yield* fs.exists(link));
-    }),
-  );
-
-  it.effect("reads the terminal's foreground group from /proc and ps", () =>
-    Effect.sync(() => {
-      // The command name can hold spaces and parentheses.
-      const stat = (pgrp: number, tpgid: number) =>
-        `4242 (t3 (serve) x) S 100 ${pgrp} 100 34816 ${tpgid} 4194560 0 0`;
-      assert.isTrue(isForegroundProcStat(stat(4242, 4242)));
-      assert.isFalse(isForegroundProcStat(stat(4242, 4300)));
-      assert.isFalse(isForegroundProcStat(stat(4242, -1)));
-      assert.isFalse(isForegroundProcStat(""));
-      assert.isTrue(isForegroundPs("  4242  4242\n"));
-      assert.isFalse(isForegroundPs(" 4300  4242\n"));
-      assert.isFalse(isForegroundPs("   -1  4242\n"));
-      assert.isFalse(isForegroundPs(""));
     }),
   );
 });
