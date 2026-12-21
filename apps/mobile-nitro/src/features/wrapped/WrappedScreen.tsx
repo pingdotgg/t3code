@@ -32,6 +32,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -990,7 +991,8 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
   const theme = useTheme();
   const shell = wrappedBookendPalette(theme.appearance);
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const [playback, setPlayback] = useState<WrappedPlayback | null>(null);
   const [ignoredOffline, setIgnoredOffline] = useState(false);
   const [index, setIndex] = useState(0);
@@ -1111,7 +1113,7 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
         flex: 1,
         paddingLeft: insets.left + 20,
         paddingRight: insets.right + 20,
-        paddingBottom: insets.bottom + 16,
+        paddingBottom: bottomInset + 16,
         paddingTop: 14,
         gap: 12,
       }}
@@ -1161,7 +1163,8 @@ export function WrappedScreen() {
   const theme = useTheme();
   const shell = wrappedBookendPalette(theme.appearance);
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const seenLabels = new Map<string, (typeof live.environments)[number]>();
   for (const machine of live.environments) {
@@ -1196,7 +1199,7 @@ export function WrappedScreen() {
             paddingLeft: insets.left + 24,
             paddingRight: insets.right + 24,
             paddingTop: 28,
-            paddingBottom: insets.bottom + 24,
+            paddingBottom: bottomInset + 24,
           }}
         >
           <View layout={{ gap: 6, paddingTop: 28 }}>
