@@ -374,25 +374,17 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 
 it.effect.each([
   { filesystem: "XFS", mounted: "xfs", method: "writeout-only" },
-  { filesystem: "XFS after a lost write", mounted: "xfs", method: "writeout-only", lost: "write" },
-  {
-    filesystem: "XFS without a trace, with a submodule",
-    mounted: "xfs",
-    method: "writeout-only",
-    lost: "trace",
-  },
-  { filesystem: "XFS with a cut trace", mounted: "xfs", method: "writeout-only", lost: "count" },
   { filesystem: "ext4", mounted: "ext4", journal: "736\n", method: "writeout-only" },
   { filesystem: "ext4 without a journal", mounted: "ext4", journal: "<none>\n", method: "fsync" },
   // btrfs, ZFS, overlay and network folders have no block device number of their own.
   { filesystem: "btrfs", mounted: undefined, method: "fsync" },
 ] as const)(
   "checkpoint blobs and trees on $filesystem are written with $method on Linux",
-  ({ filesystem, mounted, method, ...scenario }) =>
+  ({ mounted, method, ...scenario }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const liveProcess = yield* VcsProcess.VcsProcess;
-      const steps: Array<string> = [];
+      const methods = new Map<string, string | undefined>();
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(FileSystem.FileSystem, {
@@ -416,54 +408,22 @@ it.effect.each([
           run: (input) => {
             const command = input.args.find((arg) => /^(?:add|[a-z]+-(?:tree|ref))$/.test(arg));
             const flush = input.args.findLast((arg) => arg.startsWith("core.fsyncMethod="));
-            if (command && flush) steps.push(`${command} ${flush.split("=")[1]}`);
-            if (!("lost" in scenario) || steps.length > 1) return liveProcess.run(input);
-            if (scenario.lost === "trace") {
-              return liveProcess.run({ ...input, env: { ...input.env, GIT_TRACE2_EVENT: "0" } });
-            }
-            // Git falls back to this after a lost write, and only its trace tells.
-            const args = input.args.map((arg) => (arg === flush ? "core.fsyncMethod=fsync" : arg));
-            const trace = input.env?.GIT_TRACE2_EVENT ?? "";
-            return liveProcess.run({ ...input, args }).pipe(
-              Effect.tap(() =>
-                scenario.lost === "count" && steps.length === 1
-                  ? fs.readFileString(trace).pipe(
-                      // A count that Git could write only in part, and then the next record.
-                      Effect.map((text) =>
-                        text.replace(/flush","count":1\}\n/, '{"event":"exit"}\n'),
-                      ),
-                      Effect.flatMap((text) => fs.writeFileString(trace, text)),
-                      Effect.orDie,
-                    )
-                  : Effect.void,
-              ),
-            );
+            if (command && flush) methods.set(command, flush.split("=")[1]);
+            return liveProcess.run(input);
           },
         }),
       );
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-flush-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const objects = (flush: string) => [`add ${flush}`, `write-tree ${flush}`];
-      const publish = ["commit-tree fsync", "update-ref fsync"];
-      const hasSubmodule = filesystem.endsWith("submodule");
-      if (hasSubmodule) {
-        const path = yield* Path.Path;
-        yield* fs.makeDirectory(path.join(cwd, "sub"));
-        yield* makeCheckpointFixture(driver, path.join(cwd, "sub"));
-        const modules = '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n';
-        yield* fs.writeFileString(path.join(cwd, ".gitmodules"), modules);
-        yield* git(["add", ".gitmodules", "sub"]);
-      }
+      const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
 
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      assert.deepStrictEqual(steps, [
-        ...objects(method),
-        ...("lost" in scenario ? objects("fsync") : []),
-        ...publish,
-        // Once, by the attempt that is saved. The submodule is a repository of its own.
-        ...(hasSubmodule ? [...objects(method), ...publish] : []),
-      ]);
+      assert.deepStrictEqual(Object.fromEntries(methods), {
+        add: method,
+        "write-tree": method,
+        "commit-tree": "fsync",
+        "update-ref": "fsync",
+      });
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

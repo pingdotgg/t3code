@@ -770,21 +770,6 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
     }),
 );
 
-/**
- * Whether Git's trace proves that every writeout of a command worked. After a failed one Git tries
- * fsync, and that succeeds, because Linux reports a lost write only once per open file. The trace counts
- * these fsyncs (2.36 also a 0) before its last record, so it has to hold one whole run that succeeded:
- * a failed or repeated one can leave objects that the next one does not write again.
- */
-const provesWriteouts = (trace: string) =>
-  !/hardware-flush","(?:value|count)":"?[1-9]|.\{"event":/.test(trace) &&
-  /^\{"event":"version","sid":"([^"]+)"[^]*\n\{"event":"atexit","sid":"\1".*"code":0\}\n$/.test(
-    trace,
-  );
-
-/** The disk may have lost a write of this capture; capture again with a flush per object. */
-class UnprovenWriteouts extends Schema.TaggedError<UnprovenWriteouts>()("UnprovenWriteouts", {}) {}
-
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
@@ -1251,9 +1236,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
-  // The common directories where a capture could not prove its writeouts; each object is flushed there.
-  const unprovenRepositories = new Set<string>();
-
   // Whether one fsync also keeps every file written out before it through a crash. It does where it
   // commits the whole filesystem's journal: XFS, and ext4 with one. btrfs, ZFS and F2FS keep only the
   // fsynced file. The block device tells them apart; statfs cannot, since it hides a missing ext4
@@ -1559,7 +1541,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       input: CaptureInput,
     ) => Effect.Effect<
       VcsDriver.VcsCheckpointRange | null,
-      VcsError | CheckpointCaptureIndex.StaleCaptureIndex | UnprovenWriteouts
+      VcsError | CheckpointCaptureIndex.StaleCaptureIndex
     >;
   } = {
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
@@ -1619,14 +1601,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // Writes blobs and trees out without a flush each: commit-tree's own fsync then covers them,
       // before anything is published. A preparation has no commit, so it flushes each blob.
-      const writeoutOnly =
-        hostPlatform === "linux" &&
-        !preparing &&
-        !unprovenRepositories.has(gitCommonDir) &&
-        (yield* fsyncCoversFilesystem(privateObjects));
-      const durableObjects = writeoutOnly
-        ? [...durableWrite, "-c", "core.fsyncMethod=writeout-only"]
-        : durableWrite;
+      const durableObjects =
+        hostPlatform === "linux" && !preparing && (yield* fsyncCoversFilesystem(privateObjects))
+          ? [...durableWrite, "-c", "core.fsyncMethod=writeout-only"]
+          : durableWrite;
       // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
       // that copy when killed. Give it storage that is removed with the capture's private objects.
       const privateLfs = path.join(privateObjects, "lfs");
@@ -1709,13 +1687,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
         // Any command on the scratch index can run the clean filter, not just add.
         ...VcsProcess.gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),
-      };
-      const traces: Array<string> = [];
-      const objectEnv = () => {
-        if (!writeoutOnly) return commitEnv;
-        const trace = path.join(privateObjects, `trace-${traces.length}`);
-        traces.push(trace);
-        return { ...commitEnv, GIT_TRACE2_EVENT: trace };
       };
 
       const keptIndexPath = `${tempIndexPath}.keep`;
@@ -2276,7 +2247,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusionPathspecs,
               ...exclusions,
             ],
-            env: objectEnv(),
+            env: commitEnv,
             ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
@@ -2290,10 +2261,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                       prepareObjectsIn: gitCommonDir,
                     })
                     .pipe(
-                      Effect.catchTags({
-                        StaleCaptureIndex: (error) => Effect.die(error),
-                        UnprovenWriteouts: (error) => Effect.die(error),
-                      }),
+                      Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
                       Effect.asVoid,
                     ),
                 );
@@ -2393,7 +2361,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: [...indexConfig, ...durableObjects, "write-tree"],
-                env: objectEnv(),
+                env: commitEnv,
               })).stdout.trim();
         if (treeOid.length === 0) {
           return yield* new VcsProcessExitError({
@@ -2548,7 +2516,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   operation,
                   cwd: input.cwd,
                   args: [...indexConfig, ...durableObjects, "write-tree"],
-                  env: objectEnv(),
+                  env: commitEnv,
                 })).stdout.trim();
                 if (startTree === "" || startTree === tree) return null;
                 const startCommit = yield* execute({
@@ -2579,15 +2547,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }).pipe(Effect.as(null)),
                 ),
               );
-
-        const written = yield* Effect.forEach(traces, (trace) =>
-          fileSystem.readFileString(trace).pipe(Effect.orElseSucceed(() => "")),
-        );
-        if (!written.every(provesWriteouts)) {
-          unprovenRepositories.add(gitCommonDir);
-          yield* Effect.logWarning("cannot prove checkpoint writes, retrying", { cwd: input.cwd });
-          return yield* new UnprovenWriteouts();
-        }
 
         const message = `t3 checkpoint ref=${input.checkpointRef}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
@@ -2691,20 +2650,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }, Effect.scoped),
   };
 
-  const captureProven = (input: CaptureInput) =>
-    capture.once(input).pipe(
-      Effect.catchTags({ UnprovenWriteouts: () => capture.once(input) }),
-      // With a flush per object there is nothing to prove.
-      Effect.catchTags({ UnprovenWriteouts: (error) => Effect.die(error) }),
-    );
-
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
-      captureProven(input).pipe(
+      capture.once(input).pipe(
         Effect.catchTags({
-          StaleCaptureIndex: () => captureProven({ ...input, rebuildIndex: true }),
+          StaleCaptureIndex: () => capture.once({ ...input, rebuildIndex: true }),
         }),
         // Without a kept index nothing can be stale.
         Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
