@@ -98,8 +98,9 @@ const ruleMatches = (rule: CustomUrlSchemeRule, url: URL) =>
   url.href.startsWith(`${url.protocol}//`) &&
   url.username === "" &&
   url.password === "" &&
-  (rule.allowQuery || url.search === "") &&
-  (rule.allowHash || url.hash === "") &&
+  // URL.search and URL.hash hide empty delimiters. A question mark inside a fragment is data.
+  (rule.allowHash || !url.href.includes("#")) &&
+  (rule.allowQuery || !/^[^#]*\?/.test(url.href)) &&
   globMatches(rule.host, url.host.toLowerCase()) &&
   globMatches(rule.path, url.pathname);
 

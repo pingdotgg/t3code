@@ -186,7 +186,7 @@ export const make = ElectronShell.of({
           if (store && decision.checkboxChecked) {
             const saved = yield* store
               .updateApprovedLinkRules((rules) => (rules.includes(rule) ? rules : [...rules, rule]))
-              .pipe(Effect.isSuccess);
+              .pipe(Effect.orElseSucceed(() => false));
             if (!saved) return "session";
           }
           return "open";

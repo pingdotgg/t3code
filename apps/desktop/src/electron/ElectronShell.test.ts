@@ -262,35 +262,39 @@ describe("ElectronShell", () => {
     }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
   );
 
-  it.effect("warns on a failed save but keeps the launch and session approval", () =>
-    Effect.gen(function* () {
-      const store = yield* DesktopAppSettings.DesktopAppSettings;
-      const open = ElectronShell.make.openExternal(
-        "calendar://open/event",
-        Effect.succeed(["calendar://open/*"]),
-        {
-          get: store.get,
-          updateApprovedLinkRules: () =>
-            Effect.fail(
-              new DesktopAppSettings.DesktopSettingsWriteError({
-                operation: "replace-settings-file",
-                path: "settings.json",
-                cause: new Error("disk full"),
-              }),
-            ),
-        },
-      );
-      showMessageBoxMock
-        .mockResolvedValueOnce({ response: 0, checkboxChecked: true })
-        .mockResolvedValueOnce({ response: 0 });
-      openExternalMock.mockResolvedValue(undefined);
-      assert.isTrue(yield* open);
-      assert.equal(showMessageBoxMock.mock.calls[1]![0].type, "warning");
-      assert.isTrue(yield* open);
-      assert.equal(showMessageBoxMock.mock.calls.length, 2);
-    }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
+  it.effect.each(["write error", "disabled persistence"] as const)(
+    "warns on %s but keeps the launch and session approval",
+    (failure) =>
+      Effect.gen(function* () {
+        const store = yield* DesktopAppSettings.DesktopAppSettings;
+        const host = failure === "write error" ? "open" : "view";
+        const open = ElectronShell.make.openExternal(
+          `calendar://${host}/event`,
+          Effect.succeed([`calendar://${host}/*`]),
+          {
+            get: store.get,
+            updateApprovedLinkRules: () =>
+              failure === "disabled persistence"
+                ? Effect.succeed(false)
+                : Effect.fail(
+                    new DesktopAppSettings.DesktopSettingsWriteError({
+                      operation: "replace-settings-file",
+                      path: "settings.json",
+                      cause: new Error("disk full"),
+                    }),
+                  ),
+          },
+        );
+        showMessageBoxMock
+          .mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+          .mockResolvedValueOnce({ response: 0 });
+        openExternalMock.mockResolvedValue(undefined);
+        assert.isTrue(yield* open);
+        assert.equal(showMessageBoxMock.mock.calls[1]![0].type, "warning");
+        assert.isTrue(yield* open);
+        assert.equal(showMessageBoxMock.mock.calls.length, 2);
+      }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
   );
-
   it.effect("skips the dialog only for a saved rule that is still allowed", () =>
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);

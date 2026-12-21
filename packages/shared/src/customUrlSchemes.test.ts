@@ -60,6 +60,12 @@ describe("custom URL scheme rules", () => {
   });
 
   it("allows a query or fragment only when the rule says so", () => {
+    expect(allowed("ssh://host/path?", "ssh://host/path")).toBe(false);
+    expect(allowed("ssh://host/path#", "ssh://host/path")).toBe(false);
+    expect(allowed("portfolio://ws/schema?", "portfolio://ws/*?*")).toBe(true);
+    expect(allowed("portfolio://ws/schema#", "portfolio://ws/*#*")).toBe(true);
+    expect(allowed("portfolio://ws/schema#part?two", "portfolio://ws/*#*")).toBe(true);
+    expect(allowed("portfolio://ws/schema?#", "portfolio://ws/*#*")).toBe(false);
     expect(allowed("portfolio://ws/schema?v=3", "portfolio://ws/*")).toBe(false);
     expect(allowed("portfolio://ws/schema#top", "portfolio://ws/*")).toBe(false);
     expect(allowed("portfolio://ws/schema?v=3", "portfolio://ws/*?*")).toBe(true);

@@ -166,9 +166,10 @@ export class DesktopAppSettings extends Context.Service<
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
     readonly getPreferences: Effect.Effect<DesktopSettings>;
+    /** False when an unreadable settings file limits approval changes to this session. */
     readonly updateApprovedLinkRules: (
       update: (rules: readonly string[]) => readonly string[],
-    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    ) => Effect.Effect<boolean, DesktopSettingsWriteError>;
     readonly setCustomFrontend: (
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -637,7 +638,7 @@ export const make = Effect.gen(function* () {
       return yield* persist((settings) => setWslOnly(settings, enabled), "wsl-mode");
     }),
     updateApprovedLinkRules: Effect.fn("DesktopAppSettings.updateApprovedLinkRules")((update) =>
-      persist(updateApprovals(update)),
+      persist(updateApprovals(update)).pipe(Effect.andThen(Ref.get(persistenceEnabled))),
     ),
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
@@ -739,7 +740,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
           return update((settings) => setWslOnly(settings, enabled), "wsl-mode");
         }),
         updateApprovedLinkRules: Effect.fn("DesktopAppSettings.updateApprovedLinkRules")((change) =>
-          update(updateApprovals(change)),
+          update(updateApprovals(change)).pipe(Effect.as(true)),
         ),
         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
           update((settings) => ({ ...settings, customFrontend })),

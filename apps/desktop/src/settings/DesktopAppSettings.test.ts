@@ -120,7 +120,7 @@ describe("DesktopSettings", () => {
       Effect.gen(function* () {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
         const rules = ["portfolio://ws/*"];
-        yield* settings.updateApprovedLinkRules(() => rules);
+        assert.isTrue(yield* settings.updateApprovedLinkRules(() => rules));
         yield* settings.setLocalEnvironmentEnabled(false);
         assert.deepEqual((yield* settings.load).approvedLinkRules, rules);
         yield* settings.updateApprovedLinkRules(() => []);
@@ -191,6 +191,7 @@ describe("DesktopSettings", () => {
         );
 
         yield* Effect.exit(settings.load);
+        assert.isFalse(yield* settings.updateApprovedLinkRules(() => ["portfolio://ws/*"]));
         yield* Effect.exit(
           settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, false),
         );
@@ -199,6 +200,7 @@ describe("DesktopSettings", () => {
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
         assert.equal(persisted.serverExposureMode, "network-accessible");
+        assert.isFalse("approvedLinkRules" in persisted);
       }),
     ),
   );
