@@ -14774,5 +14774,12 @@
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
-  "69b9a667f6add019": ["Referenz in ", ["source"]]
+  "69b9a667f6add019": ["Referenz in ", ["source"]],
+  "7e6a6f4cba32eef0": "Übersprungene Provider",
+  "f9e28ff4ab14326e": "Übersprungene Provider",
+  "d11326ade23fa8eb": [
+    "settings.json enthält Provider-Instanzen, die T3 Code nicht lesen kann, daher werden sie nicht geladen: ",
+    ["ids"],
+    ". Korrigiere oder entferne sie in dieser Datei."
+  ]
 }

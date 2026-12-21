@@ -93,6 +93,7 @@ import {
 } from "./environmentServers.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+export { skippedProviderInstanceIds } from "./serverConfigProjection.ts";
 export {
   type EnvironmentServerWelcomeState,
   type FetchedMachineCatalog,

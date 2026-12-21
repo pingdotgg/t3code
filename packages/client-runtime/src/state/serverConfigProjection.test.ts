@@ -17,6 +17,7 @@ import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   reuseUnchanged,
+  skippedProviderInstanceIds,
 } from "./serverConfigProjection.ts";
 
 describe("reuseUnchanged", () => {
@@ -554,5 +555,36 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
     // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
     const resnapped = applyServerConfigProjection(cleared, snap);
     expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
+  });
+});
+
+describe("applyServerConfigProjection settings issues", () => {
+  it("replaces skipped provider instances on settings events and keeps them when a server omits them", () => {
+    const skipped = [
+      { kind: "settings.provider-instance-skipped" as const, instanceId: "claude_".repeat(10) },
+    ];
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "snapshot",
+      config: { settings: DEFAULT_SERVER_SETTINGS, settingsIssues: skipped },
+    } as unknown as ServerConfigStreamEvent);
+    expect(skippedProviderInstanceIds(Option.getOrThrow(initial).config)).toEqual([
+      skipped[0]!.instanceId,
+    ]);
+
+    const fromOlderServer = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "settingsPatched",
+      payload: diffServerSettingsWire(DEFAULT_SERVER_SETTINGS, DEFAULT_SERVER_SETTINGS),
+    });
+    expect(Option.getOrThrow(fromOlderServer).config.settingsIssues).toEqual(skipped);
+
+    const repaired = applyServerConfigProjection(fromOlderServer, {
+      version: 1,
+      type: "settingsPatched",
+      payload: diffServerSettingsWire(DEFAULT_SERVER_SETTINGS, DEFAULT_SERVER_SETTINGS),
+      settingsIssues: [],
+    });
+    expect(skippedProviderInstanceIds(Option.getOrThrow(repaired).config)).toEqual([]);
   });
 });

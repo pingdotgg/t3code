@@ -547,7 +547,12 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, settingsIssues } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              ...(settingsIssues !== undefined && { settingsIssues }),
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -911,6 +916,9 @@ const withCompactServerConfigStream = (options: {
                 version: 1,
                 type: "settingsPatched",
                 payload: diffServerSettingsWire(lastSentSettings, nextSettings),
+                ...(event.payload.settingsIssues !== undefined && {
+                  settingsIssues: event.payload.settingsIssues,
+                }),
               },
             ],
           ];
@@ -2306,6 +2314,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfig,
           currentProviders,
           currentSettings,
+          settingsIssues,
           environment,
           auth,
           scratchWorkspaceRoot,
@@ -2323,6 +2332,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
+            settingsIssues: serverSettings.settingsIssues ?? Effect.succeed([]),
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -2377,6 +2387,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
+          ...(settingsIssues.length > 0 && { settingsIssues }),
           providers,
           ...discovery,
           observability: {
@@ -2757,14 +2768,22 @@ export const layerServerConfigWsRpc = (options: {
                     )
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                Stream.mapEffect((settings) =>
+                  (serverSettings.settingsIssues ?? Effect.succeed([])).pipe(
+                    Effect.orElseSucceed(() => []),
+                    Effect.map((settingsIssues) => ({
+                      version: 1 as const,
+                      type: "settingsUpdated" as const,
+                      payload: {
+                        settings: ServerSettings.redactServerSettingsForClient(
+                          settings,
+                          settingsClient,
+                        ),
+                        settingsIssues,
+                      },
+                    })),
+                  ),
                 ),
-                Stream.map((settings) => ({
-                  version: 1 as const,
-                  type: "settingsUpdated" as const,
-                  payload: { settings },
-                })),
               );
 
               const liveUpdates = Stream.merge(

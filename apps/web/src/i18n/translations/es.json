@@ -23924,5 +23924,11 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "7e6a6f4cba32eef0": "Proveedores omitidos",
+  "d11326ade23fa8eb": [
+    "settings.json tiene instancias de proveedor que T3 Code no puede leer, por lo que no se cargan: ",
+    ["ids"],
+    ". Corrígelas o elimínalas en ese archivo."
+  ]
 }

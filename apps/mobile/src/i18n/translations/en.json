@@ -14498,5 +14498,12 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "7e6a6f4cba32eef0": "Skipped providers",
+  "f9e28ff4ab14326e": "Skipped providers",
+  "d11326ade23fa8eb": [
+    "settings.json has provider instances T3 Code can't read, so they are not loaded: ",
+    ["ids"],
+    ". Fix or remove them in that file."
+  ]
 }

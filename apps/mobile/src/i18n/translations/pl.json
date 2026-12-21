@@ -15857,5 +15857,12 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "7e6a6f4cba32eef0": "Pominięci dostawcy",
+  "f9e28ff4ab14326e": "Pominięci dostawcy",
+  "d11326ade23fa8eb": [
+    "settings.json zawiera instancje dostawców, których T3 Code nie może odczytać, więc nie zostały wczytane: ",
+    ["ids"],
+    ". Popraw je lub usuń w tym pliku."
+  ]
 }

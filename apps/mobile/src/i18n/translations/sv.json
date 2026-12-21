@@ -14584,5 +14584,12 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "7e6a6f4cba32eef0": "Överhoppade leverantörer",
+  "f9e28ff4ab14326e": "Överhoppade leverantörer",
+  "d11326ade23fa8eb": [
+    "settings.json har leverantörsinstanser som T3 Code inte kan läsa, så de läses inte in: ",
+    ["ids"],
+    ". Rätta eller ta bort dem i den filen."
+  ]
 }

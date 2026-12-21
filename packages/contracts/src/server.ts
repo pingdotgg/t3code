@@ -64,6 +64,18 @@ export type ServerConfigIssue = typeof ServerConfigIssue.Type;
 
 const ServerConfigIssues = ForwardCompatibleArray(ServerConfigIssue);
 
+/** A settings.json entry the server skipped because it cannot read it, so clients can say why. */
+const ServerSettingsProviderInstanceSkippedIssue = Schema.Struct({
+  kind: Schema.Literal("settings.provider-instance-skipped"),
+  /** The key as written in settings.json; not a valid `ProviderInstanceId`. */
+  instanceId: Schema.String,
+});
+
+export const ServerSettingsIssue = Schema.Union([ServerSettingsProviderInstanceSkippedIssue]);
+export type ServerSettingsIssue = typeof ServerSettingsIssue.Type;
+
+const ServerSettingsIssues = ForwardCompatibleArray(ServerSettingsIssue);
+
 export const ServerProviderState = Schema.Literals(["ready", "warning", "error", "disabled"]);
 export type ServerProviderState = typeof ServerProviderState.Type;
 
@@ -1127,6 +1139,8 @@ export const ServerConfig = Schema.Struct({
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
+  /** Older servers omit it; absent means none. */
+  settingsIssues: Schema.optionalKey(ServerSettingsIssues),
   providers: ServerProviders,
   availableEditors: ForwardCompatibleArray(EditorId),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
@@ -1305,6 +1319,8 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
+  /** Replaces the config's `settingsIssues`; older servers omit it. */
+  settingsIssues: Schema.optionalKey(ServerSettingsIssues),
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1472,6 +1488,8 @@ export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsPatched"),
   payload: ServerSettingsWirePatch,
+  /** Replaces the config's `settingsIssues`; older servers omit it. */
+  settingsIssues: Schema.optionalKey(ServerSettingsIssues),
 });
 export type ServerConfigStreamSettingsPatchedEvent =
   typeof ServerConfigStreamSettingsPatchedEvent.Type;

@@ -14786,5 +14786,12 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "7e6a6f4cba32eef0": "Fournisseurs ignorés",
+  "f9e28ff4ab14326e": "Fournisseurs ignorés",
+  "d11326ade23fa8eb": [
+    "settings.json contient des instances de fournisseur que T3 Code ne peut pas lire, elles ne sont donc pas chargées : ",
+    ["ids"],
+    ". Corrigez-les ou supprimez-les dans ce fichier."
+  ]
 }

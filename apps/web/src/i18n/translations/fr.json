@@ -24032,5 +24032,11 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "7e6a6f4cba32eef0": "Fournisseurs ignorés",
+  "d11326ade23fa8eb": [
+    "settings.json contient des instances de fournisseur que T3 Code ne peut pas lire, elles ne sont donc pas chargées : ",
+    ["ids"],
+    ". Corrigez-les ou supprimez-les dans ce fichier."
+  ]
 }

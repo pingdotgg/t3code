@@ -8,6 +8,7 @@ import {
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { skippedProviderInstanceIds } from "@t3tools/client-runtime/state/server";
 import {
   errorDisplayMessage,
   safeErrorLogAttributes,
@@ -600,6 +601,10 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
+  const skippedInstanceIds = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => skippedProviderInstanceIds(config).join(", "),
+  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1105,6 +1110,14 @@ export function EnvironmentProviderSettings({
       >
         {deviceTabs ? (
           <div className="flex min-h-11 min-w-0 items-center gap-2 px-3 sm:px-4">{deviceTabs}</div>
+        ) : null}
+        {skippedInstanceIds ? (
+          <SettingsGroup divided={false} className="overflow-hidden">
+            <SettingsRow
+              title={gt`Skipped providers`}
+              description={gt`settings.json has provider instances T3 Code can't read, so they are not loaded: ${{ ids: skippedInstanceIds }}. Fix or remove them in that file.`}
+            />
+          </SettingsGroup>
         ) : null}
         {readOnly ? (
           <SettingsGroup divided={false} className="overflow-hidden">

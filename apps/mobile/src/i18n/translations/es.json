@@ -14741,5 +14741,12 @@
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "7e6a6f4cba32eef0": "Proveedores omitidos",
+  "f9e28ff4ab14326e": "Proveedores omitidos",
+  "d11326ade23fa8eb": [
+    "settings.json tiene instancias de proveedor que T3 Code no puede leer, por lo que no se cargan: ",
+    ["ids"],
+    ". Corrígelas o elimínalas en ese archivo."
+  ]
 }

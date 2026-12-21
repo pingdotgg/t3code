@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { skippedProviderInstanceIds } from "@t3tools/client-runtime/state/server";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -63,6 +64,7 @@ export function SettingsProviderAccountsRouteScreen() {
         ) : (
           selectedTargets.map((environment) => (
             <SettingsSection key={environment.environmentId} title={environment.label}>
+              <SkippedProviderInstances environment={environment} />
               {!permittedEnvironments.has(environment.environmentId) ? (
                 <View className="gap-1 p-4">
                   <Text className="text-base text-foreground">
@@ -83,6 +85,22 @@ export function SettingsProviderAccountsRouteScreen() {
         )}
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+function SkippedProviderInstances({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const ids = skippedProviderInstanceIds(environment.serverConfig);
+  if (ids.length === 0) return null;
+  return (
+    <View className="gap-1 p-4">
+      <Text className="text-base text-foreground">
+        <T>Skipped providers</T>
+      </Text>
+      <Text className="text-sm text-foreground-muted">
+        {gt`settings.json has provider instances T3 Code can't read, so they are not loaded: ${{ ids: ids.join(", ") }}. Fix or remove them in that file.`}
+      </Text>
+    </View>
   );
 }
 

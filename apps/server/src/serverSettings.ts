@@ -19,6 +19,7 @@ import {
   ResponseStreamingMode,
   ServerSettings,
   ServerSettingsError,
+  type ServerSettingsIssue,
   type ServerSettingsPatch,
   type ManagedPolicySummary,
   globalIdleCompaction,
@@ -366,6 +367,12 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Entries of the settings file the server skipped, for clients to name. Fakes may omit it. */
+    readonly settingsIssues?: Effect.Effect<
+      ReadonlyArray<ServerSettingsIssue>,
+      ServerSettingsError
+    >;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
@@ -679,6 +686,17 @@ const readSettingsFileShape = (file: unknown) => {
   const split = splitUnreadableProviderInstances(file);
   return { ...split, file: readInstanceBinaryPaths(readMcpServerSnippets(split.file)) };
 };
+
+// A hand-edited file can hold any number of keys of any length; clients only need to name a few.
+const MAX_SETTINGS_ISSUES = 20;
+const MAX_SETTINGS_ISSUE_ID_CHARS = 128;
+const toSettingsIssues = (
+  skipped: ReadonlyArray<{ readonly id: string }>,
+): ReadonlyArray<ServerSettingsIssue> =>
+  skipped.slice(0, MAX_SETTINGS_ISSUES).map(({ id }) => ({
+    kind: "settings.provider-instance-skipped",
+    instanceId: id.slice(0, MAX_SETTINGS_ISSUE_ID_CHARS),
+  }));
 
 const causeMessage = (cause: Cause.Cause<unknown>) => {
   const squashed = Cause.squash(cause);
@@ -1160,6 +1178,7 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let settingsIssues: ReadonlyArray<ServerSettingsIssue> = [];
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
@@ -1176,6 +1195,7 @@ const make = Effect.gen(function* () {
           cause: file.failure,
         });
       } else if (file.skippedProviderInstances.length > 0) {
+        settingsIssues = toSettingsIssues(file.skippedProviderInstances);
         yield* Effect.logWarning("skipped unreadable provider instances in settings.json", {
           path: settingsPath,
           providerInstances: file.skippedProviderInstances,
@@ -1288,7 +1308,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: migrated, parseFailure, settingsIssues };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1598,7 +1618,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
+        const { settings: current, parseFailure, settingsIssues } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1668,9 +1688,11 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
+            // The write keeps skipped entries in the file, so their issues still apply.
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
+              settingsIssues,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
@@ -1838,6 +1860,9 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    settingsIssues: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.map((loaded) => loaded.settingsIssues),
+    ),
     updateSettings: (patch, guard) =>
       updateAndPersistSettings(
         patch,

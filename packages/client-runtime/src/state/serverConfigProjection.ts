@@ -144,6 +144,15 @@ function withHeldProviderCatalogs(
   });
 }
 
+/** Provider instance keys in the server's settings.json that it skipped because it cannot read them. */
+export function skippedProviderInstanceIds(
+  config: Pick<ServerConfig, "settingsIssues"> | null | undefined,
+): ReadonlyArray<string> {
+  return (config?.settingsIssues ?? []).flatMap((issue) =>
+    issue.kind === "settings.provider-instance-skipped" ? [issue.instanceId] : [],
+  );
+}
+
 /** Expands compact snapshots, keybinding overrides, capability profiles, and settings patches. */
 export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
@@ -198,6 +207,7 @@ export function expandServerConfigStreamEvent(
             type: "settingsUpdated",
             payload: {
               settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+              ...(event.settingsIssues !== undefined && { settingsIssues: event.settingsIssues }),
             },
           };
     default:
@@ -273,11 +283,21 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const { settingsIssues: _previousIssues, ...rest } = projection.config;
+        const nextIssues = event.payload.settingsIssues;
+        // Older servers omit the field, so only a server that sends it can clear the issues.
+        const settingsIssues =
+          nextIssues === undefined
+            ? projection.config.settingsIssues
+            : nextIssues.length === 0
+              ? undefined
+              : reuseUnchanged(projection.config.settingsIssues, nextIssues);
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings &&
+            settingsIssues === projection.config.settingsIssues
               ? projection.config
-              : { ...projection.config, settings },
+              : { ...rest, settings, ...(settingsIssues !== undefined && { settingsIssues }) },
           latestEvent: event,
           source: "live",
         };

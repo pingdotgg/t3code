@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { skippedProviderInstanceIds } from "@t3tools/client-runtime/state/server";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -76,9 +77,22 @@ function EnvironmentProviders(props: {
     props.target.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
   );
+  const skippedIds = skippedProviderInstanceIds(props.target.serverConfig);
+  const skipped =
+    skippedIds.length > 0 ? (
+      <TextBlock
+        title={m(msg("Skipped providers"))}
+        lines={[
+          m(
+            msg`settings.json has provider instances T3 Code can't read, so they are not loaded: ${{ ids: skippedIds.join(", ") }}. Fix or remove them in that file.`,
+          ),
+        ]}
+      />
+    ) : null;
   if (!canManage) {
     return (
       <GroupedSection title={props.target.label}>
+        {skipped}
         <TextBlock
           title={m(msg("Limited permissions"))}
           lines={[
@@ -92,6 +106,7 @@ function EnvironmentProviders(props: {
   }
   return (
     <GroupedSection title={props.target.label}>
+      {skipped}
       {accounts.map((provider) => (
         <ProviderAccount
           key={provider.instanceId}

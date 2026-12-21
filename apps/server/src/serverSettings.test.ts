@@ -563,6 +563,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("reports a skipped provider instance to clients until the file is repaired", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const tooLongId = "claude_exadev_previous_45791_9344bace_e469_46fe_83aa_c88ed88d4a8d";
+      const writeInstances = (instances: Record<string, unknown>) =>
+        fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({ providerInstances: instances }),
+        );
+      const readIssues = serverSettings.settingsIssues ?? Effect.succeed([]);
+
+      yield* writeInstances({ [tooLongId]: { driver: "claudeAgent", config: {} } });
+      yield* serverSettings.getSettings;
+      assert.deepEqual(yield* readIssues, [
+        { kind: "settings.provider-instance-skipped", instanceId: tooLongId },
+      ]);
+
+      yield* serverSettings.updateSettings({ addProjectBaseDirectory: "~/Development" });
+      assert.lengthOf(yield* readIssues, 1);
+
+      yield* writeInstances({ claude_previous: { driver: "claudeAgent", config: {} } });
+      yield* serverSettings.updateSettings({ addProjectBaseDirectory: "~/Code" });
+      assert.deepEqual(yield* readIssues, []);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("saving settings keeps a provider instance it could not read in the file", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
