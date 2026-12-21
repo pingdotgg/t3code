@@ -262,7 +262,12 @@ function CommandPaletteResultContent({
             {title}
           </span>
           {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
+              dir={
+                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+              }
+            >
               {inlineDescription}
             </span>
           ) : null}

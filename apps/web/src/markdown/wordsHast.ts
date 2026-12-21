@@ -1253,6 +1253,8 @@ function mathWrapper(svg: Element): Element {
     tagName: "span",
     properties: {
       ...source,
+      // An inherited rtl direction misplaces and clips the SVG's glyphs.
+      dir: "ltr",
       ...(display
         ? {
             className: ["chat-markdown-math-display", "block", "px-0.5", ...MATH_SCROLL],
@@ -1262,8 +1264,6 @@ function mathWrapper(svg: Element): Element {
         : {
             // Fallback math fonts can overhang Words' SVG by ~0.2em, especially in headings.
             className: ["inline-block", "align-middle", "px-[0.25em]", ...MATH_SCROLL],
-            // An inherited rtl direction misplaces and clips the SVG's glyphs.
-            dir: "ltr",
             dataMarkdownMath: "inline",
             dataMarkdownCopy: `\\(${tex}\\)`,
           }),
@@ -1611,8 +1611,9 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
     math: mathEnabled,
-    // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
-    texDelimiters: mathEnabled,
+    // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
+    // escaped brackets, so change request bodies keep them as text.
+    texDelimiters: mathEnabled && !extensions.changeRequest,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
