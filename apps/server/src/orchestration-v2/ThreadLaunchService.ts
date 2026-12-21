@@ -532,6 +532,15 @@ const make = Effect.gen(function* () {
     // Each repository of a plain project folder starts from its own default branch.
     if (taskPlan !== null && !taskPlan.projectIsRepository) return;
     const { baseRef, branch } = strategy;
+    // A cached tracking ref can outlive the remote branch. Only an exact local branch lets
+    // a configured remote base skip the fetch before the caller gives up its draft.
+    const needsFreshBase =
+      strategy.startFromOrigin === true &&
+      (yield* projectSettings(project.id).pipe(
+        Effect.map((settings) => settings.defaultWorktreeBaseBranch === baseRef),
+        Effect.orElseSucceed(() => false),
+      ));
+    const localRef = needsFreshBase ? `refs/heads/${baseRef}` : baseRef === "-" ? "@{-1}" : baseRef;
     // Errors keep their order below: missing repository, then base ref, then branch exists or conflicts.
     const [repositoryRoot, hasBaseCommit, localBranches] = yield* Effect.all(
       [
@@ -540,9 +549,7 @@ const make = Effect.gen(function* () {
         baseRef.startsWith(":")
           ? Effect.succeed(true)
           : // `git worktree add` reads `-` as the previous checkout.
-            git
-              .hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef })
-              .pipe(Effect.orElseSucceed(() => true)),
+            git.hasCommit({ cwd, refName: localRef }).pipe(Effect.orElseSucceed(() => true)),
         branch !== undefined
           ? git
               .listLocalBranchNames(cwd)
@@ -569,6 +576,7 @@ const make = Effect.gen(function* () {
             null
         )
           return true;
+        if (needsFreshBase) return false;
       }
       // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
       if (yield* git.hasRefNamed({ cwd: repository, refName: baseRef })) return true;
@@ -579,14 +587,12 @@ const make = Effect.gen(function* () {
     // A selected repository with the base starts there; the project folder falls back to its default branch.
     for (const repository of taskPlan?.repositories ?? []) {
       if (baseResolves) break;
-      baseResolves = yield* git
-        .hasCommit({ cwd: repository.path, refName: baseRef === "-" ? "@{-1}" : baseRef })
-        .pipe(
-          Effect.flatMap((hasCommit) =>
-            hasCommit ? Effect.succeed(true) : resolvesIn(repository.path),
-          ),
-          Effect.orElseSucceed(() => true),
-        );
+      baseResolves = yield* git.hasCommit({ cwd: repository.path, refName: localRef }).pipe(
+        Effect.flatMap((hasCommit) =>
+          hasCommit ? Effect.succeed(true) : resolvesIn(repository.path),
+        ),
+        Effect.orElseSucceed(() => true),
+      );
     }
     if (!baseResolves)
       return yield* new ThreadLaunchBaseRefError({
@@ -830,12 +836,13 @@ const make = Effect.gen(function* () {
           : null;
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
       if (input.workspaceStrategy.type === "worktree") {
+        const scheduled = input.initialMessage?.scheduledTaskId !== undefined;
         const taskPlan = yield* taskFolders
           .plan({
             projectId: project.id,
             repositories: input.workspaceStrategy.repositories,
             // Nobody is there to choose repositories for a scheduled run.
-            uncapped: input.initialMessage?.scheduledTaskId !== undefined,
+            uncapped: scheduled,
             discoveredOptional: input.workspaceStrategy.discoveredOptional,
           })
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
@@ -897,7 +904,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
         // A deleted remote can leave a stale tracking ref. For a configured branch,
         // only its local branch is a valid fallback after a fetch finds nothing.
-        if (!recordedBaseResolves || (remote !== null && !fetchedBase)) {
+        if (!scheduled && (!recordedBaseResolves || (remote !== null && !fetchedBase))) {
           const fail = mapError(input, "provision-worktree", threadId);
           const settings = yield* projectSettings(project.id).pipe(Effect.mapError(fail));
           if (requestedBaseRef === settings.defaultWorktreeBaseBranch) {
