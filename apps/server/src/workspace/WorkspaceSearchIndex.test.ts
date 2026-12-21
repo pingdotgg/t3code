@@ -632,7 +632,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -691,6 +691,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       "*.rs CAFÉ",
       "!notes.md café",
       "!notes.md CAFÉ",
+      "src/*.RS CAFÉ",
     ]) {
       const result = yield* searchIndex.searchContents({
         query,
@@ -719,6 +720,8 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["é\n*foo", []],
       ["É\u00a0*FOO", [["notes.md", 10]]],
       ["!élan", [["other.txt", 1]]],
+      ["élan !ÉLAN.TXT", [["other.txt", 1]]],
+      ["FUNCIÓN {A,B}", [["other.txt", 3]]],
     ] as const) {
       const result = yield* searchIndex.searchContents({
         query,

@@ -396,6 +396,13 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
   return wordCount === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(word);
 }
 
+// Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
+// (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
+function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
+  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
+  return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
+}
+
 function foldCaseForFffLiteralQuery(query: string): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
@@ -422,13 +429,14 @@ function foldCaseForFffLiteralQuery(query: string): string {
     const word = match[0];
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
-    if (!isLonePathSearchWord(word, wordCount) && isGrepFilterWord(word)) {
+    if (isPlainGrepFilterWord(word, wordCount)) {
+      // Lowercased as in plain mode: fff matches path globs and non-ASCII exclusions by case.
       if (runStart >= 0) {
         const separatorStart = wordStart - 1;
         flushRun(separatorStart);
-        result += query.slice(separatorStart, wordEnd);
+        result += query.slice(separatorStart, wordEnd).toLowerCase();
       } else {
-        result += query.slice(index, wordEnd);
+        result += query.slice(index, wordEnd).toLowerCase();
       }
       index = wordEnd;
       continue;
@@ -467,11 +475,11 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
-// Only non-filter search words are checked; filter words (`src/`, `*.rs`, `type:rust`) stay intact.
+// Only search words are checked; filter words (`src/`, `*.rs`, `type:rust`) are left to fff.
 function foldsCase(query: string): boolean {
   const words = [...query.matchAll(/\P{White_Space}+/gu)].map(([word]) => word);
   for (const word of words) {
-    if (!isLonePathSearchWord(word, words.length) && isGrepFilterWord(word)) continue;
+    if (isPlainGrepFilterWord(word, words.length)) continue;
     for (const letter of word) {
       if (letter > "\x7f" && caseForms(letter).length > 1) return true;
     }
