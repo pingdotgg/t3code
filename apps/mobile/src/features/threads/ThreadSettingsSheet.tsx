@@ -311,8 +311,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-  /** Set for a provider-run subagent, whose permissions follow its parent. */
-  readonly hidesRuntimeMode?: boolean;
+  /** A provider-run subagent: its permissions follow its parent, and it keeps its instance. */
+  readonly providerSubagent?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -384,7 +384,12 @@ function ThreadSettingsSessionProvider(
             props.lockedProviderInstanceId,
             props.projectId,
             true,
-          ).filter((model) => !model.isHidden || isApplied(model)),
+          ).filter(
+            (model) =>
+              (!model.isHidden || isApplied(model)) &&
+              (props.providerSubagent !== true ||
+                model.selection.instanceId === props.lockedProviderInstanceId),
+          ),
         )
       : props.providerGroups;
   const legacyFavorites = AsyncResult.isSuccess(preferences)
@@ -595,7 +600,7 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
-    hidesRuntimeMode: props.hidesRuntimeMode === true,
+    hidesRuntimeMode: props.providerSubagent === true,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
@@ -1367,7 +1372,7 @@ export function ExistingThreadSettingsRouteScreen({
       onUpdateRuntimeMode={(runtimeMode) => {
         if (!isProviderSubagent) updateComposerDraftSettings(threadKey, { runtimeMode });
       }}
-      hidesRuntimeMode={isProviderSubagent}
+      providerSubagent={isProviderSubagent}
       onClose={() => navigation.goBack()}
     />
   );
