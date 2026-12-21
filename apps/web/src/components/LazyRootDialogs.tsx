@@ -1,10 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
+import { useBotEditorDialogStore } from "../state/bots";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 
+const LazyBotEditorDialog = lazy(() =>
+  import("./bots/BotEditorDialog").then((module) => ({ default: module.BotEditorDialog })),
+);
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
 );
@@ -25,6 +29,33 @@ export function CustomSnoozeDialogHost() {
         <LazyCustomSnoozeDialog />
       </Suspense>
     </DialogWindow>
+  );
+}
+
+export function BotEditorDialogHost() {
+  const state = useBotEditorDialogStore((store) => store.state);
+  const close = useBotEditorDialogStore((store) => store.close);
+
+  if (!state.open) {
+    return null;
+  }
+
+  return (
+    <Suspense fallback={null}>
+      <LazyBotEditorDialog
+        key={
+          state.mode === "edit"
+            ? `edit:${state.environmentId}:${state.botId}`
+            : `create:${state.environmentId}`
+        }
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+        environmentId={state.environmentId}
+        botId={state.mode === "edit" ? state.botId : null}
+      />
+    </Suspense>
   );
 }
 

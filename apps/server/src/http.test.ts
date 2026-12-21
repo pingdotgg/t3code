@@ -699,6 +699,11 @@ it.layer(
         yield* get("gzip", nextBuild);
         yield* get("gzip", nextBuild);
         expect(compressions).toBe(3);
+
+        // The build's own Brotli copy is served as it is, so nothing is compressed again.
+        yield* fs.writeFile(`${assetPath}.br`, NodeZlib.brotliCompressSync(nextBuild));
+        yield* get("br", nextBuild);
+        expect(compressions).toBe(3);
       }
     }),
   );

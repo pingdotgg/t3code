@@ -15,7 +15,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import { isImeComposingEnter } from "../../lib/modernWeb";
 import { cn } from "../../lib/utils";
-import { botsEnvironment, useBotEditorDialogStore } from "../../state/bots";
+import { botsEnvironment } from "../../state/bots";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -41,32 +41,7 @@ import { BOT_AVATAR_COLOR_PRESETS, buildBotAvatar, sanitizeBotHandleInput } from
 
 const RUNTIME_MODE_DEFAULT = "__default__";
 
-export function BotEditorDialogHost() {
-  const state = useBotEditorDialogStore((store) => store.state);
-  const close = useBotEditorDialogStore((store) => store.close);
-
-  if (!state.open) {
-    return null;
-  }
-
-  return (
-    <BotEditorDialog
-      key={
-        state.mode === "edit"
-          ? `edit:${state.environmentId}:${state.botId}`
-          : `create:${state.environmentId}`
-      }
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-      environmentId={state.environmentId}
-      botId={state.mode === "edit" ? state.botId : null}
-    />
-  );
-}
-
-function BotEditorDialog({
+export function BotEditorDialog({
   open,
   onOpenChange,
   environmentId,
