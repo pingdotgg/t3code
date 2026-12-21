@@ -54,6 +54,26 @@ private constructor(
       applyPlaceholder()
     }
 
+  private var fillSuggestionAction: Int? = null
+  private var onFillSuggestion: Callback<(suggestion: String) -> Unit>? = null
+
+  override var fillSuggestionTitle: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      fillSuggestionAction?.let { ViewCompat.removeAccessibilityAction(editor, it) }
+      fillSuggestionAction = null
+      if (value.isEmpty()) return
+      fillSuggestionAction = ViewCompat.addAccessibilityAction(editor, value) { _, _ ->
+        val listener = onFillSuggestion ?: return@addAccessibilityAction false
+        if (!editable || !editor.text.isNullOrEmpty() || placeholderHint.isEmpty()) {
+          return@addAccessibilityAction false
+        }
+        listener.callAndForget(placeholder)
+        true
+      }
+    }
+
   override var placeholderHint: String = ""
     set(value) {
       if (field == value) return
@@ -335,6 +355,10 @@ private constructor(
 
   override fun setOnFocusChange(listener: Callback<(focused: Boolean) -> Unit>?) {
     onFocusChange = listener
+  }
+
+  override fun setOnFillSuggestion(listener: Callback<(suggestion: String) -> Unit>?) {
+    onFillSuggestion = listener
   }
 
   override fun setOnSubmit(listener: Callback<(alternate: Boolean) -> Unit>?) {

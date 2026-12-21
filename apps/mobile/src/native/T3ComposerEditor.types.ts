@@ -51,6 +51,8 @@ export interface ComposerEditorProps {
   readonly placeholder?: string;
   /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. */
   readonly placeholderHint?: string;
+  readonly fillSuggestionTitle?: string;
+  readonly onFillSuggestion?: (suggestion: string) => void;
   readonly autoFocus?: boolean;
   readonly editable?: boolean;
   /** Blocks user edits while preserving focus, selection, and the software keyboard. */

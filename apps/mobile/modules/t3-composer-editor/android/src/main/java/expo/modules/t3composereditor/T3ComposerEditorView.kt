@@ -40,6 +40,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.annotation.RequiresApi
+import androidx.core.view.ViewCompat
 import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -67,6 +68,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerFocus by EventDispatcher()
   private val onComposerBlur by EventDispatcher()
   private val onComposerSubmit by EventDispatcher()
+  private val onComposerFillSuggestion by EventDispatcher()
+  private var fillSuggestionAction: Int? = null
   private val onComposerPasteImages by EventDispatcher()
   private val onComposerContextPress by EventDispatcher()
   private val onComposerPasteContext by EventDispatcher()
@@ -296,6 +299,19 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   fun setPlaceholder(placeholder: String) {
     editor.placeholder = placeholder
     emitContentSizeIfNeeded()
+  }
+
+  fun setFillSuggestionTitle(title: String) {
+    fillSuggestionAction?.let { ViewCompat.removeAccessibilityAction(editor, it) }
+    fillSuggestionAction = null
+    if (title.isEmpty()) return
+    fillSuggestionAction = ViewCompat.addAccessibilityAction(editor, title) { _, _ ->
+      if (!editor.isEnabled || editor.readOnly || !editor.text.isNullOrEmpty() || editor.placeholderHint.isEmpty()) {
+        return@addAccessibilityAction false
+      }
+      onComposerFillSuggestion(mapOf("suggestion" to editor.placeholder))
+      true
+    }
   }
 
   fun setPlaceholderHint(placeholderHint: String) {

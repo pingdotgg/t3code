@@ -17,6 +17,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   var placeholder = "" { didSet { view.setPlaceholder(placeholder) } }
   var placeholderHint = "" { didSet { view.setPlaceholderHint(placeholderHint) } }
+  var fillSuggestionTitle = "" { didSet { view.setFillSuggestionTitle(fillSuggestionTitle) } }
   var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
   var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
   var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
@@ -80,6 +81,10 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   func setOnFocusChange(listener: (any Callback<(Bool), Void>)?) throws {
     view.onFocusChange = listener
+  }
+
+  func setOnFillSuggestion(listener: (any Callback<(String), Void>)?) throws {
+    view.onFillSuggestion = listener
   }
 
   func setOnSubmit(listener: (any Callback<(Bool), Void>)?) throws {
@@ -550,6 +555,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onChange: (any Callback<(ComposerEditorState), Void>)?
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
+  var onFillSuggestion: (any Callback<(String), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
   var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
@@ -613,6 +619,23 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     applyPlaceholder()
   }
 
+  func setFillSuggestionTitle(_ title: String) {
+    guard !title.isEmpty else {
+      textView.accessibilityCustomActions = nil
+      return
+    }
+    textView.accessibilityCustomActions = [
+      UIAccessibilityCustomAction(name: title) { [weak self] _ in
+        guard let self, self.textView.isEditable, !self.textView.hasText,
+          !self.placeholderHint.isEmpty, let listener = self.onFillSuggestion else {
+          return false
+        }
+        listener.callAndForget(self.placeholder)
+        return true
+      }
+    ]
+  }
+
   func setPlaceholderHint(_ placeholderHint: String) {
     self.placeholderHint = placeholderHint
     applyPlaceholder()
@@ -630,7 +653,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       placeholderLabel.numberOfLines = 4
       placeholderLabel.lineBreakMode = .byTruncatingTail
       placeholderLabel.attributedText = hintedPlaceholder(placeholder, hint: placeholderHint)
-      textView.accessibilityLabel = placeholder + ", " + placeholderHint
+      textView.accessibilityLabel = placeholder
     }
     setNeedsLayout()
   }

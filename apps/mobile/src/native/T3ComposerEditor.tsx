@@ -19,6 +19,8 @@ export function ComposerEditor({
   contentInsetVertical = 0,
   singleLineCentered: _singleLineCentered,
   placeholderHint: _placeholderHint,
+  fillSuggestionTitle,
+  onFillSuggestion,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,
   readOnly = false,
@@ -47,6 +49,14 @@ export function ComposerEditor({
       <TextInput
         ref={inputRef}
         {...props}
+        accessibilityActions={
+          fillSuggestionTitle ? [{ name: "fillSuggestion", label: fillSuggestionTitle }] : []
+        }
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "fillSuggestion" && !readOnly && props.placeholder) {
+            onFillSuggestion?.(props.placeholder);
+          }
+        }}
         editable={(props.editable ?? true) && !readOnly}
         selection={selection}
         onSelectionChange={(event) => props.onSelectionChange?.(event.nativeEvent.selection)}

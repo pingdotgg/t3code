@@ -124,6 +124,9 @@ public class T3ComposerEditorModule: Module {
       Prop("placeholderHint") { (view: T3ComposerEditorView, placeholderHint: String) in
         view.setPlaceholderHint(placeholderHint)
       }
+      Prop("fillSuggestionTitle") { (view: T3ComposerEditorView, fillSuggestionTitle: String) in
+        view.setFillSuggestionTitle(fillSuggestionTitle)
+      }
       Prop("fontFamily") { (view: T3ComposerEditorView, fontFamily: String) in
         view.setFontFamily(fontFamily)
       }
@@ -176,6 +179,7 @@ public class T3ComposerEditorModule: Module {
         "onComposerFocus",
         "onComposerBlur",
         "onComposerSubmit",
+        "onComposerFillSuggestion",
         "onComposerPasteImages",
         "onComposerPasteImagesPending",
         "onComposerContextPress",

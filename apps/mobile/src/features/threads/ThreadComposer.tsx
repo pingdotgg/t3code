@@ -650,10 +650,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
+  const contextImports = useAtomValue(composerContextImportsAtom);
+  const contextImporting = contextImports[composerDraftKey];
   const offeredPromptSuggestion =
-    draftMessage.length === 0 && !isEditorLocked && !props.hidden
+    draftMessage.length === 0 && !isEditorLocked && !props.hidden && !contextImporting
       ? (props.promptSuggestion ?? null)
       : null;
+  const fillSuggestion = (suggestion: string) => {
+    if (
+      suggestion !== offeredPromptSuggestion ||
+      !ownsActiveDraft() ||
+      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+      getComposerDraftSnapshot(composerDraftKey).text !== ""
+    )
+      return;
+    const caret = { start: suggestion.length, end: suggestion.length };
+    props.onChangeDraftMessage(suggestion);
+    rememberComposerDraftSelection(composerDraftKey, suggestion, caret);
+    composerMenu.onSelectionChange(caret);
+    inputRef.current?.focus();
+  };
   const swipeStart = useRef<{ key: string; suggestion: string | null } | null>(null);
   const suggestionSwipe = usePanGesture({
     enabled: offeredPromptSuggestion !== null,
@@ -668,19 +684,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       if (
         event.canceled ||
         !isPromptSuggestionSwipe(event.translationX, event.translationY) ||
-        offeredPromptSuggestion === null ||
         swipeStart.current?.key !== composerDraftKey ||
-        swipeStart.current.suggestion !== offeredPromptSuggestion ||
-        !ownsActiveDraft() ||
-        getComposerDraftSnapshot(composerDraftKey).text !== ""
+        swipeStart.current.suggestion === null
       )
         return;
-      const end = offeredPromptSuggestion.length;
-      const caret = { start: end, end };
-      props.onChangeDraftMessage(offeredPromptSuggestion);
-      rememberComposerDraftSelection(composerDraftKey, offeredPromptSuggestion, caret);
-      composerMenu.onSelectionChange(caret);
-      inputRef.current?.focus();
+      fillSuggestion(swipeStart.current.suggestion);
     },
   });
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
@@ -738,7 +746,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     messages,
   );
-  const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
@@ -747,7 +754,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Dictation adds the content and lifts its own lock before the queued send runs.
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
-    !contextImports[composerDraftKey] &&
+    !contextImporting &&
     props.interactionLocked !== true &&
     queuedEdit?.saving !== true &&
     sendBlockedReason === null &&
@@ -1307,6 +1314,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }}
                     placeholder={editorPlaceholder}
                     placeholderHint={editorPlaceholderHint}
+                    fillSuggestionTitle={offeredPromptSuggestion === null ? "" : gt`Use suggestion`}
+                    onFillSuggestion={fillSuggestion}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
                     onSubmit={(alternate) =>

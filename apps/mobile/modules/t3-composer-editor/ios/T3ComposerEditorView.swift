@@ -679,6 +679,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   let onComposerFocus = EventDispatcher()
   let onComposerBlur = EventDispatcher()
   let onComposerSubmit = EventDispatcher()
+  let onComposerFillSuggestion = EventDispatcher()
   let onComposerPasteImages = EventDispatcher()
   let onComposerPasteImagesPending = EventDispatcher()
   let onComposerContextPress = EventDispatcher()
@@ -949,6 +950,23 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     applyPlaceholder()
   }
 
+  func setFillSuggestionTitle(_ title: String) {
+    guard !title.isEmpty else {
+      textView.accessibilityCustomActions = nil
+      return
+    }
+    textView.accessibilityCustomActions = [
+      UIAccessibilityCustomAction(name: title) { [weak self] _ in
+        guard let self, self.textView.isEditable, !self.textView.hasText,
+          !self.placeholderHint.isEmpty, !self.isReadOnly else {
+          return false
+        }
+        self.onComposerFillSuggestion(["suggestion": self.placeholder])
+        return true
+      }
+    ]
+  }
+
   func setPlaceholderHint(_ placeholderHint: String) {
     self.placeholderHint = placeholderHint
     applyPlaceholder()
@@ -974,7 +992,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       placeholderLabel.numberOfLines = 4
       placeholderLabel.lineBreakMode = .byTruncatingTail
       placeholderLabel.attributedText = text
-      textView.accessibilityLabel = placeholder + ", " + placeholderHint
+      textView.accessibilityLabel = placeholder
     }
     setNeedsLayout()
   }

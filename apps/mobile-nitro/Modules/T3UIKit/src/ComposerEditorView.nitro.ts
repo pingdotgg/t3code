@@ -49,6 +49,8 @@ export declare class ComposerEditorView extends View {
   placeholder: string;
   /** Follows the placeholder, dimmed; the placeholder then wraps to show whole. Empty for none. */
   placeholderHint: string;
+  fillSuggestionTitle: string;
+  setOnFillSuggestion(listener: ((suggestion: string) => void) | undefined): void;
   textColor: string;
   placeholderColor: string;
   fontSize: number;
