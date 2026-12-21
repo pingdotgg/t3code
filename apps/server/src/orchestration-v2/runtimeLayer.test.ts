@@ -2746,6 +2746,87 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       );
     }),
   );
+
+  it.effect("a refused settle tells the user why without the internal thread id", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("4f8a2c1e-9b3d-4e7f-a6c5-2d1b0e9f8a7c");
+      const requestId = RuntimeRequestId.make("refused-settle-request");
+      const nodeId = NodeId.make("refused-settle-node");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("refused-settle-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("refused-settle-project"),
+        title: "Waiting on an approval",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* eventSink.write({
+        commandId: CommandId.make("refused-settle-seed"),
+        events: [
+          {
+            id: EventId.make("refused-settle-node-event"),
+            type: "node.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId,
+              runId: null,
+              parentNodeId: null,
+              rootNodeId: nodeId,
+              kind: "user_input_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("refused-settle-request-event"),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "not_resumable", reason: "test" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+
+      const error = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("refused-settle-command"),
+          threadId,
+        }),
+      );
+      assert.notInclude(String(error.cause), threadId);
+    }),
+  );
 });
 
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
