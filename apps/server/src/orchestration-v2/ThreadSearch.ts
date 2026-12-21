@@ -350,7 +350,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
         hideTag(index, closingTag);
       } else if (openingTag && SNIPPET_HTML_TAGS.has(openingTag)) {
         if (openingTag.length === 1 && !/\s+[A-Za-z_:]/.test(mark)) {
-          pendingSingle.set(openingTag, [...(pendingSingle.get(openingTag) ?? []), index]);
+          const stack = pendingSingle.get(openingTag) ?? [];
+          if (stack.push(index) === 1) pendingSingle.set(openingTag, stack);
           continue;
         }
         const next = marks[index + 1];
