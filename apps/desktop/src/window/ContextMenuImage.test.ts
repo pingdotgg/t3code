@@ -172,35 +172,39 @@ it.each(["darwin", "linux", "win32"] as const)(
 );
 
 it.each([
-  ["main-frame", mainFrame],
-  ["iframe", frame],
+  ["a main-frame blob:", mainFrame, "blob:t3://app/0b6f", "image.gif"],
+  ["an iframe", frame, "https://example.com/party.gif", "party.gif"],
 ] as const)(
-  "preserves animated GIF bytes on %s context-menu Copy Image",
-  async (_, targetFrame) => {
+  "preserves animated GIF bytes on %s Copy Image",
+  async (_, targetFrame, srcURL, fileName) => {
     native.fetch.mockResolvedValue(new Response(Uint8Array.from(animatedGif)));
+    if (targetFrame === mainFrame) {
+      contents.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(
+        Uint8Array.from(animatedGif).buffer,
+      );
+    }
     contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
 
-    await copyImage({ frame: targetFrame, srcURL: "https://example.com/party.gif" }, "darwin");
+    await copyImage({ frame: targetFrame, srcURL }, "darwin");
 
-    if (targetFrame === mainFrame) {
-      expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
-    } else {
-      expect(contents.copyImageAt).not.toHaveBeenCalled();
-    }
+    expect(contents.copyImageAt).not.toHaveBeenCalled();
+    expect(native.write).toHaveBeenCalledOnce();
     const blobs = writtenBlobs();
     expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
     expect(await blobBytes(blobs[rawFormat("public.png")])).toEqual(sourcePng);
     const fileUrl = (await blobBytes(blobs[rawFormat("public.file-url")])).toString("utf8");
     const tempPath = trackTempFilePath(NodeURL.fileURLToPath(fileUrl));
-    expect(NodePath.basename(tempPath)).toBe("party.gif");
+    expect(NodePath.basename(tempPath)).toBe(fileName);
   },
 );
 
 it("serializes overlapping clipboard writes so an older GIF copy never commits last", async () => {
+  const firstStarted = Promise.withResolvers<void>();
   const firstWrite = Promise.withResolvers<void>();
   const started: string[] = [];
   native.write.mockImplementationOnce(async () => {
     started.push("gif");
+    firstStarted.resolve();
     await firstWrite.promise;
   });
   native.write.mockImplementationOnce(async () => {
@@ -208,7 +212,7 @@ it("serializes overlapping clipboard writes so an older GIF copy never commits l
   });
 
   const first = copySourceGif({ gif: animatedGif, png: sourcePng, platform: "darwin" });
-  await vi.waitFor(() => expect(started).toEqual(["gif"]));
+  await firstStarted.promise;
 
   const second = copyPngToClipboard(sourcePng);
   await Promise.resolve();
@@ -222,30 +226,15 @@ it("serializes overlapping clipboard writes so an older GIF copy never commits l
   trackTempFilePath(NodeURL.fileURLToPath(gifUrl));
 });
 
-it("copies the rendered main-frame image immediately without waiting for the GIF probe", async () => {
-  const pendingFetch = Promise.withResolvers<Response>();
-  native.fetch.mockReturnValue(pendingFetch.promise);
+it("copies a non-GIF main-frame image natively, once", async () => {
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(null);
 
-  const copy = copyImage({ frame: mainFrame, srcURL: "https://example.com/photo.png" }, "darwin");
-  await vi.waitFor(() => expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34));
+  await copyImage({ frame: mainFrame, srcURL: "https://example.com/photo.png" });
 
-  const cancel = vi.fn();
-  let pulled = 0;
-  pendingFetch.resolve(
-    new Response(
-      new ReadableStream({
-        pull(controller) {
-          pulled += 1;
-          controller.enqueue(Uint8Array.from(sourcePng));
-        },
-        cancel,
-      }),
-    ),
-  );
-  await copy;
-
-  expect(cancel).toHaveBeenCalledOnce();
-  expect(pulled).toBeLessThanOrEqual(2);
+  expect(contents.copyImageAt).toHaveBeenCalledOnce();
+  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+  expect(contents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
+  expect(native.fetch).not.toHaveBeenCalled();
   expect(native.write).not.toHaveBeenCalled();
 });
 

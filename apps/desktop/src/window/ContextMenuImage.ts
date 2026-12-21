@@ -8,9 +8,9 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
 import decodeImageScript from "./decodeContextMenuImage.js?raw";
+import readGifScript from "./readContextMenuGif.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
-const GIF_HEADER_BYTES = 6;
 const WINDOWS_RESERVED_FILE_STEM = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
@@ -206,10 +206,7 @@ export async function copySourceGif(input: {
   await (isGif(input.gif) ? writeGifClipboard(input, copy) : writePngClipboard(input.png, copy));
 }
 
-async function readSourceImage(
-  srcURL: string,
-  options?: { readonly gifOnly?: boolean },
-): Promise<Buffer | null> {
+async function readSourceImage(srcURL: string): Promise<Buffer> {
   const url = new URL(srcURL);
   if (
     !["https:", "http:", "data:"].includes(url.protocol) ||
@@ -234,7 +231,6 @@ async function readSourceImage(
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
-  let checkedGifHeader = false;
   try {
     while (true) {
       const chunk = await reader.read();
@@ -245,24 +241,26 @@ async function readSourceImage(
         throw new Error("Image exceeded the size limit");
       }
       chunks.push(chunk.value);
-      if (options?.gifOnly && !checkedGifHeader && byteLength >= GIF_HEADER_BYTES) {
-        checkedGifHeader = true;
-        const header =
-          chunks.length === 1
-            ? chunks[0]!.subarray(0, GIF_HEADER_BYTES)
-            : Buffer.concat(chunks, byteLength).subarray(0, GIF_HEADER_BYTES);
-        if (!isGif(header)) {
-          await reader.cancel();
-          return null;
-        }
-      }
     }
   } finally {
     reader.releaseLock();
   }
 
-  if (options?.gifOnly && !checkedGifHeader) return null;
   return Buffer.concat(chunks, byteLength);
+}
+
+async function readMainFrameGif(
+  contents: Electron.WebContents,
+  srcURL: string,
+): Promise<Buffer | null> {
+  const bytes: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
+    {
+      code: readGifScript
+        .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+        .replace("__src__", () => JSON.stringify(srcURL)),
+    },
+  ]);
+  return bytes instanceof ArrayBuffer ? Buffer.from(bytes) : null;
 }
 
 async function decodeImageToPng(contents: Electron.WebContents, bytes: Buffer): Promise<Buffer> {
@@ -292,22 +290,22 @@ export async function copyContextMenuImage(
     writeGifClipboard({ gif, png, platform, fileName: fileNameFromUrl(params.srcURL) }, copy);
 
   if (frame === contents.mainFrame) {
-    // Copy the rendered bitmap immediately so PNG/JPEG and slow or offline sources never stall.
-    await enqueueClipboardWrite(copy, async () => {
-      if (!contents.isDestroyed() && !frame.isDestroyed()) {
-        contents.copyImageAt(params.x, params.y);
-      }
-    });
-    // copyImageAt flattens a GIF to one frame, so replace it once the source proves to be a GIF.
-    const gif = await readSourceImage(params.srcURL, { gifOnly: true }).catch(() => null);
-    if (gif === null || !hasSafeGifDimensions(gif) || !isCurrent()) return;
-    const png = await decodeImageToPng(contents, gif).catch(() => null);
-    if (png !== null && isCurrent()) await copyGif(gif, png);
+    // copyImageAt flattens a GIF to one frame, so check the source first and write the clipboard once:
+    // a later replacement could overwrite whatever the user copied in between.
+    const gif = await readMainFrameGif(contents, params.srcURL).catch(() => null);
+    const png =
+      gif !== null && hasSafeGifDimensions(gif) && isCurrent()
+        ? await decodeImageToPng(contents, gif).catch(() => null)
+        : null;
+    if (gif !== null && png !== null && isCurrent()) {
+      await copyGif(gif, png);
+    } else if (isCurrent()) {
+      await enqueueClipboardWrite(copy, async () => contents.copyImageAt(params.x, params.y));
+    }
     return;
   }
 
   const bytes = await readSourceImage(params.srcURL);
-  if (bytes === null) throw new Error("Image response has no body");
   if (isGif(bytes)) {
     if (!hasSafeGifDimensions(bytes)) throw new Error("Image dimensions exceed the size limit");
     if (!isCurrent()) return;
