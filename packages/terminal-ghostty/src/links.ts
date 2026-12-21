@@ -153,6 +153,11 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
   "u",
 );
+// Google Test and doctest do not quote a path with a space in a folder, e.g. `my dir/a_test.cc:3: Failure`.
+const C_TEST_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?=[^:]*\/)(?!\s|In file included from )(?:${BARE_CHAR}|[ /])+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=: (?:Failure$|ERROR: ))`,
+  "u",
+);
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
 // `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`. The path runs to
 // the line, spaces included.
@@ -247,9 +252,10 @@ const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
+// tsc prints unquoted paths with spaces in both pretty and plain diagnostics, and so do the C#, F#,
+// VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal logger indents.
 const TSC_SPACED_LOCATION_PATTERN =
-  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
+  /^\s*((?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:)))/du;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
@@ -931,8 +937,11 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const spaced =
-    TSC_SPACED_LOCATION_PATTERN.exec(line) ??
+    (compilerLocation
+      ? { 0: line.slice(...compilerLocation), index: compilerLocation[0] }
+      : null) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
       ? TSC_SUMMARY_LOCATION_PATTERN.exec(line)
       : null) ??
@@ -945,6 +954,7 @@ function extractUnframedLinks(
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
+    (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
@@ -952,8 +962,8 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame may instead separate
-  // a build prefix or other paths, so its bare paths stay fallbacks.
+  // roff, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
+  // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
