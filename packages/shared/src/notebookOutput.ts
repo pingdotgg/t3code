@@ -75,12 +75,18 @@ function dropCanceledEscapes(text: string): string {
   }
 }
 
-// Drops control strings and unfinished escapes canceled by a later ESC.
-export const notebookStripEscStrings = (text: string) =>
+// Anything but colors and styles (SGR). Every cleanup below leaves text without these unchanged.
+const COMPLEX_CONTROL = /[\b\u0080-\u009f]|\u001b(?!\[[\d;]*m)/u;
+
+const stripEscStrings = (text: string) =>
   dropCanceledEscapes(replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true)));
 
+// Drops control strings and unfinished escapes canceled by a later ESC.
+export const notebookStripEscStrings = (text: string) =>
+  COMPLEX_CONTROL.test(text) ? stripEscStrings(text) : text;
+
 export const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(notebookStripEscStrings(stripSavedOsc(text)));
+  terminalOutputPlainText(COMPLEX_CONTROL.test(text) ? stripEscStrings(stripSavedOsc(text)) : text);
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
@@ -97,6 +103,7 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
+  if (!COMPLEX_CONTROL.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
   // A payload that spans lines joins its first row, where replay hides it like any other.
   text = replaceEscStrings(
     stripSavedOsc(text),
