@@ -6156,6 +6156,7 @@ describe("OrchestratorMcpService thread lookup", () => {
                 sendToThread: (input) => {
                   inputs.push(input);
                   return Effect.succeed({
+                    dispatch: { storedEvents: [] },
                     run: { id: RunId.make("run:sent"), status: "running" },
                     delivery: "started",
                   } as never);
@@ -6509,7 +6510,7 @@ describe("OrchestratorMcpService thread list", () => {
   });
 });
 
-describe("OrchestratorMcpService thread stop", () => {
+describe("OrchestratorMcpService live thread", () => {
   const driver = ProviderDriverKind.make("codex");
   const instanceId = ProviderInstanceId.make("codex");
   const modelSelection = { instanceId, model: "gpt-5.4" };
@@ -6595,6 +6596,36 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
+  const layerLiveThread = (name: string, cwd: string) => {
+    const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry({ name }, layerAdapters, {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+    });
+    const layerThreads = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerOrchestrator),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    );
+    return layerOrchestratorService.pipe(
+      Layer.provideMerge(layerThreads),
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerAdapters,
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ),
+      ),
+    );
+  };
+
   it.effect.each([
     {
       name: "a running turn",
@@ -6609,34 +6640,7 @@ describe("OrchestratorMcpService thread stop", () => {
   ])("t3_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
-      const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
-      const layerDatabase = SqlitePersistence.layerMemory;
-      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-        { name: "mcp-thread-stop" },
-        layerAdapters,
-        { databaseLayer: layerDatabase, runEffectWorker: false },
-      );
-      const layerThreads = ThreadManagementService.layer.pipe(
-        Layer.provideMerge(layerOrchestrator),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      );
-      const layerTest = layerOrchestratorService.pipe(
-        Layer.provideMerge(layerThreads),
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerAdapters,
-            ServerSettings.layerTest(),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          ),
-        ),
-      );
+      const layerTest = layerLiveThread("mcp-thread-stop", cwd);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -6737,6 +6741,94 @@ describe("OrchestratorMcpService thread stop", () => {
             );
         assert.deepEqual(yield* interruptMessages(threadId), [stop.message]);
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
+  it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");
+      const layerTest = layerLiveThread("mcp-thread-send-reused-key", cwd);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-send-reused-key"),
+          title: "Reused key",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const running = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:work"),
+          threadId,
+          messageId: MessageId.make("message:work"),
+          text: "work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(running);
+
+        const first = yield* service.sendToThread(client, {
+          threadId,
+          message: "Message A",
+          mode: "queue",
+          clientRequestId: "k1",
+        });
+        assert.equal(first.delivery, "queued");
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit:k1"),
+          threadId,
+          runId: RunId.make(first.runId),
+          text: "Message A, edited by the user",
+        });
+
+        // The same call again is a retry and returns the first result, even after an edit.
+        const retried = yield* service.sendToThread(client, {
+          threadId,
+          message: "Message A",
+          mode: "queue",
+          clientRequestId: "k1",
+        });
+        assert.equal(retried.runId, first.runId);
+
+        const reused = yield* service
+          .sendToThread(client, {
+            threadId,
+            message: "Message B",
+            mode: "queue",
+            clientRequestId: "k1",
+          })
+          .pipe(Effect.result);
+        const texts = (yield* orchestrator.getThreadProjection(threadId)).messages.map(
+          (message) => message.text,
+        );
+        // Either B is refused with an error, or it is delivered; never dropped in silence.
+        assert.isTrue(
+          Result.isFailure(reused) || texts.includes("Message B"),
+          `Message B was neither refused nor delivered: ${JSON.stringify({ reused, texts })}`,
+        );
       }).pipe(Effect.provide(layerTest));
     }),
   );

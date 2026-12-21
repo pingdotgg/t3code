@@ -1355,6 +1355,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                 ),
           sendToThread: () =>
             Effect.succeed({
+              dispatch: { storedEvents: [] },
               run: { id: "run-foreign", status: "queued" },
               delivery: "started",
             } as unknown as ThreadManagementService.ThreadManagementSendResult),
@@ -2030,6 +2031,7 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
           sendToThread: (input) => {
             sends.push(input.threadId);
             return Effect.succeed({
+              dispatch: { storedEvents: [] },
               run: { id: "run-follow-up", status: "queued" },
               delivery: "started",
             } as unknown as ThreadManagementService.ThreadManagementSendResult);

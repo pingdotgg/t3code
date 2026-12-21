@@ -596,8 +596,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
         Effect.as(
           (input.mode === "queue"
-            ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
+            ? {
+                run: { id: boxQueuedRunId, status: "queued" },
+                delivery: "queued",
+                dispatch: { storedEvents: [] },
+              }
+            : {
+                run: { id: boxLaterRunId, status: "running" },
+                delivery: "started",
+                dispatch: { storedEvents: [] },
+              }) as never,
         ),
       ),
   } satisfies Partial<Threads>;
