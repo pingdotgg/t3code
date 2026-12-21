@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -57,6 +58,22 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+// Chromium sets no_new_privs on the main process, which neuters setuid helpers: pkexec exits 127
+// ("must be setuid root") and sudo fails the same way, without ever prompting. Detect that here
+// so the failure names the manual install instead of a bare exit code.
+export const runsWithNoNewPrivs = (procSelfStatus: string): boolean =>
+  /^NoNewPrivs:\s*1\s*$/mu.test(procSelfStatus);
+
+const processRunsWithNoNewPrivs = (): boolean => {
+  if (process.platform !== "linux") return false;
+  if (typeof process.getuid !== "function" || process.getuid() === 0) return false;
+  try {
+    return runsWithNoNewPrivs(NodeFS.readFileSync("/proc/self/status", "utf8"));
+  } catch {
+    return false;
+  }
+};
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
@@ -87,8 +104,11 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     child.once("error", reject);
     child.once("close", (status) => {
       if (status === 0) return resolve();
+      const detail = stderr.trim().slice(0, 500);
       updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      reject(
+        new Error(`Command ${cmd} exited with code ${status}${detail === "" ? "" : `: ${detail}`}`),
+      );
     });
   });
 };
@@ -105,6 +125,11 @@ const installDebInBackground = async (
   }
   if (!updater.hasCommand("dpkg") && !updater.hasCommand("apt")) {
     throw new Error("Neither dpkg nor apt command found. Cannot install .deb package.");
+  }
+  if (processRunsWithNoNewPrivs()) {
+    throw new Error(
+      `Cannot elevate privileges to install ${installerPath}: this process runs with no_new_privs, so pkexec and sudo cannot work. Install it from a terminal with: sudo dpkg -i ${installerPath}`,
+    );
   }
   // Only the first command is recorded: the runner never throws, so upstream's fallback never runs.
   let install: Array<string> | undefined;

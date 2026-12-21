@@ -112,6 +112,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
   },
 );
 
+describe("runsWithNoNewPrivs", () => {
+  it.effect("detects the no_new_privs flag in /proc/self/status", () =>
+    Effect.gen(function* () {
+      assert.isTrue(ElectronUpdater.runsWithNoNewPrivs("Name:\tt3code\nNoNewPrivs:\t1\n"));
+      assert.isFalse(ElectronUpdater.runsWithNoNewPrivs("Name:\tt3code\nNoNewPrivs:\t0\n"));
+      assert.isFalse(ElectronUpdater.runsWithNoNewPrivs(""));
+    }),
+  );
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "ElectronUpdater AppImage install",
   () => {
