@@ -2812,6 +2812,9 @@
   "b069ded57ef01684": "Relire les textes d'accueil",
   "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
   "df4fdf30955a7955": "Compactage avant l’expiration du cache…",
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
@@ -3920,13 +3923,12 @@
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Une erreur s’est produite.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " j"],
   "41c31c6ea26aba37": "Organiser",
   "cdba86ce40c29852": "Transférer",
   "99176868269d7231": "Plus",
+  "57496b93966ad0f7": "Ce fil attend votre réponse. Répondez à la demande en attente avant de le reporter.",
+  "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
   "768276567a03861e": "Clore",
   "9d8419ae066f8832": "Réordonner",
   "a0e3354bdf2fe7d5": "Épingler",
@@ -6550,6 +6552,9 @@
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
   "a13e3bbafd7c8946": "Joindre des fichiers",
   "0ebf9046d78c81e0": "Joindre des fichiers ou un dossier",
+  "6b9a9acebe42c1e4": "Joindre",
+  "e5c66582b2bd9e12": "Joindre des fichiers ou un secret",
+  "623f2e7e751ae19f": "Secret…",
   "9c32288b9105d506": "Fichiers…",
   "f698bcd83d87ff1c": "Dossier…",
   "971b21465081ce11": "Envoi dès que prêt",
@@ -7299,6 +7304,8 @@
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
+  "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
+  "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
   "3da73251e71a30f9": "Archives",
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
@@ -7663,6 +7670,126 @@
   "2ca22ce96f00d9a1": ["il y a ", ["count"], " h"],
   "fa500368c74b6c98": ["il y a ", ["count"], " j"],
   "72cd46bcad05b934": "il y a",
+  "9f42ea1a264a99bd": [
+    "Ouvert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fermé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Mis à jour ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "répondu ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "par vous, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "par ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · démarré ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Expiré",
   "8cdd7f00d12998d9": "Expire dans un instant",
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
@@ -7725,6 +7852,7 @@
   "81665d075454d4f3": [["label"], " : limité."],
   "c4c0a9a5a182aa6b": [["label"], " : pas prêt."],
   "8431b608a2a2db79": "La discussion annexe a été créée, mais elle n’est pas parvenue à ce client.",
+  "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "26ae99e654c28a70": "Cette machine",
   "480022a9b9a61408": "Ce lien a expiré ou n’est pas valide",
   "080ef65b235039f8": "Jeton d’appairage non valide. Vérifiez le jeton et réessayez.",
@@ -8316,6 +8444,7 @@
   "a774184c3c531c9b": "Passez à Tailscale ou obtenez plus de tunnels en améliorant votre abonnement T3 Chat (désolé !)",
   "a9a310f1ecb28055": "Passez à Tailscale ou désinscrivez un environnement que vous n’utilisez plus (désolé !)",
   "7a65cf2f2d58431e": "Obtenir plus de tunnels",
+  "701a74d85479226f": "Ajouter un secret",
   "bff2cac3aec08574": "Téléchargement…",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "47290c89be393cdb": [
@@ -8717,6 +8846,8 @@
   "bc532b0bba892d14": "Langue non prise en charge",
   "ed7434ecdbb51112": "Saisie vocale indisponible",
   "030c223510aac9d2": "Échec de la transcription",
+  "4088b8d2029e575b": "Échec du micro",
+  "d6fd95d65cb98387": "Micro déconnecté",
   "10365074973908d6": "Échec de la saisie vocale",
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "34e472ad2c868a09": "Ouvrir les paramètres vocaux",
@@ -9416,6 +9547,8 @@
   "570fc00b92df0235": "Portez ce vieux whisky au juge blond qui fume.",
   "e26efca047ed0020": "Aperçu de la police",
   "356b9eb6d406fa45": "Ce diagramme contient des URL de ressources, du balisage, des métadonnées de nœuds ou une configuration personnalisée. Affichez la source Mermaid pour l’examiner en toute sécurité.",
+  "38e2729183aeb9bf": "Une autre copie est en cours.",
+  "c412a233e745bdd0": "Le fichier est prêt à être copié. Utilisez à nouveau la commande « Copier ».",
   "ccb1bd8c7385aa66": "Chargement du ticket",
   "30eb15110eddb5cc": ["Ouvrir sur ", ["provider"]],
   "35cc67a2079a95a0": ["ouvert ", ["time"]],
@@ -12351,6 +12484,9 @@
   "7f192f48583b5dd5": "Le serveur de l’environnement loue des appareils à votre passerelle Simlock et les libère à leur fermeture.",
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
   "1381f649a54865d2": "Nom",
+  "6ea1dcffff0db492": "Ce message contient déjà une clé portant ce nom.",
+  "f5a4f5ff72463432": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
+  "8952c7b5414527c2": "Ajouter au message",
   "d92ea7871de1c94e": "Cible SSH",
   "6d4c94c88b159c3f": "user@host ou alias SSH",
   "b0adb2c414dc6dbe": "Options SSH",
@@ -13345,6 +13481,7 @@
   "e1acd960a4559a88": "Aucun son n’a été enregistré. Réessayez.",
   "d951f80d14c53fe4": "Impossible d’enregistrer le son du microphone. Réessayez.",
   "f6bc8f8c0e17ca35": "Le micro s’est déconnecté.",
+  "23b31ad724242aba": "Échec du traitement du micro.",
   "d7d74ac6a9f96f6a": "Arrêter",
   "81884cf4474c0fab": "Enregistrer",
   "6fcb46b71a8d9840": "Ouverture du microphone…",
@@ -13431,6 +13568,7 @@
   "c3a48b9bbe9004ae": "Afficher la consommation",
   "3ac964c639e5b2de": "Format de l’heure",
   "492e983fffbd2d95": "Notifications des fils",
+  "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "6a994710fa6038b8": "Notifications dans l’app",
   "34e6a30e96e3a25c": "Regroupement des projets",
   "c1ad7ceaf68ebad5": "Ordre des projets",
@@ -13630,6 +13768,7 @@
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
+  "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "utilisation limites barres sens utilisé restant quota pourcentage",
@@ -14667,6 +14806,7 @@
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
   "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que T3 Code est ouvert.",
+  "c484a6192b725afd": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
   "7a5d47719b0066d6": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "7eb6a626ea62a744": "Regroupe les dépôts identiques de tous les environnements.",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
@@ -15650,6 +15790,7 @@
   "1894118c5ac15892": "Nom de la variable",
   "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
   "3bcdb4aa83c99ebf": "Valeur",
+  "8d152cc8a5489b5d": "Valeur",
   "427ae6ae4b00ea39": ["Valeur de l’en-tête ", ["name"]],
   "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
   "305dbd9eab931373": "Retirer l’en-tête",
@@ -16000,6 +16141,16 @@
   "6595ad358d877e28": "Filtrer les environnements",
   "f5f2fb6bb669b6a6": "Chemin du projet",
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -16010,6 +16161,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
   "873e9fd581e1b566": "Vous pourrez le restaurer plus tard depuis Paramètres, Fils archivés.",
   "fda0450ccea561e4": "Cela efface définitivement l’historique de conversation de ces fils.",
   "a50ebf873ed7e8af": [
@@ -17892,6 +18044,7 @@
   "e9be2b28ba668425": ["Skill ", ["scope"]],
   "574819fc38a37ad1": "Exécuter un skill du fournisseur",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
+  "d081e3732b61a373": "Ajouter une clé ou un mot de passe, gardé hors du chat",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "18617c48ad63b6fb": "Créer un fork depuis la dernière réponse",

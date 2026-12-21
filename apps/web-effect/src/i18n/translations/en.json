@@ -2748,6 +2748,9 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "d6064ab3de2ceb9b": "Forget this send attempt?",
+  "95f6e6eb39eb739a": "Delivery is unconfirmed. The original message may still arrive.",
+  "5862b59a59f2ffb3": "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
   "df4fdf30955a7955": "Compacting before the cache expires…",
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
@@ -3787,13 +3790,12 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
-  "7c3356f5c9b20257": "<1m",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",
   "99176868269d7231": "More",
+  "57496b93966ad0f7": "This thread is waiting on you. Respond to the pending request before snoozing it.",
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
   "768276567a03861e": "Settle",
   "9d8419ae066f8832": "Reorder",
   "a0e3354bdf2fe7d5": "Pin",
@@ -6368,6 +6370,9 @@
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
   "a13e3bbafd7c8946": "Attach files",
   "0ebf9046d78c81e0": "Attach files or a folder",
+  "6b9a9acebe42c1e4": "Attach",
+  "e5c66582b2bd9e12": "Attach files or a secret",
+  "623f2e7e751ae19f": "Secret…",
   "9c32288b9105d506": "Files…",
   "f698bcd83d87ff1c": "Folder…",
   "971b21465081ce11": "Sending when ready",
@@ -7083,6 +7088,8 @@
   "5e082ee6394012c0": "Unable to drag file",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "e45dcf348dd8213e": "This connection cannot change threads.",
+  "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "This will move the thread out of your pinned section.",
   "4bc62b1c19ddcfc8": ["Archive thread \"", ["title"], "\"?"],
   "3da73251e71a30f9": "Archive",
   "5e26a7ec14a66804": ["Delete thread \"", ["title"], "\"?"],
@@ -7386,6 +7393,126 @@
   "2ca22ce96f00d9a1": [["count"], "h ago"],
   "fa500368c74b6c98": [["count"], "d ago"],
   "72cd46bcad05b934": "ago",
+  "9f42ea1a264a99bd": [
+    "Opened ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Updated ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Requested ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "asked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "answered ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "by you, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "by ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · started ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Expired",
   "8cdd7f00d12998d9": "Expires in a moment",
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
@@ -7444,6 +7571,7 @@
   "81665d075454d4f3": [["label"], ": Limited."],
   "c4c0a9a5a182aa6b": [["label"], ": Not ready."],
   "8431b608a2a2db79": "The side chat was created, but it did not reach this client.",
+  "e83195b8efce45d6": "The side chat is no longer available.",
   "26ae99e654c28a70": "This machine",
   "480022a9b9a61408": "This link has ended or is not valid",
   "080ef65b235039f8": "Invalid pairing token. Check the token and try again.",
@@ -7986,6 +8114,7 @@
   "a774184c3c531c9b": "Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)",
   "a9a310f1ecb28055": "Switch to Tailscale or deregister an environment you no longer use (sorry!)",
   "7a65cf2f2d58431e": "Get more tunnels",
+  "701a74d85479226f": "Add a secret",
   "bff2cac3aec08574": "Downloading…",
   "e0f68c2e11d6a0a1": "Restarting…",
   "47290c89be393cdb": [
@@ -8376,6 +8505,8 @@
   "bc532b0bba892d14": "Language unsupported",
   "ed7434ecdbb51112": "Voice input unavailable",
   "030c223510aac9d2": "Transcription failed",
+  "4088b8d2029e575b": "Mic failed",
+  "d6fd95d65cb98387": "Mic disconnected",
   "10365074973908d6": "Voice input failed",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "34e472ad2c868a09": "Open voice settings",
@@ -9064,6 +9195,8 @@
   "570fc00b92df0235": "The quick brown fox jumps over the lazy dog.",
   "e26efca047ed0020": "Font preview",
   "356b9eb6d406fa45": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
+  "38e2729183aeb9bf": "Another copy is in progress.",
+  "c412a233e745bdd0": "File ready to copy. Press Copy again.",
   "ccb1bd8c7385aa66": "Loading issue",
   "30eb15110eddb5cc": ["Open on ", ["provider"]],
   "35cc67a2079a95a0": ["opened ", ["time"]],
@@ -11947,6 +12080,9 @@
   "7f192f48583b5dd5": "The environment's server leases devices from your Simlock gateway and releases them when they close.",
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
   "1381f649a54865d2": "Name",
+  "6ea1dcffff0db492": "This message already has a key with that name.",
+  "f5a4f5ff72463432": "Use letters, digits and underscores, starting with a letter or underscore.",
+  "8952c7b5414527c2": "Add to message",
   "d92ea7871de1c94e": "SSH target",
   "6d4c94c88b159c3f": "user@host or SSH alias",
   "b0adb2c414dc6dbe": "SSH options",
@@ -12920,6 +13056,7 @@
   "e1acd960a4559a88": "No audio was recorded. Try again.",
   "d951f80d14c53fe4": "Could not record microphone audio. Try again.",
   "f6bc8f8c0e17ca35": "The microphone disconnected.",
+  "23b31ad724242aba": "Microphone processing failed.",
   "d7d74ac6a9f96f6a": "Stop",
   "81884cf4474c0fab": "Record",
   "6fcb46b71a8d9840": "Opening microphone…",
@@ -13002,6 +13139,7 @@
   "c3a48b9bbe9004ae": "Show usage consumed",
   "3ac964c639e5b2de": "Time format",
   "492e983fffbd2d95": "Thread notifications",
+  "652e3e4292197762": "Only when a thread needs you",
   "6a994710fa6038b8": "In-app notifications",
   "34e6a30e96e3a25c": "Project Grouping",
   "c1ad7ceaf68ebad5": "Project order",
@@ -13201,6 +13339,7 @@
   "6fe6f36c8f891637": "Days of inactivity before auto-settle",
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
+  "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
@@ -14218,6 +14357,7 @@
   "6dc60d2bf74253b3": "Show all navigation entries",
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
+  "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "7a5d47719b0066d6": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "7eb6a626ea62a744": "Combine matching repositories across environments.",
   "d3fcfd3978110b84": "Reset project grouping to default",
@@ -15129,6 +15269,7 @@
   "1894118c5ac15892": "Variable name",
   "e97d4e7821636f8b": "Saved. Type to replace it.",
   "3bcdb4aa83c99ebf": "Value",
+  "8d152cc8a5489b5d": "Value",
   "427ae6ae4b00ea39": ["Value of header ", ["name"]],
   "9d81377ebcc1ad8c": ["Value of ", ["name"]],
   "305dbd9eab931373": "Remove header",
@@ -15459,6 +15600,16 @@
   "6595ad358d877e28": "Filter environments",
   "f5f2fb6bb669b6a6": "Project path",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpin ", ["count"], " thread?"],
+        "other": ["Unpin ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -15469,6 +15620,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "This will move these threads out of your pinned section.",
   "873e9fd581e1b566": "You can restore it later from Settings, Archived threads.",
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
   "a50ebf873ed7e8af": [
@@ -17319,6 +17471,7 @@
   "e9be2b28ba668425": [["scope"], " skill"],
   "574819fc38a37ad1": "Run provider skill",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "d081e3732b61a373": "Add a key or password, kept out of chat",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "18617c48ad63b6fb": "Fork from the last response",

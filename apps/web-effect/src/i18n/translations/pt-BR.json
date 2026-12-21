@@ -2797,6 +2797,9 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
+  "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
+  "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",
   "df4fdf30955a7955": "Compactando antes de o cache expirar…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
@@ -3893,13 +3896,12 @@
   "b194c0c461e28712": ["Feedback enviado para a OpenAI.\n\nID da thread: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Não foi possível enviar o feedback para a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ocorreu um erro.",
-  "7c3356f5c9b20257": "<1min",
-  "be0b1613de92e6ea": [["count"], "min"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "99176868269d7231": "Mais",
+  "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",
+  "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
+  "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução.",
   "768276567a03861e": "Concluir",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fixar",
@@ -6509,6 +6511,9 @@
   "0b9f7b7a24d4faf3": ["Máquina, ", ["label"]],
   "a13e3bbafd7c8946": "Anexar arquivos",
   "0ebf9046d78c81e0": "Anexar arquivos ou uma pasta",
+  "6b9a9acebe42c1e4": "Anexar",
+  "e5c66582b2bd9e12": "Anexar arquivos ou um segredo",
+  "623f2e7e751ae19f": "Segredo…",
   "9c32288b9105d506": "Arquivos…",
   "f698bcd83d87ff1c": "Pasta…",
   "971b21465081ce11": "Enviando quando estiver pronto",
@@ -7247,6 +7252,8 @@
   "5e082ee6394012c0": "Não foi possível arrastar o arquivo",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
+  "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
+  "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
   "3da73251e71a30f9": "Arquivar",
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
@@ -7615,6 +7622,126 @@
   "2ca22ce96f00d9a1": ["há ", ["count"], "h"],
   "fa500368c74b6c98": ["há ", ["count"], "d"],
   "72cd46bcad05b934": "atrás",
+  "9f42ea1a264a99bd": [
+    "Aberta ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fechada ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Atualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "perguntou ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por você, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["há ", ["count"], "h"],
+        "minutes": ["há ", ["count"], "min"],
+        "now": "agora mesmo",
+        "other": ["há ", ["count"], "d"]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Expirado",
   "8cdd7f00d12998d9": "Expira em instantes",
   "6d29eb163aa86dc7": ["Expira em ", ["duration"]],
@@ -7677,6 +7804,7 @@
   "81665d075454d4f3": [["label"], ": limitado."],
   "c4c0a9a5a182aa6b": [["label"], ": não está pronto."],
   "8431b608a2a2db79": "O chat paralelo foi criado, mas não chegou a este cliente.",
+  "e83195b8efce45d6": "O chat paralelo não está mais disponível.",
   "26ae99e654c28a70": "Esta máquina",
   "480022a9b9a61408": "Este link expirou ou não é válido",
   "080ef65b235039f8": "Token de pareamento inválido. Verifique o token e tente novamente.",
@@ -8260,6 +8388,7 @@
   "a774184c3c531c9b": "Mude para o Tailscale ou ganhe mais túneis fazendo upgrade da sua assinatura do T3 Chat (desculpe!)",
   "a9a310f1ecb28055": "Mude para o Tailscale ou cancele o registro de um ambiente que você não usa mais (desculpe!)",
   "7a65cf2f2d58431e": "Obter mais túneis",
+  "701a74d85479226f": "Adicionar um segredo",
   "bff2cac3aec08574": "Baixando…",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "47290c89be393cdb": [
@@ -8661,6 +8790,8 @@
   "bc532b0bba892d14": "Idioma não compatível",
   "ed7434ecdbb51112": "Entrada de voz indisponível",
   "030c223510aac9d2": "Falha na transcrição",
+  "4088b8d2029e575b": "Falha no microfone",
+  "d6fd95d65cb98387": "Microfone desconectado",
   "10365074973908d6": "Falha na entrada de voz",
   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
   "34e472ad2c868a09": "Abrir configurações de voz",
@@ -9358,6 +9489,8 @@
   "570fc00b92df0235": "Um pequeno jabuti xereta viu dez cegonhas felizes.",
   "e26efca047ed0020": "Pré-visualização da fonte",
   "356b9eb6d406fa45": "Este diagrama contém URLs de recursos, markup, metadados de nós ou configuração personalizada. Mostre o código Mermaid para inspecioná-lo com segurança.",
+  "38e2729183aeb9bf": "Outra cópia está em andamento.",
+  "c412a233e745bdd0": "O arquivo está pronto para ser copiado. Use o comando “Copiar” novamente.",
   "ccb1bd8c7385aa66": "Carregando issue",
   "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
   "35cc67a2079a95a0": ["aberta ", ["time"]],
@@ -12279,6 +12412,9 @@
   "7f192f48583b5dd5": "O servidor do ambiente reserva dispositivos do seu gateway Simlock e os libera quando são fechados.",
   "5f6aaaac8ca19fe2": "Informe uma referência de segredo válida.",
   "1381f649a54865d2": "Nome",
+  "6ea1dcffff0db492": "Esta mensagem já tem uma chave com esse nome.",
+  "f5a4f5ff72463432": "Use letras, dígitos e sublinhados, começando com uma letra ou sublinhado.",
+  "8952c7b5414527c2": "Adicionar à mensagem",
   "d92ea7871de1c94e": "Destino SSH",
   "6d4c94c88b159c3f": "user@host ou alias SSH",
   "b0adb2c414dc6dbe": "Opções SSH",
@@ -13265,6 +13401,7 @@
   "e1acd960a4559a88": "Nenhum áudio foi gravado. Tente novamente.",
   "d951f80d14c53fe4": "Não foi possível gravar o áudio do microfone. Tente novamente.",
   "f6bc8f8c0e17ca35": "O microfone foi desconectado.",
+  "23b31ad724242aba": "Falha no processamento do microfone.",
   "d7d74ac6a9f96f6a": "Parar",
   "81884cf4474c0fab": "Gravar",
   "6fcb46b71a8d9840": "Abrindo microfone…",
@@ -13347,6 +13484,7 @@
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "3ac964c639e5b2de": "Formato de horário",
   "492e983fffbd2d95": "Notificações de threads",
+  "652e3e4292197762": "Só quando uma thread precisar de você",
   "6a994710fa6038b8": "Notificações no app",
   "34e6a30e96e3a25c": "Agrupamento de projetos",
   "c1ad7ceaf68ebad5": "Ordem dos projetos",
@@ -13546,6 +13684,7 @@
   "6fe6f36c8f891637": "Dias de inatividade antes de concluir automaticamente",
   "f1c5283ef348ebb4": "thread tempo limite atividade barra lateral",
   "06fc34ffaa476b64": "notificação som alerta conclusão resposta aprovação desktop",
+  "0aa70bdc67e51816": "notificação som silêncio conclusão concluído aprovação resposta falha",
   "e53926e46882fb86": "notificação aviso pop-up conclusão resposta aprovação falha",
   "5ac8ffe5a0115823": "idioma localidade tradução inglês english deutsch alemão español espanhol français francês português portuguese brasil brasileiro chinês 中文 japonês 日本語 coreano 한국어 russo русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "uso limites barras direção usado restante cota porcentagem",
@@ -14583,6 +14722,7 @@
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "b98758fde5f1896b": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o T3 Code está aberto.",
+  "c484a6192b725afd": "Aprovações, perguntas e falhas. Turnos concluídos ficam em silêncio.",
   "7a5d47719b0066d6": "Mostra um aviso quando outra thread termina, falha ou precisa de uma resposta ou aprovação enquanto o app está em foco.",
   "7eb6a626ea62a744": "Combina repositórios correspondentes entre ambientes.",
   "d3fcfd3978110b84": "Redefinir o agrupamento de projetos para o padrão",
@@ -15542,6 +15682,7 @@
   "1894118c5ac15892": "Nome da variável",
   "e97d4e7821636f8b": "Salvo. Digite para substituir.",
   "3bcdb4aa83c99ebf": "Valor",
+  "8d152cc8a5489b5d": "Valor",
   "427ae6ae4b00ea39": ["Valor do cabeçalho ", ["name"]],
   "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
   "305dbd9eab931373": "Remover cabeçalho",
@@ -15896,6 +16037,16 @@
   "6595ad358d877e28": "Filtrar ambientes",
   "f5f2fb6bb669b6a6": "Caminho do projeto",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desafixar ", ["count"], " thread?"],
+        "other": ["Desafixar ", ["count"], " threads?"]
+      }
+    ]
+  ],
   "67b15904fced4288": [
     [
       "count",
@@ -15906,6 +16057,7 @@
       }
     ]
   ],
+  "d6c1accd646153b4": "Essas threads sairão da seção de fixadas.",
   "873e9fd581e1b566": "Você pode restaurá-lo depois em Configurações, Threads arquivadas.",
   "fda0450ccea561e4": "Isso apaga permanentemente o histórico de conversa dessas threads.",
   "a50ebf873ed7e8af": [
@@ -17817,6 +17969,7 @@
   "e9be2b28ba668425": ["Skill ", ["scope"]],
   "574819fc38a37ad1": "Executar skill do provedor",
   "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
+  "d081e3732b61a373": "Adicionar uma chave ou senha, mantida fora do chat",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
   "18617c48ad63b6fb": "Criar fork a partir da última resposta",
