@@ -56,9 +56,9 @@ class T3KeyboardCommandsView(
   // The activity can still be unknown at attach, and other code may swap the window callback, so
   // this runs again whenever the window gains focus.
   private fun installKeyCapture() {
-    val window = appContext.currentActivity?.window ?: return
-    val current = window.callback ?: return
-    if (current === keyCapture) return
+    val window = appContext.currentActivity?.window
+    val current = window?.callback
+    if (window == null || current == null || current === keyCapture) return
     keyCapture?.detach()
     keyCapture = KeyCaptureCallback(current, ::handleKeyEvent).also { window.callback = it }
   }
@@ -103,21 +103,27 @@ class JumpModifierTracker(private val report: (held: Boolean) -> Boolean) {
 
   fun onKeyEvent(event: KeyEvent) {
     val down = event.action == KeyEvent.ACTION_DOWN
-    val ctrlKey =
-      event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
-    // The Ctrl key's own press may not carry the Ctrl meta state yet.
-    val ctrlAlone = (event.isCtrlPressed || ctrlKey) &&
-      !event.isShiftPressed && !event.isAltPressed && !event.isMetaPressed
-    val digit = event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9
+    val ctrlKey = isCtrlKey(event.keyCode)
+    val ctrlAlone = isCtrlAlone(event, ctrlKey)
     when {
       down && ctrlKey && ctrlAlone -> {
         if (!reported) reported = report(true)
       }
       // A digit keeps the hints for the next jump; any other key makes this another shortcut.
-      down && ctrlAlone && digit -> {}
+      down && ctrlAlone && event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
       down || ctrlKey -> release()
     }
   }
+
+  private fun isCtrlKey(keyCode: Int) =
+    keyCode == KeyEvent.KEYCODE_CTRL_LEFT || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+
+  // The Ctrl key's own press may not carry the Ctrl meta state yet.
+  private fun isCtrlAlone(event: KeyEvent, ctrlKey: Boolean) =
+    (event.isCtrlPressed || ctrlKey) &&
+      !event.isShiftPressed &&
+      !event.isAltPressed &&
+      !event.isMetaPressed
 
   fun release() {
     if (!reported) return
