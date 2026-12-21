@@ -65,6 +65,8 @@ export class AgentAwarenessRelay extends Context.Service<
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly drain: Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
+    /** Call once the link's credential is gone, before another link is stored. */
+    readonly forgetLink: Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/relay/AgentAwarenessRelay") {}
@@ -553,6 +555,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
+  // Bumped when the link is forgotten, so a confirmation armed under it does not publish to the next.
+  let linkGeneration = 0;
   const publishRetries = new Map<
     ThreadId,
     { readonly attempts: number; timer: Fiber.Fiber<void> | undefined }
@@ -1112,10 +1116,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
   });
 
-  schedulePublishConfirm = (threadId) =>
-    Effect.forkIn(
+  schedulePublishConfirm = (threadId) => {
+    const generation = linkGeneration;
+    return Effect.forkIn(
       Effect.sleep("5 seconds").pipe(
-        Effect.andThen(worker.enqueue(threadId)),
+        Effect.andThen(
+          Effect.suspend(() =>
+            generation === linkGeneration ? worker.enqueue(threadId) : Effect.void,
+          ),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("deferred agent activity confirmation failed", {
             threadId,
@@ -1125,6 +1134,35 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ),
       scope,
     ).pipe(Effect.asVoid);
+  };
+
+  // Everything published or owed belongs to the link, so the next link must not replay it. The
+  // drain lets queued and in-flight publishes settle first; one that fails after the clear would
+  // put its thread back. The rate limit is the environment's, so its deadline stays.
+  const forgetLink = worker.drain.pipe(
+    Effect.andThen(
+      Effect.suspend(() => {
+        linkGeneration += 1;
+        pendingRemovals.clear();
+        pausedThreads.clear();
+        return Effect.all(
+          [
+            cancelPublishRetries,
+            resetPublishedConnection,
+            secrets
+              .remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("failed to clear pending agent activity removals", { error }),
+                ),
+              ),
+          ],
+          { discard: true },
+        );
+      }),
+    ),
+    Effect.withSpan("AgentAwarenessRelay.forgetLink"),
+  );
 
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {
@@ -1203,6 +1241,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
+    forgetLink,
     start,
   });
 });
