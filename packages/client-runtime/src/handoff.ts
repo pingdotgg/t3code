@@ -168,7 +168,10 @@ function resolveHandoffRun(
       continue;
     }
     // A fresh session moves the thread to a new provider thread, so nothing carries it any more.
-    if (run.freshContext && !isScheduledRun(run, messages)) return null;
+    // Like the server's context boundary, one cancelled before it started changes nothing.
+    if (run.freshContext && !isScheduledRun(run, messages) && !cancelledBeforeStart(run)) {
+      return null;
+    }
     if (
       run.ordinal > latest.ordinal &&
       run.providerThreadId === handoff.toProviderThreadId &&
@@ -193,6 +196,11 @@ function isSlashCommandRun(
   const message = runMessage(run, messages);
   return message !== undefined && isSlashCommandMessage(message);
 }
+
+const cancelledBeforeStart = (run: OrchestrationV2Run) =>
+  run.status === "cancelled" &&
+  run.startedAt === null &&
+  run.restartContinuationOfRunId === undefined;
 
 // A schedule's fresh run is a side conversation; the thread's own session continues past it.
 function isScheduledRun(

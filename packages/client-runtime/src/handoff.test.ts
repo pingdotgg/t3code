@@ -213,6 +213,10 @@ describe("context handoff presentation", () => {
     });
     // A fresh session moves to a new provider thread, so nothing will carry it.
     expect(update([retry, { ...later, freshContext: true }]).state).toBe("waiting");
+    // One cancelled before it started leaves the handoff waiting for the next message.
+    expect(
+      update([retry, { ...later, freshContext: true, status: "cancelled", startedAt: null }]).state,
+    ).toBe("not_delivered");
     registry.dispose();
   });
 });
