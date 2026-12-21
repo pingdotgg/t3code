@@ -290,6 +290,55 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("falls back to the remote default branch when the workspace is on an unborn branch", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const originRoot = path.join(baseDir, "origin.git");
+    yield* git(baseDir, ["init", "--bare", "-b", "main", originRoot]);
+    const baseTip = yield* git(workspaceRoot, ["rev-parse", "HEAD"]);
+    yield* git(workspaceRoot, ["remote", "add", "origin", originRoot]);
+    yield* git(workspaceRoot, ["push", "origin", "main"]);
+    yield* git(workspaceRoot, ["remote", "set-head", "origin", "main"]);
+    yield* git(workspaceRoot, ["switch", "--orphan", "gh-pages"]);
+    assert.equal(yield* git(workspaceRoot, ["branch", "--show-current"]), "gh-pages");
+
+    yield* restore.restore(thread);
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "feature/restore");
+    assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), baseTip);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal(
+      yield* git(workspaceRoot, ["config", "--get", "branch.feature/restore.t3-merge-base"]),
+      "main",
+    );
+    assert.equal(
+      yield* git(workspaceRoot, ["config", "--get", "branch.feature/restore.merge"]).pipe(
+        Effect.orElseSucceed(() => ""),
+      ),
+      "",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reports no base commit when recovering a worktree in an empty repository", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, worktreesDir, git, restore, thread } = yield* fixture;
+    const emptyRoot = path.join(baseDir, "empty");
+    const emptyWorktreePath = path.join(worktreesDir, "empty", "restore");
+    yield* fs.makeDirectory(emptyRoot);
+    yield* git(emptyRoot, ["init", "-b", "main"]);
+    const projectId = yield* registerProject(emptyRoot);
+    const failed = yield* Effect.flip(
+      restore.restore({ ...thread, projectId, worktreePath: emptyWorktreePath }),
+    );
+    assert.equal(failed._tag, "WorktreeRecreateNoBaseError");
+    assert.equal(
+      failed.message,
+      `Could not recreate branch '${thread.branch}' at ${emptyWorktreePath}: the project workspace has no commit to start it from.`,
+    );
+    assert.isFalse(yield* fs.exists(emptyWorktreePath));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves a managed non-Git directory with user files intact", () =>
   Effect.gen(function* () {
     const { fs, path, worktreePath, restore, thread } = yield* fixture;
