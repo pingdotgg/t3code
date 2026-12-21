@@ -2818,6 +2818,9 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
   "df4fdf30955a7955": "Wird komprimiert, bevor der Cache abläuft…",
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
@@ -3933,13 +3936,12 @@
   "b194c0c461e28712": ["Feedback an OpenAI gesendet.\n\nThread-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Feedback konnte nicht an OpenAI gesendet werden.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ein Fehler ist aufgetreten.",
-  "7c3356f5c9b20257": "<1 Min.",
-  "be0b1613de92e6ea": [["count"], " Min."],
-  "2623428ac6566efa": [["count"], " Std."],
-  "0494da6b334ce1dc": [["count"], " T."],
   "41c31c6ea26aba37": "Organisieren",
   "cdba86ce40c29852": "Übergeben",
   "99176868269d7231": "Mehr",
+  "57496b93966ad0f7": "Dieser Thread wartet auf dich. Beantworte die ausstehende Anfrage, bevor du ihn zurückstellst.",
+  "945d51eefb352167": "Ein Gast hat diesem Thread eine Nachricht geschickt. Sieh sie dir an, bevor du den Thread zurückstellst.",
+  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft.",
   "768276567a03861e": "Erledigen",
   "9d8419ae066f8832": "Neu anordnen",
   "a0e3354bdf2fe7d5": "Anheften",
@@ -6576,6 +6578,9 @@
   "0b9f7b7a24d4faf3": ["Rechner, ", ["label"]],
   "a13e3bbafd7c8946": "Dateien anhängen",
   "0ebf9046d78c81e0": "Dateien oder einen Ordner anhängen",
+  "6b9a9acebe42c1e4": "Anhängen",
+  "e5c66582b2bd9e12": "Dateien oder ein Secret anhängen",
+  "623f2e7e751ae19f": "Secret…",
   "9c32288b9105d506": "Dateien…",
   "f698bcd83d87ff1c": "Ordner…",
   "971b21465081ce11": "Wird gesendet, sobald bereit",
@@ -7672,6 +7677,126 @@
   "2ca22ce96f00d9a1": ["vor ", ["count"], " Std."],
   "fa500368c74b6c98": ["vor ", ["count"], " T."],
   "72cd46bcad05b934": "her",
+  "9f42ea1a264a99bd": [
+    "Geöffnet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Geschlossen ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Aktualisiert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Angefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "gefragt ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "beantwortet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "von dir, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "von ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · gestartet ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["vor ", ["count"], " Std."],
+        "minutes": ["vor ", ["count"], " Min."],
+        "now": "gerade eben",
+        "other": ["vor ", ["count"], " T."]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Abgelaufen",
   "8cdd7f00d12998d9": "Läuft gleich ab",
   "6d29eb163aa86dc7": ["Läuft in ", ["duration"], " ab"],
@@ -7734,6 +7859,7 @@
   "81665d075454d4f3": [["label"], ": Eingeschränkt."],
   "c4c0a9a5a182aa6b": [["label"], ": Nicht bereit."],
   "8431b608a2a2db79": "Der Nebenchat wurde erstellt, hat diesen Client aber nicht erreicht.",
+  "e83195b8efce45d6": "Der Nebenchat ist nicht mehr verfügbar.",
   "26ae99e654c28a70": "Dieser Rechner",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
   "080ef65b235039f8": "Ungültiges Kopplungstoken. Prüfe das Token und versuch es erneut.",
@@ -8320,6 +8446,7 @@
   "a774184c3c531c9b": "Wechsle zu Tailscale oder hol dir mehr Tunnel mit einem Upgrade deines T3-Chat-Abos (sorry!)",
   "a9a310f1ecb28055": "Wechsle zu Tailscale oder melde eine Umgebung ab, die du nicht mehr nutzt (sorry!)",
   "7a65cf2f2d58431e": "Mehr Tunnel erhalten",
+  "701a74d85479226f": "Secret hinzufügen",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "47290c89be393cdb": [
@@ -12334,6 +12461,9 @@
   "7f192f48583b5dd5": "Der Server der Umgebung leiht Geräte von deinem Simlock-Gateway und gibt sie beim Schließen frei.",
   "5f6aaaac8ca19fe2": "Gib eine gültige Geheimnisreferenz ein.",
   "1381f649a54865d2": "Name",
+  "6ea1dcffff0db492": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "f5a4f5ff72463432": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "8952c7b5414527c2": "Zur Nachricht hinzufügen",
   "d92ea7871de1c94e": "SSH-Ziel",
   "6d4c94c88b159c3f": "user@host oder SSH-Alias",
   "b0adb2c414dc6dbe": "SSH-Optionen",
@@ -13431,6 +13561,7 @@
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "3ac964c639e5b2de": "Uhrzeitformat",
   "492e983fffbd2d95": "Thread-Benachrichtigungen",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "34e6a30e96e3a25c": "Projektgruppierung",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
@@ -13630,6 +13761,7 @@
   "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
   "f1c5283ef348ebb4": "thread zeitlimit aktivität seitenleiste",
   "06fc34ffaa476b64": "benachrichtigung ton hinweis abschluss eingabe genehmigung desktop",
+  "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
@@ -14653,6 +14785,7 @@
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
   "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
   "b98758fde5f1896b": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
+  "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "7a5d47719b0066d6": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "7eb6a626ea62a744": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "d3fcfd3978110b84": "Projektgruppierung auf Standard zurücksetzen",
@@ -15629,6 +15762,7 @@
   "1894118c5ac15892": "Variablenname",
   "e97d4e7821636f8b": "Gespeichert. Tippe, um ihn zu ersetzen.",
   "3bcdb4aa83c99ebf": "Wert",
+  "8d152cc8a5489b5d": "Wert",
   "427ae6ae4b00ea39": ["Wert des Headers ", ["name"]],
   "9d81377ebcc1ad8c": ["Wert von ", ["name"]],
   "305dbd9eab931373": "Header entfernen",
@@ -17884,6 +18018,7 @@
   "e9be2b28ba668425": [["scope"], "-Skill"],
   "574819fc38a37ad1": "Anbieter-Skill ausführen",
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "18617c48ad63b6fb": "Ab der letzten Antwort forken",

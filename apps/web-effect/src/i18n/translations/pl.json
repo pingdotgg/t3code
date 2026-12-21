@@ -3452,6 +3452,9 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
@@ -4571,13 +4574,12 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " dni"],
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
   "99176868269d7231": "Więcej",
+  "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie przed jego uśpieniem.",
+  "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
+  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
   "a0e3354bdf2fe7d5": "Przypnij",
@@ -7225,6 +7227,9 @@
   "0b9f7b7a24d4faf3": ["Komputer, ", ["label"]],
   "a13e3bbafd7c8946": "Załącz pliki",
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
+  "6b9a9acebe42c1e4": "Załącz",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
+  "623f2e7e751ae19f": "Sekret…",
   "9c32288b9105d506": "Pliki…",
   "f698bcd83d87ff1c": "Folder…",
   "971b21465081ce11": "Wysyłanie, gdy gotowe",
@@ -8335,6 +8340,126 @@
   "2ca22ce96f00d9a1": [["count"], "h temu"],
   "fa500368c74b6c98": [["count"], "d temu"],
   "72cd46bcad05b934": "temu",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Wygasło",
   "8cdd7f00d12998d9": "Wygasa za chwilę",
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
@@ -8397,6 +8522,7 @@
   "81665d075454d4f3": [["label"], ": Ograniczone."],
   "c4c0a9a5a182aa6b": [["label"], ": Nie gotowe."],
   "8431b608a2a2db79": "Czat boczny został utworzony, ale nie dotarł do tego klienta.",
+  "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "26ae99e654c28a70": "Ten komputer",
   "480022a9b9a61408": "Ten link wygasł lub jest nieprawidłowy",
   "080ef65b235039f8": "Nieprawidłowy token parowania. Sprawdź token i spróbuj ponownie.",
@@ -8996,6 +9122,7 @@
   "a774184c3c531c9b": "Przejdź na Tailscale albo zdobądź więcej tuneli, ulepszając swoją subskrypcję T3 Chat (przepraszamy!)",
   "a9a310f1ecb28055": "Przejdź na Tailscale albo wyrejestruj środowisko, z którego już nie korzystasz (przepraszamy!)",
   "7a65cf2f2d58431e": "Uzyskaj więcej tuneli",
+  "701a74d85479226f": "Dodaj sekret",
   "bff2cac3aec08574": "Pobieranie…",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "47290c89be393cdb": [
@@ -13361,6 +13488,9 @@
   "7f192f48583b5dd5": "Serwer tego środowiska dzierżawi urządzenia z Twojej bramy Simlock i zwalnia je po ich zamknięciu.",
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
   "1381f649a54865d2": "Nazwa",
+  "6ea1dcffff0db492": "Ta wiadomość ma już klucz o tej nazwie.",
+  "f5a4f5ff72463432": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "8952c7b5414527c2": "Dodaj do wiadomości",
   "d92ea7871de1c94e": "Cel SSH",
   "6d4c94c88b159c3f": "user@host lub alias SSH",
   "b0adb2c414dc6dbe": "Opcje SSH",
@@ -14494,6 +14624,7 @@
   "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
   "3ac964c639e5b2de": "Format czasu",
   "492e983fffbd2d95": "Powiadomienia wątków",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
   "6a994710fa6038b8": "Powiadomienia w aplikacji",
   "34e6a30e96e3a25c": "Grupowanie projektów",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
@@ -14693,6 +14824,7 @@
   "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
   "f1c5283ef348ebb4": "wątek limit czasu aktywność panel boczny",
   "06fc34ffaa476b64": "powiadomienie dźwięk alert zakończenie wejście zatwierdzenie pulpit",
+  "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie",
   "e53926e46882fb86": "powiadomienie toast wyskakujące zakończenie wejście zatwierdzenie niepowodzenie",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык polish polski język tłumaczenie",
   "c63e9a5eafa16acb": "użycie limity paski kierunek wykorzystane pozostałe limit procent",
@@ -15781,6 +15913,7 @@
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
+  "c484a6192b725afd": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
   "7a5d47719b0066d6": "Pokazuj powiadomienie, gdy inny wątek kończy się, kończy się niepowodzeniem lub wymaga danych wejściowych lub zatwierdzenia, gdy ta aplikacja ma fokus.",
   "7eb6a626ea62a744": "Łącz pasujące repozytoria między środowiskami.",
   "d3fcfd3978110b84": "Zresetuj grupowanie projektów do domyślnego",
@@ -16737,6 +16870,7 @@
   "1894118c5ac15892": "Nazwa zmiennej",
   "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
   "3bcdb4aa83c99ebf": "Wartość",
+  "8d152cc8a5489b5d": "Wartość",
   "427ae6ae4b00ea39": ["Wartość nagłówka ", ["name"]],
   "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
   "305dbd9eab931373": "Usuń nagłówek",
@@ -19215,6 +19349,7 @@
   "e9be2b28ba668425": ["umiejętność ", ["scope"]],
   "574819fc38a37ad1": "Uruchom umiejętność dostawcy",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",

@@ -2803,6 +2803,9 @@
   "b069ded57ef01684": "Revisar los textos de bienvenida",
   "01f591cca48d38b4": "Actualizar el editor a la nueva API",
   "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
+  "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
+  "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
   "df4fdf30955a7955": "Compactando antes de que caduque la caché…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automáticamente antes de que caducara la caché",
@@ -3892,13 +3895,12 @@
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
   "99176868269d7231": "Más",
+  "57496b93966ad0f7": "Este hilo está esperando tu respuesta. Responde a la solicitud pendiente antes de posponerlo.",
+  "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fijar",
@@ -6518,6 +6520,9 @@
   "0b9f7b7a24d4faf3": ["Máquina, ", ["label"]],
   "a13e3bbafd7c8946": "Adjuntar archivos",
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
+  "623f2e7e751ae19f": "Secreto…",
   "9c32288b9105d506": "Archivos…",
   "f698bcd83d87ff1c": "Carpeta…",
   "971b21465081ce11": "Se enviará cuando esté listo",
@@ -7616,6 +7621,126 @@
   "2ca22ce96f00d9a1": ["hace ", ["count"], " h"],
   "fa500368c74b6c98": ["hace ", ["count"], " d"],
   "72cd46bcad05b934": "atrás",
+  "9f42ea1a264a99bd": [
+    "Abierto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Actualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "preguntado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por ti, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
   "3b920b9d4a91546f": "Caducado",
   "8cdd7f00d12998d9": "Caduca en un momento",
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
@@ -7678,6 +7803,7 @@
   "81665d075454d4f3": [["label"], ": limitado."],
   "c4c0a9a5a182aa6b": [["label"], ": no está listo."],
   "8431b608a2a2db79": "El chat lateral se creó, pero no llegó a este cliente.",
+  "e83195b8efce45d6": "El chat lateral ya no está disponible.",
   "26ae99e654c28a70": "Esta máquina",
   "480022a9b9a61408": "Este enlace terminó o no es válido",
   "080ef65b235039f8": "El token de emparejamiento no es válido. Revísalo e inténtalo de nuevo.",
@@ -8262,6 +8388,7 @@
   "a774184c3c531c9b": "Cámbiate a Tailscale o consigue más túneles mejorando tu suscripción de T3 Chat (¡lo sentimos!)",
   "a9a310f1ecb28055": "Cámbiate a Tailscale o da de baja un entorno que ya no uses (¡lo sentimos!)",
   "7a65cf2f2d58431e": "Obtener más túneles",
+  "701a74d85479226f": "Añadir un secreto",
   "bff2cac3aec08574": "Descargando…",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "47290c89be393cdb": [
@@ -12303,6 +12430,9 @@
   "7f192f48583b5dd5": "El servidor del entorno alquila dispositivos de tu gateway de Simlock y los libera cuando se cierran.",
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
   "1381f649a54865d2": "Nombre",
+  "6ea1dcffff0db492": "Este mensaje ya tiene una clave con ese nombre.",
+  "f5a4f5ff72463432": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "8952c7b5414527c2": "Añadir al mensaje",
   "d92ea7871de1c94e": "Destino SSH",
   "6d4c94c88b159c3f": "usuario@host o alias SSH",
   "b0adb2c414dc6dbe": "Opciones de SSH",
@@ -13381,6 +13511,7 @@
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "3ac964c639e5b2de": "Formato de hora",
   "492e983fffbd2d95": "Notificaciones de hilos",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
@@ -13580,6 +13711,7 @@
   "6fe6f36c8f891637": "Días de inactividad antes de resolver automáticamente",
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "uso límites barras dirección usado restante cuota porcentaje",
@@ -14609,6 +14741,7 @@
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
   "b98758fde5f1896b": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras T3 Code está abierto.",
+  "c484a6192b725afd": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
   "7a5d47719b0066d6": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "7eb6a626ea62a744": "Combina los repositorios coincidentes de distintos entornos.",
   "d3fcfd3978110b84": "Restablecer la agrupación de proyectos al valor predeterminado",
@@ -15580,6 +15713,7 @@
   "1894118c5ac15892": "Nombre de la variable",
   "e97d4e7821636f8b": "Guardado. Escribe para reemplazarlo.",
   "3bcdb4aa83c99ebf": "Valor",
+  "8d152cc8a5489b5d": "Valor",
   "427ae6ae4b00ea39": ["Valor del encabezado ", ["name"]],
   "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
   "305dbd9eab931373": "Quitar encabezado",
@@ -17814,6 +17948,7 @@
   "e9be2b28ba668425": ["Skill de ", ["scope"]],
   "574819fc38a37ad1": "Ejecutar skill del proveedor",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
