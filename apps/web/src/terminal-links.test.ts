@@ -494,6 +494,7 @@ describe("extractTerminalLinks", () => {
     ["                 from main.c:1:", "main.c:1", 22],
     ["In file included from release src/main.c:1:", "release src/main.c:1", 22],
     ["                 from ./first dir/path.h:17,", "./first dir/path.h:17", 22],
+    ["In file included from my header.h:2,", "my header.h:2", 22],
   ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
@@ -599,6 +600,7 @@ describe("extractTerminalLinks", () => {
     ["gawk: my app/sum.awk:3: x = (", "my app/sum.awk:3", "my app/sum.awk:3"],
     ["gawk: /tmp/my app/sum.awk:3: x = (", "/tmp/my app/sum.awk:3", "/tmp/my app/sum.awk:3"],
     ["mawk: my app/m.awk: line 1: missing ) near end of line", "my app/m.awk", "my app/m.awk:1"],
+    ["gawk: my prog.awk:3: x = (", "my prog.awk:3", "my prog.awk:3"],
   ])("opens the spaced program path of the awk error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line, "/tmp")).toMatchObject([
@@ -1068,6 +1070,7 @@ describe("extractTerminalLinks", () => {
     ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
     ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
     ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+    ["my file.py:1 at module level:", "my file.py:1"],
   ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
     expect(
       extractTerminalLinks(line)
@@ -1513,6 +1516,8 @@ describe("extractTerminalLinks", () => {
     ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
     ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
     ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["lua: my file.lua:3: boom", "my file.lua:3", ["file.lua:3"]],
+    ["\tmy file.lua:3: in function 'f'", "my file.lua:3", ["file.lua:3"]],
   ])("opens the spaced Lua script in %j, with its bare paths as fallbacks", (line, text, inner) => {
     expect(
       extractTerminalLinks(line).map((link) => [
@@ -1605,6 +1610,7 @@ describe("extractTerminalLinks", () => {
       "/tmp/my dir/a.m4:4",
       ["/tmp/my", "dir/a.m4:4"],
     ],
+    ["m4:my macros.m4:3: cannot open", "my macros.m4:3", ["macros.m4:3"]],
   ])("opens the spaced m4 input in %j, with its bare paths as fallbacks", (line, text, inner) => {
     expect(
       extractTerminalLinks(line).map((link) => [
@@ -2025,7 +2031,7 @@ describe("extractTerminalLinks", () => {
       "src/my dir/foo.cpp(10)",
       ["src/my", "dir/foo.cpp(10)"],
     ],
-    ["Found 1 error in my file.ts:3", "my file.ts:3", []],
+    ["Found 1 error in my file.ts:3", "my file.ts:3", ["file.ts:3"]],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",

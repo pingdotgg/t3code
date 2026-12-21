@@ -183,11 +183,16 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
   if (!name.includes(" ")) {
     if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
   } else {
-    // A field-led location may end the row with a colon, as a Rust panic's `at my file.rs:6:9:`.
-    const summary = start > 0 && (after === "" || after === ":" || after.startsWith(" ("));
-    const message =
-      /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after) || /^: [A-Z]+\d+: /u.test(after);
-    if (!hasDirectory && !position.startsWith("(") && !summary && !message) return;
+    // A label, prefix or field before the name marks where it starts. At the start of a row
+    // only a compiler message after the location tells a file name from prose.
+    if (
+      !start &&
+      !hasDirectory &&
+      !position.startsWith("(") &&
+      !/^(?:: (?:error|warning)\b| - | [A-Z]+\d+| at | in )/iu.test(after) &&
+      !/^: [A-Z]+\d+: /u.test(after)
+    )
+      return;
     if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
       return;
     if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
@@ -773,23 +778,27 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
 // spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
 // lookups even if a process prints a whole sentence before the path.
 function addSpacedAlternatives(match: TerminalLinkMatch) {
-  if (match.inner?.length !== 1 || ROOT.test(match.text)) return;
-  let tail = match.inner[0]!;
-  if (tail.end !== match.end || ROOT.test(tail.text)) return;
+  if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
+  const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
+    kind: match.kind,
+    start: match.start + offset,
+    end: match.end,
+    text: match.text.slice(offset),
+    ...(match.fallback
+      ? { fallback: { ...match.fallback, text: match.fallback.text.slice(offset) } }
+      : {}),
+    ...(inner ? { inner: [inner] } : {}),
+  });
+  // A name no ordinary matcher links, as `file.lua:3`, still stands in for `my file.lua:3`.
+  const last = match.text.lastIndexOf(" ") + 1;
+  let tail = match.inner?.[0] ?? (last ? from(last) : undefined);
+  if (!tail || tail.end !== match.end || ROOT.test(tail.text)) return;
   for (let count = 0; count < 2; count++) {
     const end = tail.start - match.start - 1;
     if (match.text.charAt(end) !== " ") break;
     const offset = match.text.lastIndexOf(" ", end - 1) + 1;
     if (!offset || !/^[\p{L}\p{N}._][^\s]*$/u.test(match.text.slice(offset, end))) break;
-    tail = {
-      ...match,
-      start: match.start + offset,
-      text: match.text.slice(offset),
-      ...(match.fallback
-        ? { fallback: { ...match.fallback, text: match.fallback.text.slice(offset) } }
-        : {}),
-      inner: [tail],
-    };
+    tail = from(offset, tail);
   }
   match.inner = [tail];
 }
