@@ -14,6 +14,8 @@ import {
   expandIndentedCodeTabs,
   remarkNormalizeListItemIndentation,
 } from "./markdownListIndentation.ts";
+import { markdownTaskMarkerOffset } from "./markdownTaskList.ts";
+import { markdownWithWideListItems } from "./markdownWideListItems.ts";
 
 const processor = unified()
   .use(remarkParse)
@@ -111,6 +113,15 @@ describe("remarkNormalizeListItemIndentation", () => {
     const userHtml = renderUser("-         first\n\n            second");
     expect(userHtml).not.toContain("<pre>");
     expect(userHtml).toContain('<span data-leading-whitespace="">  </span>second');
+    expect(renderMarkdown("-         first\n\n          second")).toBe(
+      "<ul>\n<li>\n<p>first</p>\n<p>second</p>\n</li>\n</ul>",
+    );
+    expect(renderMarkdown("-         first\n          second")).toBe(
+      "<ul>\n<li>first\nsecond</li>\n</ul>",
+    );
+    expect(renderMarkdown("-         first\n\n          second\n- third")).toBe(
+      "<ul>\n<li>\n<p>first</p>\n<p>second</p>\n</li>\n<li>\n<p>third</p>\n</li>\n</ul>",
+    );
   });
 });
 
@@ -121,5 +132,115 @@ describe("expandIndentedCodeTabs", () => {
         " foo\n bar",
       );
     }
+  });
+});
+
+describe("markdownWithWideListItems", () => {
+  it("handles a leading BOM, CR-only line endings, and leaves 5-space items untouched", () => {
+    expect(markdownWithWideListItems("\uFEFF-         **first**")).toBe("\uFEFF- **first**");
+    expect(markdownWithWideListItems("-         first\r          second")).toBe(
+      "- first\r  second",
+    );
+    expect(markdownWithWideListItems("- ok\r-         first")).toBe("- ok\r- first");
+    expect(markdownWithWideListItems("-     five")).toBe("-     five");
+    expect(markdownWithWideListItems("\uFEFF-     five")).toBe("\uFEFF-     five");
+  });
+
+  it("keeps block-looking first lines literal and avoids shifting task checkbox indexes", () => {
+    expect(markdownWithWideListItems("-         # heading")).toBe("- \\# heading");
+    expect(markdownWithWideListItems("-         [guide]: /local")).toBe("- \\[guide]: /local");
+    expect(markdownWithWideListItems("-         > quote")).toBe("- \\> quote");
+    expect(markdownWithWideListItems("-         - nested")).toBe("- \\- nested");
+    expect(markdownWithWideListItems("-         1. nested")).toBe("- 1\\. nested");
+    expect(markdownWithWideListItems("-         ```ts")).toBe("- \\`\\`\\`ts");
+    expect(markdownWithWideListItems("-         ~~~ts")).toBe("- \\~\\~\\~ts");
+    expect(markdownWithWideListItems("-         ***")).toBe("- \\***");
+    expect(markdownWithWideListItems("-         ```inline```")).toBe("- ```inline```");
+    expect(markdownWithWideListItems("-         [link](https://example.com)")).toBe(
+      "- [link](https://example.com)",
+    );
+    expect(markdownWithWideListItems("-         <b>bold</b> rest")).toBe("- <b>bold</b> rest");
+    expect(markdownWithWideListItems('-         <img src="x.png">')).toBe('- <img src="x.png">');
+
+    const pipeTable = "-         a | b\n          --- | ---\n          1 | 2";
+    expect(markdownWithWideListItems(pipeTable)).toBe(pipeTable);
+    const outerPipeTable = "-         | a | b |\n          | --- | --- |\n          | 1 | 2 |";
+    expect(markdownWithWideListItems(outerPipeTable)).toBe(outerPipeTable);
+    const setextH2 = "-         title\n          -----";
+    expect(markdownWithWideListItems(setextH2)).toBe(setextH2);
+    const setextH1 = "-         title\n          =====";
+    expect(markdownWithWideListItems(setextH1)).toBe(setextH1);
+    const fenced = "-         ```ts\n          code\n          ```";
+    expect(markdownWithWideListItems(fenced)).toBe(fenced);
+    const tildeFenced = "-         ~~~ts\n          code\n          ~~~";
+    expect(markdownWithWideListItems(tildeFenced)).toBe(tildeFenced);
+
+    const taskDoc = "-         [ ] Same\n- [ ] Same";
+    expect(markdownWithWideListItems(taskDoc)).toBe("- \\[ ] Same\n- [ ] Same");
+    expect(markdownTaskMarkerOffset(taskDoc, 0, "Same", true)).toBe(taskDoc.lastIndexOf("[ ]"));
+
+    const continuationTask = "-         first\n\n          - [ ] Same\n- [ ] Same";
+    expect(markdownWithWideListItems(continuationTask)).toBe(continuationTask);
+
+    for (const lazy of [
+      "-         # h\n[x] t\n    - [ ] Same\n- [ ] Same",
+      "1.        x\nlazy\n2. [ ] Same\n\n- [ ] Same",
+      "-         first\nsecond line",
+      "-         first\rsecond line",
+      "-         first\r\nsecond line",
+      "> -         first\n> second line",
+      "> -         first\noutside",
+      "-         first\n  -",
+      "1.        first\n   2. x",
+      "1)        first\n   2) x",
+      "-\t\tfirst",
+    ]) {
+      expect(markdownWithWideListItems(lazy)).toBe(lazy);
+    }
+    const lazyTask1 = "-         # h\n[x] t\n    - [ ] Same\n- [ ] Same";
+    expect(markdownTaskMarkerOffset(lazyTask1, 0, "Same", true)).toBe(lazyTask1.lastIndexOf("[ ]"));
+    const lazyTask2 = "1.        x\nlazy\n2. [ ] Same\n\n- [ ] Same";
+    expect(markdownTaskMarkerOffset(lazyTask2, 0, "Same", true)).toBe(lazyTask2.lastIndexOf("[ ]"));
+
+    expect(markdownWithWideListItems("-         first\n- second")).toBe("- first\n- second");
+    expect(markdownWithWideListItems("1.        first\n2. second")).toBe("1. first\n2. second");
+    expect(markdownWithWideListItems("-         first\n\nsecond line")).toBe(
+      "- first\n\nsecond line",
+    );
+    expect(markdownWithWideListItems("> -         first\n> - second")).toBe(
+      "> - first\n> - second",
+    );
+    expect(markdownWithWideListItems("-         first\n# Heading")).toBe("- first\n# Heading");
+    expect(markdownWithWideListItems("-         first\n> quote")).toBe("- first\n> quote");
+    expect(markdownWithWideListItems("-         first\n---")).toBe("- first\n---");
+    expect(
+      markdownWithWideListItems("<!DOCTYPE html\n-         in-decl\n>\n-         after-decl"),
+    ).toBe("<!DOCTYPE html\n-         in-decl\n>\n- after-decl");
+    expect(markdownWithWideListItems("> para\n2.        after-quote")).toBe(
+      "> para\n2. after-quote",
+    );
+    expect(
+      markdownWithWideListItems('[a]: /url "title\n-         in-ref-title"\n\n-         after-ref'),
+    ).toBe('[a]: /url "title\n- in-ref-title"\n\n- after-ref');
+
+    expect(
+      markdownWithWideListItems(
+        "1.      Run:\n   ```\nnpm i\n   ```\n-       next\n          more",
+      ),
+    ).toBe("1. Run:\n   ```\nnpm i\n   ```\n-       next\n          more");
+    expect(
+      markdownWithWideListItems("-       foo\n\n    ```\n  -       x\n          y\n    ```"),
+    ).toBe("- foo\n\n    ```\n  -       x\n          y\n    ```");
+    for (const skipped of [
+      "-      \t# head",
+      "-       \t> quote",
+      "1)      \t---",
+      "-      \t[guide]: /local",
+      "> 1)      [ref]: /url\n   \t\t***",
+      "-       <div>\n          more **bold**",
+    ]) {
+      expect(markdownWithWideListItems(skipped)).toBe(skipped);
+    }
+    expect(markdownWithWideListItems("-       <kbd>Ctrl</kbd> + C")).toBe("- <kbd>Ctrl</kbd> + C");
   });
 });

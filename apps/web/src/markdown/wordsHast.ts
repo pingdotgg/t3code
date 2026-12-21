@@ -762,10 +762,194 @@ function stripPositions(node: ElementContent) {
   if (node.type === "element") node.children.forEach(stripPositions);
 }
 
+interface RecoveredLineMap {
+  readonly srcStart: number;
+  readonly srcEnd: number;
+  readonly origStart: number;
+}
+
+function buildRecoveredOffsetMap(
+  expanded: string,
+  dedented: string,
+  prefixLength: number,
+  walkSource: string,
+  codeStart: number,
+  codeEnd: number,
+): RecoveredLineMap[] | null {
+  const expandedTrimmed = expanded.endsWith("\n") ? expanded.slice(0, -1) : expanded;
+  const indent = /^ */.exec(expandedTrimmed)![0].length;
+  if (indent === 0) return null;
+  const expandedLines = expandedTrimmed.split("\n");
+  const dedentedLines = dedented.split("\n");
+  const origLines: Array<{ start: number; end: number }> = [];
+  let cursor = codeStart;
+  while (origLines.length < dedentedLines.length) {
+    let end = cursor;
+    while (end < codeEnd && walkSource[end] !== "\n" && walkSource[end] !== "\r") end++;
+    origLines.push({ start: cursor, end });
+    if (end >= codeEnd) break;
+    cursor = walkSource[end] === "\r" && walkSource[end + 1] === "\n" ? end + 2 : end + 1;
+  }
+  if (origLines.length < dedentedLines.length) return null;
+  const map: RecoveredLineMap[] = [];
+  let srcCursor = prefixLength;
+  for (let index = 0; index < dedentedLines.length; index++) {
+    const dedentedLine = dedentedLines[index]!;
+    const expandedLine = expandedLines[index];
+    const origLine = origLines[index]!;
+    if (expandedLine === undefined) return null;
+    if (dedentedLine.length > 0) {
+      const leadingStripped = Math.min(indent, /^ */.exec(expandedLine)![0].length);
+      const origStart = origLine.end - (expandedLine.length - leadingStripped);
+      if (
+        origStart < origLine.start ||
+        origStart + dedentedLine.length > origLine.end ||
+        walkSource.slice(origStart, origStart + dedentedLine.length) !== dedentedLine
+      ) {
+        return null;
+      }
+      map.push({ srcStart: srcCursor, srcEnd: srcCursor + dedentedLine.length, origStart });
+    }
+    srcCursor += dedentedLine.length + 1;
+  }
+  return map;
+}
+
+function mapRecoveredOffset(map: readonly RecoveredLineMap[], offset: number): number | null {
+  let low = 0;
+  let high = map.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const line = map[mid]!;
+    if (offset < line.srcStart) high = mid - 1;
+    else if (offset > line.srcEnd) low = mid + 1;
+    else return line.origStart + (offset - line.srcStart);
+  }
+  return null;
+}
+
+function collectIgnoredBlankLineRanges(
+  node: Root | Element,
+  ranges: Array<readonly [number, number]>,
+): void {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "pre" && child.position) {
+      ranges.push([child.position.start.offset!, child.position.end.offset!]);
+      continue;
+    }
+    if (child.tagName === "ul" || child.tagName === "ol") {
+      const items = child.children.filter((part): part is Element => isElement(part, "li"));
+      const firstStart = items[0]?.position?.start.offset;
+      const lastEnd = items.at(-1)?.position?.end.offset;
+      if (firstStart !== undefined && lastEnd !== undefined) {
+        ranges.push([firstStart, lastEnd]);
+        continue;
+      }
+    }
+    collectIgnoredBlankLineRanges(child, ranges);
+  }
+}
+
+function isRecoveredLoose(
+  blocks: readonly ElementContent[],
+  source: string,
+  prefixLength: number,
+  ignoredRanges: ReadonlyArray<readonly [number, number]>,
+): boolean {
+  if (blocks.length < 2) return false;
+  let offset = prefixLength;
+  while (offset < source.length) {
+    let lineEnd = offset;
+    while (lineEnd < source.length && source[lineEnd] !== "\n" && source[lineEnd] !== "\r") {
+      lineEnd++;
+    }
+    if (
+      offset > prefixLength &&
+      lineEnd < source.length &&
+      /^[ \t]*$/.test(source.slice(offset, lineEnd)) &&
+      !ignoredRanges.some(([start, end]) => start <= offset && lineEnd <= end)
+    ) {
+      return true;
+    }
+    if (lineEnd >= source.length) break;
+    offset = source[lineEnd] === "\r" && source[lineEnd + 1] === "\n" ? lineEnd + 2 : lineEnd + 1;
+  }
+  return false;
+}
+
+function hasBlankLineAfterRecoveredCode(
+  item: Element,
+  codeIndex: number,
+  walkSource: string,
+  codeEnd: number | undefined,
+): boolean {
+  if (codeEnd === undefined) return false;
+  const nextBlock = item.children.slice(codeIndex + 1).find(isElementNode);
+  if (!nextBlock) return false;
+  const nextStart =
+    nextBlock.position?.start.offset ??
+    (isElement(nextBlock, "ul") || isElement(nextBlock, "ol")
+      ? nextBlock.children.find(isElementNode)?.position?.start.offset
+      : undefined);
+  if (nextStart !== undefined) {
+    return /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/.test(walkSource.slice(codeEnd, nextStart));
+  }
+  return /^[ \t]*(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/.test(walkSource.slice(codeEnd));
+}
+
+function wrapInlineRunsInParagraphs(item: Element) {
+  const next: ElementContent[] = [];
+  let inline: ElementContent[] = [];
+  const flush = () => {
+    if (inline.length === 0) return;
+    const hasContent = inline.some((node) => node.type !== "text" || node.value.trim() !== "");
+    if (!hasContent) {
+      next.push(...inline);
+      inline = [];
+      return;
+    }
+    const first = inline[0];
+    if (first?.type === "text") {
+      const trimmed = first.value.replace(/^[ \t\r\n]+/, "");
+      if (trimmed !== first.value) {
+        const lead = first.value.slice(0, first.value.length - trimmed.length);
+        if (lead) next.push({ type: "text", value: lead });
+        if (trimmed) inline[0] = { ...first, value: trimmed };
+        else inline.shift();
+      }
+    }
+    const last = inline.at(-1);
+    let trail = "";
+    if (last?.type === "text") {
+      const trimmed = last.value.replace(/[ \t\r\n]+$/, "");
+      if (trimmed !== last.value) {
+        trail = last.value.slice(trimmed.length);
+        if (trimmed) inline[inline.length - 1] = { ...last, value: trimmed };
+        else inline.pop();
+      }
+    }
+    if (inline.length > 0) {
+      next.push({ type: "element", tagName: "p", properties: {}, children: inline });
+    }
+    if (trail) next.push({ type: "text", value: trail });
+    inline = [];
+  };
+  for (const child of item.children) {
+    if (isBlockElement(child)) {
+      flush();
+      next.push(child);
+    } else {
+      inline.push(child);
+    }
+  }
+  flush();
+  item.children = next;
+}
+
 /**
  * remarkNormalizeListItemIndentation: four spaces after a list marker make indented code, but
- * agents mean wide indentation, so code starting on the marker's line is Markdown again. True
- * when it recovered the item, whose children it then has transformed.
+ * agents mean wide indentation, so code starting on the marker's line is Markdown again.
  */
 function recoverIndentedCode(
   item: Element,
@@ -773,19 +957,22 @@ function recoverIndentedCode(
   walk: Walk,
   inLink: boolean,
   inCode: boolean,
-): boolean {
+): "tight" | "loose" | false {
   const code = item.children.find((child) => child.type === "element");
   const start = code?.position?.start.offset;
+  const codeEnd = code?.position?.end.offset;
   const itemStart = item.position?.start.offset;
   if (!isElement(code, "pre") || start === undefined || itemStart === undefined) return false;
-  let value = textOf(code);
-  if (!/^[\t ]/.test(value)) return false;
+  const rawValue = textOf(code);
+  if (!/^[\t ]/.test(rawValue)) return false;
   if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
     return false;
   }
-  value = dedentIndentedCode(expandIndentedCodeTabs(value, walk.source, itemStart));
+  const expanded = expandIndentedCodeTabs(rawValue, walk.source, itemStart);
+  const value = dedentIndentedCode(expanded);
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
-  const source = `${walk.definitions(value)}${INLINE_PREFIX}${value}`;
+  const prefix = `${walk.definitions(value)}${INLINE_PREFIX}`;
+  const source = `${prefix}${value}`;
   const recovered = walk.render(source);
   const block = recovered.children.find((child) => child.type === "element");
   if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
@@ -793,16 +980,51 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
+  const mathBefore = walk.math.size;
   transform(recovered, { ...walk, source }, inLink, inCode);
+  const ignoredBlankLineRanges: Array<readonly [number, number]> = [];
+  collectIgnoredBlankLineRanges(recovered, ignoredBlankLineRanges);
+  // Map stashed math offsets from `source` back into `walk.source`; strip if unmappable.
+  if (walk.math.size > mathBefore) {
+    const offsetMap =
+      codeEnd === undefined
+        ? null
+        : buildRecoveredOffsetMap(expanded, value, prefix.length, walk.source, start, codeEnd);
+    for (let index = mathBefore; index < walk.math.size; index++) {
+      const svg = walk.math.get(`${walk.mathKey}-${index}`);
+      if (!svg) continue;
+      const svgStart = svg.position?.start.offset;
+      const svgEnd = svg.position?.end.offset;
+      if (svgStart !== undefined && svgEnd !== undefined) {
+        ignoredBlankLineRanges.push([svgStart, svgEnd]);
+      }
+      const mappedStart =
+        offsetMap && svgStart !== undefined ? mapRecoveredOffset(offsetMap, svgStart) : null;
+      const mappedEnd =
+        offsetMap && svgEnd !== undefined ? mapRecoveredOffset(offsetMap, svgEnd) : null;
+      if (mappedStart !== null && mappedEnd !== null && mappedStart <= mappedEnd) {
+        svg.children.forEach(stripPositions);
+        svg.position = {
+          start: { line: 1, column: mappedStart + 1, offset: mappedStart },
+          end: { line: 1, column: mappedEnd + 1, offset: mappedEnd },
+        };
+      } else {
+        stripPositions(svg);
+      }
+    }
+  }
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
     (child) => !(child.type === "text" && child.value.trim() === ""),
   ) as ElementContent[];
+  let at = item.children.indexOf(code);
+  const recoveredLoose =
+    isRecoveredLoose(blocks, source, prefix.length, ignoredBlankLineRanges) ||
+    hasBlankLineAfterRecoveredCode(item, at, walk.source, codeEnd);
   // Their positions point into `source`, not the message.
   blocks.forEach(stripPositions);
-  let at = item.children.indexOf(code);
   let remove = 1;
-  if (!loose()) {
+  if (!loose() && !recoveredLoose) {
     // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
     blocks = blocks.flatMap((block, index) => [
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
@@ -814,9 +1036,17 @@ function recoverIndentedCode(
       if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
       if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
     }
+  } else if (recoveredLoose) {
+    blocks = blocks.flatMap((child, index) =>
+      index > 0 ? [{ type: "text", value: "\n" } as Text, child] : [child],
+    );
+    if (at > 0 && item.children[at - 1]?.type === "text") {
+      const prev = item.children[at - 1] as Text;
+      if (prev.value.trim() === "") prev.value = "\n";
+    }
   }
   item.children.splice(at, remove, ...blocks);
-  return true;
+  return recoveredLoose ? "loose" : "tight";
 }
 
 /** remark-rehype's listLoose: a blank line between items, or an item Words wrote as paragraphs. */
@@ -922,6 +1152,7 @@ function expandChildren(children: ElementContent[]) {
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
+  let becameLoose = false;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
   let expanded: ReturnType<typeof expandChildren> | undefined;
@@ -1015,11 +1246,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         loose = undefined;
       }
       const firstBlock = child.children.find(isElementNode);
-      if (
-        isElement(firstBlock, "pre") &&
-        recoverIndentedCode(child, listIsLoose, walk, inLink, inCode)
-      ) {
-        continue;
+      if (isElement(firstBlock, "pre")) {
+        const recovered = recoverIndentedCode(child, listIsLoose, walk, inLink, inCode);
+        if (recovered) {
+          if (recovered === "loose") {
+            loose = true;
+            becameLoose = true;
+          }
+          continue;
+        }
       }
       // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
       const checkbox = isElement(child.children[0], "input")
@@ -1107,6 +1342,11 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     );
   }
   if (expanded) node.children = expanded.finish();
+  if (becameLoose) {
+    for (const child of node.children) {
+      if (isElement(child, "li")) wrapInlineRunsInParagraphs(child);
+    }
+  }
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithWideListItems } from "@t3tools/shared/markdownWideListItems";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -366,6 +367,27 @@ describe("preparedMarkdown wide list items", () => {
         false,
       ),
     ).toBe("- **first**\n\n  [second](https://example.com)\n\n      nested");
+    expect(preparedMarkdown("\uFEFF-         **first**", md4c, false)).toBe("\uFEFF- **first**");
+    expect(preparedMarkdown("-         # heading", md4c, false)).toBe("- \\# heading");
+    expect(preparedMarkdown("-         [guide]: /local", md4c, false)).toBe("- \\[guide]: /local");
+    expect(preparedMarkdown("-         first\r          second", md4c, false)).toBe(
+      "- first\r  second",
+    );
+    expect(preparedMarkdown("-         <b>bold</b> rest", md4c, false)).toBe(
+      preparedMarkdown("- <b>bold</b> rest", md4c, false),
+    );
+    expect(preparedMarkdown('-         <img src="x.png">', md4c, false)).toBe(
+      preparedMarkdown('- <img src="x.png">', md4c, false),
+    );
+    for (const unrecovered of [
+      "-         a | b\n          --- | ---\n          1 | 2",
+      "-         title\n          -----",
+      "-         ```ts\n          code\n          ```",
+      "-      \t# head",
+      "-       <div>\n          more **bold**",
+    ]) {
+      expect(preparedMarkdown(unrecovered, md4c, false)).toBe(unrecovered);
+    }
   });
 });
 
@@ -386,6 +408,8 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "a wide-indented list item":
+      "-         **first**\n\n          [second](https://example.com)\n\nNext paragraph with `src/a.ts`.",
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -396,7 +420,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithHtmlImages(markdownWithWideListItems(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );

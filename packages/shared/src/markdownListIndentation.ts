@@ -6,6 +6,10 @@ interface MarkdownPosition {
     readonly line?: number;
     readonly offset?: number;
   };
+  readonly end?: {
+    readonly line?: number;
+    readonly offset?: number;
+  };
 }
 
 interface MarkdownAstNode {
@@ -13,6 +17,7 @@ interface MarkdownAstNode {
   readonly identifier?: unknown;
   readonly value?: unknown;
   readonly position?: MarkdownPosition;
+  spread?: boolean | null;
   children?: MarkdownAstNode[];
 }
 
@@ -27,6 +32,7 @@ interface MarkdownParser {
 interface RecoveredMarkdown {
   readonly blocks: MarkdownAstNode[];
   readonly source: string;
+  readonly loose: boolean;
 }
 
 const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
@@ -134,6 +140,22 @@ export function dedentIndentedCode(value: string): string {
     : value.trim();
 }
 
+function hasBlankLineBetweenBlocks(blocks: readonly MarkdownAstNode[], source: string): boolean {
+  const rendered = blocks.filter((block) => block.type !== "definition");
+  for (let index = 1; index < rendered.length; index++) {
+    const prevEnd = rendered[index - 1]?.position?.end?.offset;
+    const nextStart = rendered[index]?.position?.start?.offset;
+    if (
+      prevEnd !== undefined &&
+      nextStart !== undefined &&
+      /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/.test(source.slice(prevEnd, nextStart))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function blocksFromIndentedCode(
   node: MarkdownAstNode,
   parser: MarkdownParser,
@@ -141,6 +163,7 @@ function blocksFromIndentedCode(
 ): RecoveredMarkdown {
   const value = dedentIndentedCode(typeof node.value === "string" ? node.value : "");
   const recovered = parseRecoveredMarkdown(value, parser, refs);
+  const loose = hasBlankLineBetweenBlocks(recovered.blocks, recovered.source);
   if (keepsOrderedListNumbers(parser)) {
     for (const block of recovered.blocks) keepOrderedListNumbers(block, recovered.source);
   }
@@ -150,6 +173,7 @@ function blocksFromIndentedCode(
   const first = recovered.blocks[0];
   return {
     ...recovered,
+    loose,
     blocks:
       first && node.position
         ? [{ ...first, position: node.position }, ...recovered.blocks.slice(1)]
@@ -221,6 +245,7 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
             this,
             definitionsFor(value),
           );
+          if (recovered.loose) node.spread = true;
           if (recovered.blocks[0]?.type === "paragraph" || recovered.blocks[0]?.type === "heading")
             recoveredListItemBlocks.set(node, new Set(recovered.blocks));
           for (const block of recovered.blocks) {

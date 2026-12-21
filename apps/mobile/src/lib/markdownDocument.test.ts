@@ -6,7 +6,9 @@ import {
   markdownForNativeParsing,
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
+  parseMarkdownDocument,
 } from "./markdownDocument";
+import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
 import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
@@ -113,6 +115,148 @@ describe("wide-indented list items", () => {
         children: [{ type: "Link", attributes: { url: "https://example.com" } }],
       },
       { type: "CodeBlock", children: [{ content: "nested\n" }] },
+    ]);
+
+    for (const [input, expectedText] of [
+      ["-         # heading", "# heading"],
+      ["-         [guide]: /local", "[guide]: /local"],
+      ["-         > quote", "> quote"],
+      ["-         - nested", "- nested"],
+      ["-         ```ts", "```ts"],
+    ] as const) {
+      expect(parseMarkdownDocument(input).children[0]).toMatchObject({
+        type: "list",
+        children: [
+          {
+            type: "listItem",
+            children: [{ type: "paragraph", children: [{ type: "text", value: expectedText }] }],
+          },
+        ],
+      });
+      const native = await parseEnrichedMarkdown(render(input));
+      expect(native.children?.[0]?.children?.[0]?.children).toMatchObject([
+        { type: "Paragraph", children: [{ type: "Text", content: expectedText }] },
+      ]);
+    }
+
+    for (const [wide, normal] of [
+      ["-         <b>bold</b> rest", "- <b>bold</b> rest"],
+      ['-         <img src="x.png">', '- <img src="x.png">'],
+    ] as const) {
+      expect(render(wide)).toBe(render(normal));
+      expect(await parseEnrichedMarkdown(render(wide))).toEqual(
+        await parseEnrichedMarkdown(render(normal)),
+      );
+    }
+
+    for (const unrecovered of [
+      "-         a | b\n          --- | ---\n          1 | 2",
+      "-         title\n          -----",
+      "-         ```ts\n          code\n          ```",
+    ]) {
+      const native = await parseEnrichedMarkdown(render(unrecovered));
+      expect(native.children?.[0]?.children?.[0]?.children).toMatchObject([{ type: "CodeBlock" }]);
+    }
+
+    const tasks = "-         [ ] Same\n- [ ] Same";
+    const taskTree = await parseEnrichedMarkdown(render(tasks));
+    expect(taskTree.children?.[0]?.children).toMatchObject([
+      {
+        type: "ListItem",
+        children: [{ type: "Paragraph", children: [{ type: "Text", content: "[ ] Same" }] }],
+      },
+      { type: "ListItem", attributes: { isTask: "true", taskChecked: "false" } },
+    ]);
+    expect(markdownTaskMarkerOffset(tasks, 0, "Same", true)).toBe(tasks.lastIndexOf("[ ]"));
+
+    const continuationTask = "-         first\n\n          - [ ] Same\n- [ ] Same";
+    const continuationTree = await parseEnrichedMarkdown(render(continuationTask));
+    expect(continuationTree.children?.[0]?.children).toMatchObject([
+      { type: "ListItem", children: [{ type: "CodeBlock" }] },
+      { type: "ListItem", attributes: { isTask: "true", taskChecked: "false" } },
+    ]);
+    expect(markdownTaskMarkerOffset(continuationTask, 0, "Same", true)).toBe(
+      continuationTask.lastIndexOf("[ ]"),
+    );
+
+    for (const [lazyTask, nativeListType] of [
+      ["-         # h\n[x] t\n    - [ ] Same\n- [ ] Same", "UnorderedList"],
+      ["1.        x\nlazy\n2. [ ] Same\n\n- [ ] Same", "OrderedList"],
+    ] as const) {
+      expect(render(lazyTask)).toBe(lazyTask);
+      expect(parseMarkdownDocument(lazyTask).children).toMatchObject([
+        { type: "list", children: [{ type: "listItem", children: [{ type: "code" }] }] },
+        { type: "paragraph" },
+        { type: "list", children: [{ type: "listItem", checked: false }] },
+      ]);
+      const lazyTree = await parseEnrichedMarkdown(render(lazyTask));
+      expect(lazyTree.children).toMatchObject([
+        {
+          type: nativeListType,
+          children: [{ type: "ListItem", children: [{ type: "CodeBlock" }] }],
+        },
+        { type: "Paragraph" },
+        {
+          type: "UnorderedList",
+          children: [{ type: "ListItem", attributes: { isTask: "true", taskChecked: "false" } }],
+        },
+      ]);
+      expect(markdownTaskMarkerOffset(lazyTask, 0, "Same", true)).toBe(lazyTask.lastIndexOf("[ ]"));
+    }
+
+    const lazyPlain = "-         first\nsecond line";
+    expect(render(lazyPlain)).toBe(lazyPlain);
+    expect(parseMarkdownDocument(lazyPlain).children).toMatchObject([
+      { type: "list", children: [{ type: "listItem", children: [{ type: "code" }] }] },
+      { type: "paragraph" },
+    ]);
+    expect((await parseEnrichedMarkdown(render(lazyPlain))).children).toMatchObject([
+      {
+        type: "UnorderedList",
+        children: [{ type: "ListItem", children: [{ type: "CodeBlock" }] }],
+      },
+      { type: "Paragraph" },
+    ]);
+
+    const bqExit = "> -         first\noutside";
+    expect(render(bqExit)).toBe(bqExit);
+    expect((await parseEnrichedMarkdown(render(bqExit))).children).toMatchObject([
+      { type: "Blockquote" },
+      { type: "Paragraph" },
+    ]);
+
+    const adjacentBullet = "-         first\n- second";
+    expect(
+      (await parseEnrichedMarkdown(render(adjacentBullet))).children?.[0]?.children,
+    ).toMatchObject([
+      {
+        type: "ListItem",
+        children: [{ type: "Paragraph", children: [{ type: "Text", content: "first" }] }],
+      },
+      {
+        type: "ListItem",
+        children: [{ type: "Paragraph", children: [{ type: "Text", content: "second" }] }],
+      },
+    ]);
+
+    const tabbed = "-\t\tfirst";
+    expect(render(tabbed)).toBe(tabbed);
+    expect(parseMarkdownDocument(tabbed).children).toMatchObject([
+      { type: "list", children: [{ type: "listItem", children: [{ type: "code" }] }] },
+    ]);
+    expect((await parseEnrichedMarkdown(render(tabbed))).children?.[0]?.children).toMatchObject([
+      { type: "ListItem", children: [{ type: "CodeBlock" }] },
+    ]);
+
+    const loose = "-         first\n\n          second";
+    expect((await parseEnrichedMarkdown(render(loose))).children?.[0]?.children).toMatchObject([
+      {
+        type: "ListItem",
+        children: [
+          { type: "Paragraph", children: [{ type: "Text", content: "first" }] },
+          { type: "Paragraph", children: [{ type: "Text", content: "second" }] },
+        ],
+      },
     ]);
   });
 });
