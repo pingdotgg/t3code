@@ -17121,6 +17121,7 @@
   "e063e74c0a8849b2": "No se pudo completar el inicio de sesión en ChatGPT. Vuelve a intentarlo.",
   "8c93ad0dee246874": "Se interrumpió el inicio de sesión en ChatGPT en el entorno principal. Vuelve a intentarlo.",
   "b249c84b9e937927": "No se pudo terminar el inicio de sesión en este equipo. Vuelve a intentarlo.",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": ["Descargando ", ["downloaded"], " MB."],
   "370ab0d10ab2b0a8": ["Descargando ", ["downloaded"], " de ", ["total"], " MB."],
   "73e395d4cb08ad28": "Instalando Codex.",

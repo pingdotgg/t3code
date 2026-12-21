@@ -15907,6 +15907,7 @@
   "e063e74c0a8849b2": "无法完成 ChatGPT 登录。请重试。",
   "8c93ad0dee246874": "主环境上的 ChatGPT 登录已中断。请重试。",
   "b249c84b9e937927": "无法在本机完成登录，请重试。",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": ["正在下载 ", ["downloaded"], " MB。"],
   "370ab0d10ab2b0a8": ["正在下载 ", ["downloaded"], " MB，共 ", ["total"], " MB。"],
   "73e395d4cb08ad28": "正在安装 Codex。",

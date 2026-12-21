@@ -183,6 +183,19 @@ function resetSetup() {
 }
 
 describe("Antigravity setup", () => {
+  it("shows an indeterminate status while an installer reports no progress", async () => {
+    resetSetup();
+    setup.installation = {
+      ...setup.installation!,
+      operationId: "install-1",
+      phase: "downloading",
+    };
+    await using screen = await renderSetup({ provider: { ...provider, installed: false } });
+
+    expect(screen.occurrences("Installing… this can take a few minutes.")).toBe(1);
+    expect(screen.occurrences("Downloading")).toBe(0);
+  });
+
   it("waits for verified auth after submitting a callback to the selected environment", async () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";

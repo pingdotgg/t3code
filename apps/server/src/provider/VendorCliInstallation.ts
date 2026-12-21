@@ -185,10 +185,17 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   const probeBinary = Effect.fn("VendorCliInstallation.probeBinary")(function* (
     driver: VendorCliInstallDriver,
     env: NodeJS.ProcessEnv,
+    afterInstall = true,
   ) {
     const name = DISPLAY_NAMES[driver];
     const missing = () =>
-      failure(driver, "verify", `The ${name} installer finished, but T3 Code cannot find the CLI.`);
+      afterInstall
+        ? failure(
+            driver,
+            "verify",
+            `The ${name} installer finished, but T3 Code cannot find the CLI.`,
+          )
+        : failure(driver, "precheck", `${name} is not installed yet.`);
     const executablePath = yield* resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -280,6 +287,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     const state = states[driver];
     const name = DISPLAY_NAMES[driver];
     const verify = input.verify ?? probeBinary(driver, input.env);
+    const precheck = input.verify ?? probeBinary(driver, input.env, false);
     return yield* gate.withPermit(
       Effect.gen(function* () {
         const active = running.get(driver);
@@ -381,7 +389,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         });
 
         const run = Effect.gen(function* () {
-          const existing = yield* verify.pipe(Effect.option);
+          const existing = yield* precheck.pipe(Effect.option);
           if (Option.isSome(existing)) return yield* succeed(existing.value);
           yield* update({ phase: "downloading", message: `Running the ${name} installer.` });
           const script = yield* runScript(driver, input.env).pipe(Effect.result);
