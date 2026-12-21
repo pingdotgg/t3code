@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
+import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import {
   notebookOutputGroups,
   notebookPlainText,
@@ -519,8 +520,10 @@ function withOdsScriptNumbers(
   script: "sup" | "sub" | null = null,
 ): XmlNode {
   if (node.name === "#text") {
-    const value = script && scriptNumber(script, node.text);
-    return value ? { ...node, text: value } : node;
+    // A space formatted with the number, as in "6 ", stays beside the raised digits.
+    const number = node.text.trim();
+    const value = script && scriptNumber(script, number);
+    return value ? { ...node, text: node.text.replace(number, value) } : node;
   }
   const own =
     node.name === "text:span"
@@ -764,7 +767,8 @@ function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {};
 }
-function notebookText(value: unknown, limit = 256_000): string {
+const NOTEBOOK_TEXT_LIMIT = 256_000;
+function notebookText(value: unknown, limit = NOTEBOOK_TEXT_LIMIT): string {
   const result =
     typeof value === "string"
       ? value
@@ -832,8 +836,15 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         const plain = notebookPlainText(notebookText(data["text/plain"]));
-        const plainIsBlank = !plain.trim();
+        const trimmedPlain = plain.trim();
+        const plainIsBlank = !trimmedPlain;
         if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+            // This Markdown is optional; when oversized, keep the label instead of failing the preview.
+            const raw = notebookText(data["text/markdown"], Infinity);
+            const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+            if (markdown.trim()) return { kind: "text" as const, text: markdown };
+          }
           return { kind: "text" as const, text: plain };
         }
         const raw = notebookText(
@@ -863,6 +874,13 @@ const RTF_CHARACTERS = new Map([
   ["_", "\u2011"],
   ["-", "\u00ad"],
   ["tab", "\t"],
+  // Word's margin- and indent-relative position tabs.
+  ["pmartabql", "\t"],
+  ["pmartabqc", "\t"],
+  ["pmartabqr", "\t"],
+  ["pindtabql", "\t"],
+  ["pindtabqc", "\t"],
+  ["pindtabqr", "\t"],
   ["endash", "–"],
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
   ["emdash", "—"],
@@ -1159,6 +1177,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1313,7 +1333,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           decodeBytes();
           state.skip = false;
           i += button[0].length;
-        }
+        } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
+      } else if (word === "ffl" && i === shownEntry) {
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        decodeBytes();
+        state.skip = false;
       } else if (
         [
           "colortbl",
