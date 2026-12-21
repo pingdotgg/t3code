@@ -7,7 +7,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
-import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { videoMimeType } from "@t3tools/shared/video";
 
@@ -18,8 +18,8 @@ import { isHeicImageFile } from "../../lib/imageCompression.ts";
  * `File` with an empty or generic MIME type.
  */
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
-  const mimeType = file.type.toLowerCase();
-  if (mimeType !== "" && mimeType !== "application/octet-stream") return null;
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType)) return null;
   return imageMimeType({ name: file.name, mimeType });
 }
 
