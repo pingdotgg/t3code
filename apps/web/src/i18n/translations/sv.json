@@ -23743,5 +23743,17 @@
   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
-  "db97f5806fa2df30": "Rapporterat namn"
+  "db97f5806fa2df30": "Rapporterat namn",
+  "9410d335c2702f0a": "Tillgänglig på skills.sh",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["Från ", {"i": 1, "v": "v"}, " på skills.sh, med", " ", {"i": 2, "v": "v"}, " installationer. Skills är instruktioner som din agent följer, så installera bara sådana du litar på."],
+  "867ddb13b88243dc": "Visa på skills.sh",
+  "294a64da18f11c1c": "Installerar...",
+  "5624016c1907b478": "Installera globalt",
+  "44e43c44ea81c03f": "Installera i projektet",
+  "cd24913577529094": [["source"], " · ", ["installs"], " installationer"],
+  "5c9ff56ae98f9a53": ["Det gick inte att installera ", ["name"], "."],
+  "558f3f297f08986b": ["Installerad: ", ["name"]],
+  "9197ce3551635052": "Tillgänglig i alla projekt. Starta om agentsessionen om den inte visas.",
+  "0bb30bf4944cc017": "Installerad i det här projektet. Starta om agentsessionen om den inte visas."
 }
