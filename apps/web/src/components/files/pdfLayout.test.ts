@@ -92,6 +92,7 @@ describe("pdfFindMatchRuns", () => {
   it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
     expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
     expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
+    expect(pdfFindIncludes("Wi\u2011Fi only", "wi-fi")).toBe(true);
   });
 
   it("finds a Turkish dotted capital I typed as a plain i", () => {
@@ -99,6 +100,15 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
     expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "STANBUL"], "İSTANBUL")).toEqual([true, true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0307"], "i")).toEqual([true, true, false]);
+    expect(pdfFindMatchRuns(["İ", "\u0307"], "i")).toEqual([true, false]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0301", "x"], "íx")).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("finds and highlights an accent stored apart from its letter", () => {
@@ -143,5 +153,7 @@ describe("pdfFindMatchRuns", () => {
       false,
       false,
     ]);
+    expect(pdfFindIncludes("foo-\n-\nbar", "foo--bar")).toBe(true);
+    expect(pdfFindIncludes("foo-\n-\nbar", "- bar")).toBe(false);
   });
 });

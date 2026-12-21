@@ -692,10 +692,16 @@ describe("useQueuedRunEdit", () => {
       errors: ["The earlier edit was saved. Review your newer changes and save again."],
       act: typeMore,
     },
-    { during: "the user cancels the edit", editingRunId: null, threadPrompt: "", act: cancel },
+    {
+      during: "the user cancels the edit",
+      editingRunId: null,
+      threadPrompt: "",
+      errors: [null],
+      act: cancel,
+    },
     {
       during: "the user cancels the edit and the save fails",
-      editingRunId: null,
+      editingRunId: RUN,
       threadPrompt: "",
       reply: "Failure" as const,
       errors: ["Could not save the edited queued message."],
@@ -703,8 +709,9 @@ describe("useQueuedRunEdit", () => {
     },
     {
       during: "the user edits another queued message",
-      editingRunId: RUN_2,
+      editingRunId: null,
       threadPrompt: "",
+      errors: [null],
       act: ({ hook }: MidSave) =>
         act(() =>
           requireHook(hook).beginEdit({
