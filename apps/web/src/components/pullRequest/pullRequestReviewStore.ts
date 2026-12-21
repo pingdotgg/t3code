@@ -1,12 +1,7 @@
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import {
-  createJSONStorage,
-  persist,
-  type PersistStorage,
-  type StorageValue,
-} from "zustand/middleware";
+import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
@@ -71,23 +66,32 @@ function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   return { drafts, summaries, commentBodies };
 }
 
-const jsonStorage = createJSONStorage<PersistedReviewDrafts>(() =>
-  resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
-);
-// Drafts for every PR share one value: until it restores, keep it intact instead of replacing it.
-let restored = false;
-const settleRestore = (value: StorageValue<PersistedReviewDrafts> | null) => {
-  restored = value === null || value.version === 0;
-  return value;
-};
-const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> | undefined = jsonStorage && {
+const storage = resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined);
+
+// Drafts for every PR share one value; set aside one that will not restore intact before saves replace it.
+function readReviewDrafts(name: string, raw: string | null) {
+  if (raw === null) return null;
+  let value: StorageValue<PersistedReviewDrafts> | null = null;
+  try {
+    value = JSON.parse(raw) as StorageValue<PersistedReviewDrafts>;
+  } catch {}
+  const intact =
+    value?.version === 0 &&
+    JSON.stringify(restoreReviewDrafts(value.state)) === JSON.stringify(value.state);
+  if (intact) return value;
+  storage.setItem(`${name}:unrestored`, raw);
+  return value?.version === 0 ? value : null;
+}
+
+const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> = {
   getItem: (name) => {
-    restored = false;
-    const value = jsonStorage.getItem(name);
-    return value instanceof Promise ? value.then(settleRestore) : settleRestore(value);
+    const raw = storage.getItem(name);
+    return raw instanceof Promise
+      ? raw.then((value) => readReviewDrafts(name, value))
+      : readReviewDrafts(name, raw);
   },
-  setItem: (name, value) => (restored ? jsonStorage.setItem(name, value) : undefined),
-  removeItem: (name) => jsonStorage.removeItem(name),
+  setItem: (name, value) => storage.setItem(name, JSON.stringify(value)),
+  removeItem: (name) => storage.removeItem(name),
 };
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(

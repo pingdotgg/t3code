@@ -60,6 +60,7 @@ describe("pull request review drafts", () => {
       expect(after.usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe(
         "Drafted comment",
       );
+      expect(localStorage.getItem("t3code:pull-request-review-drafts:v1:unrestored")).toBeNull();
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
@@ -112,7 +113,21 @@ describe("pull request review drafts", () => {
   it.each([
     ["truncated JSON", (raw: string) => raw.slice(0, -1)],
     ["an unsupported version", (raw: string) => raw.replace('"version":0', '"version":2')],
-  ])("keeps saved drafts for other PRs when the stored value has %s", async (_, damage) => {
+    [
+      "a comment that does not decode",
+      () =>
+        JSON.stringify({
+          version: 0,
+          state: {
+            drafts: {
+              "review-a": [{ ...comment("kept"), position: { kind: "added", newLine: null } }],
+            },
+            summaries: {},
+            commentBodies: {},
+          },
+        }),
+    ],
+  ])("sets aside a stored value with %s before saving over it", async (_, damage) => {
     const storageKey = "t3code:pull-request-review-drafts:v1";
     const storage = createMemoryStorage();
     vi.stubGlobal("localStorage", storage);
@@ -127,7 +142,11 @@ describe("pull request review drafts", () => {
       const after = await import("./pullRequestReviewStore");
       after.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
 
-      expect(storage.getItem(storageKey)).toBe(damaged);
+      expect(storage.getItem(`${storageKey}:unrestored`)).toBe(damaged);
+      const saved = JSON.parse(String(storage.getItem(storageKey))) as {
+        state: { summaries: Record<string, string> };
+      };
+      expect(saved.state.summaries["review-b"]).toBe("Summary B");
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
