@@ -74,8 +74,22 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
-const DIRECTORY_SPECIFIER = /(?:^|\/)(?:\.{1,2})?$/;
-const TYPESCRIPT_MODULE = /\.(?:[cm]?ts|tsx)$/;
+const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
+// Node's lookup order for a relative `require`, with TypeScript sources standing in for the `.js`
+// they emit. An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
+const REQUIRE_SUFFIXES = [
+  "",
+  ".js",
+  ".ts",
+  ".tsx",
+  ".json",
+  ".node",
+  "/index.js",
+  "/index.ts",
+  "/index.tsx",
+  "/index.json",
+  "/index.node",
+];
 
 function importedPaths(
   path: string,
@@ -85,34 +99,6 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const exactPath = (candidate: string) => (exactPaths.has(candidate) ? candidate : undefined);
-  const isTypeScript = TYPESCRIPT_MODULE.test(path);
-  // The diff cannot show whether an unchanged .js file shadows a JSON candidate.
-  const commonJsPath = (stem: string) =>
-    exactPath(`${stem}.js`) ??
-    // A TypeScript diff may contain the source of the emitted .js file rather than the file Node loads.
-    (isTypeScript ? (exactPath(`${stem}.ts`) ?? exactPath(`${stem}.tsx`)) : undefined) ??
-    exactPath(`${stem}.json`) ??
-    exactPath(`${stem}.node`);
-  const resolveLocalRequire = (resolvedPath: string, directoryOnly: boolean) => {
-    if (resolvedPath === "") return commonJsPath("index");
-    const file = directoryOnly
-      ? undefined
-      : (exactPath(resolvedPath) ?? commonJsPath(resolvedPath));
-    return file ?? commonJsPath(`${resolvedPath}/index`);
-  };
-  const inferModulePath = (resolvedPath: string, isRelative: boolean, directoryOnly: boolean) => {
-    if (resolvedPath === "") return byModulePath.get("index");
-    const resolved = stripModuleExtension(resolvedPath);
-    const file = directoryOnly
-      ? undefined
-      : (exactPath(resolvedPath) ?? byModulePath.get(resolved));
-    return (
-      file ??
-      byModulePath.get(`${resolved}/index`) ??
-      (isRelative ? undefined : byModuleName.get(moduleName(resolved)))
-    );
-  };
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
@@ -122,16 +108,31 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
-      const localRequire = isRelative && match[0].startsWith("require");
+      const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
-      const specifier = isRelative && !localRequire ? request.replace(/#.*$/, "") : request;
+      const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
-      const directoryRequire = localRequire && DIRECTORY_SPECIFIER.test(specifier);
+      // `.` or `..` that lands on the repository root can only mean its index file, and a required
+      // directory such as `./config/` never means `config.js` beside it.
+      const modulePath =
+        resolvedPath === ""
+          ? "index"
+          : isRelativeRequire && DIRECTORY_REQUEST.test(specifier)
+            ? `${resolvedPath}/index`
+            : resolvedPath;
+      const required = isRelativeRequire
+        ? REQUIRE_SUFFIXES.map((suffix) => modulePath + suffix).find((candidate) =>
+            exactPaths.has(candidate),
+          )
+        : undefined;
+      const resolved = stripModuleExtension(modulePath);
       const target =
-        // Node's file and index candidates win over inferred paths such as an extensionless .cjs.
-        (localRequire ? resolveLocalRequire(resolvedPath, directoryRequire) : undefined) ??
-        inferModulePath(resolvedPath, isRelative, directoryRequire);
+        required ??
+        (exactPaths.has(modulePath) ? modulePath : undefined) ??
+        byModulePath.get(resolved) ??
+        byModulePath.get(`${resolved}/index`) ??
+        (isRelative ? undefined : byModuleName.get(moduleName(resolved)));
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
