@@ -501,7 +501,7 @@ function serializeAnchor(
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare =
     !/&#?[A-Za-z0-9]+;/.test(href) &&
-    !/[A-Za-z]$/.test(preceding) &&
+    !(/^https?:/i.test(href) ? /[A-Za-z]$/ : /[A-Za-z0-9]$/).test(preceding) &&
     autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
@@ -645,6 +645,7 @@ function trailingText(node: Node, inTableCell: boolean): string {
   if (tag === "UL" || tag === "OL") return numberedListItems(element).length > 0 ? "\n" : "";
   const marker = inlineRunMarker(element);
   if (marker === "`") return "`";
+  if (tag === "CODE") return element.textContent ?? "";
   const inner = trailingTextOf(element.childNodes, inTableCell);
   if (!inner) return "";
   if (marker) return marker;
@@ -813,26 +814,13 @@ function serializeNode(
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = element.textContent ?? "";
-      if (!content) return "";
-      if (isBlockCodeElement(element, content)) {
-        return protectVerbatim(escapeTablePipes(content, inTableCell));
-      }
-      return serializeInlineCode(content, inTableCell);
+      return content ? protectVerbatim(escapeTablePipes(content, inTableCell)) : "";
     }
     case "SUP":
     case "SUB": {
       const content = serializeChildren(element, inTableCell, following, preceding);
       return elementScriptNumber(element, content) ?? content;
     }
-    case "STRONG":
-    case "B":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "**");
-    case "EM":
-    case "I":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "*");
-    case "DEL":
-    case "S":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
     case "A":
       return serializeAnchor(element, inTableCell, following, preceding);
     case "SPAN":
