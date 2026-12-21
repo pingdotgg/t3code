@@ -38,7 +38,7 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
@@ -3803,7 +3803,7 @@ function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: strin
   const { modelLabel } = resolveSubagentMetadata({ model: member.model }, m);
   const working = isOrchestrationV2WorkActive(member.status);
   const failed = member.status === "failed";
-  const preview = subagentDetailPreview(member);
+  const preview = subagentCardPreview(member);
   const icon = (node: LucideIconNode) =>
     LucideIcon(h, node, { size: 12 }).attr("class", "size-3 shrink-0");
   return h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2 text-left").children(
