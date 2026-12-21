@@ -2,7 +2,7 @@ import { UsageProviderKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
-import { customUsageBoundsError } from "./usageCustomWindow.logic";
+import { customUsageBoundsError } from "@t3tools/client-runtime/state/usage-custom-window";
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
 const CustomUsageBoundsSchema = Schema.Struct({

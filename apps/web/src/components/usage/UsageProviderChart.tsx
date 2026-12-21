@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
-import { formatCustomHourShort } from "./usageCustomWindow.logic";
+import { formatCustomHourShort } from "@t3tools/client-runtime/state/usage-custom-window";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
 

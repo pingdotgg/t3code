@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date -- Tests exercise local calendar boundaries.
 import { MAX_CUSTOM_USAGE_WINDOW_MS } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,7 +7,7 @@ import {
   lastCustomChartDay,
   localDay,
   makeCustomUsageWindow,
-} from "./usageCustomWindow.logic";
+} from "./usageCustomWindow.ts";
 
 describe("usageCustomWindow", () => {
   it("uses hour resolution at or under 24 hours and boundedDay above 24 hours", () => {

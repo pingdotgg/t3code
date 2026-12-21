@@ -476,6 +476,10 @@
       "types": "./src/state/usageSelection.ts",
       "default": "./src/state/usageSelection.ts"
     },
+    "./state/usage-custom-window": {
+      "types": "./src/state/usageCustomWindow.ts",
+      "default": "./src/state/usageCustomWindow.ts"
+    },
     "./state/usage-progress": {
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"

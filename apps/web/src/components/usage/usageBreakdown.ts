@@ -11,7 +11,7 @@ import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageForma
 import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
-import { formatCustomHourShort } from "./usageCustomWindow.logic";
+import { formatCustomHourShort } from "@t3tools/client-runtime/state/usage-custom-window";
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
 export function breakdownHourLabel(

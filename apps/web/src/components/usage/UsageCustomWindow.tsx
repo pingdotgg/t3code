@@ -17,7 +17,7 @@ import {
   localUsageInstant,
   localUsageTime,
   type CustomUsageBounds,
-} from "./usageCustomWindow.logic";
+} from "@t3tools/client-runtime/state/usage-custom-window";
 
 type Endpoint = "start" | "end";
 type Draft = Readonly<Record<Endpoint, { readonly day?: Date; readonly time: string }>>;
