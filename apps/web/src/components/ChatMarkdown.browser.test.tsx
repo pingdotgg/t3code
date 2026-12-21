@@ -56,6 +56,18 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
   };
 });
 
+const modelMentionScans = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("@t3tools/client-runtime/composer-model-mentions"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    collectComposerModelMentions: (text) => {
+      modelMentionScans.count += 1;
+      return actual.collectComposerModelMentions(text);
+    },
+  };
+});
+
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: ((family: unknown) =>
@@ -391,6 +403,33 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   expect(await painted("explains")).toEqual(["explains"]);
   const spec = screen.getByText("Spec.", { exact: false }).element().firstChild;
   expect(spec && readAloudSourceAt("reply", markdown, spec, 0)).toBe(markdown.indexOf("Spec."));
+  readAloudController.stop();
+  await reading;
+});
+
+it("highlights and seeks words on either side of raw <br> tags", async () => {
+  const markdown = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  await using screen = await render(
+    <div
+      ref={readAloudHighlightRoot("reply")}
+      onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
+    >
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const fixAt = spoken.indexOf("Fix");
+  expect(fixAt).toBeGreaterThan(-1);
+  await act(() => readAloudWords.emit({ start: fixAt, end: fixAt + 3 }));
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["Fix"]);
+  const cell = screen.getByText("Fix lint", { exact: false }).element();
+  const fixNode = [...cell.childNodes].find((node) => node.textContent?.includes("Fix"));
+  expect(fixNode && readAloudSourceAt("reply", markdown, fixNode, 0)).toBe(markdown.indexOf("Fix"));
   readAloudController.stop();
   await reading;
 });
@@ -856,18 +895,33 @@ describe("ChatMarkdown workspace file opens", () => {
     setup();
     const parentThread = { ...threadRef, threadId: ThreadId.make("parent-thread") };
     const sideThread = { ...threadRef, threadId: ThreadId.make("side-thread") };
-    threadWorktrees.set(parentThread.threadId, "/repo-parent");
+    threadWorktrees.set(parentThread.threadId, "/scratch/side");
     threadWorktrees.set(sideThread.threadId, "/scratch/side");
     using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    await using screen = await renderText(
+      "[example](/scratch/side/example.txt:10)\n\n![shot](shot.png)",
+      {
+        cwd: "/scratch/side",
+        threadRef: sideThread,
+      },
+    );
+    // Move the parent after mounting so memoized media rows must resolve the host root on click.
+    threadWorktrees.set(parentThread.threadId, "/repo-parent");
     using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
-    await using screen = await renderText("[example](/scratch/side/example.txt:10)", {
-      cwd: "/scratch/side",
-      threadRef: sideThread,
-    });
     await act(async () => screen.container.querySelector("a")!.click());
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+
+    contextMenuChoice.value = "open-file";
+    await act(async () =>
+      screen.container
+        .querySelector('[data-markdown-copy="![shot](shot.png)"]')!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
   });
 
   // regression: a reply cites a file its delegate wrote with a leading `./`
@@ -927,6 +981,26 @@ describe("ChatMarkdown media previews", () => {
       }),
     );
   });
+
+  it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
+    setup();
+    // These URLs don't serve audio; a load error would swap each player for its failed chip.
+    const stopLoadError = (event: Event) => event.stopPropagation();
+    document.addEventListener("error", stopLoadError, true);
+    onTestFinished(() => document.removeEventListener("error", stopLoadError, true));
+    await using screen = await renderText(
+      "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
+    );
+
+    await vi.waitFor(() => {
+      const audio = [...screen.container.querySelectorAll("audio")];
+      expect(audio.map((element) => element.getAttribute("aria-label"))).toEqual([
+        "My Song.mp3",
+        "bad%E0%A4%A.mp3",
+      ]);
+      expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
+    });
+  });
 });
 
 describe("ChatMarkdown model mentions", () => {
@@ -942,6 +1016,29 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
+  });
+
+  it("reclassifies chips only when the skills change, not on every renderer update", async () => {
+    setup();
+    const text = "Plain words.\n\n- Use $design here.\n  - Nested item.";
+    const noSkills: ReadonlyArray<{ name: string; displayName: string }> = [];
+    const message = (skills = noSkills) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} skills={skills} onRunShellCommand={() => {}} />
+    );
+    await using screen = await render(message());
+    const item = () => screen.container.querySelector("li")!;
+    expect(item().textContent).toContain("$design");
+
+    modelMentionScans.count = 0;
+    await screen.rerender(message());
+    expect(modelMentionScans.count).toBe(0);
+
+    const skills = [{ name: "design", displayName: "Design" }];
+    await screen.rerender(message(skills));
+    expect(item().textContent).not.toContain("$design");
+    expect(item().textContent).toContain("Design");
+    await screen.rerender(message());
+    expect(item().textContent).toContain("$design");
   });
 });
 
@@ -1885,6 +1982,21 @@ describe("ChatMarkdown copy of a details block", () => {
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
       "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+
+  it("keeps the line break in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Build logs<br>12 files changed</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Build logs<br>12 files changed</summary>",
     );
   });
 });
