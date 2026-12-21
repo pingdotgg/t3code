@@ -8,7 +8,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
-  isLocalLoopbackHost,
+  isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
@@ -186,12 +186,15 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
-/**
- * Whether the client is on this machine or reaches it over Tailscale, with no tunnel between.
- * Cloudflare (`cf-ray`), AgentVela's self-hosted relay (`x-forwarded-prefix`), and `Forwarded`-only
- * proxies reach the server on loopback, so reject those headers before trusting the peer address.
- */
+function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
+  return (
+    request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined
+  );
+}
+
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // Cloudflare tunnels, the self-hosted relay (`x-forwarded-prefix`) and proxies that only set
+  // `Forwarded` can look like loopback, so reject their headers before trusting the peer address.
   if (
     request.headers["cf-ray"] !== undefined ||
     request.headers["x-forwarded-prefix"] !== undefined
@@ -205,10 +208,12 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
     return false;
   }
   const address = resolveClientIpAddress(request);
-  return (
-    address !== undefined &&
-    (isLocalLoopbackHost(address) || isTailnetHost(address) || isSharedAddressSpaceHost(address))
-  );
+  if (address === undefined || NodeNet.isIP(address) === 0) return false;
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
+  if (isForwarded(request)) {
+    return isTailnetHost(address) || isSharedAddressSpaceHost(address);
+  }
+  return isPrivateNetworkHost(address);
 }
 
 /**
@@ -220,8 +225,7 @@ export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequ
   return (
     peer !== undefined &&
     (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
-    request.headers["x-forwarded-for"] === undefined &&
-    request.headers["forwarded"] === undefined
+    !isForwarded(request)
   );
 }
 
