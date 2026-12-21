@@ -433,6 +433,16 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(activeRef, previous);
     const previousRunning = yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false));
     if (previousRunning) {
+      if ((yield* Ref.get(classicalTlsRef)) && !previous.automaticClassicalTls) {
+        yield* rollBackClassicalTls("restored previous connector");
+      } else if (previous.automaticClassicalTls) {
+        yield* Ref.set(classicalTlsRef, true);
+      }
+      if ((yield* Ref.get(ipv4OnlyRef)) && !previous.automaticIpv4) {
+        yield* rollBackIpv4("restored previous connector");
+      } else if (previous.automaticIpv4) {
+        yield* Ref.set(ipv4OnlyRef, true);
+      }
       yield* Queue.offer(readinessChanges, undefined);
       return true;
     }
@@ -524,12 +534,6 @@ export const make = Effect.gen(function* () {
             const previous = yield* restoreSupersededConnector(connector);
             if (!previous) {
               return false;
-            }
-            if (connector.automaticClassicalTls && !previous.automaticClassicalTls) {
-              yield* rollBackClassicalTls("exited before registering");
-            }
-            if (connector.automaticIpv4 && !previous.automaticIpv4) {
-              yield* rollBackIpv4("exited before registering");
             }
             yield* Effect.logWarning(
               "Updated relay client exited before registering; keeping previous connector",
@@ -1251,9 +1255,15 @@ export const make = Effect.gen(function* () {
                 Effect.andThen(Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
                 Effect.andThen(http2 ? rollBackHttp2("failed to start") : Effect.void),
                 Effect.andThen(
-                  classicalTls ? rollBackClassicalTls("failed to start") : Effect.void,
+                  classicalTls && !superseded?.automaticClassicalTls
+                    ? rollBackClassicalTls("failed to start")
+                    : Effect.void,
                 ),
-                Effect.andThen(ipv4Only ? rollBackIpv4("failed to start") : Effect.void),
+                Effect.andThen(
+                  ipv4Only && !superseded?.automaticIpv4
+                    ? rollBackIpv4("failed to start")
+                    : Effect.void,
+                ),
                 Effect.as({
                   status: "failed",
                   providerKind: "cloudflare_tunnel",
